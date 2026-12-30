@@ -103,9 +103,7 @@ non_order_splice : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_order_splice col = sql {
   from u in Users
   order_by $(col)
-//~ FLICK-T003 @105:12-105:18 expected `Order Pg _`, found `String`
-//~ FLICK-T003 @105:12-105:18 expected `Order _ _`, found `String`
-//~ FLICK-C002 @105:12-105:18
+//~ FLICK-C001 @105:12-105:18 no instance for `OrderSplice IsPlain Pg
   select u.id
 }
 

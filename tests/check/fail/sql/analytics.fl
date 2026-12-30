@@ -1,0 +1,109 @@
+// Rejected cases for Sql.Fn, Sql.Expr, CTEs, CASE, scalar subqueries,
+// DISTINCT ON / ILIKE, FILTER, and window functions + frames.
+module App.AnalyticsFail exposing (..)
+
+import Sql exposing (Pg, Sqlite)
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  category : text not null as String
+  title : text not null as String
+  summary : text as String
+  views : integer not null as Int
+  published : boolean not null as Bool
+}
+
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+sqlite_lower : Sql.Fn Sqlite Sql.NonNull String String
+let sqlite_lower = Sql.unsafe_fn "lower"
+
+// 1. Strict nullability on Sql.Fn: Nullable column cannot pass to NonNull String slot.
+fn_nullable_arg_rejected : Sql.Template Pg Sql.ReadOnly {} { t : String }
+let fn_nullable_arg_rejected = sql {
+  from a in Articles
+  select { t = $pg_lower(a.summary) }
+//                       ^^^^^^^^^ FLICK-T003 expected `String`, found `Option String`
+}
+
+// 2. Dialect mismatch on Sql.Fn.
+fn_dialect_mismatch : Sql.Template Pg Sql.ReadOnly {} { t : String }
+let fn_dialect_mismatch = sql {
+  from a in Articles
+  select { t = $sqlite_lower(a.title) }
+//             ^^^^^^^^^^^^^ FLICK-T003 expected `Fn Pg _ _ _`, found `Fn Sqlite NonNull String String`
+}
+
+// 3. Ungrouped Sql.Expr splice in grouped query -> std/Q005.
+ungrouped_expr_splice :
+  Sql.Expr Pg { a : Articles } Sql.NonNull String -> Sql.Template Pg Sql.ReadOnly {} { b : String; n : BigInt }
+let ungrouped_expr_splice dim = sql {
+  from a in Articles
+  group_by a.category
+  select { b = $(dim); n = count_all () }
+//             ^^^^^^ std/Q005 `$(dim)` is neither grouped nor aggregated
+}
+
+// 4. is_null on NonNull Sql.Expr -> type error via require_nullable.
+is_null_non_null_expr :
+  Sql.Expr Pg { a : Articles } Sql.NonNull String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let is_null_non_null_expr dim = sql {
+  from a in Articles
+  where is_null $(dim)
+//              ^^^^^^ FLICK-T003 `NonNull` is not `Nullable`
+  select a.id
+}
+
+// 5. CASE without ELSE produces Option, cannot assign to non-Option String.
+case_without_else_is_option : Sql.Template Pg Sql.ReadOnly {} { tier : String }
+let case_without_else_is_option = sql {
+//~ FLICK-T003 @60:35-64:2 `Option String` is not `String`
+  from a in Articles
+  select { tier = case when a.views > 10 then "hot" end }
+}
+
+// 6. Scalar subquery without unconditional count_all produces Option.
+scalar_subquery_is_option : Sql.Template Pg Sql.ReadOnly {} { top : String }
+let scalar_subquery_is_option = sql {
+//~ FLICK-T003 @68:33-72:2 `Option String` is not `String`
+  from a in Articles
+  select { top = (sql { from b in Articles; where b.id == a.id; limit 1; select b.title }) }
+}
+
+// 7. Window function forbidden in WHERE and HAVING (std/Q006).
+window_in_where : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let window_in_where = sql {
+  from a in Articles
+  where row_number () over (order_by asc a.id) == 1n
+//      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ std/Q006 a window function belongs in `select` or `order_by`
+  select a.id
+}
+
+window_in_having : Sql.Template Pg Sql.ReadOnly {} { category : String }
+let window_in_having = sql {
+  from a in Articles
+  group_by a.category
+  having rank () over (order_by asc a.category) == 1n
+//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ std/Q006 a window function belongs in `select` or `order_by`
+  select a.category
+}
+
+// 8. Window frame invalid bound ordering -> std/Q010.
+invalid_frame_bounds : Sql.Template Pg Sql.ReadOnly {} { rn : BigInt }
+let invalid_frame_bounds = sql {
+  from a in Articles
+  select {
+    rn = row_number () over (order_by asc a.id rows between current row and 1 preceding)
+//                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ std/Q010 window frame start `current row` cannot follow `<N> preceding`
+  }
+}
+
+// 9. CTE unknown column -> std/Q001.
+cte_unknown_col : Sql.Template Pg Sql.ReadOnly {} { x : BigInt }
+let cte_unknown_col = sql {
+  with c as (sql { from a in Articles; select a.id })
+  from x in c
+  select { x = x.nope }
+//             ^^^^^^ std/Q001 `c` has no column `nope`
+}

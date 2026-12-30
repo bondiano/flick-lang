@@ -6,11 +6,15 @@
 
 use flick_plugin::{Block, Diagnostic, Span, Token, TokenKind};
 
+use super::parse_window::WindowSpec;
 use crate::table::MALFORMED;
 
 /// The words that start a clause.
-pub const CLAUSES: [&str; 30] = [
+pub const CLAUSES: [&str; 33] = [
+    "with",
     "from",
+    "distinct",
+    "distinct_on",
     "join",
     "join_some",
     "left_join",
@@ -77,6 +81,8 @@ pub enum Op {
     Le,
     Gt,
     Ge,
+    Like,
+    Ilike,
     Concat,
     Add,
     Sub,
@@ -96,6 +102,8 @@ impl Op {
             "<=" => Op::Le,
             ">" => Op::Gt,
             ">=" => Op::Ge,
+            "like" => Op::Like,
+            "ilike" => Op::Ilike,
             "++" => Op::Concat,
             "+" => Op::Add,
             "-" => Op::Sub,
@@ -112,7 +120,7 @@ impl Op {
         match self {
             Op::Or => (4, 4),
             Op::And => (6, 6),
-            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => (8, 9),
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Like | Op::Ilike => (8, 9),
             Op::Concat => (10, 10),
             Op::Add | Op::Sub => (12, 13),
             Op::Mul | Op::Div | Op::Rem => (14, 15),
@@ -120,7 +128,10 @@ impl Op {
     }
 
     pub fn comparison(self) -> bool {
-        matches!(self, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge)
+        matches!(
+            self,
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Like | Op::Ilike
+        )
     }
 
     pub fn text(self) -> &'static str {
@@ -133,6 +144,8 @@ impl Op {
             Op::Le => "<=",
             Op::Gt => ">",
             Op::Ge => ">=",
+            Op::Like => "like",
+            Op::Ilike => "ilike",
             Op::Concat => "++",
             Op::Add => "+",
             Op::Sub => "-",
@@ -157,8 +170,41 @@ pub enum E {
         span: Span,
     },
     Literal(Tok),
+    Unit(Span),
     Paren(Box<E>, Span),
     Apply(Tok, Vec<E>, Span),
+    /// `$fn(a, b)` / `$mod.fn(a, b)` / `$(get_fn ())(a, b)`.
+    FnCall {
+        inner: Span,
+        callee: Span,
+        args: Vec<E>,
+        span: Span,
+    },
+    /// `case when c1 then e1 ... [else e2] end`.
+    Case {
+        branches: Vec<(E, E)>,
+        else_: Option<Box<E>>,
+        span: Span,
+    },
+    /// `<agg> filter (where <cond>)`.
+    Filter {
+        agg: Box<E>,
+        cond: Box<E>,
+        span: Span,
+    },
+    /// `<func> over (...)`.
+    Over {
+        func: Box<E>,
+        spec: WindowSpec,
+        span: Span,
+    },
+    /// `name as (sql { ... })` or `name as $(tpl)` inside `with`.
+    Cte {
+        name: Tok,
+        recursive: bool,
+        body: Box<E>,
+        span: Span,
+    },
     Not(Box<E>, Span),
     Neg(Box<E>, Span),
     Binary(Op, Box<E>, Box<E>, Span),
@@ -171,8 +217,14 @@ impl E {
         match self {
             E::Path(_, s)
             | E::Capture { span: s, .. }
+            | E::Unit(s)
             | E::Paren(_, s)
             | E::Apply(_, _, s)
+            | E::FnCall { span: s, .. }
+            | E::Case { span: s, .. }
+            | E::Filter { span: s, .. }
+            | E::Over { span: s, .. }
+            | E::Cte { span: s, .. }
             | E::Not(_, s)
             | E::Neg(_, s)
             | E::Binary(_, _, _, s)
@@ -181,13 +233,80 @@ impl E {
             E::Sub(q) => q.span,
         }
     }
+
+    /// Visit `self` and every nested expression (including inside subqueries and CTEs).
+    #[inline(never)]
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a E)) {
+        f(self);
+        match self {
+            E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => inner.walk(f),
+            E::Binary(_, l, r, _) => {
+                l.walk(f);
+                r.walk(f);
+            }
+            E::Apply(_, args, _) | E::FnCall { args, .. } => {
+                for a in args {
+                    a.walk(f);
+                }
+            }
+            E::Record(fields, _) => {
+                for (_, v) in fields {
+                    v.walk(f);
+                }
+            }
+            E::Case {
+                branches, else_, ..
+            } => {
+                for (c, v) in branches {
+                    c.walk(f);
+                    v.walk(f);
+                }
+                if let Some(el) = else_ {
+                    el.walk(f);
+                }
+            }
+            E::Filter { agg, cond, .. } => {
+                agg.walk(f);
+                cond.walk(f);
+            }
+            E::Over { func, spec, .. } => {
+                func.walk(f);
+                for p in &spec.partition_by {
+                    p.walk(f);
+                }
+                for o in &spec.order_by {
+                    o.walk(f);
+                }
+            }
+            E::Cte { body, .. } => body.walk(f),
+            E::Sub(q) => q.walk_exprs(f),
+            E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
+        }
+    }
+}
+
+impl Query {
+    #[inline(never)]
+    pub fn walk_exprs<'a>(&'a self, f: &mut dyn FnMut(&'a E)) {
+        for c in &self.clauses {
+            for e in &c.items {
+                e.walk(f);
+            }
+        }
+    }
 }
 
 /// A parse that failed: what is wrong, where.
 pub type Wrong = Diagnostic;
 
-pub(super) fn wrong(message: impl Into<String>, span: Span) -> Wrong {
+#[cold]
+#[inline(never)]
+fn wrong_str(message: &str, span: Span) -> Wrong {
     Diagnostic::error(message, span).with_code(MALFORMED)
+}
+
+pub(super) fn wrong(message: impl AsRef<str>, span: Span) -> Wrong {
+    wrong_str(message.as_ref(), span)
 }
 
 pub(super) fn join(a: Span, b: Span) -> Span {
@@ -254,6 +373,28 @@ pub fn order_items(body: &[Tok], whole: Span) -> Result<Vec<E>, Wrong> {
         ));
     }
     Ok(items)
+}
+
+/// The single SQL expression inside a `sql expr { … }` block.
+pub fn expr_body(body: &[Tok], whole: Span) -> Result<E, Wrong> {
+    if body.is_empty() {
+        return Err(wrong("an empty `sql expr` block", whole));
+    }
+    let closing = closing(body)?;
+    let mut p = Parser {
+        toks: body,
+        closing: &closing,
+    };
+    let (e, next) = p.expr(0, body.len(), 0)?;
+    let next = if next < body.len() && body[next].text == ";" {
+        next + 1
+    } else {
+        next
+    };
+    if next != body.len() {
+        return Err(wrong("expected the end of `sql expr`", body[next].span));
+    }
+    Ok(e)
 }
 
 /// The index of the closing bracket of each opening one.
@@ -327,14 +468,18 @@ impl Parser<'_> {
     }
 
     /// Whether a clause starts at `i`: its word, not a name right after
-    /// `$` or `.`, as in `limit $limit` and `t.offset`.
+    /// `$` or `.`, as in `limit $limit` and `t.offset`, nor `with` in `use a with $(scope)`.
     fn starts_clause(&self, i: usize) -> bool {
         let t = &self.toks[i];
         let named = i
             .checked_sub(1)
             .map(|j| &self.toks[j])
             .is_some_and(|p| matches!(p.text.as_str(), "$" | ".") && p.span.end == t.span.start);
-        at_clause(t) && !named
+        let use_with = t.text == "with"
+            && i >= 2
+            && self.toks[i - 2].text == "use"
+            && matches!(self.toks[i - 1].kind, TokenKind::Ident | TokenKind::Con);
+        at_clause(t) && !named && !use_with
     }
 
     /// The index after the token at `i`, past its brackets.
@@ -351,7 +496,10 @@ impl Parser<'_> {
         let last = self.toks[end - 1].span;
         let span = join(word.span, last);
         let mut at = start + 1;
-        if matches!(word.text.as_str(), "where_all" | "do_nothing" | "do_update") {
+        if matches!(
+            word.text.as_str(),
+            "where_all" | "do_nothing" | "do_update" | "distinct"
+        ) {
             if at < end {
                 return Err(wrong(
                     format!("`{}` takes no arguments", word.text),
@@ -367,6 +515,12 @@ impl Parser<'_> {
         }
         if word.text == "on_conflict" {
             return self.on_conflict_clause(word, at, end, span);
+        }
+        if word.text == "with" {
+            return self.parse_with_clause(word, at, end, span);
+        }
+        if word.text == "distinct_on" {
+            return self.parse_distinct_on(word, at, end, span);
         }
         let mut alias = None;
         if matches!(

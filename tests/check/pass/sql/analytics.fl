@@ -1,0 +1,240 @@
+// Typechecking coverage for Sql.Fn, Sql.Expr, CTEs (with / with recursive / template CTE),
+// CASE, correlated scalar subqueries, DISTINCT / DISTINCT ON, LIKE / ILIKE,
+// aggregate FILTER (WHERE ...), and window functions + frames.
+module App.AnalyticsPass exposing (..)
+
+import Sql exposing (Pg, Sqlite)
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  author_id : bigint not null as BigInt
+  category : text not null as String
+  title : text not null as String
+  summary : text as String
+  views : integer not null as Int
+  published : boolean not null as Bool
+}
+
+sql table Comments "comments" {
+  id : bigint primary key generated always as BigInt
+  article_id : bigint not null as BigInt
+  body : text not null as String
+}
+
+// 1. Extensible Sql.Fn: 0-arg, 1-arg, N-arg, infix, nullable arg & return.
+pg_now : Sql.Fn Pg Sql.NonNull Unit String
+let pg_now = Sql.unsafe_fn "now"
+
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+pg_nullif : Sql.Fn Pg Sql.Nullable (String, String) String
+let pg_nullif = Sql.unsafe_fn "nullif"
+
+pg_opt_len : Sql.Fn Pg Sql.Nullable (Option String) Int
+let pg_opt_len = Sql.unsafe_fn "length"
+
+pg_concat_op : Sql.Fn Pg Sql.NonNull (String, String) String
+let pg_concat_op = Sql.unsafe_infix "||"
+
+fn_calls_query :
+  String ->
+  Option String ->
+  Sql.Template
+    Pg
+    Sql.ReadOnly
+    {}
+    {
+      now_str : String
+      lower_title : String
+      maybe_title : Option String
+      opt_len : Option Int
+      joined : String
+      coalesced : String
+    }
+let fn_calls_query sep opt_s = sql {
+  from a in Articles
+  select {
+    now_str = $pg_now()
+    lower_title = $pg_lower(a.title)
+    maybe_title = $pg_nullif(a.title, "")
+    opt_len = $pg_opt_len(a.summary)
+    joined = $pg_concat_op(a.title, $sep)
+    coalesced = $pg_lower(coalesce $opt_s "")
+  }
+}
+
+// 2. Sql.Expr: concrete header, signature-inferred header, polymorphic on row,
+// NonNull vs Nullable, dynamic group_by / select / where / having / order_by.
+cat_expr : Sql.Expr Pg { a : Articles } Sql.NonNull String
+let cat_expr = sql expr (a in Articles) { $pg_lower(a.category) }
+
+sig_inferred_expr : Sql.Expr Pg { a : Articles } Sql.Nullable String
+let sig_inferred_expr = sql expr { a.summary }
+
+poly_title_expr : Sql.Expr Pg { title : Sql.Column String Sql.NonNull w } Sql.NonNull String
+let poly_title_expr = sql expr on row { $pg_lower(row.title) }
+
+grouped_by_expr :
+  Sql.Expr Pg { a : Articles } Sql.NonNull String ->
+  Sql.Template Pg Sql.ReadOnly {} { bucket : String; total : BigInt }
+let grouped_by_expr dim = sql {
+  from a in Articles
+  group_by $(dim)
+  having count_all () > 0n && $(dim) != ""
+  order_by desc $(dim)
+  select { bucket = $(dim); total = count_all () }
+}
+
+nullable_expr_in_select_and_is_null :
+  Sql.Expr Pg { a : Articles } Sql.Nullable String ->
+  Sql.Template Pg Sql.ReadOnly {} { s : Option String }
+let nullable_expr_in_select_and_is_null e = sql {
+  from a in Articles
+  where is_null $(e) || is_not_null $(e)
+  select { s = $(e) }
+}
+
+poly_expr_used_in_query : Sql.Template Pg Sql.ReadOnly {} { t : String }
+let poly_expr_used_in_query = sql {
+  from a in Articles
+  order_by $(poly_title_expr)
+  select { t = $(poly_title_expr) }
+}
+
+// 3. CTEs: inline, multiple, template splice `with name as $(tpl)`, and `with recursive`.
+base_cte : Sql.Template Pg Sql.ReadOnly {} { id : BigInt; category : String }
+let base_cte = sql {
+  from a in Articles
+  where a.published
+  select { id = a.id; category = a.category }
+}
+
+cte_query : Sql.Template Pg Sql.ReadOnly {} { id : BigInt; category : String; views : Int }
+let cte_query = sql {
+  with pub as $(base_cte), popular as (sql {
+    from a in Articles
+    where a.views >= 10
+    select { id = a.id; views = a.views }
+  })
+  from p in pub
+  join q in popular on q.id == p.id
+  select { id = p.id; category = p.category; views = q.views }
+}
+
+recursive_cte : Sql.Template Pg Sql.ReadOnly {} { id : BigInt; depth : Int }
+let recursive_cte = sql {
+  with recursive chain as (sql {
+    from a in Articles
+    where a.id == 1n
+    select { id = a.id; depth = 0 }
+    union_all (sql {
+      from c in chain
+      where c.depth < 3
+      select { id = c.id; depth = c.depth + 1 }
+    })
+  })
+  from c in chain
+  select { id = c.id; depth = c.depth }
+}
+
+// 4. CASE, scalar subqueries (count_all non-null vs Option), DISTINCT / DISTINCT ON, LIKE / ILIKE.
+wave_a_query :
+  String ->
+  Sql.Template
+    Pg
+    Sql.ReadOnly
+    {}
+    {
+      category : String
+      tier : String
+      opt_tier : Option String
+      opt_summary : Option String
+      comment_count : BigInt
+      first_comment : Option String
+    }
+let wave_a_query pat = sql {
+  from a in Articles
+  distinct_on a.category
+  where a.title like $pat && ilike a.category "%news%" && a.title ilike $pat
+  order_by asc a.category, desc a.views
+  select {
+    category = a.category
+    tier = case when a.views > 100 then "hot" when a.views > 10 then "warm" else "cold" end
+    opt_tier = case when a.views > 100 then "hot" end
+    opt_summary = case when a.published then a.summary else "draft" end
+    comment_count = (sql {
+      from c in Comments
+      where c.article_id == a.id
+      select { n = count_all () }
+    })
+    first_comment = (sql {
+      from c in Comments
+      where c.article_id == a.id
+      order_by asc c.id
+      limit 1
+      select c.body
+    })
+  }
+}
+
+distinct_query : Sql.Template Pg Sql.ReadOnly {} { category : String }
+let distinct_query = sql {
+  from a in Articles
+  distinct
+  select a.category
+}
+
+// 5. Wave B: aggregate FILTER (WHERE ...), window functions, dynamic $(dim)/$(sort) in OVER, frames.
+filtered_aggregates :
+  Sql.Template
+    Pg
+    Sql.ReadOnly
+    {}
+    {
+      category : String
+      total : BigInt
+      pub_count : BigInt
+      pub_views : Option Float
+    }
+let filtered_aggregates = sql {
+  from a in Articles
+  group_by a.category
+  select {
+    category = a.category
+    total = count_all ()
+    pub_count = count_all () filter (where a.published)
+    pub_views = sum a.views filter (where a.published)
+  }
+}
+
+window_analytics :
+  Sql.Expr Pg { a : Articles } Sql.NonNull String ->
+  Sql.Order Pg { a : Articles } ->
+  Sql.Template
+    Pg
+    Sql.ReadOnly
+    {}
+    {
+      id : BigInt
+      rn : BigInt
+      rk : BigInt
+      drk : BigInt
+      prev_views : Option Int
+      next_views_def : Int
+      running_sum : Option Float
+      win_cnt : BigInt
+    }
+let window_analytics part_dim sort_spec = sql {
+  from a in Articles
+  select {
+    id = a.id
+    rn = row_number () over (partition_by $(part_dim) order_by $(sort_spec) rows between unbounded preceding and current row)
+    rk = rank () over (partition_by a.category order_by desc a.views range between unbounded preceding and current row)
+    drk = dense_rank () over (partition_by a.category order_by desc a.views groups between 1 preceding and 1 following)
+    prev_views = lag a.views 1 over (partition_by a.category order_by asc a.id)
+    next_views_def = lead a.views 1 0 over (partition_by a.category order_by asc a.id)
+    running_sum = sum a.views over (partition_by a.category order_by asc a.id rows unbounded preceding)
+    win_cnt = count_all () filter (where a.published) over (partition_by a.category)
+  }
+}

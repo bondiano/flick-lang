@@ -52,10 +52,32 @@ pub enum Piece {
         capture: usize,
         bound: Option<BoundTarget>,
     },
-    /// Ordering items contributed by a spliced `Sql.Order` capture.
+    /// Ordering items contributed by a spliced `Sql.Order` or `Sql.Expr` capture.
     OrderItems {
         capture: usize,
         bound: Option<BoundTarget>,
+    },
+    /// Call to an extensible `Sql.Fn` (`$fn(a, b)` or binary infix).
+    FnCall {
+        capture: usize,
+        args: Vec<Sql>,
+    },
+    /// Disjoint `$(e)` splice in expression position (`Sql.Expr` or value slot).
+    SpliceExpr {
+        capture: usize,
+        slot: usize,
+        bound: Option<BoundTarget>,
+    },
+    /// Strict `Sql.Expr`-only splice (`group_by $(dim)`, `partition_by $(dim)`, `order_by desc $(dim)`).
+    ExprOnly {
+        capture: usize,
+        bound: Option<BoundTarget>,
+    },
+    /// Dynamic window `OVER (PARTITION BY … ORDER BY … <frame>)`.
+    WindowSpec {
+        partition: Sql,
+        order: Vec<Sql>,
+        frame: String,
     },
     /// Only non-empty conditions contribute a WHERE or AND.
     Where(Vec<Sql>),
@@ -68,6 +90,8 @@ pub enum Piece {
     Sets(Vec<Sql>),
     /// `Sql.sum_cast` or `Sql.avg_cast` of a proxy.
     Cast(&'static str, usize),
+    /// `Sql.Derive.Ext.<method>` of a proxy (e.g. `pg_type_cast` on CTE/CASE placeholders).
+    ExtCast(&'static str, usize),
 }
 
 /// A SQL text.
@@ -122,9 +146,12 @@ impl Sql {
 
     /// Whether rendering this SQL requires runtime `Sql.Derive.assemble`.
     pub fn is_dynamic(&self) -> bool {
-        self.0
-            .iter()
-            .any(|p| !matches!(p, Piece::Text(_) | Piece::Slot(_) | Piece::Cast(..)))
+        self.0.iter().any(|p| {
+            !matches!(
+                p,
+                Piece::Text(_) | Piece::Slot(_) | Piece::Cast(..) | Piece::ExtCast(..)
+            )
+        })
     }
 
     /// Replace slot numbers after captures with the same encoder are shared.
@@ -137,8 +164,23 @@ impl Sql {
                     column.remap(indices);
                     *slot = indices[*slot];
                 }
-                Piece::SetOpt { slot, .. } | Piece::SetPatch { slot, .. } => {
+                Piece::SetOpt { slot, .. }
+                | Piece::SetPatch { slot, .. }
+                | Piece::SpliceExpr { slot, .. } => {
                     *slot = indices[*slot];
+                }
+                Piece::FnCall { args, .. } => {
+                    for arg in args {
+                        arg.remap(indices);
+                    }
+                }
+                Piece::WindowSpec {
+                    partition, order, ..
+                } => {
+                    partition.remap(indices);
+                    for item in order {
+                        item.remap(indices);
+                    }
                 }
                 Piece::Where(items)
                 | Piece::WhereSafe(items)
@@ -153,7 +195,9 @@ impl Sql {
                 | Piece::ScopeJoins { .. }
                 | Piece::ScopePreds { .. }
                 | Piece::OrderItems { .. }
-                | Piece::Cast(..) => {}
+                | Piece::ExprOnly { .. }
+                | Piece::Cast(..)
+                | Piece::ExtCast(..) => {}
             }
         }
     }

@@ -96,6 +96,7 @@ Codec.Derive
 Json
 Sql
 Sql.Derive
+Sql.Derive.Ext
 Sql.Scope
 Sql.Order
 Database

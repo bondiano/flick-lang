@@ -82,7 +82,7 @@ fn a_query_that_breaks_a_rule_of_sql_is_refused_where_it_does() {
         ),
         (
             "let q = sql { from u in Users; select { n = ifnull u.name } }",
-            "Q010 `ifnull`: `ifnull` is not a SQL function; known: is_null, is_not_null, is_not_distinct_from, coalesce, count, count_all, sum, avg, min, max, exists, is_in, in_list",
+            "Q010 `ifnull`: `ifnull` is not a SQL function; known: is_null, is_not_null, is_not_distinct_from, coalesce, like, ilike, count, count_all, sum, avg, min, max, exists, is_in, in_list, row_number, rank, dense_rank, lag, lead",
         ),
     ] {
         let errors = last(query).expect_err(query);

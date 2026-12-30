@@ -262,7 +262,8 @@ fn target_column(cx: &mut Cx, alias: &Alias, item: &E) -> Option<String> {
             return None;
         }
     };
-    if !cx.columns(alias.table).iter().any(|c| c.name == col) {
+    let (table_idx, _) = alias.table_var().expect("insert target is a table");
+    if !cx.columns(table_idx).iter().any(|c| c.name == col) {
         cx.error(
             NO_COLUMN,
             *span,
@@ -274,7 +275,8 @@ fn target_column(cx: &mut Cx, alias: &Alias, item: &E) -> Option<String> {
 }
 
 fn validate_unique_key(cx: &mut Cx, alias: &Alias, cols: &[String], span: Span) {
-    let keys = &cx.tables[alias.table].shown.unique_keys;
+    let (table_idx, _) = alias.table_var().expect("insert target is a table");
+    let keys = &cx.tables[table_idx].shown.unique_keys;
     if keys.is_empty() {
         return;
     }
