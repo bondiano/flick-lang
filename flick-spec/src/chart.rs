@@ -69,6 +69,24 @@ pub struct Inside {
     pub over: bool,
 }
 
+impl Inside {
+    /// The decision that the rules come to, when it is no refusal.
+    pub(crate) fn accepted(mut self) -> Option<Decision> {
+        if self.over || self.end != End::Settled {
+            return None;
+        }
+        let state = self.steps.last()?.state.clone();
+        let commands = self
+            .steps
+            .iter_mut()
+            .flat_map(|step| step.commands.drain(..));
+        Some(Decision::Accepted {
+            commands: commands.collect(),
+            state,
+        })
+    }
+}
+
 /// How the rules that an input ran come to an end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {

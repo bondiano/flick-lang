@@ -1,0 +1,35 @@
+module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Desk {
+  limits { queue = 2; microsteps = 4 }
+  data { edits : Int }
+  initial Open { edits = 0 }
+  terminal Closed
+  event Edit | Refresh | Close { force : Bool }
+  internal Save | Notify
+  command Shown | Hidden | Start | Stop | Flush | Saved Int | Notified
+
+  state Open {
+    entry emit Shown
+    exit emit Hidden
+    initial Clean
+    state Clean
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Clean + Edit -> Dirty { edits = 1 }
+    on Dirty + Edit when data.edits < 2 -> stay { edits = data.edits + 1 }
+    on Dirty + Refresh -> reenter Dirty emit Flush
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Save -> Clean { edits = 0 } emit Saved data.edits
+  }
+  on Open + Edit -> stay
+  on Open + Refresh -> reenter Open
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay
+  on Open + Notify -> stay emit Notified
+  otherwise reject
+}

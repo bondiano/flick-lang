@@ -38,7 +38,16 @@ impl Machine {
         input: &Term,
     ) -> Result<Decision, Unsupported> {
         let shown = self.show(state)?;
-        one_rule(&self.rules, channel, &shown, state, input).map(|(decision, _)| decision)
+        let decided = one_rule(&self.rules, channel, &shown, state, input);
+        match (decided, &self.chart) {
+            (Ok((decision, _)), _) => Ok(decision),
+            // a long chain of internal events is no one term
+            (Err(why), Some(chart)) => {
+                let inside = chart.inside(self, channel, state, input)?;
+                inside.accepted().ok_or(why)
+            }
+            (Err(why), None) => Err(why),
+        }
     }
 }
 

@@ -224,13 +224,22 @@ impl Machine {
             .flat_map(|(_, decl)| &decl.constructors)
     }
 
+    /// The rules that have all code of the machine: the single ones where one
+    /// decision may run several, which need not be one term.
+    pub fn written(&self) -> &[Rule] {
+        self.chart
+            .as_ref()
+            .map_or(&self.rules, |chart| &chart.rules)
+    }
+
     /// The first code of the machine that no term says.
     pub fn unsupported(&self) -> Option<&Unsupported> {
         (self.initial.unknown())
             .or_else(|| self.asked.unknown())
             .or_else(|| self.observe.unknown())
             .or_else(|| {
-                (self.rules.iter()).find_map(|rule| rule.cases.iter().find_map(Case::unsupported))
+                let mut rules = self.written().iter();
+                rules.find_map(|rule| rule.cases.iter().find_map(Case::unsupported))
             })
     }
 }

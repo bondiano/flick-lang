@@ -237,7 +237,7 @@ impl<'a> Report<'a> {
             .filter_map(|(part, term)| Some((part, term.unknown()?)))
             .map(|(part, why)| format!("{}, in `{part}`", self.say(why, &Place::default())))
             .collect();
-        for rule in &machine.rules {
+        for rule in machine.written() {
             for why in rule.cases.iter().filter_map(|case| case.unsupported()) {
                 let rule = format!("in `{} + {}`", rule.phase, rule.input);
                 let line = format!("{}, {rule}", self.say(why, &Place::default()));

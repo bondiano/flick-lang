@@ -109,6 +109,12 @@ impl Finding {
         matches!(self, Finding::VerifiedFinite)
     }
 
+    /// Whether nothing that is found later says more: an input that leads to
+    /// where the property does not hold.
+    const fn is_last(&self) -> bool {
+        matches!(self, Finding::Counterexample(_) | Finding::Unsettled(_))
+    }
+
     /// Whether nothing is wrong as far as the spec asks to look.
     pub const fn is_good(&self) -> bool {
         matches!(self, Finding::VerifiedFinite | Finding::CheckedWithinBounds)
@@ -232,7 +238,8 @@ impl Searcher<'_, '_, '_> {
             }
             let mut goes_on = false;
             for input in 0..self.inputs.all.len() {
-                let settled = |found: &_| matches!(found, Some(Finding::Counterexample(_)));
+                let settled =
+                    |found: &Option<Finding>| found.as_ref().is_some_and(Finding::is_last);
                 if self.findings.iter().all(settled) {
                     return Stop::Settled;
                 }
@@ -304,7 +311,7 @@ impl Searcher<'_, '_, '_> {
     fn settles(&mut self, node: usize, input: usize) {
         let mut asked = self.properties.iter().zip(&self.findings);
         let open = asked.position(|(property, found)| {
-            matches!(property.rule, Rule::Settles) && found.is_none()
+            matches!(property.rule, Rule::Settles) && !found.as_ref().is_some_and(Finding::is_last)
         });
         let (channel, given) = &self.inputs.all[input];
         let of = &self.nodes[node];
@@ -314,27 +321,28 @@ impl Searcher<'_, '_, '_> {
         }) else {
             return;
         };
-        self.findings[open] = match followed {
-            Err(why) => Some(Finding::Unsupported(why)),
+        let found = match followed {
+            Err(why) => Finding::Unsupported(why),
             Ok(Followed {
                 inside,
                 fault: Some(fault),
                 ..
-            }) => Some(Finding::Unsettled(Unsettled {
+            }) => Finding::Unsettled(Unsettled {
                 way: self.way(&of.shown, of.from.as_ref()),
                 shown: of.shown.clone(),
                 channel: *channel,
                 input: given.clone(),
                 inside,
                 fault,
-            })),
-            Ok(followed) if !followed.known => Some(Finding::Inconclusive(format!(
+            }),
+            Ok(followed) if !followed.known => Finding::Inconclusive(format!(
                 "`{given}` in `{}` runs more than {} rules, and none of the states it comes to is there twice",
                 Shown(&of.shown),
                 followed.inside.len()
-            ))),
-            Ok(_) => None,
+            )),
+            Ok(_) => return,
         };
+        self.found(open, found);
     }
 
     /// No input led from this node to another one. That is a fault, unless
@@ -389,7 +397,7 @@ impl Searcher<'_, '_, '_> {
     /// step.
     fn check(&mut self, of_state: bool, shown: &Term, edge: Option<&Edge>) {
         for (i, property) in self.properties.iter().enumerate() {
-            if matches!(self.findings[i], Some(Finding::Counterexample(_))) {
+            if self.findings[i].as_ref().is_some_and(Finding::is_last) {
                 continue;
             }
             let holds = match (&property.rule, edge) {
@@ -412,10 +420,9 @@ impl Searcher<'_, '_, '_> {
     /// Keeps a counterexample over anything else, and else what came first.
     fn found(&mut self, property: usize, finding: Finding) {
         let known = &mut self.findings[property];
-        match (&known, &finding) {
-            (Some(Finding::Counterexample(_)), _) => {}
-            (Some(_), Finding::Counterexample(_)) | (None, _) => *known = Some(finding),
-            (Some(_), _) => {}
+        let is_last = known.as_ref().is_some_and(Finding::is_last);
+        if known.is_none() || !is_last && finding.is_last() {
+            *known = Some(finding);
         }
     }
 
