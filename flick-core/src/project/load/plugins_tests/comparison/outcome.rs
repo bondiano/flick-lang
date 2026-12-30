@@ -7,13 +7,13 @@ use super::super::definitions::{contracted, main_with};
 use super::{Files, MAIN, defined, function, paths};
 use crate::logic::contract::{INT_MAX, Value};
 use crate::project::comparison::{
-    Compared, Gives, Obligations, Outcome, Reason, Revision, Side, Status, Witness, compare,
+    Compared, Gives, Obligations, Outcome, Reason, Revision, Shows, Side, Status, Witness, compare,
     overall,
 };
 
 /// What is said of each selected function of two main modules, which offer
 /// `f`, each given as its rest.
-fn of(old: &str, new: &str) -> Compared {
+pub(super) fn of(old: &str, new: &str) -> Compared {
     let [old, new] = [old, new].map(|rest| main_with("f", rest));
     let mut found = all(&[(MAIN, &old)], &[(MAIN, &new)], true);
     let at = found.iter().position(|f| f.name == "f").expect("selected");
@@ -34,7 +34,7 @@ fn all(old: Files, new: Files, isolated: bool) -> Vec<Compared> {
 }
 
 /// The outcome, its reason and the four obligations, own first.
-fn said(found: &Compared) -> (Outcome, Option<Reason>, Option<[Status; 4]>) {
+pub(super) fn said(found: &Compared) -> (Outcome, Option<Reason>, Option<[Status; 4]>) {
     let obligations = found
         .obligations
         .map(|o: Obligations| o.all().map(|(_, s)| s));
@@ -45,8 +45,10 @@ fn at(arguments: &[(&str, i128)], baseline: Gives, candidate: Gives) -> Witness 
     let named = |(name, n): &(&str, i128)| ((*name).to_owned(), Value::Int(*n));
     Witness {
         arguments: arguments.iter().map(named).collect(),
-        baseline,
-        candidate,
+        shows: Shows::Behavior {
+            baseline,
+            candidate,
+        },
     }
 }
 
@@ -125,40 +127,19 @@ fn a_refuted_contract_stops_the_other_obligations() {
 }
 
 #[test]
-fn a_pair_with_a_contract_is_never_preserved() {
-    let f = |clauses: &[&str], body: &str| contracted("f", clauses, body);
-    let promise = "ensure (fun r -> r == n)";
-    let waiting = Some(Reason::ClausesNotCompared);
-    let old = f(&["require (0 <= n)", promise], "if n == 3 then 3 else n");
-    let new = f(&["require (0 <= n)", promise], "n");
-    let all = |body| Some([Proved, NotChecked, NotChecked, body]);
-    assert_eq!(said(&of(&old, &new)), (Incomplete, waiting, all(Proved)));
-    // also without a clause that one of them would have to follow from
-    let free = function("f", "n");
-    let bounded = f(&["require (0 <= n)"], "n");
+fn a_pair_with_a_contract_is_compared_where_the_baseline_allows_it() {
+    let f = |body: &str| contracted("f", &["require (0 <= n)", "ensure (fun r -> r <= n)"], body);
+    let old = f("if n == 3 then 3 else n");
+    let outside = f("if n == -4 then -5 else n");
     assert_eq!(
-        said(&of(&bounded, &free)),
-        (Incomplete, waiting, all(Proved))
+        said(&of(&old, &outside)),
+        (Preserved, None, Some([Proved; 4]))
     );
-    let none = f(&["ensure (fun r -> r <= n)"], "n");
-    let less = f(&["ensure (fun r -> r <= n)"], "if n == 5 then 4 else n");
-    let same = f(&["ensure (fun r -> r <= n)"], "if n == 3 then 3 else n");
-    assert_eq!(said(&of(&none, &same)), (Incomplete, waiting, all(Proved)));
-    assert_eq!(
-        said(&of(&none, &less)),
-        (Changed, Some(Reason::Body), all(Refuted))
-    );
-    // the clause has no value at the one input with another result
-    let clause = ["require (0 <= n + 1)"];
-    let there = of(
-        &f(&clause, "n"),
-        &f(&clause, "if n == 2147483647 then 0 else n"),
-    );
-    assert_eq!(
-        said(&there),
-        (Incomplete, Some(Reason::Unproved), all(Unproved))
-    );
-    assert_eq!(there.witness, None);
+    // it keeps its contract and gives another value
+    let less = of(&old, &f("if n == 5 then 4 else n"));
+    let refuted = Some([Proved, Proved, Proved, Refuted]);
+    assert_eq!(said(&less), (Changed, Some(Reason::Body), refuted));
+    assert_eq!(less.witness, Some(at(&[("n", 5)], gives(5), gives(4))));
 }
 
 #[test]
@@ -209,7 +190,7 @@ fn an_open_contract_does_not_hide_a_difference() {
         (
             Incomplete,
             Some(Reason::Unproved),
-            Some([Unproved, NotChecked, NotChecked, Proved])
+            Some([Unproved, Proved, Proved, Proved])
         )
     );
     let other = of(&f("part n"), &f("if n == 4 then 1 else part n"));
@@ -298,6 +279,7 @@ fn one_function_decides_what_all_of_them_come_to() {
             obligations: None,
             witness: None,
             refusal: None,
+            wider: None,
         };
         overall(&outcomes.iter().map(one).collect::<Vec<_>>())
     };

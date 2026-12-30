@@ -160,6 +160,12 @@ fn omitted(shop: &Project) -> Vec<Forgery> {
 /// A part of the certificate claims what is not shown.
 fn claimed(shop: &Project) -> Vec<Forgery> {
     vec![
+        Forgery {
+            name: "method_arithmetic",
+            why: "`n + n` of a class method is taken for the clause's own, as in `own_sum`",
+            function: "of_method",
+            cert: shop.cert("own_sum"),
+        },
         forged(
             shop,
             "invented_assumption",

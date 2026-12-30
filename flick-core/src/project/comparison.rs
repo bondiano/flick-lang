@@ -17,7 +17,8 @@ mod pairs;
 
 use identity::Identity;
 pub use outcome::{
-    Compared, Gives, Obligations, Outcome, Reason, Refusal, Side, Status, Witness, compare, overall,
+    Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, compare,
+    overall,
 };
 pub use pairs::{Own, Pairs};
 
@@ -37,6 +38,9 @@ pub struct Function {
     pub module: String,
     pub name: String,
     pub standing: Standing,
+    /// Both revisions give it one contract, and all it reaches is identical.
+    /// It is not asked of a function whose standing says all there is.
+    pub same_contract: bool,
     /// Its definition in the IR of each revision that has one.
     definitions: [Option<Key>; 2],
 }
@@ -86,21 +90,35 @@ pub fn functions(baseline: Revision, candidate: Revision, isolated: bool) -> Vec
         .collect();
     let mut identity =
         (baseline.definitions.zip(candidate.definitions)).map(|(old, new)| Identity::new(old, new));
-    let mut standing = |name| match (old.get(name), new.get(name), &mut identity) {
+    let standing = |name: &(String, String), identity: &mut Option<Identity>| match (
+        old.get(name),
+        new.get(name),
+        identity,
+    ) {
         (_, _, None) if baseline.definitions.is_none() => Standing::BaselineBroken,
         (_, _, None) => Standing::CandidateBroken,
         (Some(old), Some(new), Some(identity)) => compared(old, new, identity, isolated),
         (None, _, _) => Standing::Added,
         (_, None, _) => Standing::Removed,
     };
-    (subjects.into_iter())
-        .map(|name| Function {
+    let function = |name: &(String, String)| {
+        let standing = standing(name, &mut identity);
+        let definitions = [&old, &new].map(|side| side.get(name).map(|d| d.definition.clone()));
+        let same_contract = match (standing, &definitions, &mut identity) {
+            (Standing::Affected, [Some(old), Some(new)], Some(identity)) => {
+                identity.same_contract(old, new)
+            }
+            _ => false,
+        };
+        Function {
             module: name.0.clone(),
             name: name.1.clone(),
-            standing: standing(name),
-            definitions: [&old, &new].map(|side| side.get(name).map(|d| d.definition.clone())),
-        })
-        .collect()
+            standing,
+            same_contract,
+            definitions,
+        }
+    };
+    subjects.into_iter().map(function).collect()
 }
 
 fn compared(old: &Declared, new: &Declared, identity: &mut Identity, isolated: bool) -> Standing {

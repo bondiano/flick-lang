@@ -61,6 +61,8 @@ inductive Cmp where
 inductive Def where
   | value (f : Name)
   | method (f : Name)
+  /-- A method of `Numeric Int`: `+` as a term names it. -/
+  | operator (f : Name)
   deriving DecidableEq, Repr
 
 inductive Term where

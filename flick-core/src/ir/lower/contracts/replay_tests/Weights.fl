@@ -1,0 +1,35 @@
+module Shop.Weights exposing (..)
+
+import Numeric exposing (Numeric)
+
+class Weighed a =
+  weight : a -> Int
+
+instance Weighed Int =
+  let weight n = n + n
+
+instance Weighed Bool =
+  let weight heavy = if heavy then 2 else 1
+
+own_sum : Int -> Int
+let own_sum n
+where
+  require (0 <= n)
+  ensure (fun r -> r == 0 || 0 < Numeric.add n n)
+=
+  n
+
+of_method : Int -> Int
+let of_method n
+where
+  require (0 <= n)
+  ensure (fun r -> r == 0 || 0 < weight n)
+=
+  n
+
+lightest : Bool -> Int
+let lightest heavy
+where
+  ensure (fun r -> r <= weight heavy)
+=
+  1

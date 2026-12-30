@@ -11,7 +11,9 @@ use std::path::Path;
 
 mod manifest;
 
-use manifest::{Case, Manifest, Outcome, Own, Revision, Status, corpus, problems, root};
+use manifest::{
+    Case, Manifest, Obligations, Outcome, Own, Revision, Status, corpus, problems, root,
+};
 
 use serde_json::{Map, Value};
 
@@ -138,7 +140,7 @@ fn function(source: &str, name: &str) -> (Function, String) {
 }
 
 /// The obligations beside `own` as contracts over both revisions, and
-/// functions that evaluate their premises.
+/// functions that evaluate the clauses.
 fn comparison(case: &Case, old: &Function, new: &Function) -> String {
     let (module, name) = case.compare.rsplit_once('.').expect("a qualified name");
     let prefix = prefix(&case.id);
@@ -152,6 +154,7 @@ fn comparison(case: &Case, old: &Function, new: &Function) -> String {
             .iter()
             .fold(String::new(), |out, c| out + "  require " + c + "\n")
     };
+    let shown = |clauses: &[String]| format!("  ensure (fun _ -> {})\n", all(clauses));
     let given = required(&old.requires);
     let (types, result) = (&old.types, &old.result);
     let parameters = old.parameters.join(" ");
@@ -170,38 +173,48 @@ fn comparison(case: &Case, old: &Function, new: &Function) -> String {
 allowed : {types}Bool
 let allowed {parameters} = {}
 
+allows : {types}Bool
+let allows {parameters} = {}
+
 promised : {types}{result} -> Bool
 let promised {parameters} result = {}
+
+promises : {types}{result} -> Bool
+let promises {parameters} result = {}
 ",
         all(&old.requires),
+        all(&new.requires),
+        all(&old.ensures),
         all(&new.ensures),
     );
-    let mut contract = |name: &str, types: &str, parameters: &str, given: &str, body: &str| {
+    // a clause is read over the integers where it is one of a contract
+    let mut contract = |name: &str, types: &str, parameters: &str, clauses: &str, body: &str| {
         let _ = write!(
             out,
             "
 {name} : {types}Bool
 let {name} {parameters}
 where
-{given}  ensure (fun holds -> holds)
-=
+{clauses}=
   {body}
 "
         );
     };
     if obligations.domain != Status::NotChecked {
-        contract("domain", types, &parameters, &given, &all(&new.requires));
+        let clauses = given.clone() + &shown(&new.requires);
+        contract("domain", types, &parameters, &clauses, "true");
         contract(
             "guarantee",
             &format!("{types}{result} -> "),
             &format!("{parameters} result"),
-            &(given.clone() + &required(&new.ensures)),
-            &all(&old.ensures),
+            &(given.clone() + &required(&new.ensures) + &shown(&old.ensures)),
+            "true",
         );
     }
     if calls {
         let same = format!("Old.{name} {parameters} == New.{name} {parameters}");
-        contract("body", types, &parameters, &given, &same);
+        let clauses = given + "  ensure (fun holds -> holds)\n";
+        contract("body", types, &parameters, &clauses, &same);
         let _ = write!(
             out,
             "\nvalues : {types}({result}, {result})\nlet values {parameters} = (Old.{name} {parameters}, New.{name} {parameters})\n"
@@ -258,6 +271,20 @@ fn call(function: &str, at: &[i64]) -> String {
     })
 }
 
+/// Whether `at` meets the premises of an obligation, and what it asks there.
+fn against(prefix: &str, obligation: &str, at: &[i64], arity: usize) -> String {
+    let here = |function: &str, at: &[i64]| call(&format!("{prefix}.{function}"), at);
+    let allowed = here("allowed", &at[..arity]);
+    match obligation {
+        "domain" => format!("({allowed}, {})", here("allows", at)),
+        "guarantee" => {
+            let promises = here("promises", at);
+            format!("({allowed} && {promises}, {})", here("promised", at))
+        }
+        _ => format!("({allowed}, {})", here(obligation, at)),
+    }
+}
+
 /// Phrases that run the witnesses of `case`, whose function takes `arity`
 /// arguments, with what each must print.
 fn witnesses(case: &Case, arity: usize) -> Vec<(String, String)> {
@@ -275,12 +302,8 @@ fn witnesses(case: &Case, arity: usize) -> Vec<(String, String)> {
         let Status::Refuted { at, values } = status else {
             continue;
         };
-        let mut premise = here("allowed", &at[..arity]);
-        if name == "guarantee" {
-            premise = format!("{premise} && {}", here("promised", at));
-        }
         out.push((
-            format!("({premise}, {})", here(name, at)),
+            against(&prefix, name, at, arity),
             "(true, false) : (Bool, Bool)".to_owned(),
         ));
         if let Some([old, new]) = values {
@@ -358,22 +381,25 @@ fn every_pair_gives_the_results_of_the_manifest() {
             expected.push(format!("{}: {value}", case.id));
         }
         // the command may show another input than the manifest
-        if case
-            .obligations
-            .as_ref()
-            .is_some_and(|o| matches!(o.body, Status::Refuted { .. }))
-        {
-            let witness = &of_case(&reported, case)["counterexample"];
-            let given = |value: &Value| -> i64 {
-                value
-                    .as_str()
-                    .and_then(|n| n.parse().ok())
-                    .expect("an `Int`")
-            };
-            let named = functions[0].parameters.iter();
-            let at: Vec<i64> = named
-                .map(|name| given(&witness["arguments"][name]))
-                .collect();
+        let witness = &of_case(&reported, case)["counterexample"];
+        let given = |value: &Value| -> i64 {
+            (value.as_str().and_then(|n| n.parse().ok())).expect("an `Int`")
+        };
+        let named = functions[0].parameters.iter();
+        let at = named.map(|name| given(&witness["arguments"][name]));
+        let refuted = (case.obligations.iter().flat_map(Obligations::others))
+            .find(|(_, status)| matches!(status, Status::Refuted { .. }));
+        if let Some((name @ ("domain" | "guarantee"), _)) = refuted {
+            let mut at: Vec<i64> = at.collect();
+            let arity = at.len();
+            if name == "guarantee" {
+                at.push(given(&witness["result"]));
+            }
+            phrases.push(format!("import {prefix}.Compare as {prefix}"));
+            phrases.push(against(&prefix, name, &at, arity));
+            expected.push(format!("{}: (true, false) : (Bool, Bool)", case.id));
+        } else if refuted.is_some() {
+            let at: Vec<i64> = at.collect();
             let [old, new] = ["baseline", "candidate"].map(|side| given(&witness[side]));
             assert_ne!(old, new, "{}", case.id);
             phrases.push(format!("import {prefix}.Compare as {prefix}"));
@@ -409,18 +435,6 @@ fn every_pair_gives_the_results_of_the_manifest() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
-
-/// The pairs that `flick prove --against` leaves open, as it does not check
-/// `domain` and `guarantee` of a contract yet.
-const WAITING: [&str; 7] = [
-    "simplified-branch",
-    "bool-decision",
-    "reused-local-name",
-    "wider-domain",
-    "weaker-guarantee",
-    "deleted-guarantee",
-    "narrower-domain",
-];
 
 /// What `flick prove --against` reports of each function of the corpus, in a
 /// repository `name`.
@@ -460,19 +474,10 @@ fn the_command_says_what_the_manifest_does() {
     let (text, _) = corpus();
     let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
     let functions = reported("prove_revisions_against", &manifest);
-    let mut waiting = Vec::new();
     for case in &manifest.cases {
         let (module, name) = case.compare.rsplit_once('.').expect("a qualified name");
         let found = of_case(&functions, case);
-        let open = found["reason"] == "clauses-not-compared";
-        if open {
-            waiting.push(case.id.as_str());
-        }
-        let outcome = if open {
-            "incomplete"
-        } else {
-            case.outcome.word()
-        };
+        let outcome = case.outcome.word();
         assert_eq!(found["outcome"], outcome, "{}: {found}", case.id);
         let Some(obligations) = &case.obligations else {
             assert_eq!(found["reason"].as_str(), case.reason.as_deref());
@@ -480,9 +485,7 @@ fn the_command_says_what_the_manifest_does() {
         };
         for (obligation, wanted) in obligations.words() {
             let said = &found["obligations"][obligation];
-            let clauses = matches!(obligation, "domain" | "guarantee");
-            let not_read = clauses && said == "not-checked";
-            assert!(said == wanted || not_read, "{}: {found}", case.id);
+            assert_eq!(said, wanted, "{}: {found}", case.id);
         }
         if let Own::Refuted { at, .. } = &obligations.own {
             let source = &modules(case, Revision::Candidate)[module];
@@ -494,5 +497,4 @@ fn the_command_says_what_the_manifest_does() {
             assert_eq!(said, &Value::from(input), "{}", case.id);
         }
     }
-    assert_eq!(waiting, WAITING);
 }
