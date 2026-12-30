@@ -133,15 +133,15 @@ the program or script and are never parsed by `flick`.
 
 If a build reports `FLICK-P013` with `generation: ran out of its fuel`,
 increase the generator's budget. For example, this release build allows
-30 billion units.
+150 billion units.
 
 ```sh
-flick build --profile release --backend-fuel 30000000000
+flick build --profile release --backend-fuel 150000000000
 ```
 
 On `build`, `run`, `dev`, `test` and `inspect --emit output`, `--backend-fuel <n>`
 overrides `build.backend-fuel` in `flick.toml`. Use a positive integer for `n`.
-Wasmtime grants 10 billion units by default to each `generate` call, including
+Wasmtime grants 50 billion units by default to each `generate` call, including
 the replay that checks determinism. Preflight, plugin and memory limits stay
 the same. The `flick/vm` flag `--fuel` limits execution of the program itself.
 

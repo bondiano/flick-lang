@@ -78,6 +78,7 @@ fn compile(backend: &dyn Backend, request: &BuildRequest) -> Result<Generated, F
 #[test]
 fn the_default_memory_budget_holds_the_inputs_and_output() {
     let budget = Budget::default();
+    assert_eq!(budget.fuel, 50_000_000_000);
     assert!(budget.memory >= budget.inputs && budget.memory >= budget.output);
     assert!(
         budget.memory >= 4 * (64 << 20),

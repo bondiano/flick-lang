@@ -13,7 +13,7 @@ use super::{
 use crate::logic::contract::{
     AdmittedV2, Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary,
     Domain, LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module,
-    breach, domain, extract, meets, prove,
+    assume, breach, domain, extract, meets, nameless, prove,
 };
 use crate::logic::{self, Data, Def, Program, Refused};
 use crate::source::{FileId, Span};
@@ -87,7 +87,6 @@ impl<'a> Reading<'a> {
     /// its body is.
     pub fn domain(&self, key: &(String, String)) -> Result<Domain, ContractFailure> {
         let function = self.function(key)?;
-        check_params(&function.contract, &function.info)?;
         let spec = self.spec(key, function)?;
         domain(&spec, self.context(&function.info.data))
     }
@@ -122,33 +121,8 @@ impl<'a> Reading<'a> {
         };
         Ok(Verdict::of(result, |found| {
             let body = self.closed(key, "own").ok()?;
-            let promises = self.promises(&spec, function).ok()?;
-            breach(&spec, found, &body, &promises, context)
+            breach(&spec, found, &body, context)
         }))
-    }
-
-    /// Each `ensure` clause as a function of the arguments and the result.
-    fn promises(
-        &self,
-        spec: &ContractSpec,
-        function: &CheckedContract,
-    ) -> Result<Vec<Closed>, ContractFailure> {
-        let result: Rc<str> = "$result".into();
-        let params = spec.params.iter().cloned();
-        let of_result = ContractSpec {
-            params: (params.chain([(result.clone(), spec.result_ty.clone())])).collect(),
-            result_ty: logic::Ty::Bool,
-            ..spec.clone()
-        };
-        let promise = |(clause, span): &(Term, Span)| {
-            let applied = TermKind::App {
-                func: Rc::new(clause.clone()),
-                arg: Rc::new(Term::new(TermKind::Var(result.clone()), *span)),
-                arg_first: false,
-            };
-            self.close(&of_result, &Term::new(applied, *span), function, "own")
-        };
-        spec.ensures.iter().map(promise).collect()
     }
 
     fn context<'b>(&'b self, data: &'b Data) -> Context<'b> {
@@ -182,29 +156,72 @@ impl<'a> Reading<'a> {
         self.close(&spec, &self.body(function, &spec)?, function, revision)
     }
 
+    /// The names of the parameters of a function, to be told apart in a report.
+    pub fn parameters(&self, key: &(String, String)) -> Vec<String> {
+        self.functions.get(key).map_or_else(Vec::new, |function| {
+            signature(&key.0, &function.contract, &function.info).parameters()
+        })
+    }
+
     /// The `require` clauses of a function over its parameters, each on its
-    /// own as [`Self::closed`] makes its body. A failure if some input allowed
-    /// by one reaches arithmetic of a helper, or a call outside the contract of
-    /// the function called: a clause is read over the integers, and there the
-    /// program may have another value.
+    /// own as [`Self::closed`] makes its body. A failure if some input that
+    /// `given` and the clauses before it allow reaches arithmetic of a helper,
+    /// or a call outside the contract of the function called: a clause is read
+    /// over the integers, and there the program may have another value.
     pub fn required(
         &self,
         key: &(String, String),
+        given: &[Closed],
         revision: &str,
     ) -> Result<Vec<Closed>, ContractFailure> {
         let function = self.function(key)?;
+        let spec = self.spec(key, function)?;
+        self.separate(spec, function, given, revision)
+    }
+
+    /// The same of its `ensure` clauses. They have one more parameter, the
+    /// result: it is any value of its type, also one that no body returns.
+    pub fn promised(
+        &self,
+        key: &(String, String),
+        given: &[Closed],
+        revision: &str,
+    ) -> Result<Vec<Closed>, ContractFailure> {
+        let function = self.function(key)?;
+        let mut spec = self.spec(key, function)?;
+        let result = nameless(spec.params.len());
+        let of_result = |(promise, span): (Term, Span)| {
+            let applied = TermKind::App {
+                func: Rc::new(promise),
+                arg: Rc::new(Term::new(TermKind::Var(result.clone()), span)),
+                arg_first: false,
+            };
+            (Term::new(applied, span), span)
+        };
+        spec.requires = spec.ensures.drain(..).map(of_result).collect();
+        spec.params.push((result, spec.result_ty.clone()));
+        self.separate(spec, function, given, revision)
+    }
+
+    /// Each clause that `spec` requires.
+    fn separate(
+        &self,
+        spec: ContractSpec,
+        function: &CheckedContract,
+        given: &[Closed],
+        revision: &str,
+    ) -> Result<Vec<Closed>, ContractFailure> {
         let spec = ContractSpec {
             result_ty: logic::Ty::Bool,
             ensures: Vec::new(),
-            ..self.spec(key, function)?
+            ..spec
         };
         let clauses: Vec<&Term> = spec.requires.iter().map(|(clause, _)| clause).collect();
         let (defs, data) = self.reached(&spec, &clauses, function)?;
         // Closed, a clause no longer shows which of its arithmetic is a
         // helper's. A proof that nothing can fail reads the clauses on all
         // paths, where one that fails would stop at the first.
-        let done = Term::new(TermKind::BoolLit(true), spec.contract_span);
-        prove(&spec, &done, self.context(&data))?;
+        assume(&spec, given, self.context(&data))?;
         let close = |clause: &&Term| Closed::new(&spec, clause, &defs, &data, revision, self.lang);
         clauses.iter().map(close).collect()
     }
@@ -266,6 +283,7 @@ impl<'a> Reading<'a> {
         function: &CheckedContract,
     ) -> Result<ContractSpec, ContractFailure> {
         let CheckedContract { contract, info, .. } = function;
+        check_params(contract, info)?;
         let mut spec = build_spec(module, contract, info, self.program, self.lang)?;
         spec.name.clone_from(name);
         Ok(spec)

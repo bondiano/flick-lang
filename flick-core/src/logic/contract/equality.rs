@@ -8,7 +8,7 @@ use crate::logic::term::tuple;
 use crate::logic::{Ctor, Data, TUPLES, Ty};
 use crate::source::Span;
 
-use super::closed::{Closed, Nothing};
+use super::closed::{Closed, Nothing, named};
 use super::domain::{Context, arguments, meets, promising_true, prove};
 use super::term::{Arm, IntCmpOp, LangTypes, Pat, Term, TermKind};
 use super::{
@@ -51,15 +51,15 @@ pub fn same_value(
     })
 }
 
-/// That two functions agree, as a contract that a function which compares
-/// them has to keep.
+/// What is to be shown of two revisions, as a contract that `body` has to keep.
 pub(super) struct Statement {
     pub spec: ContractSpec,
     pub body: Term,
     pub data: Data,
 }
 
-/// `None` when their type has no equality in the domain.
+/// That the functions agree, or `None` when their type has no equality in the
+/// domain.
 pub(super) fn statement(
     old: &Closed,
     new: &Closed,
@@ -72,26 +72,13 @@ pub(super) fn statement(
     for closed in assumed.iter().chain([old]) {
         data.extend(&closed.data);
     }
-    // a parameter without a name in one revision may have one in the other
-    let named = |(at, (name, ty)): (usize, &(Rc<str>, Ty))| {
-        let unused = name.starts_with("$unused");
-        let name = if unused {
-            format!("_{at}").into()
-        } else {
-            name.clone()
-        };
-        (name, ty.clone())
-    };
     let spec = promising_true(&ContractSpec {
         module: String::new(),
         name: String::new(),
         decl_span: span,
         contract_span: span,
-        params: old.params.iter().enumerate().map(named).collect(),
+        params: named(&old.params),
         result_ty: Ty::Bool,
-        // The engine takes a clause over the integers, and not that each `Int`
-        // in it stays in range. One that has a value and is `true` is true
-        // there too, so a proof covers all that the contract allows.
         requires: (assumed.iter())
             .map(|clause| (clause.body.clone(), clause.body.span))
             .collect(),
@@ -102,7 +89,7 @@ pub(super) fn statement(
         lang,
         span,
     };
-    let body = equal.of(&old.result, old.body.clone(), applied(new, &spec.params))?;
+    let body = equal.of(&old.result, old.body.clone(), new.over(&spec.params))?;
     Some(Statement { spec, body, data })
 }
 
@@ -115,7 +102,6 @@ fn difference(
     context: Context,
 ) -> Option<Difference> {
     let input = arguments(spec, found, context)?;
-    // true over the integers is not enough: the program has to allow it
     if !meets(spec, &input, context) {
         return None;
     }
@@ -129,31 +115,6 @@ fn difference(
         input,
         baseline,
         candidate,
-    })
-}
-
-/// The body of `new` over the parameters `params`.
-fn applied(new: &Closed, params: &[(Rc<str>, Ty)]) -> Term {
-    let body = new.body.clone();
-    if new
-        .params
-        .iter()
-        .zip(params)
-        .all(|(own, given)| own == given)
-    {
-        return body;
-    }
-    let at = |kind| Term::new(kind, new.body.span);
-    // applied, and not bound one by one: the names may have changed places
-    let function = (new.params.iter().rev()).fold(body, |body, (name, _)| {
-        at(TermKind::Lam(name.clone(), Rc::new(body)))
-    });
-    params.iter().fold(function, |function, (name, _)| {
-        at(TermKind::App {
-            func: Rc::new(function),
-            arg: Rc::new(at(TermKind::Var(name.clone()))),
-            arg_first: false,
-        })
     })
 }
 

@@ -626,7 +626,7 @@ so aliased guest buffers cannot first allocate an unbounded Rust reply.
 Wasmtime engine/JIT and other embedder allocations are separate from the
 store's memory budget and still require process-level measurement.
 
-Each `generate` call gets 10 billion Wasmtime fuel units by default. The
+Each `generate` call gets 50 billion Wasmtime fuel units by default. The
 positive integer `[build] backend-fuel` sets the project budget and
 `--backend-fuel` overrides it for one invocation. The host grants the full
 budget independently to the first call and its determinism replay. The

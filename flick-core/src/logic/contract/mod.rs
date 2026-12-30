@@ -9,6 +9,7 @@ pub mod defs;
 mod domain;
 mod equality;
 pub mod eval;
+mod implication;
 mod state;
 pub mod term;
 mod value;
@@ -23,14 +24,17 @@ use crate::source::Span;
 
 use super::{DOMAIN_V2, Data, Program, Refused, Ty};
 
+use eval::display_param_name;
+
 pub use cert::{ContractCert, LeafCert, PathCert, RangeCert};
-pub use closed::Closed;
+pub use closed::{Closed, nameless};
 pub use defs::{
     AdmittedV2, ContractDepNode, ContractOrder, admit_v2, admit_v2_for_module,
     collect_ir_contract_deps, order_contracts,
 };
 pub use domain::{Context, Domain, domain, meets, prove};
 pub use equality::{Difference, same_value};
+pub use implication::{assume, follow};
 pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
@@ -64,6 +68,18 @@ pub struct ContractSpec {
     /// `ensure` predicate expressions (`Result -> Bool`) in declaration order,
     /// with source spans.
     pub ensures: Vec<(Term, Span)>,
+}
+
+impl ContractSpec {
+    /// The names of the parameters, each of its own, as a report shows them.
+    pub fn parameters(&self) -> Vec<String> {
+        let name = |(at, (name, _)): (usize, &(Rc<str>, Ty))| match display_param_name(name) {
+            Some(name) if !name.contains('$') => name.to_owned(),
+            // a pattern, or `_`
+            _ => format!("argument {}", at + 1),
+        };
+        self.params.iter().enumerate().map(name).collect()
+    }
 }
 
 /// Summary of a contract whose [`ContractCert`] passed
