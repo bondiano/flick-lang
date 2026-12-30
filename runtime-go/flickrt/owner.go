@@ -28,9 +28,13 @@ type Owner struct {
 	calls      []int64  // the trace ids of `pending`, when traced
 
 	// Arena storage is not on the ordinary LIFO finalizer stack.
-	arenas       []func()
+	arenas       []scopeStorage
 	arenasClosed bool
 }
+
+// scopeStorage is what an owner retires after its finalizers: an arena, or
+// the slots it holds of a pool.
+type scopeStorage interface{ close() }
 
 // defects collects failures of supervisors: the root's fail the program,
 // a test's fail the test.
@@ -117,7 +121,7 @@ func (o *Owner) closeArenas() {
 	o.mu.Unlock()
 	// A pool lease registers after its own arena. Reclaim it while the block is live.
 	for i := len(arenas) - 1; i >= 0; i-- {
-		arenas[i]()
+		arenas[i].close()
 	}
 }
 

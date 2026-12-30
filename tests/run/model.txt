@@ -146,6 +146,7 @@ codegen/instance_names
 codegen/known_contexts
 codegen/known_defaults
 codegen/known_instances
+codegen/unboxed_scalar
 codegen/unpack_dictionary
 codegen/record_constructor
 codegen/mutual_rec_arity

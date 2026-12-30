@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, ItemKind, Lang, Module, TypeDecl, TypeInterner, TypeRef};
+use flick_ir::{IrType, ItemKind, Lang, Module, Rep, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
@@ -101,6 +101,29 @@ pub(super) fn unfold_head<'t>(
         };
     }
     Err(())
+}
+
+/// The field of an `unboxed type` over a scalar, which its values are at run
+/// time, and that scalar.
+pub(super) fn unboxed_scalar<'t>(
+    lang: &Known,
+    decls: &'t TypeDecls<'_>,
+    module: &str,
+    name: &str,
+    depth: usize,
+) -> Option<(&'t IrType, Native)> {
+    let info = decls.get(&(module, name))?;
+    let [only] = info.decl.constructors.as_slice() else {
+        return None;
+    };
+    let [field] = only.fields.as_slice() else {
+        return None;
+    };
+    if only.rep != Rep::Unboxed || info.native_repr {
+        return None;
+    }
+    let scalar = GoType::of_depth(lang, decls, Some(field), depth + 1)?.as_scalar()?;
+    Some((field, scalar))
 }
 
 /// Metadata for a module's `TypeDecl` needed for layout and tag computation.
@@ -473,7 +496,9 @@ impl GoType {
                 if args.is_empty() && is_ordering_type(lang, module, name) {
                     return Some(GoType::Ordering);
                 }
-                if let Some(native) = Native::of(lang, Some(&unfolded)) {
+                if let Some(native) = Native::of(lang, Some(&unfolded))
+                    .or_else(|| Some(unboxed_scalar(lang, decls, module, name, depth)?.1))
+                {
                     return Some(GoType::Scalar(native));
                 }
                 if lang.is(Lang::Option, module, name) {
