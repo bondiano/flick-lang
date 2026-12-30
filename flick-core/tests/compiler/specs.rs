@@ -173,7 +173,7 @@ pub fn line(sources: &SourceMap, at: &Place) -> String {
 }
 
 /// Each scenario of the module `App.Rules` with what it came to.
-fn results(machine: &str, rules: &str) -> String {
+pub fn results(machine: &str, rules: &str) -> String {
     read(machine, rules, scenarios)
 }
 
