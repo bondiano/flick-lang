@@ -1,4 +1,4 @@
-import Formal.Revision.BodyExamples
+import Formal.Revision.ContractExamples
 import Formal.Revision.Examples
 import Formal.Revision.Symbolic
 import Formal.Revision.Unfolded
@@ -180,3 +180,51 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.Examples.helper_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.Examples.helper_refused
+
+/-- info: 'Flick.Contract.claims_follow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.claims_follow
+
+/-- info: 'Flick.Contract.domain_of_statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.domain_of_statement
+
+/-- info: 'Flick.Contract.domain_of_premised' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.domain_of_premised
+
+/-- info: 'Flick.Contract.guarantee_of_statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.guarantee_of_statement
+
+/-- info: 'Flick.Contract.domain_of_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.domain_of_same
+
+/-- info: 'Flick.Contract.compared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.compared
+
+/-- info: 'Flick.Contract.compared_contracts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.compared_contracts
+
+/-- info: 'Flick.Contract.Examples.relaxed_shown' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.relaxed_shown
+
+/-- info: 'Flick.Contract.Examples.called_shown' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.called_shown
+
+/-- info: 'Flick.Contract.Examples.narrowed_never' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.narrowed_never
+
+/-- info: 'Flick.Contract.Examples.unchecked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.unchecked
+
+/-- info: 'Flick.Contract.Examples.unchecked_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.unchecked_refused

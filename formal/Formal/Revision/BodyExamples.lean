@@ -27,21 +27,27 @@ def side (g : Fn) (defs : List (Def × Term) := []) : Revised where
   ren := id
   clauseRen := id
 
-theorem comparable {g g' : Fn} {defs defs' : List (Def × Term)}
-    (hr : g.result.erase = g'.result.erase) (hl : g'.params.length = g.params.length)
-    (hn : (g.params.map (·.1)).Nodup) : Comparable (side g defs) (side g' defs') where
+theorem comparable {old new : Revised} (hr : old.fn.result.erase = new.fn.result.erase)
+    (hp : Ty.erases (old.fn.params.map (·.2)) = Ty.erases (new.fn.params.map (·.2)))
+    (hn : old.names.Nodup) (hn' : new.names.Nodup)
+    (hd : old.program.data = [] ∧ new.program.data = [] := by exact ⟨rfl, rfl⟩)
+    (hs : old.ren = id ∧ old.clauseRen = id ∧ new.ren = id ∧ new.clauseRen = id := by
+      exact ⟨rfl, rfl, rfl, rfl⟩) : Comparable old new where
   result := hr
-  length := hl
-  decl d _ := by simp only [side, Program.decl?, List.lookup_nil]; exact .none
+  params := hp
+  decl d _ := by simp only [Program.decl?, hd, List.lookup_nil]; exact .none
   names := hn
-  distinct _ _ h := by simp [side, Program.decl?] at h
-  distinct' _ _ h := by simp [side, Program.decl?] at h
-  apart _ _ h := h
-  apartClauses _ _ h := h
-  apart' _ _ h := h
-  shared _ _ := rfl
-  sharedClauses _ _ := rfl
-  shared' _ _ := rfl
+  names' := hn'
+  distinct _ _ h := by simp [hd, Program.decl?] at h
+  distinct' _ _ h := by simp [hd, Program.decl?] at h
+  apart _ _ h := by simpa [hs] using h
+  apartClauses _ _ h := by simpa [hs] using h
+  apart' _ _ h := by simpa [hs] using h
+  apartClauses' _ _ h := by simpa [hs] using h
+  shared _ _ := by simp [hs]
+  sharedClauses _ _ := by simp [hs]
+  shared' _ _ := by simp [hs]
+  sharedClauses' _ _ := by simp [hs]
 
 /-! ## Accepted -/
 
@@ -69,10 +75,13 @@ def turn : List (Def × Term) :=
     pair (.var 2) (.var 1))]))]
 
 /-- Whether the checker accepts the certificate of the statement. -/
-def proves (old new : Revised) (cert : Cert) : Bool :=
-  match statement 9 old new with
+def accepts (statement : Option (Program × Fn)) (cert : Cert) : Bool :=
+  match statement with
   | some p => (checkFn (p.1.known 9 []) 40 p.2 cert).isOk
   | none => false
+
+/-- The same of the statement about two bodies. -/
+def proves (old new : Revised) (cert : Cert) : Bool := accepts (statement 9 old new) cert
 
 /-- Whether it accepts the contract of the function. -/
 def keeps (R : Revised) (cert : Cert) : Bool :=
@@ -95,7 +104,7 @@ theorem of_proves {old new : Revised} {c₁ c₂ c₃ : Cert}
     SameBody a old.program new.program old.fn new.fn := by
   obtain ⟨_, h₁⟩ := session_of_keeps hf h₁
   obtain ⟨_, h₂⟩ := session_of_keeps hf' h₂
-  unfold proves at h₃
+  unfold proves accepts at h₃
   split at h₃
   · next p hp =>
     obtain ⟨_, h₃⟩ := ok_of_isOk h₃
@@ -114,7 +123,7 @@ theorem domain_free {g g' : Fn} {defs defs' : List (Def × Term)}
 theorem swapped (ha : a = .exact ∨ a = .ranged) :
     SameBody a (side swap).program (side swap' turn).program swap swap' :=
   of_proves (c₁ := .leaf .trivial) (c₂ := .leaf .trivial) (c₃ := .leaf .trivial)
-    (comparable rfl rfl (by decide)) rfl rfl (by decide +kernel) (by decide +kernel)
+    (comparable rfl rfl (by decide) (by decide)) rfl rfl (by decide +kernel) (by decide +kernel)
     (domain_free rfl rfl rfl) (by decide +kernel) ha
 
 /-- `None` and `Some` of `Option a` -/
@@ -191,17 +200,20 @@ theorem kept_apart (ha : a = .exact ∨ a = .ranged) :
   of_proves (c₁ := .leaf .trivial) (c₂ := .cases [(2, .leaf .trivial), (1, .leaf .trivial)])
     (c₃ := .cases [(1, .leaf .trivial), (2, .leaf .trivial)])
     { result := rfl
-      length := rfl
+      params := rfl
       decl := fun d h => by rw [reached_option rfl h]; exact .some options_same
       names := by decide
+      names' := by decide
       distinct := types_distinct (.inl rfl)
       distinct' := types_distinct (.inr rfl)
       apart := swapName_inj
       apartClauses := swapName_inj
       apart' := swapName_inj
+      apartClauses' := swapName_inj
       shared := fun d h => by rw [reached_option rfl h]; rfl
       sharedClauses := fun d h => by rw [reached_option rfl h.param]; rfl
-      shared' := fun d h => by rw [reached_option rfl h]; rfl }
+      shared' := fun d h => by rw [reached_option rfl h]; rfl
+      sharedClauses' := fun d h => by rw [reached_option rfl h.param]; rfl }
     rfl rfl (by decide +kernel) (by decide +kernel)
     (fun vals h => (allows_free rfl).mpr (HasTys.same (T := (· = 7)) ⟨fun d h => by
         rw [h]; exact .some options_same,
@@ -222,7 +234,7 @@ dead. -/
 theorem assumed (ha : a = .exact ∨ a = .ranged) :
     SameBody a (side guarded).program (side first).program guarded first :=
   of_proves (c₁ := .branch (.leaf .trivial) (.dead .trivial)) (c₂ := .leaf .trivial)
-    (c₃ := .branch (.leaf .trivial) (.dead .trivial)) (comparable rfl rfl (by decide))
+    (c₃ := .branch (.leaf .trivial) (.dead .trivial)) (comparable rfl rfl (by decide) (by decide))
     rfl rfl (by decide +kernel) (by decide +kernel) (domain_free rfl rfl rfl) (by decide +kernel) ha
 
 /-- A statement that is false at some arguments has no certificate. -/
@@ -233,7 +245,7 @@ theorem no_proof {old new : Revised} {S : Program} {s : Fn} {ρ : Rules} {vals :
     (h : ∀ v, RunWith ρ S (.term ρ.code (bindAll (s.params.map (·.1)) vals []) s.body) v →
       v = .bool false) (cert : Cert) : proves old new cert = false := by
   refine Bool.eq_false_iff.mpr fun hp => ?_
-  simp only [proves, hst] at hp
+  simp only [proves, accepts, hst] at hp
   obtain ⟨_, hok⟩ := ok_of_isOk hp
   obtain ⟨v, hv, -, he⟩ := checkFn_sound (known_of hρ (by simp)) hok vals ht hr
   obtain rfl := h v hv
@@ -335,11 +347,11 @@ theorem helper_wraps :
 /-- So the clause is not admitted, -/
 theorem not_admitted : ¬ Admitted (side kept total).program kept.toSpec := fun h => by
   obtain ⟨hp, hold, -, hne⟩ := helper_wraps
-  unfold proves at hp
+  unfold proves accepts at hp
   split at hp
   · next p hst =>
     obtain ⟨_, hok⟩ := ok_of_isOk hp
-    exact hne (sameBody_of_statement (comparable rfl rfl (by decide)) hst
+    exact hne (sameBody_of_statement (comparable rfl rfl (by decide) (by decide)) hst
       (checkFn_sound (known_of Rules.program_sound (by simp)) hok) h hold fun _ hv =>
         reset_yields hv.1)
   · simp at hp

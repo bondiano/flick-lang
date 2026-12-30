@@ -70,12 +70,13 @@ theorem lt_above {x : Name} : {names : List Name} → x ∈ names → x < above 
     · exact Nat.lt_of_lt_of_le (lt_above h) (Nat.succ_le_succ (Nat.le_max_right _ _))
 
 /-- The parameters applied to the arguments that `xs` holds. -/
-theorem apps_run {body : Term} {w : Val} {env : ValEnv} : (ys xs : List Name) → (ws : List Val) →
+theorem apps_run {ρ : Rules} {body : Term} {w : Val} {env : ValEnv} :
+    (ys xs : List Name) → (ws : List Val) →
     {inner : ValEnv} → {f : Term} → ys.length = ws.length → xs.length = ws.length →
     (∀ p ∈ xs.zip ws, env.lookup p.1 = some p.2) →
-    (∀ u, Run S (.term a inner (lams ys body)) u → Run S (.term a env f) u) →
-    Run S (.term a (bindAll ys ws inner) body) w →
-    Run S (.term a env (xs.foldl (fun f x => .app f (.var x) false) f)) w
+    (∀ u, RunWith ρ S (.term a inner (lams ys body)) u → RunWith ρ S (.term a env f) u) →
+    RunWith ρ S (.term a (bindAll ys ws inner) body) w →
+    RunWith ρ S (.term a env (xs.foldl (fun f x => .app f (.var x) false) f)) w
   | [], [], [], _, _, _, _, _, hf, h => hf _ h
   | y :: ys, x :: xs, u :: ws, inner, f, hy, hx, henv, hf, h => by
     simp only [List.length_cons, Nat.add_right_cancel_iff] at hy hx

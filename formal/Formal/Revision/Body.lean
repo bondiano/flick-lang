@@ -1,6 +1,5 @@
 import Formal.Revision.Apart
-import Formal.Revision.Reading
-import Formal.Revision.Statement
+import Formal.Revision.Claim
 
 /-!
 # An accepted statement shows **body**
@@ -62,30 +61,31 @@ type, up to the names of type parameters, and both revisions declare the data ty
 way. The names in the statement keep apart what is not in it. -/
 structure Comparable (old new : Revised) : Prop where
   result : old.fn.result.erase = new.fn.result.erase
-  length : new.fn.params.length = old.fn.params.length
+  params : Ty.erases (old.fn.params.map (·.2)) = Ty.erases (new.fn.params.map (·.2))
   decl : ∀ d, Reached old.program old.types d →
     Option.Rel Decl.Same (old.program.decl? d) (new.program.decl? d)
   names : old.names.Nodup
+  names' : new.names.Nodup
   distinct : old.program.Distinct
   distinct' : new.program.Distinct
   apart : ∀ d e, old.ren d = old.ren e → d = e
   apartClauses : ∀ d e, old.clauseRen d = old.clauseRen e → d = e
   apart' : ∀ d e, new.ren d = new.ren e → d = e
+  apartClauses' : ∀ d e, new.clauseRen d = new.clauseRen e → d = e
   shared : ∀ d, Reached old.program old.types d → old.ren d = d
   sharedClauses : ∀ d, Reached old.program (old.fn.params.map (·.2)) d → old.clauseRen d = d
   shared' : ∀ d, Reached old.program old.types d → new.ren d = d
+  sharedClauses' : ∀ d, Reached old.program (old.fn.params.map (·.2)) d → new.clauseRen d = d
 
-/-- The value of a closed body at `Int`s for the stand-ins, wherever the parameters hold them. -/
-theorem Revised.closed_run {R : Revised} {t : Term} {r : Name → Name}
-    (hinj : ∀ d e, r d = r e → d = e) {b : Arith} {ρ : Rules}
-    (hcode : ρ.code = b ∨ ρ.code = .ranged) (hunder : ∀ a, ρ.under a = b ∨ ρ.under a = .ranged)
-    (hrefs : (R.close r t).refs = [])
-    {env env' : ValEnv} {v : Val} (h : RunWith ρ R.program (.term b env t) v)
-    (henv : EnvImage R.program (.closed r b stand) ρ.code env env') :
-    ∃ w, Run S (.term b env' (R.close r t)) w ∧
-      Image R.program (.closed r b stand) ρ.code v w :=
-  h.carry (Change.closed_fits hinj hcode hunder) (.term ⟨.inl rfl, rfl⟩ henv
-    (t.close_closes rfl (Program.closeDefs_closes rfl R.defs) hrefs))
+theorem Comparable.length {old new : Revised} (hT : Comparable old new) :
+    new.fn.params.length = old.fn.params.length := by
+  have := congrArg List.length hT.params
+  simpa only [Ty.erases_length, List.length_map] using this.symm
+
+/-- The data types in the type of the functions are the same in both programs. -/
+theorem Comparable.sameTypes {old new : Revised} (hT : Comparable old new) :
+    SameTypes old.program new.program (Reached old.program old.types) :=
+  ⟨hT.decl, fun _ _ h hdecl _ hc _ he => .field h hdecl hc he⟩
 
 theorem Revised.names_params {R : Revised} {t : List Val} {x : Name} {v : Val}
     (h : (R.fn.env t).lookup x = some v) : x ∈ R.names := by
@@ -173,10 +173,10 @@ theorem statement_agrees {old new : Revised} {fuel : Nat} {s : Fn}
     split
     · next hsame =>
       refine Revised.closed_run (S := S) hT.apart' hcode (fun _ => .inl rfl) hbody' hv' ?_
-      intro x t ht
+      intro x hx' t ht
       have hx := Revised.names_params ht
       rw [henv x (List.mem_append_right _ hx), ← hsame]
-      exact EnvImage.bindAll _ himg' .nil x t ht
+      exact EnvImage.bindAll _ himg' .nil x hx' t ht
     · obtain ⟨w', hw', hi'⟩ := Revised.closed_run (S := S) (env' := bindAll new.names ws env)
         hT.apart' hcode (fun _ => .inl rfl) hbody' hv' (.bindAll _ himg' .nil)
       refine ⟨w', apps_run _ _ ws ?_ hlen.symm (fun p hp => ?_) (fun _ h => h) hw', hi'⟩
@@ -240,7 +240,7 @@ theorem sameBody_of_statement {old new : Revised} {fuel : Nat} {s : Fn}
   have hresult : ∀ d ∈ old.fn.result.datas, Reached old.program old.types d := fun d hd =>
     .named (by simp only [Revised.types, Ty.datasAll, List.mem_append]; exact .inl hd)
   have hty' : HasTy old.program u' old.fn.result :=
-    HasTy.same (SameTypes.symm ⟨hT.decl, fun _ _ h hdecl _ hc _ he => .field h hdecl hc he⟩)
+    HasTy.same hT.sameTypes.symm
       u' _ hT.result.symm (fun d hd => hresult d (by
         rwa [← Ty.datas_erase, ← hT.result, Ty.datas_erase] at hd)) hty'
   obtain ⟨rfl, hsettled⟩ := Image.same (C := fun φ => .closed old.ren .wraps fun u => .int (φ u))
