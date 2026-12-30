@@ -33,7 +33,11 @@ let generic xs x = mut {
   let alias = a
   swap_ends a
   let before = Local.Array.to_list alias
-  let wrote = [Local.Array.try_set alias 1 x, Local.Array.try_set a (-1) x, Local.Array.try_set a 9 x]
+  let wrote = [
+    Local.Array.try_set alias 1 x,
+    Local.Array.try_set a (-1) x,
+    Local.Array.try_set a 9 x,
+  ]
   show before ++ " " ++ show wrote ++ " " ++ show (Local.Array.to_list a) ++ " " ++ show a[1]
 }
 
@@ -71,7 +75,8 @@ let shorts () = mut {
     Local.Array.set a 3 7u16
     "set"
   with
-  | Local.Array.IndexError e -> show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
+  | Local.Array.IndexError e ->
+    show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
 }
 
 ints : Unit -> String
@@ -85,7 +90,8 @@ let ints () = mut {
     a[1] += 1
     show (Local.Array.to_list a) ++ " " ++ show (Local.Array.get a (-1))
   with
-  | Local.Array.IndexError e -> show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
+  | Local.Array.IndexError e ->
+    show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
 }
 
 // A `Float32` slot rounds nothing twice and keeps the sign of zero
