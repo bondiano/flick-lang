@@ -1,0 +1,62 @@
+---
+source: flick-core/tests/compiler/traces.rs
+expression: "verdicts(&[(\"the run\", text(&run())),\n(\"takes what is too much\",\nwith(3, turn(2, &event(\"Append { count = 9 }\"), &took(\"Writing\", 11, &[])))),\n(\"refuses what it may take\",\nwith(4, turn(3, &event(\"Seal\"), &refused(\"GuardFailed\")))),\n(\"another reason\",\nwith(3, turn(2, &event(\"Append { count = 9 }\"), &refused(\"Unhandled\")))),\n(\"another reason of the machine's own\",\nwith(13, turn(8, &event(\"Cancel\"), &refused(\"Denied Other\")))),\n(\"another state\",\nwith(2, turn(1, &event(\"Append { count = 2 }\"), &took(\"Writing\", 3, &[])))),\n(\"another command\",\nwith(5,\nturn(4, &event(\"Publish\"), &took(\"Publishing\", 2, &[\"Audit\", \"Commit 1\"])))),\n(\"the commands the other way round\",\nwith(5,\nturn(4, &event(\"Publish\"), &took(\"Publishing\", 2, &[\"Commit 2\", \"Audit\"])))),\n(\"a command that is not recorded\",\nwith(5, turn(4, &event(\"Publish\"), &took(\"Publishing\", 2, &[\"Commit 2\"])))),\n(\"runs what nobody asked for\", with(6, sent(3, 1, \"a1\"))),\n(\"runs a command twice\", with(7, sent(4, 2, \"again\"))),\n(\"an outcome of nothing\",\nthen(6, turn(5, &outcome(\"a9\", \"CommitRejected\"), &took(\"Sealed\", 2, &[])))),\n(\"takes the outcome of an earlier attempt\",\nthen(10, turn(7, &outcome(\"a1\", \"CommitRejected\"), &took(\"Sealed\", 2, &[])))),\n(\"calls the outcome it waits for late\",\nwith(11, late(\"a2\", \"CommitRejected\"))),\n(\"tries again while it does not know\",\nwith(13, turn(8, &event(\"Publish\"), &publishing))),])"
+---
+the run
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open []
+takes what is too much
+  differs in line 3, turn 2, Writing+Append: the decision
+    recorded accepted
+    expected rejected as `GuardFailed`
+refuses what it may take
+  differs in line 4, turn 3, Writing+Seal: the decision
+    recorded rejected
+    expected accepted
+another reason
+  differs in line 3, turn 2, Writing+Append: the reason
+    recorded Unhandled
+    expected GuardFailed
+another reason of the machine's own
+  differs in line 13, turn 8, Uncertain+Cancel: the reason
+    recorded Denied Other
+    expected Denied Pending
+another state
+  differs in line 2, turn 1, Writing+Append: the new state
+    recorded { bytes = 3, phase = Writing }
+    expected { bytes = 2; phase = Writing }
+another command
+  differs in line 5, turn 4, Sealed+Publish: command 2
+    recorded Commit 1
+    expected Commit 2
+the commands the other way round
+  differs in line 5, turn 4, Sealed+Publish: command 1
+    recorded Commit 2
+    expected Audit
+a command that is not recorded
+  differs in line 5, turn 4, Sealed+Publish: the number of commands
+    recorded 1
+    expected 2
+runs what nobody asked for
+  differs in line 6, turn 4, no rule: a command
+    recorded attempt a1 runs command 1 of turn 3
+    expected that turn asked for no such command
+runs a command twice
+  differs in line 7, turn 4, no rule: a command
+    recorded attempt again runs command 2 of turn 4
+    expected that command was sent before
+an outcome of nothing
+  differs in line 7, turn 5, no rule: an outcome
+    recorded an outcome of attempt a9
+    expected no such attempt was sent
+takes the outcome of an earlier attempt
+  differs in line 11, turn 7, no rule: an outcome
+    recorded `CommitRejected` taken as the outcome of attempt a1
+    expected the attempt has its outcome, so this one is late
+calls the outcome it waits for late
+  differs in line 11, turn 6, no rule: an outcome
+    recorded `CommitRejected` came late for attempt a2
+    expected the attempt still waits for its outcome
+tries again while it does not know
+  differs in line 13, turn 8, Uncertain+Publish: the decision
+    recorded accepted
+    expected rejected as `Unhandled`

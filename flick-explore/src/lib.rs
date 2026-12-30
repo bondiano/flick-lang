@@ -8,11 +8,13 @@ mod scenario;
 mod search;
 mod spec;
 mod text;
+pub mod trace;
+mod value;
 
 pub use inputs::Given;
 pub use record::{
     Assumption, At, Claim, Evidence, Form, Graph, Moment, Record, Report, Sample, Statement,
-    Step as Taken, Subject, Tool,
+    Step as Taken, Subject, Tool, digest,
 };
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
 pub use search::{Finding, Search, Stop, search};

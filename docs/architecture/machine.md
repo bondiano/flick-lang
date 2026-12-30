@@ -73,6 +73,9 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
+| What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
+| A program and its machine | Compared line by line up to the first difference. A gap, a hidden value or a missing end is not a difference, but it takes away `conforms`. The digest is the one of the machine the program was written against; with another one nothing is compared. | #927 |
+| What a record cannot say | Whether a state was stored or a command had an effect, and what the adapter left out. The assumption `adapter-tells-all` is in each claim, and the attempts without an outcome are listed. | #927, #1899, #1900 |
 
 ## Expressions
 
@@ -138,7 +141,14 @@ name: it knows no such clause.
 - `flick-core/tests/compiler/records.rs`: two runs leave one file; what makes a
   claim stale and what does not; files a reader refuses; counterexamples that a
   replay shows to be false.
+- `flick-core/tests/compiler/traces.rs`: a record that conforms and each way one
+  can be wrong, incomplete or no record, and values in each form `show` has.
+- `examples/traced-upload`: an uploader with rules of its own, a real file, a
+  rename that times out and its late answer. It records the same run on the VM,
+  JS and Go.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
+- `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
+  changed input, cut off, and for another machine.
 
 ## Cost
 

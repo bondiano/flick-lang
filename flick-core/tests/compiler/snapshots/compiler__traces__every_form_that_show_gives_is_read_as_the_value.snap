@@ -1,0 +1,15 @@
+---
+source: flick-core/tests/compiler/traces.rs
+expression: "read.join(\"\\n\")"
+---
+Plain
+Number -3
+Named { count = 2; name = "a\"b, {\n😀" }
+Nested (Piece 1) (Some 2)
+Nested Whole None
+Mixed 1.0 (-2, "x")
+Mixed -0.5 (3, "\\")
+Mixed -1e-7 (-2, "-3, {")
+Many [Whole, Piece 2]
+Many []
+Big () 12345678901234567890n

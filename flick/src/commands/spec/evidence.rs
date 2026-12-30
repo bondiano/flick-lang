@@ -5,7 +5,8 @@ use std::path::Path;
 
 use flick_core::project::FoundSpec;
 use flick_explore::{
-    At, Claim, Evidence, Property, Record, Report as File, Search, Spec, Subject, Tool, search,
+    At, Claim, Evidence, Form, Property, Record, Report as File, Search, Spec, Subject, Tool,
+    search,
 };
 use flick_spec::{Machine, Place, Reader};
 
@@ -19,6 +20,16 @@ pub fn read(file: &Path) -> Result<File, String> {
     File::read(&text).map_err(|why| format!("cannot replay `{shown}`: {why}"))
 }
 
+/// Prints a file of these records.
+pub fn print(records: Vec<Record>) {
+    let tool = Tool {
+        name: "flick".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    };
+    let file = File::new(tool, records);
+    println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
+}
+
 /// The spec of a claim as the project has it now, with what a search finds.
 struct Known<'a> {
     machine: &'a Machine,
@@ -27,18 +38,25 @@ struct Known<'a> {
     found: Option<Search>,
 }
 
+pub fn subject(module: &str, name: &str, digest: Option<&String>) -> Subject {
+    Subject {
+        module: module.to_owned(),
+        name: named(name).to_owned(),
+        digest: digest.cloned(),
+    }
+}
+
 impl Report<'_> {
     fn known(&self, reader: &mut Reader<'_>, spec: &FoundSpec) -> Result<Known<'_>, String> {
         let read = self.read(reader, spec);
         let (found, machine, read) = read.map_err(|why| self.say(&why, &Place::default()))?;
-        let subject = |module: &str, name: &str, digest: &Option<String>| Subject {
-            module: module.to_owned(),
-            name: named(name).to_owned(),
-            digest: digest.clone(),
-        };
         let of = [
-            subject(&found.value.module, &found.value.name, &found.digest),
-            subject(&spec.value.module, &spec.value.name, &spec.digest),
+            subject(
+                &found.value.module,
+                &found.value.name,
+                found.digest.as_ref(),
+            ),
+            subject(&spec.value.module, &spec.value.name, spec.digest.as_ref()),
         ];
         Ok(Known {
             machine,
@@ -76,12 +94,7 @@ impl Report<'_> {
                 });
             }
         }
-        let tool = Tool {
-            name: "flick".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
-        };
-        let file = File::new(tool, records);
-        println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
+        print(records);
         good
     }
 
@@ -108,6 +121,7 @@ impl Report<'_> {
             let of = (self.specs.iter())
                 .position(|s| s.value.module == claim.module && named(&s.value.name) == claim.spec);
             let answer = match of.map(|i| &mut known[i]) {
+                _ if claim.form == Form::RecordedRun => self.trace_again(record),
                 None => Err(format!("no spec `{}` in {}", claim.spec, claim.module)),
                 Some(Err(why)) => Err(why.clone()),
                 Some(Ok(now)) => now.replay(record, &mut reader),

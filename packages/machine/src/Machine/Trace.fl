@@ -1,0 +1,82 @@
+/// What a program that follows a machine did, as lines for
+/// `flick spec trace`. The program writes them where it decides and where it
+/// talks to others, from what it knows there: a line that is worked out from
+/// the machine shows nothing.
+module Machine.Trace exposing (
+  Decided(..),
+  Input(..),
+  Line(..),
+  Said(..),
+  Start,
+  line,
+  line_codec,
+  start,
+)
+
+import Codec
+import Json
+import Schema
+
+/// A value as `show` writes it, or why it is left out of the file.
+type Said = Shown String | Redacted String
+  deriving Schema
+
+/// What the program was given: a request, or what became of a command.
+type Input = Event Said | Outcome { attempt : String; was : Said }
+  deriving Schema
+
+/// What the program made of it. `view` is what `observe` gives of the new
+/// state.
+type Decided = Took { view : Said; commands : List Said } | Refused Said
+  deriving Schema
+
+/// One thing that happened, in the order it did.
+///
+/// `Turn` is an input that the program decided on, counted from 1. `Sent` is
+/// written before a command runs: the turn that asked for it, its place among
+/// the commands from 1, and a name for this try that no other has. `Late` is
+/// an outcome of an attempt that has one already. `Gap` says why something is
+/// missing here, and `End` how many turns there were. A file without `End`
+/// was cut off.
+type Line =
+  | Turn { turn : Int; input : Input; decided : Decided }
+  | Sent { turn : Int; command : Int; attempt : String }
+  | Late { attempt : String; outcome : Said }
+  | Gap String
+  | End Int
+  deriving Schema
+
+/// The first line of a file. `machine` is the module with the block and the
+/// digest that `flick inspect --emit machine` gives, `adapter` the code that
+/// writes the lines. The run starts in the first state of the machine.
+type alias Start = {
+  format : String
+  version : Int
+  machine : { name : String; digest : String }
+  adapter : { name : String; version : String }
+} deriving Schema
+
+text : PureCodec Json a -> a -> String
+let text codec value =
+  match Codec.encode_result codec value with
+  | Ok json -> Json.stringify json
+  // these types always have a form; a reader refuses a file with this line
+  | Err _ -> "null"
+
+/// The JSON of a line, also for `flick schema export`.
+line_codec : PureCodec Json Line
+let line_codec = Codec.json Line.schema
+
+/// The first line.
+start : { name : String; digest : String } -> { name : String; version : String } -> String
+let start machine adapter =
+  text (Codec.json Start.schema) {
+    format = "flick-machine-trace"
+    version = 1
+    machine
+    adapter
+  }
+
+/// A line after it.
+line : Line -> String
+let line one = text line_codec one

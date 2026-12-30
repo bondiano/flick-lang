@@ -228,27 +228,12 @@ impl Runner<'_, '_, '_> {
         }
         let answer = self.give(Channel::Completion, completion, Some(name), at)?;
         if matches!(answer, Answer::Accepted(_))
-            && !self.awaits(&of)
+            && !awaits(self.machine, &self.shown, &of)
             && let Some(handle) = self.handles.get_mut(name)
         {
             handle.settled = true;
         }
         met(completion, &answer, expected, at)
-    }
-
-    /// Whether the machine takes an outcome of the command in this phase.
-    fn awaits(&self, command: &str) -> bool {
-        let phase = self.shown.clone().field("phase");
-        (self.machine.rules.iter()).any(|rule| {
-            rule.channel == Channel::Completion
-                && matches!(&phase, Term::Con(con, _) if con.name == rule.phase)
-                && self
-                    .machine
-                    .settles
-                    .get(&rule.input)
-                    .is_some_and(|of| of == command)
-                && (rule.cases.iter()).any(|case| !matches!(case.outcome, Outcome::Rejected(_)))
-        })
     }
 
     fn commands(&mut self, expected: &[(Term, Option<String>)], at: Place) -> Result<(), Verdict> {
@@ -275,6 +260,19 @@ impl Runner<'_, '_, '_> {
         }
         Ok(())
     }
+}
+
+/// Whether the machine takes an outcome of the command in the phase that it
+/// shows.
+pub fn awaits(machine: &Machine, shown: &Term, command: &str) -> bool {
+    let phase = shown.clone().field("phase");
+    let settles = |input: &str| machine.settles.get(input).is_some_and(|of| of == command);
+    (machine.rules.iter()).any(|rule| {
+        rule.channel == Channel::Completion
+            && matches!(&phase, Term::Con(con, _) if con.name == rule.phase)
+            && settles(&rule.input)
+            && (rule.cases.iter()).any(|case| !matches!(case.outcome, Outcome::Rejected(_)))
+    })
 }
 
 /// Whether the machine made of `input` what the scenario expects.

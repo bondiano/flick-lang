@@ -15,6 +15,7 @@ use crate::inputs::fits;
 use crate::scenario::{Answer, Occurrence};
 use crate::search::{Finding, Search, Stop, asked};
 use crate::spec::{Property, Rule, Spec};
+use crate::trace::{Difference, Seen};
 
 pub const FORMAT: &str = "flick-evidence";
 pub const VERSION: u32 = 1;
@@ -86,6 +87,8 @@ pub enum Form {
     EveryState,
     /// It holds of every accepted input.
     EveryStep,
+    /// The machine decides every input of one recorded run as the program did.
+    RecordedRun,
 }
 
 /// What the machine is taken to be used like.
@@ -94,6 +97,9 @@ pub enum Form {
 pub enum Assumption {
     /// Any outcome of any command may come in any state, once or more often.
     AnyCompletionAnyTime,
+    /// The adapter wrote what the program did, in that order, and marked what
+    /// it left out.
+    AdapterTellsAll,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +123,23 @@ pub enum Evidence {
     },
     /// It does not hold after these steps, or of the last one.
     Counterexample { steps: Vec<Step> },
+    /// The machine decides every input of a recorded run as the program did.
+    /// It says nothing of another run.
+    Trace { adapter: Tool, seen: Seen },
+    /// The same up to this line, and the file does not say all.
+    PartialTrace {
+        adapter: Tool,
+        seen: Seen,
+        line: usize,
+        why: String,
+    },
+    /// The program did something else than the machine, after these steps.
+    Divergence {
+        adapter: Tool,
+        seen: Seen,
+        difference: Difference,
+        steps: Vec<Step>,
+    },
     /// Nothing is known, for this reason.
     Inconclusive { why: String },
     /// Code that no description says decides it.
@@ -201,6 +224,23 @@ impl Claim {
             },
             semantics: SEMANTICS,
             assumptions: vec![Assumption::AnyCompletionAnyTime],
+        }
+    }
+
+    /// The claim that the run of the trace `file` is one of the machine.
+    /// `digest` is of the text of the file.
+    pub fn of_trace(machine: Subject, file: &str, digest: String) -> Claim {
+        Claim {
+            property: Statement {
+                module: machine.module.clone(),
+                spec: machine.name.clone(),
+                name: file.to_owned(),
+                form: Form::RecordedRun,
+                digest: Some(digest),
+            },
+            machine,
+            semantics: SEMANTICS,
+            assumptions: vec![Assumption::AdapterTellsAll],
         }
     }
 
@@ -362,7 +402,7 @@ impl Step {
 
 /// The steps that the machine makes of these inputs. None when it refuses
 /// one.
-fn steps(machine: &Machine, way: &[Occurrence]) -> Option<Vec<Step>> {
+pub fn steps(machine: &Machine, way: &[Occurrence]) -> Option<Vec<Step>> {
     let moment = |state: &Term| {
         Some(Moment {
             state: digest(state),

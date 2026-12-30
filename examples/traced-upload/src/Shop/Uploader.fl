@@ -1,0 +1,181 @@
+/// An uploader with rules of its own: it writes a file, publishes it by a
+/// rename, and does not know what became of a rename that takes too long.
+/// It records what it is asked, what it answers and what it does, in the words
+/// of `Shop.Upload`, and takes nothing else from there.
+module Shop.Uploader exposing (Store, Uploader, append, finish, make, publish, reconcile, seal)
+
+import Fiber
+import FileSystem
+import Host
+import List
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
+import Platform
+import PlatformError
+import Queue
+import Ref
+import String
+
+/// Where the file goes. A rename may take long, and says whether it took place.
+service Store =
+  rename : String -> String ->{State, Async, FileSystem.FileSystem} Bool
+
+/// What the uploader knows of its file.
+type Stage = Open | Closed | Waiting String | Lost | Done
+
+type alias Memory = { stage : Stage; written : Int; turns : Int; tries : Int }
+
+type Reply = Reply String Bool
+
+type Uploader = Uploader { memory : Ref Memory; replies : Queue.Queue none Reply; dir : String }
+
+make : String ->{Alloc} Uploader
+let make dir =
+  Uploader {
+    memory = Ref.make { stage = Open; written = 0; turns = 0; tries = 0 }
+    replies = Queue.unbounded ()
+    dir
+  }
+
+tell : Line ->{Host.Console} Unit
+let tell line = Platform.stdout_line (Trace.line line)
+
+/// What others may see of the file.
+view : Memory -> String
+let view memory =
+  let phase =
+    match memory.stage with
+    | Open -> "Writing"
+    | Closed -> "Sealed"
+    | Waiting _ -> "Publishing"
+    | Lost -> "Uncertain"
+    | Done -> "Published"
+  "{ phase = \{phase}; bytes = \{show memory.written} }"
+
+took : Uploader -> Input -> Memory -> List String ->{State, Host.Console} Unit
+let took (Uploader up) input next commands =
+  let turn = next.turns + 1
+  Ref.set up.memory { ...next; turns = turn }
+  tell
+    (Turn {
+      turn
+      input
+      decided = Took { view = Shown (view next); commands = List.map Shown commands }
+    })
+
+refused : Uploader -> Input -> String ->{State, Host.Console} Unit
+let refused (Uploader up) input why =
+  Ref.update up.memory (fun memory -> { ...memory; turns = memory.turns + 1 })
+  tell (Turn { turn = (Ref.get up.memory).turns; input; decided = Refused (Shown why) })
+
+type alias Disk = { flag : Option FileSystem.OpenFlag; mode : Option Int }
+
+adding : Disk
+let adding = { flag = Some FileSystem.Append; mode = None }
+
+/// Adds `text` to the file, which takes four bytes.
+append :
+  String ->
+  Uploader ->{State, Host.Console, Async, FileSystem.FileSystem; PlatformError.PlatformError}
+  Unit
+let append text uploader =
+  let Uploader up = uploader
+  let memory = Ref.get up.memory
+  let size = String.length text
+  let input = Event (Shown "Append { count = \{show size} }")
+  match memory.stage with
+  | Open when size == 0 || memory.written + size > 4 -> refused uploader input "GuardFailed"
+  | Open ->
+    FileSystem.write_file_string adding "\{up.dir}/draft" text
+    took uploader input { ...memory; written = memory.written + size } []
+  | Done -> refused uploader input "Terminal"
+  | _ -> refused uploader input "Unhandled"
+
+seal : Uploader ->{State, Host.Console} Unit
+let seal uploader =
+  let asked = Event (Shown "Seal")
+  let Uploader up = uploader
+  let memory = Ref.get up.memory
+  match memory.stage with
+  | Open when memory.written == 0 -> refused uploader asked "GuardFailed"
+  | Open -> took uploader asked { ...memory; stage = Closed } []
+  | Done -> refused uploader asked "Terminal"
+  | _ -> refused uploader asked "Unhandled"
+
+/// Publishes the file and waits `limit` milliseconds for the answer.
+publish :
+  Fiber.Provided {FileSystem.FileSystem, Store} s =>
+  Fiber.Owner s ->
+  Float ->
+  Uploader ->{State, Host.Console, Async, FileSystem.FileSystem, Store, Scope s; PlatformError.PlatformError}
+  Unit
+let publish owner limit uploader =
+  let Uploader up = uploader
+  let memory = Ref.get up.memory
+  let input = Event (Shown "Publish")
+  match memory.stage with
+  | Closed ->
+    let tries = memory.tries + 1
+    let name = "rename-\{show tries}"
+    took uploader input { ...memory; stage = Waiting name; tries } [
+      "Audit",
+      "Commit \{show memory.written}",
+    ]
+    let turn = (Ref.get up.memory).turns
+    tell (Sent { turn; command = 1; attempt = "audit-\{show tries}" })
+    FileSystem.write_file_string adding "\{up.dir}/audit" "\{show memory.written} bytes\n"
+    tell (Sent { turn; command = 2; attempt = name })
+    let Uploader { replies; dir } = uploader
+    let _ =
+      Fiber.spawn
+        owner
+        (fun _ -> ())
+        (task {
+          let renamed = Store.rename "\{dir}/draft" "\{dir}/final"
+          ignore (Queue.offer (Reply name renamed) replies)
+        })
+    wait limit uploader
+  | Lost -> refused uploader input "Denied Pending"
+  | Done -> refused uploader input "Terminal"
+  | _ -> refused uploader input "Unhandled"
+
+outcome : String -> String -> Input
+let outcome attempt was = Outcome { attempt; was = Shown was }
+
+/// Takes the answer to the rename it waits for. One to an earlier rename came
+/// late, and changes nothing.
+wait : Float -> Uploader ->{State, Host.Console, Async} Unit
+let rec wait limit uploader =
+  let Uploader { memory = kept; replies } = uploader
+  let memory = Ref.get kept
+  match memory.stage with
+  | Waiting name ->
+    match timeout_option limit (task { Queue.take replies }) with
+    | Some (Some (Reply of_ renamed)) when of_ != name ->
+      let was = if renamed then "Confirmed" else "Failed"
+      tell (Late { attempt = of_; outcome = Shown was })
+      wait limit uploader
+    | Some (Some (Reply _ true)) ->
+      took uploader (outcome name "Confirmed") { ...memory; stage = Done } []
+    | Some (Some (Reply _ false)) ->
+      took uploader (outcome name "Failed") { ...memory; stage = Closed } []
+    | _ -> took uploader (outcome name "Unknown") { ...memory; stage = Lost } []
+  | _ -> ()
+
+/// Looks whether the lost rename took place.
+reconcile :
+  Uploader ->{State, Host.Console, Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+let reconcile uploader =
+  let Uploader up = uploader
+  let memory = Ref.get up.memory
+  match memory.stage with
+  | Lost ->
+    let name = "rename-\{show memory.tries}"
+    if FileSystem.exists "\{up.dir}/final" then
+      took uploader (outcome name "FoundPublished") { ...memory; stage = Done } []
+    else
+      took uploader (outcome name "FoundAbsent") { ...memory; stage = Closed } []
+  | _ -> ()
+
+/// Says that the record is whole.
+finish : Uploader ->{State, Host.Console} Unit
+let finish (Uploader up) = tell (End (Ref.get up.memory).turns)

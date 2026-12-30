@@ -1,0 +1,44 @@
+---
+source: flick-core/tests/compiler/traces.rs
+expression: "verdicts(&[(\"no end\", without(16)), (\"a last line cut off\", cut),\n(\"a turn that is missing\", without(3)),\n(\"a command that was not seen to run\", without(6)),\n(\"a reason to stop\",\nthen(5, json!({ \"_tag\": \"Gap\", \"_0\": \"the disk was full\" }))),\n(\"values left out\", text(&private)), (\"an input left out\", text(&unknown)),\n(\"two turns changed over\", text(&crossed)),\n(\"another count at the end\", with(16, json!({ \"_tag\": \"End\", \"_0\": 9 }))),\n(\"more after the end\", text(&[run(), vec![sent(6, 1, \"more\")]].concat())),\n(\"one name for two attempts\", with(9, sent(6, 1, \"a1\"))),\n(\"an outcome of another command\",\nwith(12,\nturn(7, &outcome(\"log\", \"CommitRejected\"), &took(\"Sealed\", 2, &[])))),\n(\"an event of another machine\",\nwith(4, turn(3, &event(\"Close\"), &took(\"Sealed\", 2, &[])))),\n(\"a number that is no Int\",\nwith(2,\nturn(1, &event(\"Append { count = 2147483648 }\"), &refused(\"GuardFailed\")))),\n(\"a line without its decision\", with(2, unread)),\n(\"a claim that it conforms\",\nwith(16, json!({ \"_tag\": \"End\", \"_0\": 10, \"conforms\": true }))),\n(\"another version\",\nwith(1, json!({ \"format\": \"flick-machine-trace\", \"version\": 2 }))),\n(\"another format\",\nwith(1, json!({ \"format\": \"flick-evidence\", \"version\": 1 }))),\n(\"nothing\", String::new()),])"
+---
+no end
+  incomplete at line 15: the file has no end, so the run may have gone on
+a last line cut off
+  incomplete at line 15: the file has no end, so the run may have gone on
+a turn that is missing
+  incomplete at line 3: turn 3 comes after turn 1
+a command that was not seen to run
+  differs in line 6, turn 5, no rule: an outcome
+    recorded an outcome of attempt a1
+    expected no such attempt was sent
+a reason to stop
+  incomplete at line 6: the disk was full
+values left out
+  incomplete at line 16: the adapter left out 2 of the values
+an input left out
+  incomplete at line 3: the input is left out: private
+two turns changed over
+  broken at line 4: turn 2 comes after turn 3
+another count at the end
+  broken at line 16: the file ends after 9 turns, but has 10
+more after the end
+  broken at line 17: there is more after the end
+one name for two attempts
+  broken at line 9: two attempts have the name a1
+an outcome of another command
+  broken at line 12: `CommitRejected` is no outcome of `Audit`
+an event of another machine
+  broken at line 4: the machine has no input `Close`
+a number that is no Int
+  broken at line 2: the machine has no input `Append { count = 2147483648 }`
+a line without its decision
+  unreadable: line 2: missing field `decided` at line 1 column 90
+a claim that it conforms
+  unreadable: line 16: invalid value: string "conforms", expected "_tag" or "_0" at line 1 column 32
+another version
+  unreadable: version 2; this tool reads version 1
+another format
+  unreadable: no `flick-machine-trace` file
+nothing
+  unreadable: the file is empty

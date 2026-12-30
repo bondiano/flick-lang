@@ -2,6 +2,7 @@
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
 mod evidence;
+mod trace;
 
 use std::process::ExitCode;
 
@@ -36,7 +37,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
     let names = match command {
         SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names[..],
         SpecCommand::Verify(options) => &options.specs.names,
-        SpecCommand::Replay { .. } => &[],
+        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => &[],
     };
     let report = Report::new(&compilation, &sources, names);
     if let Some(unknown) = report.unknown(names) {
@@ -45,10 +46,14 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
             sources,
         });
     }
+    let of_file = match command {
+        SpecCommand::Trace(options) => Some(report.trace(&options.file, options.json)),
+        SpecCommand::Replay { file } => Some(evidence::read(file).map(|file| report.replay(&file))),
+        _ => None,
+    };
     let good = match command {
-        SpecCommand::Verify(options) if options.json => report.record(options.require),
-        SpecCommand::Replay { file } => match evidence::read(file) {
-            Ok(file) => report.replay(&file),
+        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => match of_file.transpose() {
+            Ok(good) => good.unwrap_or(false),
             Err(why) => {
                 return Err(Outcome {
                     diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
@@ -56,6 +61,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
                 });
             }
         },
+        SpecCommand::Verify(options) if options.json => report.record(options.require),
         _ if report.specs.is_empty() => {
             println!("no specs: no module has a `spec` block");
             true
@@ -132,12 +138,7 @@ impl<'a> Report<'a> {
                 types.is_some_and(|(types, _)| types.first() == Some(&spec.state))
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
-        let machine = found.machine.as_ref().map_err(Clone::clone)?;
-        if let (Some(package), false) = (&found.value.package, machine.publish) {
-            return Err(refused(format!(
-                "a machine whose rules `{package}` keeps to itself: its block does not say `publish model`"
-            )));
-        }
+        let machine = open(found)?;
         let spec = read(reader, &spec.value.code, &spec.value.name)?;
         Ok((found, machine, spec))
     }
@@ -150,10 +151,6 @@ impl<'a> Report<'a> {
             println!("{}", title(spec));
             let unsupported = match self.read(&mut reader, spec) {
                 Ok((_, machine, spec)) => {
-                    let count = |n: usize, what: &str| match n {
-                        1 => format!("1 {what}"),
-                        n => format!("{n} {what}s"),
-                    };
                     println!(
                         "  {}, {}, {}",
                         count(machine.rules.len(), "decision"),
@@ -300,6 +297,27 @@ impl<'a> Report<'a> {
         let source = self.sources.get(span.file);
         let (line, column) = source.line_col(span.start);
         format!("{}:{}:{}: ", source.path, line + 1, column + 1)
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}
+
+/// The rules of a machine, when this project may read them.
+fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
+    let machine = found.machine.as_ref().map_err(Clone::clone)?;
+    match &found.value.package {
+        Some(package) if !machine.publish => Err(Unsupported {
+            what: format!(
+                "a machine whose rules `{package}` keeps to itself: its block does not say `publish model`"
+            ),
+            at: Place::default(),
+        }),
+        _ => Ok(machine),
     }
 }
 

@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "e1a1aa7134e01614"
+source_hash: "14380abd7d9c41d7"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -153,7 +153,8 @@ UploadRules in App.UploadRules
 | - | - |
 | `flick spec test [имена]` | прогоняет сценарии названных спецификаций или всех в проекте |
 | `flick spec verify [имена]` | ищет состояние или шаг, нарушающие инвариант |
-| `flick spec replay <файл>` | проверяет, что записанное командой `verify --json` всё ещё верно |
+| `flick spec trace <файл>` | сверяет [запись программы](#как-сверить-записанный-прогон) с её автоматом |
+| `flick spec replay <файл>` | проверяет, что записанное командой `verify --json` или `trace --json` всё ещё верно |
 | `flick spec check [имена]` | перечисляет код автоматов, который нельзя проверить, и ничего не прогоняет |
 
 Для непройденного сценария видны его строка и все входы до неё:
@@ -175,8 +176,9 @@ UploadRules in App.UploadRules
 
 ## Как сохранить найденное
 
-`flick spec verify --json > found.json` пишет запись о каждом инварианте. Код
-выхода тот же, что у `verify`. В записи две части:
+`flick spec verify --json > found.json` пишет запись о каждом инварианте, а
+`flick spec trace --json` — о записанном прогоне. Код выхода тот же, что и без
+`--json`. В записи две части:
 
 - `claim` говорит, о чём она: отпечатки автомата и условия, версия их смысла и
   допущения. Перенос и переименование кода отпечатков не меняют, а правка
@@ -189,6 +191,7 @@ UploadRules in App.UploadRules
 | `bounded-search` | то же, `max-depth`, если поиск остановила эта граница, и значения, которые получили поля из `sampled` |
 | `counterexample` | каждый шаг: номер, вход, переход, команды, состояние до и после |
 | `inconclusive`, `unsupported`, `error` | почему ничего не известно |
+| `trace`, `partial-trace`, `divergence` | что показывает [записанный прогон](#как-сверить-записанный-прогон) и кто его записал |
 
 Поля «проверка прошла» нет: в файле может быть написано что угодно.
 `flick spec replay found.json` сверяет `claim` с нынешним проектом и повторяет
@@ -199,6 +202,100 @@ UploadRules in App.UploadRules
 Поиск исходит из того, что любой результат любой команды может прийти в любом
 состоянии: об этом говорит `any-completion-any-time`. Поэтому контрпримеру может
 быть нужен результат, который там никогда не приходит.
+
+## Как сверить записанный прогон
+
+Программа может следовать правилам автомата, не вызывая его `step`: например,
+код старше автомата или сервис на другом языке. Такая программа может записывать
+свои действия, а `flick spec trace run.trace` сверяет запись с автоматом.
+Записанные команды при этом не выполняются.
+
+Строки записи составляет `Machine.Trace`:
+
+```flick
+module App.Recorder exposing (append, first, publish)
+
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
+
+/// The digest is what `flick inspect --emit machine` gives.
+first : String -> String
+let first digest =
+  Trace.start { name = "Shop.Upload"; digest } { name = "my-uploader"; version = "1" }
+
+/// The uploader took these bytes and has `total` now.
+append : Int -> Int -> Int -> String
+let append turn count total =
+  Trace.line
+    (Turn {
+      turn
+      input = Event (Shown "Append { count = \{show count} }")
+      decided = Took { view = Shown "{ phase = Writing; bytes = \{show total} }"; commands = [] }
+    })
+
+/// It is about to run the second command of this turn.
+publish : Int -> String -> String
+let publish turn attempt = Trace.line (Sent { turn; command = 2; attempt })
+```
+
+Каждая строка — один объект JSON, и записать его можно на любом языке:
+
+```json
+{"format":"flick-machine-trace","version":1,"machine":{"name":"Shop.Upload","digest":"ba939b1a…"},"adapter":{"name":"my-uploader","version":"1"}}
+{"_tag":"Turn","_0":{"turn":1,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ phase = Writing; bytes = 2 }"},"commands":[]}}}}
+{"_tag":"End","_0":1}
+```
+
+| Строка | Когда её пишут |
+| - | - |
+| `Turn` | программа приняла решение о событии или результате. В строке видимая часть нового состояния и команды по порядку либо причина отказа |
+| `Sent` | команда сейчас будет выполнена. `attempt` — имя, которого нет у других попыток |
+| `Late` | пришёл результат попытки, у которой он уже есть. Автомат его не получает |
+| `Gap` | здесь чего-то не хватает, с причиной |
+| `End` | запись полна. В строке число ходов |
+
+Значения пишутся так, как их выводит `show`. `Redacted "причина"` вместо `Shown`
+скрывает значение. Берите значения из того, что программа знает в момент
+решения. Если она вызывает `step`, чтобы заполнить запись, расхождений не будет
+никогда.
+
+Истёкшее ожидание — тоже результат: загрузчик записывает `Unknown` для этой
+попытки. То, что он выяснит позже, — ещё один результат той же попытки.
+
+| Ответ | Что он значит |
+| - | - |
+| `conforms` | автомат решает каждый ход так же, как программа, и каждая попытка относится к команде, которую он запросил |
+| `FAIL` | первая строка с расхождением, правило для неё и входы до этого места |
+| `partial` | до названной строки расхождений нет, но запись неполна: есть пропуск, скрытое значение или нет конца |
+| `stale` | отпечаток от другого автомата, поэтому сверки не было |
+
+```text
+Shop.Upload as traced-upload 1 recorded it
+  FAIL      run.trace
+        line 5, turn 4: command 2
+        rule:     src/Shop/Upload.fl:30:3: Sealed+Publish
+        recorded: Commit 1
+        machine:  Commit 2
+        1. Append { count = 2 }: Writing { bytes = 0 } -> Writing { bytes = 2 }
+        2. Append { count = 3 }: refused as GuardFailed in Writing { bytes = 2 }
+        3. Seal: Writing { bytes = 2 } -> Sealed { bytes = 2 }
+        4. Publish: Sealed { bytes = 2 } -> Publishing { bytes = 2 }, emits [Audit, Commit 2]
+  4 turns, 1 rejected; 0 commands, 0 sent; 0 late
+```
+
+Код выхода 0 бывает только у `conforms`. У файла, который не является записью
+или противоречит сам себе, код выхода 2. Шаги расхождения — это то, что посылает
+[сценарий](#сценарии), поэтому из них можно его составить. `replay` снова читает
+запись из её файла, поэтому не перемещайте его.
+
+Ответ относится к этому прогону в том виде, в каком о нём рассказала программа.
+Он не говорит ни о других прогонах, ни о том, что программа сделала и не
+записала. `Sent` не показывает, что команда подействовала. Попытки, для которых
+результат не записан, команда перечисляет. Запись начинается с первого состояния
+автомата и не говорит, сохранила ли программа состояние после решения.
+
+[`examples/traced-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/traced-upload)
+записывает настоящую загрузку: переименование, которого не дождались, проверку
+диска, вторую попытку и запоздалый ответ на первую.
 
 ## В редакторе
 

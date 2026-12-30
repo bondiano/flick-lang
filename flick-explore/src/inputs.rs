@@ -114,7 +114,7 @@ impl Inputs {
 
 /// The constructors of a type with the types of their fields. None where the
 /// type has no constructors to list, or one that proves something of its type.
-fn made(machine: &Machine, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
+pub fn made(machine: &Machine, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
     let IrType::Named { module, name, args } = &**ty else {
         return None;
     };
