@@ -55,7 +55,8 @@ def compute (P : Program) : Nat → Job → Option Val
       match P.fn? f with
       | some g => if g.params = [] then compute P fuel (.term .wraps [] g.body) else some (.fn f [])
       | none => do compute P fuel (.term .wraps [] (← P.def? (.value f)))
-    | .ref (.method f) => do compute P fuel (.term a [] (← P.def? (.method f)))
+    | .ref (.method f) => do compute P fuel (.term .wraps [] (← P.def? (.method f)))
+    | .ref (.operator f) => do compute P fuel (.term a [] (← P.def? (.operator f)))
   | fuel + 1, .apply (.clo a env x t) u => compute P fuel (.term a ((x, u) :: env) t)
   | _ + 1, .apply (.con c vs) u =>
     if vs.length < c.arity then some (.con c (vs ++ [u])) else none
@@ -152,6 +153,9 @@ theorem compute_sound {P : Program} : {fuel : Nat} → {j : Job} → {v : Val} �
     · simp only [Option.bind_eq_some_iff] at h
       obtain ⟨t, ht, h⟩ := h
       exact .method ht (ih h)
+    · simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨t, ht, h⟩ := h
+      exact .operator ht (ih h)
   | fuel + 1, .apply (.clo a env x t) u, v, h => by
     simp only [compute] at h; exact .beta (compute_sound h)
   | fuel + 1, .apply (.con c vs) u, v, h => by

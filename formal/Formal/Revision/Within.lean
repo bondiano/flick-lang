@@ -57,8 +57,10 @@ inductive Within (A : Name → List Val → Prop) (P : Program) : Job → Val �
   | value {env : ValEnv} :
       P.fn? f = none → P.def? (.value f) = some t → Within A P (.term .wraps [] t) v →
       Within A P (.term a env (.ref (.value f))) v
-  | method {env : ValEnv} : P.def? (.method f) = some t → Within A P (.term a [] t) v →
+  | method {env : ValEnv} : P.def? (.method f) = some t → Within A P (.term .wraps [] t) v →
       Within A P (.term a env (.ref (.method f))) v
+  | operator {env : ValEnv} : P.def? (.operator f) = some t → Within A P (.term a [] t) v →
+      Within A P (.term a env (.ref (.operator f))) v
   | beta {env : ValEnv} : Within A P (.term a ((x, u) :: env) t) v →
       Within A P (.apply (.clo a env x t) u) v
   | fill {vs : List Val} : vs.length < c.arity →
@@ -84,6 +86,7 @@ theorem Within.run (h : Within A P j v) : Run P j v := by
   | fn hg hne => exact .fn hg hne
   | value hf hd _ ih => exact .value hf hd ih
   | method hd _ ih => exact .method hd ih
+  | operator hd _ ih => exact .operator hd ih
   | more hg hlen => exact .more hg hlen
   | hit hp _ ih => exact .hit hp ih
   | miss hp _ ih => exact .miss hp ih
@@ -98,6 +101,7 @@ theorem Within.all : Within (fun _ _ => True) P j v ↔ Run P j v := by
   | fn hg hne => exact .fn hg hne
   | value hf hd _ ih => exact .value hf hd ih
   | method hd _ ih => exact .method hd ih
+  | operator hd _ ih => exact .operator hd ih
   | more hg hlen => exact .more hg hlen
   | hit hp _ ih => exact .hit hp ih
   | miss hp _ ih => exact .miss hp ih

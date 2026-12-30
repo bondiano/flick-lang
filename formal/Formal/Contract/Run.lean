@@ -6,8 +6,9 @@ import Formal.Contract.Term
 One relation gives the terms of a contract their value, `Run`. It has three ways to do
 arithmetic (`Arith`): a program wraps to signed 32 bits, a clause computes over the integers,
 and a clause read as an expression whose every result must be an `Int` has no value where one is
-not. A definition a clause names is a function of the program, so it wraps; a method of an
-instance is read as the clause is, as the compiler reads `+` through `Numeric Int`.
+not. A definition a clause names is a function of the program, so it wraps, and so does a method
+of an instance. Only an operator of `Int` is read as the clause is, for it is the clause's own
+arithmetic.
 
 What a term only names may compute in another way too (`Rules`, `RunWith`). The checker is right
 about each of `Rules.Sound`, so an accepted certificate says more than `Run` does: see
@@ -163,8 +164,10 @@ inductive RunWith (ρ : Rules) (P : Program) : Job → Val → Prop where
   | value {env : ValEnv} :
       P.fn? f = none → P.def? (.value f) = some t → RunWith ρ P (.term (ρ.under a) [] t) v →
       RunWith ρ P (.term a env (.ref (.value f))) v
-  | method {env : ValEnv} : P.def? (.method f) = some t → RunWith ρ P (.term a [] t) v →
+  | method {env : ValEnv} : P.def? (.method f) = some t → RunWith ρ P (.term (ρ.under a) [] t) v →
       RunWith ρ P (.term a env (.ref (.method f))) v
+  | operator {env : ValEnv} : P.def? (.operator f) = some t → RunWith ρ P (.term a [] t) v →
+      RunWith ρ P (.term a env (.ref (.operator f))) v
   | beta {env : ValEnv} : RunWith ρ P (.term a ((x, u) :: env) t) v →
       RunWith ρ P (.apply (.clo a env x t) u) v
   | fill {vs : List Val} : vs.length < c.arity →

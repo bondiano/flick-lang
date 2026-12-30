@@ -204,16 +204,20 @@ def define (ev : Eval) (d : Def) (m : Mode) (st : State) (cert : Cert) : Paths O
   | some t => ev t [] m st cert
   | none => .refuse (.undefined d)
 
+/-- The mode for the code of a name: a function of the program is a helper in a clause. -/
+def Mode.under (m : Mode) : Mode := if m = .body then .body else .helper
+
 /-- The value of a name of the project. -/
 def unfold (ev : Eval) (fuel : Nat) (d : Def) (m : Mode) (st : State) (cert : Cert) : Paths Out :=
   match d with
-  | .method _ => define K ev d m st cert
+  | .operator _ => define K ev d m st cert
+  | .method _ => define K ev d m.under st cert
   | .value f =>
     match K.spec f with
     | some g => if g.params = [] then call K ev fuel f g [] m st cert else pure (.fn f [], st, cert)
     | none =>
       if K.contracted f then .refuse (.unverified f)
-      else define K ev d (if m = .body then .body else .helper) st cert
+      else define K ev d m.under st cert
 
 /-! ## The evaluator -/
 

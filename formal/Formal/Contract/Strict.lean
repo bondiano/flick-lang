@@ -13,14 +13,15 @@ wrapping changes nothing.
 where those before it are true, and in the run every function that it names has only results that
 are `Int`s (`Rules.strict`). `session_admitted`: it is so for each accepted contract.
 
-A method of an instance is no such function: here it is read as the clause that names it is.
+A method of an instance is such a function too. An operator of `Int` is not: it is the clause's
+own arithmetic.
 -/
 
 namespace Flick.Contract
 
 open Flick.Omega Paths
 
-/-- Whatever definition a term names has only results that are `Int`s. -/
+/-- Whatever definition or method a term names has only results that are `Int`s. -/
 @[reducible] def Rules.strict : Rules := ⟨.ranged, fun _ => .ranged⟩
 
 theorem Rules.strict_sound : Rules.strict.Sound := ⟨rfl, fun _ _ => rfl⟩
