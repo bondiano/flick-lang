@@ -73,7 +73,7 @@ after it is one step:
 | - | - |
 | `send Append { count = 2 }` | the machine accepts the event |
 | `send Publish expect rejected` | it refuses the event for any reason |
-| `send Publish expect rejected Unhandled` | it refuses it for this one: `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)` |
+| `send Publish expect rejected Unhandled` | it refuses it for this one: `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)`. A machine with [`try_step`](../machine/#events-the-machine-tells-itself) has `(Denied (Machine.Because reason))` |
 | `complete first OutcomeUnknown` | it accepts this result of the command named `first`; `expect rejected` works here too |
 | `expect commands [Audit, Commit 2 as first]` | the last input asked for exactly these commands, in this order |
 | `expect phase Writing` | the machine is in this state. One [inside another](../machine/#states-inside-states) is named by its path, `Open.Dirty` |
@@ -81,6 +81,10 @@ after it is one step:
 
 A refused input leaves the state as it was and asks for no command. The first
 line that does not pass ends the scenario.
+
+When a module and a state have one name, the name of the module comes first:
+in a spec for the machine of `App.Open`, imported as `Open`, the state
+`Open.Dirty` is `Open.Open.Dirty`.
 
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. The command is
@@ -548,7 +552,9 @@ Each is one JSON object, which any other language can write too:
 | `Gap` | something is missing here, and why |
 | `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 
-Values are written as `show` writes them. `Redacted "why"` in place of
+Values are written as `show` writes them. A reason is written as `step` or
+`try_step` gives it, `Denied Busy` or `GuardFailed`, and a `Fault` by its name,
+`Refused (Shown "StepsExceeded")`. `Redacted "why"` in place of
 `Shown` leaves one out. Take them from what the program knows where it decides.
 A program that calls `step` to fill in the record always agrees with it.
 

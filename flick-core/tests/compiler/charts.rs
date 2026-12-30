@@ -10,6 +10,7 @@ use crate::searches::findings;
 use crate::specs::{read, scenarios, upload};
 
 mod flat;
+mod names;
 
 const DESK: &str = include_str!("charts/Desk.fl");
 
@@ -306,4 +307,22 @@ fn an_input_may_run_as_many_rules_as_the_limit_says() {
     };
     assert_eq!(found.fault, Fault::StepsExceeded { microsteps: 100 });
     assert_eq!((found.inside.len(), steps), (101, None));
+}
+
+/// A limit that is surely reached is said to be, also where the state after
+/// each rule is a new one.
+#[test]
+fn a_limit_is_reached_before_what_is_not_known() {
+    let up = COUNTDOWN
+        .replace("microsteps = 100", "microsteps = 3")
+        .replace(
+            "when data.left > 0 -> stay { left = data.left - 1 }",
+            "-> stay { left = data.left + 1 }",
+        );
+    let clauses = "  explore bounded { event_domain Go.count = [1] }";
+    let finding = found(&up, clauses, |_, found| found.findings[1].clone());
+    let Finding::Unsettled(found) = finding else {
+        panic!("{finding:?}");
+    };
+    assert_eq!(found.fault, Fault::StepsExceeded { microsteps: 3 });
 }

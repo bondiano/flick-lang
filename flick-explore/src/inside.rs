@@ -99,17 +99,16 @@ impl Explored<'_> {
                 });
             }
             let first = || inside.last().and_then(|last| last.waiting.first().cloned());
-            let known = found.end != End::Unknown;
+            let known = found.over || found.end != End::Unknown;
             let fault = match found.end {
                 End::Again(at) => Some(Fault::Cycle { again: at + 2 }),
-                End::Unknown => None,
                 _ if found.over => {
                     inside.truncate(chart.microsteps + 1);
                     Some(Fault::StepsExceeded {
                         microsteps: chart.microsteps,
                     })
                 }
-                End::Settled => None,
+                End::Settled | End::Unknown => None,
                 End::QueueFull => Some(Fault::QueueFull { queue: chart.queue }),
                 End::EventRefused(reason) => first().map(|event| Fault::EventRefused {
                     event: event.into(),

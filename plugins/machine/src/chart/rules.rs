@@ -1,14 +1,14 @@
 //! The rules of the states at one depth, and the search from the innermost
 //! active state outwards.
 
-use flick_plugin::{Arm, Expr, NodeId, Pat, Ty};
+use flick_plugin::{Arm, Expr, NodeId, Pat, Span, Ty};
 
 use super::{ENTER, LEAVE, RAISED};
 use crate::code::{Code, DATA, INPUT, PHASE, STATE};
 use crate::part::Case;
 use crate::read::{Next, Outcome, Rule};
 
-const RULES: &str = "State$rules";
+pub const RULES: &str = "State$rules";
 pub const SELECT: &str = "State$select";
 const NEXT: &str = "State$next";
 const MOVE: &str = "State$move";
@@ -73,7 +73,11 @@ impl Code<'_> {
         let pair = [PHASE, INPUT].map(|n| self.name(n)).into();
         let scrutinee = self.b.expr(Expr::Tuple(pair));
         let body = self.b.expr(Expr::Match { scrutinee, arms });
-        let spans: Vec<_> = rules.iter().map(|(rule, _)| rule.whole).collect();
+        let after_input = |(rule, _): &(&Rule, usize)| Span {
+            start: rule.input.1.end,
+            end: rule.whole.end,
+        };
+        let spans: Vec<_> = rules.iter().map(after_input).collect();
         let body = self.reading(&spans, body);
         self.b.at(self.block.whole());
         let (state, pattern) = (self.name(STATE), self.taken());
@@ -166,7 +170,7 @@ impl Code<'_> {
         self.around(place, inner)
     }
 
-    fn around(&mut self, place: usize, mut inner: NodeId) -> NodeId {
+    pub fn around(&mut self, place: usize, mut inner: NodeId) -> NodeId {
         for around in self.declared.path(place).into_iter().rev().skip(1) {
             let name = self.text(self.declared.states[around].case.name);
             inner = self.b.pat(Pat::Con {
@@ -178,7 +182,7 @@ impl Code<'_> {
     }
 
     /// The pattern of any value of a state that holds no others.
-    fn any_of(&mut self, case: &Case) -> NodeId {
+    pub fn any_of(&mut self, case: &Case) -> NodeId {
         let arguments = case.fields.iter().map(|_| self.b.pat(Pat::Wildcard));
         let arguments = arguments.collect();
         self.b.pat(Pat::Con {

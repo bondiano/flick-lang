@@ -331,7 +331,9 @@ the rule, those of `entry` from the outside in. `exit` reads `data` as it was
 before the rule, and `entry` as it is after it.
 
 `-> On` in a rule of `On` is an error, since it does not say whether `On` is
-left: write `stay` or `reenter On`.
+left: write `stay` or `reenter On`. So is `-> Playing` in a rule of `Playing`
+when that state has work on `entry` or `exit`. A rule of `On` may lead to
+`Playing` also when `Playing` is active. Nothing is left then, and no work runs.
 
 A machine whose first state has work on `entry` gives `start`, a record of
 `state` and `commands`, in place of `initial`. `Machine.start model` gives it for
@@ -409,8 +411,9 @@ There is no new state then and no command, and the caller keeps the state it
 has. The block gives `step` only when no event can end so, whatever the
 conditions say. In any other machine the functions are `try_step` and
 `try_complete`, which give a `Result Machine.Fault (Decision State Command
-Reason)`, and the reasons of `model` are `Machine.Stopped Reason`. A start that
-may not come to an end does not compile.
+Reason)`. In `model`, and so in a [spec](../machine-spec/#scenarios), a reason
+is `Machine.Because Pending`, and a fault `Machine.Unsettled Machine.QueueFull`.
+A start that may not come to an end does not compile.
 
 `flick spec verify` [looks for such an event](../machine-spec/#internal-events) and
 shows the rules that go round in a circle.
@@ -439,15 +442,19 @@ so they never read the source themselves.
 
 | Field | Holds |
 | - | - |
-| `graph` | the states, the events and a transition for each rule |
+| `graph` | the states, the inputs, the commands, the reasons, `rules` as the block has them, and `transitions`. It has a `version` |
 | `model` | the rules in full |
+| `source` | the file with its SHA-256, and the places of the states, rules and conditions in it, as the language server protocol counts them |
 | `digest` | a hash of the machine and all the code it calls. It changes when a rule may decide otherwise, and stays for a comment or a move |
 | `semantics` | the version of the meaning of `model` |
 | `unsupported` | the first code the description cannot say, with its place |
 
-The graph names a state inside another by its path, `Open.Dirty`, and has one
-transition for each such state and event, with the commands of all the rules it
-takes. The rules one by one are under `chart` in `model`.
+The graph names a state inside another by its path, `Open.Dirty`. `rules` has
+each rule once, with what it asks for itself, and `states` the work on `entry`
+and `exit`. `transitions` has one for each innermost state and event, with the
+commands of all the rules that the event takes. An `id` is the state and the
+event, `Open.Dirty+Close`: it stays when the block is laid out anew, and changes
+with either name.
 
 A guard may call a function of the project, and the description holds what the
 function computes. Some code has no description: a recursive function, a
@@ -457,13 +464,14 @@ that rule as unknown, never as correct. The digest is absent when the code
 calls a foreign function.
 
 The [interface](../iface/) of a package carries the graph and the digest. A
-command, a completion or a reason that the module does not expose appears
-without its name, as `_1`. The rules stay in the package, because they show the
-code of guards. Write `publish model` in the block to let other packages
-read them:
+state inside another, a command, a completion or a reason that the module does
+not expose appears without its name, as `_1`: export `Open(..)` beside
+`Phase(..)` to show `Open.Dirty`. The rules stay in the package, because they
+show the code of guards. Write `publish model` in the block to let other
+packages read them:
 
 ```flick
-module Shop.Door exposing (Event(..), Phase(..), State, initial, observe, step)
+module Shop.Door exposing (Event(..), Phase(..), State, chart, initial, observe, step)
 
 import Machine exposing (plugin machine)
 
@@ -478,6 +486,41 @@ machine Door {
   publish model
 }
 ```
+
+## Why a decision
+
+`Machine.Inspect.explain` decides an event as `step` does and tells how. It
+takes `chart`, which the block of every machine gives:
+
+```flick
+module Shop.Why exposing (why)
+
+import List
+import Machine.Inspect exposing (explain)
+import Shop.Door exposing (Event, State, chart)
+import String
+
+/// The states that an event was offered to, and what the rule of each said.
+why : State -> Event -> String
+let why state event =
+  let looked = List.flat_map .looked (explain chart state event).steps
+  String.join "\n" (List.map (fun one -> "\{one.state}: \{show one.answer}") looked)
+```
+
+`steps` has the event and then each internal one it raised. In each, `looked`
+has the active states from the inside out:
+
+| Answer | Means |
+| - | - |
+| `Taken`, `Refused` | the rule of this state decided |
+| `ConditionFailed` | its condition did not hold |
+| `NoRule` | it has no rule for this event |
+| `OtherValue` | it has rules, but for other values of the event |
+| `NotAsked` | a state inside had decided |
+
+`decided` is the decision or the `Fault`. `explain_outcome` does the same for
+the result of a command. Each condition runs once, as it does in `step`. A
+program that does not use `chart` does not have it in its code.
 
 ## In an editor
 

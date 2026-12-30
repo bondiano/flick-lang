@@ -86,6 +86,7 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
     }
     decls.extend(code.model());
     decls.extend(code.checked(true));
+    decls.extend(code.drawn(&[1], false));
     decls.extend(code.paths());
     let root = code.b.group(decls);
     code.b.finish(root)

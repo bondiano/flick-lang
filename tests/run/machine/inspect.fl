@@ -1,0 +1,68 @@
+/// `Machine.Inspect`: which rules an event asks, and what each of them answers.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), plugin machine)
+import Machine.Inspect as Inspect exposing (Answer(..))
+import Platform
+import Option
+
+machine Editor {
+  data { left : Int }
+  limits { queue = 2; microsteps = 3 }
+  initial Open { left = 2 }
+  terminal Closed
+  event Close { force : Bool } | Refresh | Cancel
+  internal Save | Notify
+  command Stop | Flush | Start | Saved | Notified
+  reason Pending
+
+  state Open {
+    initial Dirty
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh when data.left > 0 -> reenter Dirty { left = data.left - 1 } emit Flush
+    on Dirty + Cancel -> reject Pending
+  }
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay emit Saved
+  on Open + Notify -> stay emit Notified
+  on Open + Cancel -> Closed
+  otherwise reject
+}
+
+answer_name : Answer -> String
+let answer_name = show
+
+looked : Inspect.Looked -> String
+let looked one = "\{one.state} \{Option.with_default "-" one.rule} \{answer_name one.answer}"
+
+shown : Inspect.Step Command -> String
+let shown one =
+  let states = String.join ", " (List.map looked one.looked)
+  let raised = String.join ", " one.raised
+  let waiting = String.join ", " one.waiting
+  "  \{one.input}: \{states} | in \{one.active}, \{show (List.length one.commands)} commands, raised [\{raised}], waiting [\{waiting}]"
+
+explained : State -> Event ->{Host.Console} Unit
+let explained state event =
+  let why = Inspect.explain chart state event
+  List.each_effect (fun one -> Platform.stdout_line (shown one)) why.steps
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let first = start.state
+  Platform.stdout_line "Close false"
+  explained first (Close { force = false })
+  Platform.stdout_line "Close true"
+  explained first (Close { force = true })
+  Platform.stdout_line "Cancel"
+  explained first Cancel
+  match step first (Close { force = true }) with
+  | Accepted closed _ ->
+    Platform.stdout_line "Refresh when closed"
+    explained closed Refresh
+  | Rejected _ -> Platform.stdout_line "wrong"

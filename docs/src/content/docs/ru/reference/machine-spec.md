@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "4df33db212b831b5"
+source_hash: "bf1bd2667b55816a"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -75,7 +75,7 @@ spec UploadRules for Upload {
 | - | - |
 | `send Append { count = 2 }` | автомат принимает событие |
 | `send Publish expect rejected` | он отвергает событие по любой причине |
-| `send Publish expect rejected Unhandled` | отвергает именно по этой: `Unhandled`, `GuardFailed`, `Terminal` или `(Denied reason)` |
+| `send Publish expect rejected Unhandled` | отвергает именно по этой: `Unhandled`, `GuardFailed`, `Terminal` или `(Denied reason)`. У автомата с [`try_step`](../machine/#события-которые-автомат-посылает-себе) — `(Denied (Machine.Because reason))` |
 | `complete first OutcomeUnknown` | принимает этот результат команды с именем `first`; `expect rejected` можно писать и здесь |
 | `expect commands [Audit, Commit 2 as first]` | последний вход потребовал ровно эти команды в этом порядке |
 | `expect phase Writing` | автомат в этом состоянии. [Вложенное](../machine/#вложенные-состояния) называют по пути, `Open.Dirty` |
@@ -83,6 +83,10 @@ spec UploadRules for Upload {
 
 Отвергнутый вход не меняет состояние и не требует команд. Первая строка,
 которая не прошла, завершает сценарий.
+
+Если у модуля и состояния одно имя, первым идёт имя модуля: в `spec` для автомата
+из `App.Open`, импортированного как `Open`, состояние `Open.Dirty` пишется
+`Open.Open.Dirty`.
 
 `as first` даёт команде имя, а `complete first` сообщает, что с ней стало.
 Результат должен быть из тех, что `completion` объявляет для этой команды. Судьба
@@ -553,7 +557,9 @@ let publish turn attempt = Trace.line (Sent { turn; command = 2; attempt })
 | `Gap` | здесь чего-то не хватает, с причиной |
 | `End` | запись полна. В строке число ходов и число строк между первой и этой |
 
-Значения пишутся так, как их выводит `show`. `Redacted "причина"` вместо `Shown`
+Значения пишутся так, как их выводит `show`. Причина отказа — так, как её даёт
+`step` или `try_step`: `Denied Busy` или `GuardFailed`, а `Fault` — своим именем,
+`Refused (Shown "StepsExceeded")`. `Redacted "причина"` вместо `Shown`
 скрывает значение. Берите значения из того, что программа знает в момент
 решения. Если она вызывает `step`, чтобы заполнить запись, расхождений не будет
 никогда.

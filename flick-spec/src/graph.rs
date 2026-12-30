@@ -1,46 +1,53 @@
-//! What a machine shows of itself without its code: where each input leads
-//! from each phase, what is asked for on the way and how it may be refused.
+//! What a machine shows of itself without its code: its states, its rules by
+//! their names, and what each input may come to in each phase.
 
 use std::collections::BTreeSet;
 
-use flick_ir::TypeRef;
+use flick_ir::{ConstructorDecl, IrType, TypeRef};
 use serde::{Deserialize, Serialize};
 
 use crate::machine::{Channel, Machine, Outcome, Rule};
+use crate::outline::{self, Ask, State, Target};
 use crate::term::Term;
+
+/// The version of the form of a graph. A reader refuses another one.
+pub const GRAPH: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Graph {
-    pub phases: Vec<Phase>,
-    pub events: Vec<String>,
+    pub version: u32,
+    /// The phase the machine starts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Each before those inside it, else in the order of the source.
+    pub states: Vec<State>,
+    pub events: Vec<Named>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub completions: Vec<Completion>,
+    pub completions: Vec<Named>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub commands: Vec<String>,
+    pub internal: Vec<Named>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reasons: Vec<String>,
+    pub commands: Vec<Named>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<Named>,
+    /// The rules as the block has them.
+    pub rules: Vec<outline::Rule>,
+    /// What an input comes to with all the rules it runs.
     pub transitions: Vec<Transition>,
 }
 
+/// An input, a command or a reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub struct Phase {
+pub struct Named {
     pub name: String,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub initial: bool,
-    /// No input is accepted here.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub terminal: bool,
-}
-
-/// What may become of a command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub struct Completion {
-    pub name: String,
-    /// The command it is of.
-    pub of: String,
+    /// The command that a completion is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// The types of what it holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<String>,
 }
 
 /// What one input may do in one phase. An input that the phase always
@@ -73,17 +80,13 @@ pub struct Accepted {
     pub commands: Option<Vec<String>>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn is_false(value: &bool) -> bool {
-    !*value
-}
-
 /// The names of a machine, as a reader of its graph sees them.
 struct Names<'m> {
     shown: &'m dyn Fn(&str) -> bool,
-    phases: &'m [String],
+    states: &'m [State],
     events: Vec<String>,
     completions: Vec<String>,
+    internal: Vec<String>,
     commands: Vec<String>,
     reasons: Vec<String>,
     /// Whether a reason of the machine holds one of its own, or a fault.
@@ -98,16 +101,18 @@ impl<'m> Names<'m> {
             let made = machine.constructors(ty).map(|made| made.name.clone());
             made.collect::<Vec<_>>()
         };
-        let own = (machine.chart.as_ref()).map_or(&machine.reason, |chart| &chart.reason);
-        let stops = own != &machine.reason;
+        let stops = machine.own_reason() != &machine.reason;
         let reasons = machine.constructors(&machine.reason).filter(|_| stops);
         Names {
             shown,
-            phases: &machine.phases,
+            states: &machine.outline.states,
             events: made(&machine.event),
             completions: made(&machine.completion),
+            internal: (machine.chart.iter())
+                .flat_map(|chart| made(&chart.internal))
+                .collect(),
             commands: made(&machine.command),
-            reasons: made(own),
+            reasons: made(machine.own_reason()),
             stops,
             faults: reasons.flat_map(|one| &one.fields).flat_map(made).collect(),
         }
@@ -121,8 +126,30 @@ impl<'m> Names<'m> {
         place.map_or_else(|| "_".to_owned(), |i| format!("_{}", i + 1))
     }
 
-    fn all(&self, all: &[String]) -> Vec<String> {
-        all.iter().map(|one| self.name(all, one)).collect()
+    /// The name of a state, that of each part of its path by its place among
+    /// the states beside it.
+    fn state(&self, path: &str) -> String {
+        let (around, name) = match path.rsplit_once('.') {
+            Some((around, name)) => (Some(around), name),
+            None => (None, path),
+        };
+        let beside = (self.states.iter()).filter(|state| state.parent.as_deref() == around);
+        let beside: Vec<String> = beside
+            .map(|state| state.name.rsplit('.').next().unwrap_or_default().to_owned())
+            .collect();
+        let name = self.name(&beside, name);
+        around.map_or_else(
+            || name.clone(),
+            |around| format!("{}.{name}", self.state(around)),
+        )
+    }
+
+    fn inputs(&self, channel: Channel) -> &[String] {
+        match channel {
+            Channel::Event => &self.events,
+            Channel::Completion => &self.completions,
+            Channel::Internal => &self.internal,
+        }
     }
 
     fn of(&self, all: &[String], term: &Term) -> String {
@@ -145,13 +172,44 @@ impl<'m> Names<'m> {
         }
     }
 
-    fn transition(&self, rule: &Rule) -> Transition {
-        let inputs = match rule.channel {
-            Channel::Completion => &self.completions,
-            _ => &self.events,
+    fn asks(&self, asks: &[Ask]) -> Vec<Ask> {
+        let one = |ask: &Ask| match ask {
+            Ask::Emit(name) => Ask::Emit(self.name(&self.commands, name)),
+            Ask::Raise(name) => Ask::Raise(self.name(&self.internal, name)),
         };
-        let from = self.name(self.phases, &rule.phase);
-        let input = self.name(inputs, &rule.input);
+        asks.iter().map(one).collect()
+    }
+
+    fn place(&self, state: &State) -> State {
+        State {
+            name: self.state(&state.name),
+            parent: state.parent.as_deref().map(|around| self.state(around)),
+            entry: self.asks(&state.entry),
+            exit: self.asks(&state.exit),
+            ..state.clone()
+        }
+    }
+
+    fn rule(&self, rule: &outline::Rule) -> outline::Rule {
+        let state = self.state(&rule.state);
+        let input = self.name(self.inputs(rule.channel), &rule.input);
+        outline::Rule {
+            id: format!("{state}+{input}"),
+            state,
+            input,
+            target: match &rule.target {
+                Target::Enter(to) => Target::Enter(self.state(to)),
+                Target::Reenter(to) => Target::Reenter(self.state(to)),
+                same => same.clone(),
+            },
+            asks: self.asks(&rule.asks),
+            ..rule.clone()
+        }
+    }
+
+    fn transition(&self, rule: &Rule) -> Transition {
+        let from = self.state(&rule.phase);
+        let input = self.name(self.inputs(rule.channel), &rule.input);
         let mut found = Transition {
             id: format!("{from}+{input}"),
             from,
@@ -176,7 +234,7 @@ impl<'m> Names<'m> {
                         }
                         _ => None,
                     };
-                    let to = self.name(self.phases, phase);
+                    let to = self.state(phase);
                     push_new(&mut found.accepted, Accepted { to, commands });
                 }
                 Outcome::Rejected(Term::Con(refusal, held)) => {
@@ -193,8 +251,14 @@ impl<'m> Names<'m> {
 }
 
 impl Machine {
+    /// The type of the reasons of its rules. That of its decisions is another
+    /// one when an input may also end in a fault.
+    pub fn own_reason(&self) -> &TypeRef {
+        (self.chart.as_ref()).map_or(&self.reason, |chart| &chart.reason)
+    }
+
     /// The graph. A constructor `shown` answers no for has its place among
-    /// those of its type for a name, `_2`.
+    /// those of its type for a name, `_2`, and does not say what it holds.
     pub fn graph(&self, shown: &dyn Fn(&str) -> bool) -> Graph {
         let names = Names::new(self, shown);
         let mut left = BTreeSet::new();
@@ -206,30 +270,72 @@ impl Machine {
                 transitions.push(found);
             }
         }
-        let initial = self.initial_phase();
-        let of = |one: &String| {
-            let command = self.settles.get(one);
-            command.map_or_else(String::new, |of| names.name(&names.commands, of))
+        let is_last = |state: &State| {
+            self.phases.contains(&state.name) && !left.contains(state.name.as_str())
         };
+        let all = |ty: &TypeRef, own: &[String]| -> Vec<Named> {
+            let tell = |made: &ConstructorDecl| Named {
+                name: names.name(own, &made.name),
+                of: (self.settles.get(&made.name)).map(|of| names.name(&names.commands, of)),
+                holds: (made.fields.iter())
+                    .filter(|_| shown(&made.name))
+                    .map(written)
+                    .collect(),
+            };
+            self.constructors(ty).map(tell).collect()
+        };
+        let mut reasons = all(self.own_reason(), &names.reasons);
+        reasons.extend(names.faults.iter().map(|fault| Named {
+            name: fault.clone(),
+            of: None,
+            holds: Vec::new(),
+        }));
+        let internal = self.chart.as_ref().map(|chart| &chart.internal);
         Graph {
-            phases: (self.phases.iter())
-                .map(|phase| Phase {
-                    name: names.name(&self.phases, phase),
-                    initial: initial == Some(phase),
-                    terminal: !left.contains(phase.as_str()),
+            version: GRAPH,
+            start: self.initial_phase().map(|phase| names.state(phase)),
+            states: (self.outline.states.iter())
+                .map(|state| State {
+                    terminal: is_last(state),
+                    ..names.place(state)
                 })
                 .collect(),
-            events: names.all(&names.events),
-            completions: (names.completions.iter())
-                .map(|one| Completion {
-                    name: names.name(&names.completions, one),
-                    of: of(one),
-                })
+            events: all(&self.event, &names.events),
+            completions: all(&self.completion, &names.completions),
+            internal: internal.map_or_else(Vec::new, |ty| all(ty, &names.internal)),
+            commands: all(&self.command, &names.commands),
+            reasons,
+            rules: self
+                .outline
+                .rules
+                .iter()
+                .map(|rule| names.rule(rule))
                 .collect(),
-            commands: names.all(&names.commands),
-            reasons: [names.all(&names.reasons), names.faults.clone()].concat(),
             transitions,
         }
+    }
+}
+
+/// A type as the source has it, without the modules of its names.
+fn written(ty: &TypeRef) -> String {
+    let all = |types: &[TypeRef]| types.iter().map(written).collect::<Vec<_>>();
+    match &**ty {
+        IrType::Named { name, args, .. } if args.is_empty() => name.clone(),
+        IrType::Named { name, args, .. } => {
+            let args = args.iter().map(|ty| match &**ty {
+                IrType::Named { args, .. } if !args.is_empty() => format!("({})", written(ty)),
+                _ => written(ty),
+            });
+            format!("{name} {}", args.collect::<Vec<_>>().join(" "))
+        }
+        IrType::Tuple(items) => format!("({})", all(items).join(", ")),
+        IrType::Record { fields, .. } => {
+            let fields = fields
+                .iter()
+                .map(|(label, ty)| format!("{label} : {}", written(ty)));
+            format!("{{ {} }}", fields.collect::<Vec<_>>().join("; "))
+        }
+        other => other.to_string(),
     }
 }
 

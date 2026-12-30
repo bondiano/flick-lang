@@ -21,7 +21,7 @@ use crate::explored::Explored;
 use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence};
 use crate::steps::walk;
-use crate::value::{alike, refusal, shown};
+use crate::value::{alike, refusal, refused, shown};
 
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
 
@@ -438,19 +438,11 @@ impl Checker<'_> {
             self.seen.redacted += 1;
             return Ok(());
         };
-        let same = match (refusal(self.machine, text), why) {
-            (Some((name, reason)), Term::Con(con, given)) if name == con.name => {
-                match (&reason, &given[..]) {
-                    (Some(reason), [given]) => alike(reason, given),
-                    (reason, given) => reason.is_none() && given.is_empty(),
-                }
-            }
-            _ => false,
-        };
-        if same {
+        let expected = refused(why);
+        if refusal(self.machine, text).as_ref() == Some(&expected) {
             Ok(())
         } else {
-            Err(self.differs(line, "the reason", text, &why.to_string()))
+            Err(self.differs(line, "the reason", text, &expected))
         }
     }
 

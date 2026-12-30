@@ -16,13 +16,13 @@ fn record(dir: &Path, digest: &str) -> String {
     String::from_utf8(out.stdout).expect("a text")
 }
 
-fn digest(dir: &Path) -> String {
-    let out = flick_in(dir, &["inspect", "--emit", "machine", "Shop.Upload"]);
+pub fn digest(dir: &Path, module: &str) -> String {
+    let out = flick_in(dir, &["inspect", "--emit", "machine", module]);
     let machine: Value = serde_json::from_slice(&out.stdout).expect("a description");
     machine["digest"].as_str().expect("a digest").to_owned()
 }
 
-fn check(dir: &Path, text: &str, args: &[&str], code: i32) -> String {
+pub fn check(dir: &Path, text: &str, args: &[&str], code: i32) -> String {
     fs::write(dir.join("run.trace"), text).expect("write");
     let args = [&["spec", "trace", "run.trace"], args].concat();
     let out = flick_in(dir, &args);
@@ -34,7 +34,7 @@ fn check(dir: &Path, text: &str, args: &[&str], code: i32) -> String {
 #[test]
 fn a_recorded_run_is_checked_against_the_machine() {
     let dir = example("traced-upload", "examples/traced-upload");
-    let run = record(&dir, &digest(&dir));
+    let run = record(&dir, &digest(&dir, "Shop.Upload"));
 
     let good = check(&dir, &run, &[], 0);
     assert!(good.contains("conforms  run.trace"), "{good}");
@@ -61,7 +61,7 @@ fn a_recorded_run_is_checked_against_the_machine() {
 #[test]
 fn the_check_of_a_run_is_evidence_that_can_be_repeated() {
     let dir = example("traced-upload", "examples/traced-upload-again");
-    let run = record(&dir, &digest(&dir));
+    let run = record(&dir, &digest(&dir, "Shop.Upload"));
     let kept = check(&dir, &run, &["--json"], 0);
     described(&kept);
     fs::write(dir.join("run.json"), kept).expect("write");

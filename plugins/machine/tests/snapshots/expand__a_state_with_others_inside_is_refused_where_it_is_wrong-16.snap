@@ -2,4 +2,4 @@
 source: plugins/machine/tests/expand.rs
 expression: errors(&body)
 ---
-refused `Open`: a second rule for `Open + Push`: one rule decides a pair, with `if` in its expressions where it needs more cases
+refused `Open x`: `Open` holds states, and no value of its own

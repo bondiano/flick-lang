@@ -12,6 +12,7 @@ use flick_plugin::{
 
 mod chart;
 mod code;
+mod drawn;
 mod editor;
 mod layout;
 mod part;

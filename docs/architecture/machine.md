@@ -64,16 +64,21 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Names | Different at every depth. A rule names a state without its path; a `spec` and the graph write `Open.Dirty`. | #2417 §5 |
 | Priority | The innermost state with a rule whose condition holds. A false condition falls through to the state around, `reject` does not. One rule for a state and an event at each depth, so nothing is ambiguous. | #2419 |
 | Order | Exits from the inside out, on the data before the rule; the commands of the rule; entries from the outside in, on the data after it. What two paths have in common is neither left nor entered. | #2417 §5, SCXML |
-| Self-transition | `stay` leaves nothing, `reenter X` leaves `X`. `-> X` from inside `X` is refused, as readers of SCXML and of UML expect different things of it. | #2419 |
+| Self-transition | `stay` leaves nothing, `reenter X` leaves `X`. `-> X` in a rule of `X` is refused when `X` holds states or has work on `entry` or `exit`, as readers of SCXML and of UML expect different things of it. A rule of a state around may lead to an active leaf: what the paths have in common stays, so no work runs. | #2417 §5, #2419 |
 | Internal events | A type of their own, which no caller can send. A queue, first in first out, taken to its end before the answer. The start works the same way and counts as one rule. | #2419 |
 | `limits` | Both numbers are required with `internal`, 1 to 100. They bound the program, not only a search. | #2419 |
 | An input that does not settle | `Fault`: no state and no commands. The three ways are told apart. | #2419 |
 | `step` or `try_step` | `step` when the plugin shows that every input settles, with any answer of the conditions; `try_step` otherwise. The check is over the rules by name and may refuse a machine whose conditions exclude the fault. | #2419 |
 | `try_start` | None. A start that may not settle is refused in the block: a program could do nothing with a machine that has no first state. | differs from the proposal in #2419 |
 | `internal events settle` | A condition that `flick spec verify` adds. It names the input, the single rules and, for a loop, the state and queue that come back. More rules than `microsteps` without such a repetition is no loop. | #2419 |
-| The graph | One transition for a stable state and an event, with the commands of the whole step: the projection to a flat machine. The single rules are in `model.chart`. Ids are the path and the event, `Open.Dirty+Close`. A flat machine keeps its ids, digest and code. | #2419, #2446 |
+| The graph | One transition for a stable state and an event, with the commands of the whole step: the projection to a flat machine. `rules` has the single ones as the block has them, with a target and no work of other states. Ids are the path and the event, `Open.Dirty+Close`. A flat machine keeps its ids, digest and code. | #2419, #2446 |
+| Where the graph has its rules from | `chart`, a value of the block marked `@label chart`: its states and rules by their names, and the functions of each depth that `step` calls. A name in it stands where the source has it, so its place is that of the rule. A machine made by hand has none, and its graph has states and transitions alone. | #2446 |
+| Version of the graph | `graph.version`, apart from `semantics`: that says what `model` means, this how the graph is written. | #2446 |
+| Source map | Beside the graph, never in it or in an interface: the graph says the same after a change of layout. It has the SHA-256 of its text, and in another text its places say nothing. | #2446 |
+| Why a decision | `Machine.Inspect.explain` asks the functions in `chart`, each once, and is no second reading of the rules. `chart` has code only in a program that uses it. | #2446 |
 | A long chain | The step as one term may be too large to read when its length depends on data. The rule is then `Unsupported` in the graph; a search still follows it by the single rules. | #2419 |
-| A path in the graph | Read from the types: a state that holds a type with its own name, of the same module. So `state Failed Failed` of a flat machine, where the module has `type Failed = Timeout \| Lost`, is written `Failed.Timeout` too. | |
+| A path in the graph | Which states hold others is read from `chart`, not guessed from the types: `state Failed Failed` of a flat machine, where the module has a `type Failed`, holds a value. | #2446 |
+| Names that a block may not give to such a state | Those of the types of the block, and `Never`. | #2419 |
 
 ## Specs
 

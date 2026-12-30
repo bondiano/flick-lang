@@ -2,4 +2,4 @@
 source: plugins/machine/tests/expand.rs
 expression: errors(&body)
 ---
-refused `High`: `High` is never active here: write `-> High`
+refused `Low`: `Low` may be active already: write `reenter Low` to leave it and enter it again, or `stay` to keep the state

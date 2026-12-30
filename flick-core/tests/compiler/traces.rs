@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::specs::{read, upload};
 
 mod attempts;
+mod refusals;
 
 const NONE: &str = "spec None for Upload {
   scenario \"starts\" {

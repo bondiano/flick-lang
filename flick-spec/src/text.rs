@@ -71,9 +71,29 @@ impl fmt::Display for Path<'_> {
     }
 }
 
+/// The one of `phases` that a value is in, and the part of the value that says
+/// so. What the last state of a path holds is no part of its name.
+pub fn innermost<'t>(phases: &[String], value: &'t Term) -> (String, &'t Term) {
+    let mut name = String::new();
+    let mut at = value;
+    while let Term::Con(con, fields) = at {
+        name.push_str(&con.name);
+        match &fields[..] {
+            [held] if !phases.contains(&name) => at = held,
+            _ => break,
+        }
+        name.push('.');
+    }
+    (name, at)
+}
+
+pub fn phase_of(phases: &[String], value: &Term) -> String {
+    innermost(phases, value).0
+}
+
 /// The phase inside this one: what a constructor holds whose one field is of
 /// a type with its name.
-pub fn inside(phase: &Term) -> Option<&Term> {
+fn inside(phase: &Term) -> Option<&Term> {
     let Term::Con(con, fields) = phase else {
         return None;
     };

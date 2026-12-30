@@ -16,6 +16,7 @@ mod graph;
 mod layout;
 mod literal;
 mod machine;
+pub mod outline;
 mod read;
 mod system;
 mod term;
@@ -23,12 +24,12 @@ mod text;
 
 pub use chart::{Chart, End, Inside, Microstep};
 pub use decide::Decision;
-pub use graph::{Accepted, Completion, Graph, Phase, Transition};
+pub use graph::{Accepted, GRAPH, Graph, Named, Transition};
 pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, reached, same_model};
 pub use read::Reader;
 pub use system::System;
 pub use term::{Con, Given, Place, Term, Unsupported};
-pub use text::Path;
+pub use text::{Path, phase_of};
 
 /// The version of what the terms of a description mean. It changes when the
 /// same description would be read as another machine.

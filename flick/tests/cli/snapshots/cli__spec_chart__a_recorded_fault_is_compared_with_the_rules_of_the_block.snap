@@ -1,0 +1,13 @@
+---
+source: flick/tests/cli/spec_chart.rs
+expression: "check(&dir, &run(\"QueueFull\"), &[], 1)"
+---
+App.Editor as by hand 1 recorded it
+  FAIL      run.trace
+        line 2, turn 1: the reason
+        rule:     src/App/Editor.fl:19:5: Open.Dirty+Close
+        rule:     src/App/Editor.fl:22:3: Open+Close
+        recorded: QueueFull
+        machine:  StepsExceeded
+        1. Close { force = false }: refused as Denied (Unsettled StepsExceeded) in Open.Dirty
+  1 turn, 1 rejected; 1 command, 0 sent; 0 late

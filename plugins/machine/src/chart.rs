@@ -29,8 +29,8 @@ use crate::part::{Case, Target};
 use crate::read::Rule;
 use crate::settle;
 
-mod rules;
-mod steps;
+pub mod rules;
+pub mod steps;
 
 const IN: &str = "State$in";
 const ENTER: &str = "State$enter";
@@ -78,9 +78,7 @@ impl Code<'_> {
         self.steps(sure, &mut decls);
         decls.extend(self.model_of(starts, sure));
         decls.extend(self.checked(sure));
-        if told {
-            decls.extend(self.for_tools());
-        }
+        decls.extend(self.drawn(&depths, starts));
         decls
     }
 
@@ -217,7 +215,8 @@ impl Code<'_> {
     }
 
     /// `match State$data with data -> body`, with the first `data` that the
-    /// user writes in `spans`; `body` alone where there is none.
+    /// user writes in `spans`, which hold no patterns; `body` alone where there
+    /// is none.
     fn reading(&mut self, spans: &[Span], body: NodeId) -> NodeId {
         let Some(data) = &self.declared.data else {
             return body;

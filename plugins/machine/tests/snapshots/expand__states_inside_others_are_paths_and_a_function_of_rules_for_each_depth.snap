@@ -35,9 +35,9 @@ State$first : State
 let State$first = (State$Make State$inOpen)
 State$start : (Machine.Move State Internal Command Reason)
 let State$start = (Machine.Moved (Machine.Accepted State$first State$enterDirty) [])
-start : { state : State; commands : (List Command) }
+start : (Machine.Start State Command)
 /// The state a machine starts in, with the commands it asks for then.
-let start = (Machine.started State$first (State$settled State$start))
+let start = (Machine.started State$inside State$first State$start)
 observe : (State -> View)
 /// What others may see of a state.
 let observe (State$Make State$phase) = { phase = State$phase }
@@ -49,5 +49,6 @@ model : (Machine.Model State Event Command Reason View)
 let model = (Machine.make_started { initial = (start).state; asked = (start).commands; step = step; observe = observe })
 State$machine : (Machine.Checked State Event Never Command Reason View)
 let State$machine = (Machine.checked { model = model; publish = false })
-State$chart : (Machine.Chart State Event Never Internal Command Reason)
-let State$chart = (Machine.chart { start = State$start; ask = (fun State$state State$input -> (State$select State$state (State$Asked State$input))); report = (fun _ _ -> (Machine.Passed (Machine.Rejected Machine.Unhandled))); inside = State$inside })
+chart : (Machine.Chart State Event Never Internal Command Reason View)
+/// The rules one by one, for `Machine.Inspect`.
+let chart = (Machine.chart { places = [(Machine.Place { name = "Open"; initial = true; terminal = false; entry = []; exit = [] }), (Machine.Place { name = "Open.Dirty"; initial = true; terminal = false; entry = [(Machine.Emits "Start")]; exit = [(Machine.Emits "Stop")] }), (Machine.Place { name = "Closed"; initial = false; terminal = true; entry = []; exit = [] })]; rules = [(Machine.Rule { state = "Open"; input = "Close"; condition = Machine.Always; target = Machine.Stays; asks = [(Machine.Raises "Save"), (Machine.Raises "Notify")] }), (Machine.Rule { state = "Open"; input = "Save"; condition = Machine.Always; target = Machine.Stays; asks = [(Machine.Emits "Saved")] }), (Machine.Rule { state = "Open"; input = "Notify"; condition = Machine.Always; target = Machine.Stays; asks = [(Machine.Emits "Notified")] }), (Machine.Rule { state = "Open.Dirty"; input = "Close"; condition = Machine.When; target = (Machine.Enters "Closed"); asks = [] }), (Machine.Rule { state = "Open.Dirty"; input = "Refresh"; condition = Machine.Always; target = (Machine.Reenters "Open.Dirty"); asks = [(Machine.Emits "Flush")] })]; active = (fun (State$Make State$phase) -> (match State$phase with | (Open Dirty) -> ["Open.Dirty", "Open"] | Closed -> ["Closed"])); event = (fun State$input -> (match State$input with | (Close _) -> "Close" | Refresh -> "Refresh")); completion = (fun _ -> ""); internal = (fun State$input -> (match State$input with | Save -> "Save" | Notify -> "Notify")); levels = [{ depth = 2; ask = (fun State$state State$input -> (State$rules2 State$state (State$Asked State$input))); report = Machine.no_rule; tell = (fun State$state State$input -> (State$rules2 State$state (State$Told State$input))) }, { depth = 1; ask = (fun State$state State$input -> (State$rules1 State$state (State$Asked State$input))); report = Machine.no_rule; tell = (fun State$state State$input -> (State$rules1 State$state (State$Told State$input))) }]; start = State$start; ask = (fun State$state State$input -> (State$select State$state (State$Asked State$input))); report = Machine.no_rule; inside = State$inside; observe = observe })

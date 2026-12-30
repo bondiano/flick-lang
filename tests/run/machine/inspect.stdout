@@ -1,0 +1,10 @@
+Close false
+  Close: Open.Dirty Open.Dirty+Close ConditionFailed, Open Open+Close Taken | in Open.Dirty, 0 commands, raised [Save, Notify], waiting [Save, Notify]
+  Save: Open.Dirty - NoRule, Open Open+Save Taken | in Open.Dirty, 1 commands, raised [], waiting [Notify]
+  Notify: Open.Dirty - NoRule, Open Open+Notify Taken | in Open.Dirty, 1 commands, raised [], waiting []
+Close true
+  Close: Open.Dirty Open.Dirty+Close Taken, Open Open+Close NotAsked | in Closed, 1 commands, raised [], waiting []
+Cancel
+  Cancel: Open.Dirty Open.Dirty+Cancel Refused, Open Open+Cancel NotAsked | in Open.Dirty, 0 commands, raised [], waiting []
+Refresh when closed
+  Refresh: Closed - NoRule | in Closed, 0 commands, raised [], waiting []

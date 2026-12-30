@@ -217,6 +217,6 @@ pub fn asks(part: Part<'_>) -> impl Iterator<Item = Part<'_>> {
 }
 
 fn next_ask(part: Part<'_>) -> Option<Part<'_>> {
-    let (_, from) = part.split(|_, t| is_ask(part.text(t)));
+    let (_, from) = part.split(|i, _| is_ask(part, i, true));
     Some(from).filter(|from| !from.tokens.is_empty())
 }

@@ -12,8 +12,7 @@
 //! and the arguments of the type are the types of the state, the event, the
 //! completion, the command, the reason and what `observe` gives, in this
 //! order. `observe` gives a record whose `phase` is a part of the state. A
-//! phase whose one field is of a type of the phase's own name has the phases
-//! of that type inside it.
+//! phase that holds others is a constructor over the type of these.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,9 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::chart::Chart;
 use crate::layout::{Layout, kept};
+use crate::outline::{Outline, State};
 use crate::read::Reader;
 use crate::term::{Con, Given, Place, Term, Unsupported};
-use crate::text::Path;
+use crate::text::phase_of;
 
 /// How an input reaches the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -59,6 +59,8 @@ pub struct Machine {
     /// The phases in the order of their declaration. One inside another is
     /// `Open.Dirty`, and the one around it is none.
     pub phases: Vec<String>,
+    /// The states and the rules by their names, which the graph tells.
+    pub outline: Outline,
     /// The command each completion is of.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settles: BTreeMap<String, String>,
@@ -119,12 +121,11 @@ pub enum Outcome {
 }
 
 /// Reads the machine that `name` of `module` is. `chart` is the module and the
-/// name of the value that holds its single rules, when there is one. An error says what of the machine as a whole
-/// has no description.
+/// name of the value that holds its single rules, which one that is no block
+/// has not. An error says what of the machine as a whole has no description.
 pub fn machine(
     reader: &mut Reader<'_>,
-    module: &str,
-    name: &str,
+    (module, name): (&str, &str),
     chart: Option<(&str, &str)>,
 ) -> Result<Machine, Unsupported> {
     let (ty, at) = declared(reader, module, name)
@@ -148,8 +149,35 @@ pub fn machine(
             }));
         }
     };
-    let layout = Layout::new(reader, state, phase)
+    let mut outline = Outline::default();
+    let single = match chart {
+        Some((module, name)) => {
+            let (types, at) = declared(reader, module, name)
+                .ok_or_else(|| missing("rules of a type that is not known", Some(at)))?;
+            let parts = reader.global(module, name, at).part_of_one();
+            let named = |ty: &TypeRef, input: &str| {
+                let mut all = constructors(reader, ty).into_iter();
+                all.any(|(con, _)| con.name == input)
+            };
+            let channel = |input: &str| match input {
+                input if named(event, input) => Channel::Event,
+                input if named(completion, input) => Channel::Completion,
+                _ => Channel::Internal,
+            };
+            outline = Outline::new(&parts, channel, at)?;
+            Some((types, parts, at))
+        }
+        None => None,
+    };
+    let layout = Layout::new(reader, &outline, state, phase)
         .ok_or_else(|| missing("a state without phases of its own", Some(at)))?;
+    if single.is_none() {
+        outline.states = layout
+            .names()
+            .iter()
+            .map(|name| State::flat(name))
+            .collect();
+    }
 
     let settled = parts.clone().field("settles");
     let mut settles = BTreeMap::new();
@@ -162,8 +190,7 @@ pub fn machine(
     }
 
     for input in [event, completion] {
-        let none = matches!(&**input, IrType::Named { name, .. } if name == "Never");
-        if constructors(reader, input).is_empty() && !none {
+        if constructors(reader, input).is_empty() && !is_never(input) {
             let what = "a type of events or completions without constructors of its own";
             return Err(missing(what, Some(at)));
         }
@@ -177,7 +204,8 @@ pub fn machine(
         ],
         at,
     );
-    let chart = chart.map(|(module, name)| Chart::new(reader, &layout, module, name));
+    let single = single.filter(|(types, ..)| types.get(3).is_some_and(|ty| !is_never(ty)));
+    let chart = single.map(|(types, parts, at)| Chart::new(reader, &layout, &types, parts, at));
     let chart = chart.transpose()?;
     let mut types = vec![state, event, completion, command, reason, view];
     types.extend(chart.iter().map(|chart| &chart.internal));
@@ -192,7 +220,8 @@ pub fn machine(
         initial: kept(initial, Place(Some(at))),
         asked: kept(asked, Place(Some(at))),
         observe: kept(observe, Place(Some(at))),
-        phases: layout.names(),
+        phases: layout.names().to_vec(),
+        outline,
         settles,
         rules,
         chart,
@@ -204,7 +233,7 @@ impl Machine {
     /// The phase the machine starts in.
     pub fn initial_phase(&self) -> Option<&str> {
         let shown = self.observe.clone().given(Given::State, &self.initial);
-        let name = Path(&shown.field("phase")).to_string();
+        let name = phase_of(&self.phases, &shown.field("phase"));
         let phase = self.phases.iter().find(|phase| **phase == name);
         phase.map(String::as_str)
     }
@@ -255,6 +284,10 @@ impl Case {
         })
         .or_else(|| self.raised.unknown())
     }
+}
+
+fn is_never(ty: &TypeRef) -> bool {
+    matches!(&**ty, IrType::Named { name, .. } if name == "Never")
 }
 
 pub fn missing(what: &str, at: Option<Span>) -> Unsupported {

@@ -128,8 +128,8 @@ impl<'a> Descriptions<'a> {
             .map(|(value, code)| {
                 let of = state(&reader, &value);
                 let chart = charts.iter().find(|chart| state(&reader, chart) == of);
-                let chart = chart.map(|chart| (chart.code.as_str(), chart.name.as_str()));
-                let machine = machine(&mut reader, &value.code, &value.name, chart);
+                let chart = chart.map(|chart| (&*chart.code, &*chart.name));
+                let machine = machine(&mut reader, (&value.code, &value.name), chart);
                 let types = machine.as_ref().ok().map(|machine| &machine.types);
                 FoundMachine {
                     digest: types

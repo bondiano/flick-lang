@@ -91,6 +91,19 @@ fn compile(
     (machines(&compilation.modules), published.collect(), sources)
 }
 
+/// The only machine of a project.
+pub fn only(files_of: &[(&str, &str)], sources: &mut SourceMap) -> FoundMachine {
+    let mut found = machines(&compiled(files_of, sources).modules);
+    assert_eq!(found.len(), 1);
+    found.remove(0)
+}
+
+/// The interface of a module as a build writes it.
+pub fn interface(files_of: &[(&str, &str)], module: &str) -> Interface {
+    let (_, mut published, _) = compile(files_of);
+    published.remove(module).expect("the module")
+}
+
 /// The machine of `App.Door` with its interface, and the place of the first
 /// code no term says as `line:column`.
 fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) {

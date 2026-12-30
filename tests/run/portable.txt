@@ -446,6 +446,7 @@ codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/editor
+machine/inspect
 machine/nested_upload
 machine/order
 machine/upload

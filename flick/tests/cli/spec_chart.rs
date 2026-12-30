@@ -4,6 +4,7 @@ use std::fs;
 
 use super::spec_command::{LIB, PACKAGES};
 use super::spec_policy::{described, spec};
+use super::spec_trace::{check, digest};
 use crate::common::project;
 
 const EDITOR: &str = "module App.Editor exposing (..)
@@ -80,4 +81,25 @@ fn spec_shows_each_rule_that_one_event_takes() {
     fs::write(&editor, EDITOR).expect("write");
     let [other, _] = spec(&dir, &["replay", "found.json"], 1);
     insta::assert_snapshot!(other);
+}
+
+/// Each rule that has its say on the event is shown where the block has it.
+#[test]
+fn a_recorded_fault_is_compared_with_the_rules_of_the_block() {
+    let manifest = format!("{LIB}{PACKAGES}");
+    let editor = EDITOR.replace("microsteps = 3", "microsteps = 2");
+    let files = [("flick.toml", &*manifest), ("src/App/Editor.fl", &*editor)];
+    let dir = project("spec_chart_trace", &files);
+    let digest = digest(&dir, "App.Editor");
+    let run = |why: &str| {
+        format!(
+            r#"{{"format":"flick-machine-trace","version":1,"machine":{{"name":"App.Editor","digest":"{digest}"}},"adapter":{{"name":"by hand","version":"1"}}}}
+{{"_tag":"Turn","_0":{{"turn":1,"input":{{"_tag":"Event","_0":{{"_tag":"Shown","_0":"Close {{ force = false }}"}}}},"decided":{{"_tag":"Refused","_0":{{"_tag":"Shown","_0":"{why}"}}}}}}}}
+{{"_tag":"End","_0":{{"turns":1,"lines":1}}}}
+"#
+        )
+    };
+    let same = check(&dir, &run("StepsExceeded"), &[], 0);
+    assert!(same.contains("conforms  run.trace"), "{same}");
+    insta::assert_snapshot!(check(&dir, &run("QueueFull"), &[], 1));
 }

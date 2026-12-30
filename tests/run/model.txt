@@ -199,6 +199,7 @@ codegen/compound_assign
 codegen/private_recursion
 codegen/library_loops
 machine/editor
+machine/inspect
 machine/nested_upload
 machine/order
 machine/upload

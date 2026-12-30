@@ -10,8 +10,9 @@ use super::{Machine, Next, Outcome};
 use crate::part::{Read, Target, Update};
 use crate::settle;
 
-/// The types of a block, which a state that holds others is one more of.
-const TYPES: [&str; 9] = [
+/// The types of a block, which a state that holds others is one more of, and
+/// the one that stands for those it does not have.
+const TYPES: [&str; 10] = [
     "Phase",
     "Event",
     "Internal",
@@ -21,6 +22,7 @@ const TYPES: [&str; 9] = [
     "State",
     "View",
     "Path",
+    "Never",
 ];
 
 struct Check<'a> {
@@ -195,8 +197,9 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// Where a rule for `source` leads: a state that holds others may be the
-    /// active one already, and then its name alone says too little.
+    /// Where a rule for `source` leads: a state that holds others, or has work
+    /// on `entry` or `exit`, may be the active one already, and then its name
+    /// alone does not say whether it is left.
     fn leads(&mut self, source: usize, next: &Next) {
         let (target, again) = match next {
             Next::Stay(_) => return,
@@ -207,10 +210,16 @@ impl<'a> Check<'a> {
         let related = place.is_some_and(|place| {
             self.machine.path(source).contains(&place) || self.machine.path(place).contains(&source)
         });
+        let works = |place: usize| {
+            let body = self.machine.states[place].body.as_ref();
+            body.is_some_and(|body| !body.entry.is_empty() || !body.exit.is_empty())
+        };
+        let unclear =
+            |place: usize| self.machine.is_group(place) || (place == source && works(place));
         let name = self.text(target.name);
         let message = if again && !related {
             format!("`{name}` is never active here: write `-> {name}`")
-        } else if !again && related && place.is_some_and(|place| self.machine.is_group(place)) {
+        } else if !again && related && place.is_some_and(unclear) {
             format!(
                 "`{name}` may be active already: write `reenter {name}` to leave it and enter it again, or `stay` to keep the state"
             )

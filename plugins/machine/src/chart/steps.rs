@@ -1,18 +1,17 @@
 //! The functions a program calls, and the machine as one value.
 
-use flick_plugin::{Decl, Expr, Field, NodeId, Pat, Ty};
+use flick_plugin::{Decl, Expr, Field, NodeId, Pat};
 
 use super::ENTER;
 use super::rules::SELECT;
 use crate::code::{ASKED, COMPLETE, Code, DATA, DONE, EITHER, INPUT, MAKE, STATE, STEP, TOLD};
 use crate::read::Limits;
 
-const INSIDE: &str = "State$inside";
+pub const INSIDE: &str = "State$inside";
 const SETTLED: &str = "State$settled";
 const FIRST: &str = "State$first";
-const START: &str = "State$start";
+pub const START: &str = "State$start";
 const MOVE: &str = "State$move";
-const CHART: &str = "State$chart";
 
 impl Code<'_> {
     pub fn input_type(&mut self) -> NodeId {
@@ -29,22 +28,21 @@ impl Code<'_> {
         [self.signed(name, ty), self.defined(name, params, body)]
     }
 
-    fn signed(&mut self, name: &str, ty: NodeId) -> NodeId {
+    pub fn signed(&mut self, name: &str, ty: NodeId) -> NodeId {
         self.b.decl(Decl::Signature {
             name: name.into(),
             ty,
         })
     }
 
-    /// `State$select state (wrap input)`.
-    fn selected(&mut self, wrap: Option<&str>) -> NodeId {
-        let input = self.name(INPUT);
-        let input = match wrap.filter(|_| self.wraps()) {
-            Some(wrap) => self.call(wrap, vec![input]),
-            None => input,
-        };
+    /// `function state (wrap input)`.
+    fn selected(&mut self, function: &str, wrap: &str) -> NodeId {
+        let mut input = self.name(INPUT);
+        if self.wraps() {
+            input = self.call(wrap, vec![input]);
+        }
         let state = self.name(STATE);
-        self.call(SELECT, vec![state, input])
+        self.call(function, vec![state, input])
     }
 
     /// `let State$inside = { queue = 2; microsteps = 3; tell = fun … }`.
@@ -57,7 +55,7 @@ impl Code<'_> {
             },
             |(limits, _)| *limits,
         );
-        let tell = self.telling(TOLD);
+        let tell = self.telling(SELECT, TOLD);
         // both are at most a hundred
         #[allow(clippy::cast_precision_loss)]
         let [queue, microsteps] = [queue, microsteps].map(|n| self.b.expr(Expr::Number(n as f64)));
@@ -66,14 +64,14 @@ impl Code<'_> {
         self.defined(INSIDE, Vec::new(), body)
     }
 
-    /// `fun state input -> State$select state (wrap input)`.
-    fn telling(&mut self, wrap: &str) -> NodeId {
+    /// `fun state input -> function state (wrap input)`.
+    pub fn telling(&mut self, function: &str, wrap: &str) -> NodeId {
         let params = [STATE, INPUT].map(|n| self.var(n)).into();
-        let body = self.selected(Some(wrap));
+        let body = self.selected(function, wrap);
         self.b.expr(Expr::Lambda { params, body })
     }
 
-    fn recorded(&mut self, fields: Vec<(&str, NodeId)>) -> NodeId {
+    pub fn recorded(&mut self, fields: Vec<(&str, NodeId)>) -> NodeId {
         let fields = (fields.into_iter())
             .map(|(label, value)| Field {
                 label: label.into(),
@@ -133,25 +131,14 @@ impl Code<'_> {
         if !asks {
             return false;
         }
-        let moved = self.name(START);
-        let settled = if machine.internal.is_empty() {
-            let decision = self.call("Machine.decided", vec![moved]);
-            self.call("Ok", vec![decision])
+        let inside = if machine.internal.is_empty() {
+            "Machine.alone"
         } else {
-            self.call(SETTLED, vec![moved])
+            INSIDE
         };
-        let state = self.name(FIRST);
-        let body = self.call("Machine.started", vec![state, settled]);
-        let state = self.ty("State");
-        let command = self.applied("List", &["Command"]);
-        let ty = self.b.ty(Ty::Record(
-            [("state", state), ("commands", command)]
-                .map(|(label, value)| Field {
-                    label: label.into(),
-                    value,
-                })
-                .into(),
-        ));
+        let arguments = [inside, FIRST, START].map(|n| self.name(n)).into();
+        let body = self.call("Machine.started", arguments);
+        let ty = self.applied("Machine.Start", &["State", "Command"]);
         decls.push(self.signed("start", ty));
         let held = self.defined("start", Vec::new(), body);
         let about = "The state a machine starts in, with the commands it asks for then.";
@@ -170,13 +157,18 @@ impl Code<'_> {
         }
         for (name, input, wrap, about) in kinds {
             self.b.at(self.block.whole());
-            let selected = self.selected(Some(wrap));
+            let selected = self.selected(SELECT, wrap);
             let mut body = if told {
                 self.call(SETTLED, vec![selected])
             } else {
                 self.call("Machine.decided", vec![selected])
             };
-            let mut result = self.applied("Machine.Decision", &["State", "Command", "Reason"]);
+            let kind = if told && !sure {
+                "Machine.Tried"
+            } else {
+                "Machine.Decision"
+            };
+            let result = self.applied(kind, &["State", "Command", "Reason"]);
             let mut name = name.to_owned();
             let mut about = about.to_owned();
             if told && sure {
@@ -184,12 +176,6 @@ impl Code<'_> {
             } else if told {
                 name = format!("try_{name}");
                 about.push_str(" An `Err` says why the internal events came to no end: no state and no command of that input counts.");
-                let function = self.ty("Result");
-                let fault = self.ty("Machine.Fault");
-                result = self.b.ty(Ty::Apply {
-                    function,
-                    arguments: vec![fault, result],
-                });
             }
             let input = self.ty(input);
             let [signature, held] = self.over(&name, input, result, body);
@@ -217,39 +203,5 @@ impl Code<'_> {
         let tried = self.call(&format!("try_{name}"), arguments);
         let body = self.call("Machine.or_stopped", vec![tried]);
         self.b.expr(Expr::Lambda { params, body })
-    }
-
-    /// The rules one by one, for the tools that show what is inside a step.
-    pub fn for_tools(&mut self) -> [NodeId; 2] {
-        self.b.at(self.block.whole());
-        let settles = !self.declared.completions.is_empty();
-        let completion = if settles { "Completion" } else { "Never" };
-        let arguments = [
-            "State", "Event", completion, "Internal", "Command", "Reason",
-        ];
-        let ty = self.applied("Machine.Chart", &arguments);
-        let start = self.name(START);
-        let ask = self.telling(ASKED);
-        let report = if settles {
-            self.telling(DONE)
-        } else {
-            let params = (0..2).map(|_| self.b.pat(Pat::Wildcard)).collect();
-            let refused = self.refused("Machine.Unhandled");
-            let body = self.call("Machine.Passed", vec![refused]);
-            self.b.expr(Expr::Lambda { params, body })
-        };
-        let inside = self.name(INSIDE);
-        let parts = [
-            ("start", start),
-            ("ask", ask),
-            ("report", report),
-            ("inside", inside),
-        ];
-        let parts = self.recorded(parts.into());
-        let body = self.call("Machine.chart", vec![parts]);
-        [
-            self.signed(CHART, ty),
-            self.defined(CHART, Vec::new(), body),
-        ]
     }
 }

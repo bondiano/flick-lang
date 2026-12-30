@@ -15,6 +15,8 @@ mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
 #[cfg(feature = "native-project")]
+mod machine_source;
+#[cfg(feature = "native-project")]
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
@@ -68,6 +70,8 @@ pub use load::{
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
+#[cfg(feature = "native-project")]
+pub use machine_source::{MachineSource, Position, Range, RuleRange};
 #[cfg(feature = "native-project")]
 pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,

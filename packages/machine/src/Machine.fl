@@ -2,30 +2,42 @@
 /// a `Model` for code that takes any machine, and a `Path` of requests from
 /// one of its states to another. Nothing here runs an effect.
 module Machine exposing (
-  Chart,
+  Ask(..),
+  Chart(..),
   Checked,
+  Condition(..),
   Decision(..),
   Fault(..),
+  Level,
   Model,
   Move(..),
   Path,
+  Place(..),
   Refusal(..),
+  Rule(..),
+  Start,
   Stopped(..),
+  Target(..),
+  Tried,
   Walk(..),
+  alone,
   chart,
   checked,
   checked_completions,
+  crowded,
   decided,
   initial,
   make,
   make_started,
   map_command,
   map_view,
+  no_rule,
   observe,
   or_stopped,
   passed_on,
   request,
   settle,
+  single,
   start,
   started,
   step,
@@ -84,7 +96,7 @@ make_started :
 let make_started parts = Started parts
 
 /// The state the machine starts in, with the commands it asks for then.
-start : Model state event command reason view -> { state : state; commands : List command }
+start : Model state event command reason view -> Start state command
 let start = fun
   | Model model -> { state = model.initial; commands = [] }
   | Started model -> { state = model.initial; commands = model.asked }
@@ -316,34 +328,121 @@ let or_stopped = fun
   | Ok (Rejected Terminal) -> Rejected Terminal
   | Err fault -> Rejected (Denied (Unsettled fault))
 
-/// The start of a machine that asks for work when it starts. Its block has
-/// shown that the start settles, so `first` is never the answer.
+/// What a `try_step` gives: a decision, or why there is none.
+type alias Tried state command reason = Result Fault (Decision state command reason)
+
+/// The state a machine starts in, with the commands it asks for then.
+type alias Start state command = { state : state; commands : List command }
+
+/// The start of a machine that asks for work when it starts, by what entering
+/// the first state makes of it. The block has shown that the start settles, so
+/// `first` is never the answer.
 started :
+  Inside state event command reason ->
   state ->
-  Result Fault (Decision state command reason) ->
-  { state : state; commands : List command }
-let started first = fun
+  Move state event command reason ->
+  Start state command
+let started inside first move =
+  match settle inside move with
   | Ok (Accepted state commands) -> { state; commands }
   | _ -> { state = first; commands = [] }
 
-/// The single rules of a machine with internal events, for the tools that
-/// show each step inside a decision. A program has no use for it.
-@label chart
-type Chart state event completion internal command reason =
-  | Chart {
-    start : Move state internal command reason
-    ask : state -> event -> Move state internal command reason
-    report : state -> completion -> Move state internal command reason
-    inside : Inside state internal command reason
+/// What `emit` or `raise` of a block gives, by its name.
+type Ask = Emits String | Raises String
+
+/// A state of a block by its path, `Open.Dirty`. `initial` is one that is
+/// entered with the state around it, or that the machine starts in.
+type Place =
+  | Place {
+    name : String
+    initial : Bool
+    terminal : Bool
+    entry : List Ask
+    exit : List Ask
   }
 
-/// What a block with internal events keeps in its module for these tools.
-chart :
-  {
+/// Whether a rule of a block has a condition.
+type Condition = Always | When
+
+/// Where a rule of a block leads: `stay`, a state, `reenter` or `reject`.
+type Target = Stays | Enters String | Reenters String | Rejects
+
+/// A rule of a block: the path of its state, the name of its input, and what
+/// it asks for itself, without the work of the states it leaves and enters.
+type Rule =
+  | Rule {
+    state : String
+    input : String
+    condition : Condition
+    target : Target
+    asks : List Ask
+  }
+
+/// The rules of the states with `depth - 1` others around them.
+type alias Level state event completion internal command reason = {
+  depth : Int
+  ask : state -> event -> Move state internal command reason
+  report : state -> completion -> Move state internal command reason
+  tell : state -> internal -> Move state internal command reason
+}
+
+/// The states and the rules of a machine one by one, for `Machine.Inspect` and
+/// for the tools that draw one or show each step inside a decision. `active`
+/// gives the paths of the active states, the innermost first, as `levels`
+/// has its rules. `ask` and `report` give what the first rule makes of an
+/// input.
+@label chart
+type Chart state event completion internal command reason view =
+  | Chart {
+    places : List Place
+    rules : List Rule
+    active : state -> List String
+    event : event -> String
+    completion : completion -> String
+    internal : internal -> String
+    levels : List (Level state event completion internal command reason)
     start : Move state internal command reason
     ask : state -> event -> Move state internal command reason
     report : state -> completion -> Move state internal command reason
     inside : Inside state internal command reason
+    observe : state -> view
+  }
+
+/// What a block gives as `chart`.
+chart :
+  {
+    places : List Place
+    rules : List Rule
+    active : state -> List String
+    event : event -> String
+    completion : completion -> String
+    internal : internal -> String
+    levels : List (Level state event completion internal command reason)
+    start : Move state internal command reason
+    ask : state -> event -> Move state internal command reason
+    report : state -> completion -> Move state internal command reason
+    inside : Inside state internal command reason
+    observe : state -> view
   } ->
-  Chart state event completion internal command reason
+  Chart state event completion internal command reason view
 let chart parts = Chart parts
+
+/// The rules for an input that a machine does not have.
+no_rule : state -> input -> Move state event command reason
+let no_rule _ _ = Passed (Rejected Unhandled)
+
+/// The rules of a machine of one depth, by the function that decides.
+single :
+  (state -> input -> Decision state command reason) ->
+  state ->
+  input ->
+  Move state event command reason
+let single decide state input =
+  match decide state input with
+  | Rejected Unhandled -> Passed (Rejected Unhandled)
+  | Rejected GuardFailed -> Passed (Rejected GuardFailed)
+  | decision -> Moved decision []
+
+/// The bounds of a machine without internal events.
+alone : Inside state event command reason
+let alone = { queue = 0; microsteps = 1; tell = no_rule }

@@ -3,7 +3,7 @@
 
 use crate::machine::{Channel, Machine, Outcome, Rule};
 use crate::term::{Given, Place, Term, Unsupported};
-use crate::text::Path;
+use crate::text::phase_of;
 
 /// What the machine makes of one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ impl Machine {
 
     /// The rule for an input in the phase of a shown state.
     pub fn rule(&self, channel: Channel, shown: &Term, input: &Term) -> Option<&Rule> {
-        found(&self.rules, channel, shown, input)
+        found((&self.rules, &self.phases), channel, shown, input)
     }
 
     /// Decides an input as the program does.
@@ -38,7 +38,7 @@ impl Machine {
         input: &Term,
     ) -> Result<Decision, Unsupported> {
         let shown = self.show(state)?;
-        let decided = one_rule(&self.rules, channel, &shown, state, input);
+        let decided = one_rule((&self.rules, &self.phases), channel, &shown, state, input);
         match (decided, &self.chart) {
             (Ok((decision, _)), _) => Ok(decision),
             // a long chain of internal events is no one term
@@ -51,19 +51,25 @@ impl Machine {
     }
 }
 
-fn found<'a>(rules: &'a [Rule], channel: Channel, shown: &Term, input: &Term) -> Option<&'a Rule> {
+fn found<'a>(
+    (rules, phases): (&'a [Rule], &[String]),
+    channel: Channel,
+    shown: &Term,
+    input: &Term,
+) -> Option<&'a Rule> {
     let Term::Con(input, _) = input else {
         return None;
     };
-    let phase = Path(&shown.clone().field("phase")).to_string();
+    let phase = phase_of(phases, &shown.clone().field("phase"));
     (rules.iter())
         .find(|rule| rule.channel == channel && rule.phase == phase && rule.input == input.name)
 }
 
-/// What the one of `rules` for an input decides, with what it raises. `shown`
-/// is what the machine shows of the state.
+/// What the one of `rules` for an input decides, with what it raises. The
+/// rules go with the names of the phases, and `shown` is what the machine
+/// shows of the state.
 pub fn one_rule(
-    rules: &[Rule],
+    rules: (&[Rule], &[String]),
     channel: Channel,
     shown: &Term,
     state: &Term,

@@ -8,20 +8,21 @@
 //! - `ask` and `report`, what one rule makes of an event or a completion
 //! - `inside`, a record of `tell`, the same for an internal event, `queue`,
 //!   how many of these may wait, and `microsteps`, how many rules may run
+//! - `places` and `rules`, which [`Outline`](crate::outline::Outline) reads
 //!
-//! and the arguments of the type are the types of the state, the event, the
-//! completion, the internal event, the command and the reason. What a rule
-//! makes is `Moved` over a decision and the events raised, or `Passed` over a
-//! refusal.
+//! and the first six arguments of the type are the types of the state, the
+//! event, the completion, the internal event, the command and the reason. What
+//! a rule makes is `Moved` over a decision and the events raised, or `Passed`
+//! over a refusal.
 
 use std::collections::HashMap;
 
-use flick_ir::{Lit, TypeRef};
+use flick_ir::{Lit, Span, TypeRef};
 use serde::{Deserialize, Serialize};
 
 use crate::decide::{Decision, one_rule};
 use crate::layout::Layout;
-use crate::machine::{Case, Channel, Machine, Rule, declared, missing};
+use crate::machine::{Case, Channel, Machine, Rule, missing};
 use crate::read::Reader;
 use crate::term::{Term, Unsupported};
 
@@ -104,19 +105,17 @@ pub enum End {
 }
 
 impl Chart {
+    /// `types` are the arguments of the type, and `parts` the record.
     pub(crate) fn new(
         reader: &mut Reader<'_>,
         layout: &Layout,
-        module: &str,
-        name: &str,
+        types: &[TypeRef],
+        parts: Term,
+        at: Span,
     ) -> Result<Chart, Unsupported> {
-        let (ty, at) = declared(reader, module, name)
-            .ok_or_else(|| missing("internal events of a type that is not known", None))?;
-        let [_, event, completion, internal, _, reason] = &ty[..] else {
+        let [_, event, completion, internal, _, reason, ..] = types else {
             return Err(missing("internal events of another shape", Some(at)));
         };
-        reader.refresh();
-        let parts = reader.global(module, name, at).part_of_one();
         let inside = parts.clone().field("inside");
         let limit = |label: &str| match inside.clone().field(label) {
             Term::Lit(Lit::Int(limit)) => usize::try_from(limit).ok(),
@@ -161,7 +160,13 @@ impl Chart {
         let mut waiting = Vec::new();
         let end = loop {
             let shown = machine.show(&state)?;
-            let (decision, raised) = one_rule(&self.rules, channel, &shown, &state, &input)?;
+            let (decision, raised) = one_rule(
+                (&self.rules, &machine.phases),
+                channel,
+                &shown,
+                &state,
+                &input,
+            )?;
             let (next, commands) = match decision {
                 Decision::Accepted { state, commands } => (state, commands),
                 Decision::Rejected(_) if steps.is_empty() => break End::Settled,

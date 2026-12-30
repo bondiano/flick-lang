@@ -7,7 +7,11 @@ use flick_plugin::{Block, Compiler, Span, Token, TokenKind};
 use crate::part::{Case, Part, Read, Target, Update, known, refuse};
 
 mod check;
+mod rule;
 mod states;
+
+pub use rule::is_ask;
+use rule::{asks, rule};
 
 pub use states::State;
 
@@ -452,119 +456,4 @@ fn data(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Data> {
         fields.push((label, ty));
     }
     Ok(Data { word, ty, fields })
-}
-
-/// The rule of a clause `on`; one in the braces of the state `within` may
-/// leave out the name of that state.
-fn rule(
-    part: Part<'_>,
-    within: Option<&Case>,
-    names: &Names<'_>,
-    compiler: &mut dyn Compiler,
-) -> Read<Rule> {
-    let (head, _) = part.split(|_, t| matches!(part.text(t), "when" | "->"));
-    let is_first = |cases: &[&Case]| {
-        let first = head.tokens.first().map(|t| part.text(*t));
-        (cases.iter()).any(|case| Some(part.text(case.name)) == first)
-    };
-    let (source, from) = part.split_at("+");
-    let of_state = within.filter(|_| head.split_at("+").1.tokens.is_empty());
-    let from = match (of_state, from.after("+")) {
-        _ if head.split_at("+").1.tokens.is_empty() && is_first(&names.states) => {
-            return refuse(no_clause("always"), head.here());
-        }
-        (Some(_), _) => part,
-        (None, Some(from)) => from,
-        (None, None) => return refuse("expected `state + event` after `on`", source.here()),
-    };
-    let (condition, from) = from.split_at("->");
-    let arrow = from.here().start;
-    let Some(outcome) = from.after("->") else {
-        return refuse("expected `->` and what the rule does", condition.here());
-    };
-    let (input, guard) = condition.split_at("when");
-    let mut pattern = |part: Part<'_>, cases: &[&Case], what: &str| -> Read<(Token, Span)> {
-        let (name, _) = part.con(&format!("the {what} of the rule"))?;
-        known(part.block, cases, name, what)?;
-        let what = "the pattern of the rule";
-        let pattern = part.parsed(what, |start, end| compiler.parse_pat(start, end))?;
-        Ok((name, pattern))
-    };
-    let (phase, source) = match of_state {
-        Some(state) => (state.name, None),
-        None => pattern(source, &names.states, "state").map(|(name, at)| (name, Some(at)))?,
-    };
-    let input = pattern(input, &names.inputs, "event")?;
-    let guard = match guard.after("when") {
-        Some(guard) => Some(guard.expr("the condition of the rule", compiler)?),
-        None => None,
-    };
-    let outcome = if let Some(reason) = outcome.after("reject") {
-        let what = "a reason after `reject`: only `otherwise` rejects without one";
-        Outcome::Reject(reason.expr(what, compiler)?)
-    } else {
-        accepted(outcome, names, compiler)?
-    };
-    Ok(Rule {
-        whole: part.whole(),
-        phase,
-        pattern: source,
-        input,
-        guard,
-        arrow,
-        outcome,
-    })
-}
-
-fn accepted(part: Part<'_>, names: &Names<'_>, compiler: &mut dyn Compiler) -> Read<Outcome> {
-    let (next, from) = part.split(|_, t| is_ask(part.text(t)));
-    let next = match (next.after("stay"), next.after("reenter")) {
-        (Some(rest), _) if rest.tokens.is_empty() => Next::Stay(Vec::new()),
-        (Some(rest), _) => match rest.braced() {
-            Some(inner) => Next::Stay(inner.updates(compiler)?),
-            None => {
-                return refuse(
-                    "expected the changed data in braces after `stay`",
-                    rest.here(),
-                );
-            }
-        },
-        (_, Some(rest)) => Next::Again(rest.target(&names.states, compiler)?),
-        _ => Next::Phase(next.target(&names.states, compiler)?),
-    };
-    let asks = asks(from, names, compiler)?;
-    Ok(Outcome::Accept { next, asks })
-}
-
-pub fn is_ask(word: &str) -> bool {
-    matches!(word, "emit" | "raise")
-}
-
-/// `emit Start raise Loaded`.
-fn asks(mut part: Part<'_>, names: &Names<'_>, compiler: &mut dyn Compiler) -> Read<Vec<Ask>> {
-    let mut asks = Vec::new();
-    loop {
-        let at = part.here().start;
-        let (tells, rest) = match (part.after("emit"), part.after("raise")) {
-            (Some(rest), _) => (false, rest),
-            (_, Some(rest)) => (true, rest),
-            _ => return Ok(asks),
-        };
-        let (value, more) = rest.split(|_, t| is_ask(part.text(t)));
-        let raised = if tells {
-            let (event, _) = value.con("an internal event after `raise`")?;
-            known(part.block, &names.internal, event, "internal event")?;
-            Some(event)
-        } else {
-            None
-        };
-        let what = if tells {
-            "an internal event after `raise`"
-        } else {
-            "a command after `emit`"
-        };
-        let value = value.expr(what, compiler)?;
-        asks.push(Ask { at, value, raised });
-        part = more;
-    }
 }

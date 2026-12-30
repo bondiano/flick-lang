@@ -128,6 +128,24 @@ fn a_clause_takes_a_line_and_keeps_the_breaks_it_was_written_with() {
     assert_eq!(formatted(&once), once);
 }
 
+/// An `else` or an arm at the indent of a clause would begin a new one.
+#[test]
+fn code_that_breaks_stays_inside_its_clause() {
+    let long = "data.opened + 1000000 + data.opened + 1000000 + data.opened + 1000000";
+    let more = format!(
+        "  on Closed + Push -> Open {{ opened = if data.opened > 1 then {long} else 2 }}\n  on Open + Push -> stay {{ opened = match data.opened with | 1 -> {long} | _ -> 2 }}"
+    );
+    let source = format!("{HEADER}machine Door {{\n{}\n}}\n", door(&more));
+    let once = formatted(&source);
+    insta::assert_snapshot!(once);
+    assert_eq!(formatted(&once), once);
+    let body = |source: &str| {
+        let (_, body) = source.split_once("machine Door {\n").expect("a block");
+        body.trim_end().trim_end_matches('}').to_owned()
+    };
+    expand(&body(&once)).expect("the same machine");
+}
+
 /// The editor of the profile: work on entering and leaving a state, a rule
 /// that falls through to the state around, and two internal events.
 const EDITOR: &str = "  limits { queue = 2; microsteps = 3 }
@@ -179,11 +197,16 @@ fn a_state_with_others_inside_is_refused_where_it_is_wrong() {
         open("    initial Low\n    state Low | High\n    entry High", ""),
         open(TWO, "  on Low + Push -> Open"),
         open(TWO, "  on Open + Push -> Open"),
+        open(
+            "    initial Low\n    state Low {\n      entry emit Beep\n    } | High",
+            "  command Beep\n  on Low + Push -> Low",
+        ),
         open(TWO, "  on Idle + Push -> reenter High"),
         open(&format!("{TWO}\n    on Idle + Push -> High"), ""),
         open(TWO, "  on Open x + Push -> Idle"),
         open(TWO, "  on Open + Push -> Idle\n  on Open + Push -> stay"),
         door("  entry emit Beep"),
+        open(TWO, "").replace("Open", "Never"),
     ];
     for body in refused {
         insta::assert_snapshot!(errors(&body));

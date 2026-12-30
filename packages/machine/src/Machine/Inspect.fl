@@ -1,0 +1,216 @@
+/// Why a machine decides as it does: which states were asked about an input,
+/// from the inside out, and what the rule of each made of it. The answers are
+/// those of the rules themselves, each asked once, so a program may use
+/// `explain` in place of `step`.
+module Machine.Inspect exposing (Answer(..), Explained, Looked, Step, explain, explain_outcome)
+
+import List
+import Machine exposing (
+  Chart(..),
+  Decision(..),
+  Fault(..),
+  Level,
+  Move(..),
+  Refusal(..),
+  Rule(..),
+  crowded,
+  passed_on,
+)
+import Option
+
+/// What one state made of an input.
+///
+/// `NoRule` has no rule for it, or is a terminal state. `OtherValue` has one,
+/// for other values than the input holds. `ConditionFailed` is a condition that
+/// did not hold. `Taken` and `Refused` end the search: `NotAsked` is a state
+/// around that one, whose condition nobody looked at.
+type Answer = NoRule | OtherValue | ConditionFailed | Taken | Refused | NotAsked
+  deriving Eq, Show
+
+/// A state that was active, and the name of its rule for the input when it
+/// has one: `Open+Close`, as in the graph.
+type alias Looked = { state : String; rule : Option String; answer : Answer }
+
+/// One input that the rules were asked about. The first is the one that the
+/// machine was given and the others are events it raised. `active` is the
+/// innermost state after it, and `waiting` are the events that come next.
+type alias Step command = {
+  input : String
+  looked : List Looked
+  active : String
+  commands : List command
+  raised : List String
+  waiting : List String
+}
+
+/// A decision and how the machine came to it. `before` and `after` are what
+/// `observe` gives, the same when the input was refused or ended in a fault.
+type alias Explained state command reason view = {
+  before : view
+  after : view
+  steps : List (Step command)
+  decided : Result Fault (Decision state command reason)
+}
+
+/// Decides an event as `step` does, and tells how. Give it the `chart` of the
+/// module with the block.
+explain :
+  Chart state event completion internal command reason view ->
+  state ->
+  event ->
+  Explained state command reason view
+let explain chart state event =
+  let (Chart own) = chart
+  first chart state (own.event event) (_.ask state event)
+
+/// The same for what became of a command, as `complete` decides it.
+explain_outcome :
+  Chart state event completion internal command reason view ->
+  state ->
+  completion ->
+  Explained state command reason view
+let explain_outcome chart state completion =
+  let (Chart own) = chart
+  first chart state (own.completion completion) (_.report state completion)
+
+/// Asks the rules of each depth.
+type alias Ask state event completion internal command reason =
+  Level state event completion internal command reason -> Move state internal command reason
+
+/// What the active states made of an input, and what that comes to.
+type alias Found state internal command reason = {
+  looked : List Looked
+  move : Move state internal command reason
+}
+
+first :
+  Chart state event completion internal command reason view ->
+  state ->
+  String ->
+  Ask state event completion internal command reason ->
+  Explained state command reason view
+let first chart state input ask =
+  let (Chart own) = chart
+  let found = look chart state input ask
+  let (steps, decided) =
+    match found.move with
+    | Moved (Accepted next commands) raised ->
+      let step = taken chart input found.looked next commands raised raised
+      go_on chart (own.inside.microsteps - 1) next commands raised [step]
+    | Moved refused _ -> ([refusal chart state input found.looked []], Ok refused)
+    | Passed refused -> ([refusal chart state input found.looked []], Ok refused)
+  let after =
+    match decided with
+    | Ok (Accepted next _) -> next
+    | _ -> state
+  { before = own.observe state; after = own.observe after; steps; decided }
+
+/// The events that wait, one after another.
+go_on :
+  Chart state event completion internal command reason view ->
+  Int ->
+  state ->
+  List command ->
+  List internal ->
+  List (Step command) ->
+  (List (Step command), Result Fault (Decision state command reason))
+let rec go_on chart left state asked waiting steps =
+  let (Chart own) = chart
+  match waiting with
+  | [] -> (steps, Ok (Accepted state asked))
+  | [event, ...rest] ->
+    if crowded own.inside.queue waiting then
+      (steps, Err QueueFull)
+    else if left == 0 then
+      (steps, Err StepsExceeded)
+    else
+      let input = own.internal event
+      let found = look chart state input (_.tell state event)
+      match found.move with
+      | Moved (Accepted next commands) raised ->
+        let after = rest ++ raised
+        let step = taken chart input found.looked next commands raised after
+        go_on chart (left - 1) next (asked ++ commands) after (steps ++ [step])
+      | _ -> (steps ++ [refusal chart state input found.looked waiting], Err EventRefused)
+
+taken :
+  Chart state event completion internal command reason view ->
+  String ->
+  List Looked ->
+  state ->
+  List command ->
+  List internal ->
+  List internal ->
+  Step command
+let taken (Chart own) input looked state commands raised waiting = {
+  input
+  looked
+  active = innermost (own.active state)
+  commands
+  raised = List.map own.internal raised
+  waiting = List.map own.internal waiting
+}
+
+refusal :
+  Chart state event completion internal command reason view ->
+  state ->
+  String ->
+  List Looked ->
+  List internal ->
+  Step command
+let refusal chart state input looked waiting = taken chart input looked state [] [] waiting
+
+innermost : List String -> String
+let innermost = fun
+  | [] -> ""
+  | [name, ..._] -> name
+
+/// Asks the active states about an input, from the inside out, until one of
+/// them answers.
+look :
+  Chart state event completion internal command reason view ->
+  state ->
+  String ->
+  Ask state event completion internal command reason ->
+  Found state internal command reason
+let look (Chart own) state input ask =
+  let rule_of name =
+    List.find (fun (Rule rule) -> rule.state == name && rule.input == input) own.rules
+  let looked name answer = {
+    state = name
+    rule = Option.map (fun (Rule rule) -> rule.state ++ "+" ++ rule.input) (rule_of name)
+    answer
+  }
+  let rec outwards = fun
+    | [] -> { looked = []; move = Passed (Rejected Unhandled) }
+    | [name, ...around] ->
+      let depth = List.length around + 1
+      let move =
+        match List.find (_.depth == depth) own.levels with
+        | Some level -> ask level
+        | None -> Passed (Rejected Unhandled)
+      match move with
+      | Passed refusal ->
+        let outer = outwards around
+        {
+          looked = [looked name (passed refusal (rule_of name))] ++ outer.looked
+          move =
+            match outer.move with
+            | Passed why -> Passed (passed_on refusal why)
+            | answer -> answer
+        }
+      | Moved decision _ ->
+        let answer =
+          match decision with
+          | Accepted _ _ -> Taken
+          | Rejected _ -> if Option.is_some (rule_of name) then Refused else NoRule
+        let others = List.map (looked _ NotAsked) around
+        { looked = [looked name answer] ++ others; move }
+  outwards (own.active state)
+
+passed : Decision state command reason -> Option Rule -> Answer
+let passed refusal rule =
+  match (refusal, rule) with
+  | (Rejected GuardFailed, _) -> ConditionFailed
+  | (_, Some _) -> OtherValue
+  | (_, None) -> NoRule

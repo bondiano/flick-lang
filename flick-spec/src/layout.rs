@@ -3,9 +3,10 @@
 use flick_ir::{IrType, Span, TypeRef};
 
 use crate::machine::{Case, Channel, Outcome, Rule, constructors, missing, none, parts_of};
+use crate::outline::Outline;
 use crate::read::Reader;
 use crate::term::{Con, Given, Place, Term, Unsupported};
-use crate::text::{Path, inside};
+use crate::text::innermost;
 
 pub struct Layout {
     /// What a state is made with, and which of its fields is the phase.
@@ -13,26 +14,33 @@ pub struct Layout {
     index: usize,
     /// Each phase with those around it, from the outermost one.
     phases: Vec<Vec<(Con, usize)>>,
+    names: Vec<String>,
 }
 
 impl Layout {
-    pub fn new(reader: &Reader<'_>, state: &TypeRef, (made, index): (Con, usize)) -> Option<Self> {
+    pub fn new(
+        reader: &Reader<'_>,
+        outline: &Outline,
+        state: &TypeRef,
+        (made, index): (Con, usize),
+    ) -> Option<Self> {
         let IrType::Named { module, name, .. } = &**state else {
             return None;
         };
         let [of] = &reader.declaration(module, name)?.constructors[..] else {
             return None;
         };
-        let phases = phases(reader, of.fields.get(index)?, &[]);
+        let phases = phases(reader, outline, of.fields.get(index)?, &[]);
         (!phases.is_empty()).then_some(Self {
             made: (made, of.fields.len()),
             index,
+            names: phases.iter().map(|path| named(path)).collect(),
             phases,
         })
     }
 
-    pub fn names(&self) -> Vec<String> {
-        self.phases.iter().map(|path| named(path)).collect()
+    pub fn names(&self) -> &[String] {
+        &self.names
     }
 
     /// The rule for each phase and each input of these types, by the function
@@ -105,7 +113,8 @@ impl Layout {
                 ("Passed", [_]) => return self.split(fields.remove(0), raised, when, out),
                 ("Accepted", [state, commands]) => {
                     let phase = state.clone().part(&self.made.0, self.index);
-                    match innermost(&phase) {
+                    let (phase, inner) = innermost(&self.names, &phase);
+                    match inner {
                         Term::If(test, ..) => {
                             for holds in [true, false] {
                                 let state = state.clone().branch(test, holds);
@@ -117,7 +126,6 @@ impl Layout {
                             return;
                         }
                         Term::Con(..) => {
-                            let phase = Path(&phase).to_string();
                             let outcome = Outcome::Accepted {
                                 phase,
                                 state: kept(state.clone(), con.at),
@@ -146,22 +154,22 @@ impl Layout {
 }
 
 /// The phases of a type. `around` holds those that its values are in.
-fn phases(reader: &Reader<'_>, ty: &TypeRef, around: &[(Con, usize)]) -> Vec<Vec<(Con, usize)>> {
+fn phases(
+    reader: &Reader<'_>,
+    outline: &Outline,
+    ty: &TypeRef,
+    around: &[(Con, usize)],
+) -> Vec<Vec<(Con, usize)>> {
     let all = constructors(reader, ty).into_iter();
     all.flat_map(|(con, fields)| {
         let held = (reader.declaration(&con.module, &con.ty)).and_then(|decl| {
             let made = decl.constructors.iter().find(|made| made.name == con.name);
             made.and_then(|made| made.fields.first())
         });
-        let has_others = fields == 1
-            && matches!(held.map(|ty| &**ty), Some(IrType::Named { module, name, .. })
-                if *module == con.module && *name == con.name)
-            // a type that holds itself has no end
-            && around.iter().all(|(outer, _)| outer.ty != con.name) && con.ty != con.name;
         let mut path = around.to_vec();
         path.push((con, fields));
-        match held.filter(|_| has_others) {
-            Some(held) => phases(reader, held, &path),
+        match held.filter(|_| outline.has_others(&named(&path))) {
+            Some(held) => phases(reader, outline, held, &path),
             None => vec![path],
         }
     })
@@ -180,15 +188,6 @@ fn made(value: Term, path: &[(Con, usize)]) -> Term {
 fn named(path: &[(Con, usize)]) -> String {
     let names: Vec<&str> = path.iter().map(|(con, _)| con.name.as_str()).collect();
     names.join(".")
-}
-
-/// The part of a phase that says in which of the inner ones it is.
-fn innermost(phase: &Term) -> &Term {
-    let mut at = phase;
-    while let Some(held) = inside(at) {
-        at = held;
-    }
-    at
 }
 
 /// The term, when a file can hold it. A function has no form there.

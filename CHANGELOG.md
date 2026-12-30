@@ -68,7 +68,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   inside states, with work on entry and exit and with events that the machine
   tells itself. `flick spec`
   [checks one](docs/src/content/docs/reference/machine-spec.md) by scenarios
-  and invariants. `.iface` is version 60.
+  and invariants, and `Machine.Inspect` tells why an event was decided so.
+  `.iface` is version 61.
 - A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
