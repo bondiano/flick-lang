@@ -20,7 +20,7 @@ mod text;
 
 pub use decide::Decision;
 pub use graph::{Accepted, Completion, Graph, Phase, Transition};
-pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine};
+pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, same_model};
 pub use read::Reader;
 pub use term::{Con, Given, Place, Term, Unsupported};
 

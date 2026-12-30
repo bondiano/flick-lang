@@ -4,8 +4,8 @@ use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Subcommand)]
 pub enum SpecCommand {
-    /// Say what of the specs and their machines cannot be checked, with its
-    /// place. Runs no scenario.
+    /// List the code of the machines that cannot be checked, with its place.
+    /// Runs no scenario and asks no `invariant`.
     Check(SpecArguments),
     /// Run the scenarios of the specs.
     Test(SpecArguments),

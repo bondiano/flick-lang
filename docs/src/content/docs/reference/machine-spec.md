@@ -58,7 +58,8 @@ The module of the machine exposes what a spec names: `model`, `Event(..)`,
 `Phase(..)`, and `Command(..)`, `Completion(..)` and `Reason(..)` where the
 spec has them. Constructors of the machine need no module name in a spec.
 Exposing `Completion(..)` gives nobody the right to report a result: only
-`complete` takes one.
+`complete` takes one. The `model` must be the one that the block gives: another
+made from it, as with `Machine.map_view`, has no rules to read.
 
 Write expectations from what the machine is for, not from its rules. A spec
 copied from the rules agrees with them, right or wrong.
@@ -83,9 +84,9 @@ line that does not pass ends the scenario.
 
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. Once the machine
-accepts a result and waits for no other, the command is settled. A second result
-is a late one, and the scenario refuses it before the machine sees it, as
-`expect rejected` can check.
+accepts a result and waits for no other, or asks for the command again, the
+command is settled. A second result is a late one, and the scenario refuses it
+before the machine sees it, as `expect rejected` can check.
 
 ## Invariants
 
@@ -130,13 +131,18 @@ UploadRules in App.UploadRules
 | Line | Without it |
 | - | - |
 | `max_depth 12` | the search ends when no state is left |
-| `max_states 5000` | 10000 states; with more, the answer is `unknown` |
+| `max_states 5000` | 10000 states; with more, or with states too large to keep them all, the answer is `unknown` |
 | `event_domain Append.count = [1, 2]` | every value of the type, when there are at most 1000 |
 
 A search finds all the values of `Bool`, `Unit` and of tuples, records and types
 made of them, unless a type holds itself. A number, a string or a list needs
 `event_domain`, which names a field of an event or a completion. A payload
 without field names has no such name, so give it one: `Failed { code : Int }`.
+
+The search also tries constructors that a type hides from other modules, so a
+`FAIL` may show a value that no code can make. Name the real ones in
+`event_domain`. It needs one too for a [GADT](../gadts/), whose constructors do
+not all fit each type.
 
 ## Numbers
 

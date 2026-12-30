@@ -26,6 +26,17 @@ pub fn negative(num: Num, value: &Lit) -> Option<Lit> {
     }
 }
 
+/// The literal with the digits that a computed number has: `0x10n` is `16n`.
+pub fn plain(lit: &Lit) -> Lit {
+    match lit {
+        Lit::BigInt(digits) => match bigint_signed_digits_value(digits) {
+            Some(value) => Lit::BigInt(value.to_string()),
+            None => lit.clone(),
+        },
+        other => other.clone(),
+    }
+}
+
 /// A whole number without a size.
 pub fn unbounded(lit: &Lit) -> Lit {
     let digits = match lit {

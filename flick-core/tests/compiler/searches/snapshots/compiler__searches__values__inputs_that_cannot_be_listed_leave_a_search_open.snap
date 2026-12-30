@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: "searched(hand, rules)"
+---
+never broken: does not hold
+  Go: Idle -> Broken
+any: inconclusive: nothing says which values to try for `Note`: `event_domain` gives them to a field of a record
+1 inputs, 2 states, 2 steps, 1 deep, Finished
