@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
+import { goHeap } from "./go.mjs";
 import { marks, owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
@@ -50,7 +51,7 @@ const report = {
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
   fixture: digest(join(import.meta.dirname, "Memory.fl")), owners: digest(join(import.meta.dirname, "Owners.fl")),
   noAlloc: digest(join(import.meta.dirname, "NoAlloc.fl")),
-  components: {}, results: [],
+  components: {}, results: [], goHeap: [],
 };
 for (const name of ["js", "go", "wasm"]) {
   const pkg = join(root, "backends", name, "package");
@@ -145,6 +146,7 @@ std = "0.5.0"
   return cwd;
 }
 const ownersApp = standalone("Owners");
+const allocationsApp = standalone("Allocations");
 
 // What the compiler says about the memory of each file it has built.
 const memoryReports = new Map();
@@ -152,10 +154,10 @@ function build(cwd, profile, name, args, file) {
   const dest = join(cwd, `${name}-${profile}`);
   const printed = run(compiler, ["build", "--offline", "--quiet", "--memory-report=json",
     "--profile", profile, "--out-dir", dest, ...args], { cwd });
-  const { schema, programs: [{ artifact, figures }] } = JSON.parse(printed);
+  const { schema, programs: [{ artifact, figures, allocations }] } = JSON.parse(printed);
   assert.equal(schema, 1);
   const built = join(dest, file);
-  memoryReports.set(built, { artifact, figures });
+  memoryReports.set(built, { artifact, figures, allocations });
   return built;
 }
 
@@ -290,6 +292,11 @@ const refusals = [
     name: "HiddenAllocation", targets: ["vm", "wasm"], code: "FLICK-T145",
     message: /`height` is marked `@no_alloc`, but `height` calls `pile`, which allocates memory/, at: /^pile n xs$/,
   },
+  // Only a native program for Linux knows that a buffer is on its stack.
+  {
+    name: "HostStack", targets: ["js", "go", "vm", "wasm"], code: "FLICK-T150",
+    message: /cannot certify physical host stack placement/, at: /^Stack\.with_buffer/,
+  },
   // The engine and the Go compiler choose where values live.
   {
     name: "HiddenAllocation", targets: ["js", "go"], code: "FLICK-T145",
@@ -326,6 +333,8 @@ for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
     hosts(profile, app, ...expected);
   }
   vm(profile, steadyApp, "no-alloc", answers(steady));
+  report.goHeap.push(goHeap(profile, { app: allocationsApp, env, build, run, reports: memoryReports }));
+  console.log(`go ${profile}: allocations of ${report.goHeap.at(-1).cases.length} cases passed`);
 }
 const path = join(dir, "report.json");
 writeFileSync(path, JSON.stringify(report, null, 2) + "\n");

@@ -148,7 +148,7 @@ pub struct Input<'a> {
     pub profile: Option<&'a Profile>,
     /// The heap limit of the virtual machine, in counted bytes.
     pub heap_limit: Option<u64>,
-    /// The static areas each entry of a linked executable reserves.
+    /// The static areas each entry reserves, when the backend says them.
     pub static_areas: &'a StaticAreas,
 }
 
@@ -253,21 +253,15 @@ fn program(
     file: Option<&Artifact>,
 ) -> Program {
     let mut known = Known::new();
-    let mut areas = None;
     let mut figures;
     let stage = file.and_then(parts::stage);
     match file.zip(stage) {
         None | Some((_, Stage::GeneratedSource)) => figures = parts::sources(input.artifacts),
-        Some((file, stage)) => {
-            figures = parts::figures(file, stage, &mut known);
-            if stage == Stage::LinkedBinary {
-                let name = entry.map(|(name, _)| name.as_str());
-                areas = name.and_then(|name| input.static_areas.get(name));
-                if let Some(bytes) = areas.and_then(|areas| static_areas::total(areas)) {
-                    known.insert(Use::Static, bytes);
-                }
-            }
-        }
+        Some((file, stage)) => figures = parts::figures(file, stage, &mut known),
+    }
+    let areas = entry.and_then(|(name, _)| input.static_areas.get(name));
+    if let Some(bytes) = areas.and_then(|areas| static_areas::total(areas)) {
+        known.insert(Use::Static, bytes);
     }
     let planned = input.profile.is_some() || stage == Some(Stage::VmImage);
     if planned || areas.is_some() {

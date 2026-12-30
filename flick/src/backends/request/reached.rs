@@ -29,8 +29,11 @@ impl Prepared {
     }
 
     /// The static areas each entry reaches: a program that is linked holds no
-    /// other one.
+    /// other one. JavaScript loads whole modules, with the areas nothing uses.
     pub(in crate::backends) fn static_areas(&self, compiled: &[Compiled]) -> StaticAreas {
+        if self.request.backend.identity.id.as_str() == OFFICIAL_JS {
+            return StaticAreas::new();
+        }
         let declared: Vec<_> = static_areas::declared(compiled).collect();
         let modules: Vec<&Module> = self.program.modules().map(|(module, _)| module).collect();
         let index = if declared.is_empty() {
