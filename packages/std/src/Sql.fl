@@ -38,6 +38,37 @@ type Template d p r
 /// A query with its parameters bound, giving rows `r`.
 type Query d r
 
+/// Whether a reusable scope introduces `JOIN` clauses or only predicates.
+/// Predicate-only scopes may be combined with `Sql.Scope.any` (`OR`) and
+/// spliced into `update` and `delete_from`; scopes with joins may only be
+/// combined with `Sql.Scope.all` (`AND`) and spliced into `from` queries.
+kind ScopeMode = PredOnly | WithJoins
+
+/// A reusable checked SQL predicate or join fragment over table aliases or
+/// target-table columns `tables`, for dialect `d` and join mode `m`.
+type Scoped d (m : ScopeMode) tables
+
+/// A reusable checked SQL predicate fragment over `tables`: usable in
+/// `from`, `update`, `delete_from`, `Sql.Scope.all` and `Sql.Scope.any`.
+type alias Scope d tables = Scoped d PredOnly tables
+
+/// A reusable checked SQL fragment that may add `JOIN` clauses over
+/// `tables`: usable in `from` queries and `Sql.Scope.all`.
+type alias JoinScope d tables = Scoped d WithJoins tables
+
+/// A reusable checked SQL `ORDER BY` specification over `tables`.
+type Order d tables
+
+/// A three-state filter for a nullable column: skip the filter (`Any`),
+/// match SQL `NULL` (`IsNull`), or compare against a value (`Equal`).
+type Filter a = Any | IsNull | Equal a
+  deriving Eq, Show
+
+/// A three-state partial update for a nullable column: leave untouched
+/// (`Keep`), write a new value (`Set`), or write SQL `NULL` (`SetNull`).
+type Patch a = Keep | Set a | SetNull
+  deriving Eq, Show
+
 /// A parameter its codec could not encode.
 type error EncodeError = EncodeError { parameter : String; message : String }
   deriving Eq, Show

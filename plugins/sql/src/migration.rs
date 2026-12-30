@@ -11,24 +11,94 @@
 use std::collections::BTreeMap;
 
 use flick_plugin::{Arena, Block, Builder, Decl, Diagnostic, Expr, Field, NodeId, Span, Ty};
-use serde::{Deserialize, Serialize};
 
 use crate::ddl::{self, located};
 use crate::dialect::Dialect;
 use crate::shown::{Named, Shown, ShownColumn};
 use crate::table::MALFORMED;
+use crate::wire::{Reader, Writer};
 
 /// A statement that does not apply.
 pub const UNAPPLIED: &str = "Q013";
 
 /// What the group's migrations build, by module.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct State {
     modules: BTreeMap<String, Vec<Step>>,
 }
 
+impl State {
+    pub fn encode(&self, w: &mut Writer) {
+        let entries: Vec<(&String, &Vec<Step>)> = self.modules.iter().collect();
+        w.slice(&entries, |w, (module, steps)| {
+            w.str(module);
+            w.slice(steps, |w, step| {
+                w.str(&step.text);
+                w.i32(step.version);
+                w.str(&step.name);
+                w.slice(&step.statements, |w, s| w.str(s));
+                w.slice(&step.tables, |w, t| {
+                    w.str(&t.name);
+                    w.span(t.at);
+                    w.slice(&t.columns, |w, c| {
+                        w.str(&c.name);
+                        w.str(&c.kind);
+                        w.str(&c.flick);
+                        w.bool(c.nullable);
+                        w.str(&c.write);
+                    });
+                });
+                w.slice(&step.problems, |w, p| {
+                    w.span(p.at);
+                    w.str(&p.message);
+                    w.bool(p.unsupported);
+                });
+            });
+        });
+    }
+
+    pub fn decode(r: &mut Reader<'_>) -> Option<Self> {
+        let entries = r.vec(|r| {
+            let module = r.string()?;
+            let steps = r.vec(|r| {
+                Some(Step {
+                    text: r.string()?,
+                    version: r.i32()?,
+                    name: r.string()?,
+                    statements: r.vec(Reader::string)?,
+                    tables: r.vec(|r| {
+                        Some(Table {
+                            name: r.string()?,
+                            at: r.span()?,
+                            columns: r.vec(|r| {
+                                Some(Column {
+                                    name: r.string()?,
+                                    kind: r.string()?,
+                                    flick: r.string()?,
+                                    nullable: r.bool()?,
+                                    write: r.string()?,
+                                })
+                            })?,
+                        })
+                    })?,
+                    problems: r.vec(|r| {
+                        Some(Problem {
+                            at: r.span()?,
+                            message: r.string()?,
+                            unsupported: r.bool()?,
+                        })
+                    })?,
+                })
+            })?;
+            Some((module, steps))
+        })?;
+        Some(Self {
+            modules: entries.into_iter().collect(),
+        })
+    }
+}
+
 /// A migration of a module, in the order written.
-#[derive(Serialize, Deserialize)]
 struct Step {
     /// The block's text, which tells it apart.
     text: String,
@@ -41,14 +111,12 @@ struct Step {
     problems: Vec<Problem>,
 }
 
-#[derive(Serialize, Deserialize)]
 struct Table {
     name: String,
     at: Span,
     columns: Vec<Column>,
 }
 
-#[derive(Serialize, Deserialize)]
 struct Column {
     name: String,
     kind: String,
@@ -57,7 +125,6 @@ struct Column {
     write: String,
 }
 
-#[derive(Serialize, Deserialize)]
 struct Problem {
     at: Span,
     message: String,

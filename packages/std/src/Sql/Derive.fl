@@ -1,11 +1,12 @@
-/// What the plugin of std writes for a `sql table` block: each column as the
-/// runtime reads it, whatever its codec, and the witness that its type is
-/// the one of its SQL type.
+/// What the plugin of std writes for `sql table`, `sql { … }`, `sql scope`
+/// and `sql order` blocks: column codecs, phantom typing witnesses, and pure
+/// runtime assembly of dynamic SQL fragments.
 module Sql.Derive exposing (..)
 
 import Sql
 import Int
 import List
+import Option
 import String
 
 /// A column as the runtime reads it: its name, its SQL kind, whether it may
@@ -59,6 +60,18 @@ query_sqlite : (p -> r) -> d -> Sql.Template Sql.Sqlite p r
 let query_sqlite _ data = Sql.make_template data
 
 @inline
+/// An optional template for a partial `update` whose `SET` clauses are all
+/// conditional: `None` when every setter is skipped.
+query_opt : (p -> r) -> Option d -> Option (Sql.Template Sql.Pg p r)
+let query_opt _ data = Option.map Sql.make_template data
+
+@inline
+/// An optional SQLite template for a partial `update` whose `SET` clauses
+/// are all conditional.
+query_sqlite_opt : (p -> r) -> Option d -> Option (Sql.Template Sql.Sqlite p r)
+let query_sqlite_opt _ data = Option.map Sql.make_template data
+
+@inline
 /// A proxy of the type `proxy` names, written where a method takes it.
 like : Sql.Proxy a -> Sql.Proxy a
 let like _ = Sql.Proxy ()
@@ -80,6 +93,14 @@ let columns _ = phantom ()
 /// The value of a column.
 value : Sql.Column t n w -> t
 let value _ = phantom ()
+
+/// Enforces that a polymorphic scope column is `Sql.Nullable`.
+nullable_column : Sql.Column t Sql.Nullable w -> Bool
+let nullable_column _ = true
+
+/// Enforces that a value tested with `is_null` or `is_not_null` is an `Option`.
+nullable_value : Option a -> Bool
+let nullable_value _ = true
 
 /// The row of a template used as a subquery: one without parameters, as
 /// its values are already in it.
@@ -117,6 +138,18 @@ let equal _ _ = true
 /// The elements of an `in_list` argument have the column's type.
 member : a -> List a -> Bool
 let member _ _ = true
+
+/// A three-state filter matches the column's value type.
+filter_of : a -> Sql.Filter a -> Bool
+let filter_of _ _ = true
+
+/// A conditional `set_some` assignment matches the column's value type.
+opt_of : a -> Option a -> Bool
+let opt_of _ _ = true
+
+/// A three-state `set_patch` assignment matches the column's value type.
+patch_of : a -> Sql.Patch a -> Bool
+let patch_of _ _ = true
 
 /// `coalesce a b`: values of one type.
 either : a -> a -> a
@@ -158,15 +191,144 @@ let checked _ r = r
 nothing : {}
 let nothing = {}
 
+/// A dialect witness for PostgreSQL queries and fragments.
+pg_dialect : Sql.Proxy Sql.Pg
+let pg_dialect = Sql.Proxy ()
+
+/// A dialect witness for SQLite queries and fragments.
+sqlite_dialect : Sql.Proxy Sql.Sqlite
+let sqlite_dialect = Sql.Proxy ()
+
+/// Combines a single table's columns and its alias row type so `use $(scope)`
+/// accepts both concrete alias scopes and table-polymorphic column scopes.
+overlay_tables : Record.Overlay a b out => a -> b -> out
+let overlay_tables _ _ = phantom ()
+
+/// Checks that a spliced scope's required tables are provided by the query.
+use_scope_tables : Record.Project provided required => provided -> Sql.Scoped d m required -> Bool
+let use_scope_tables _ _ = true
+
+/// Checks that a spliced scope matches the query's dialect.
+use_scope_dialect : Sql.Proxy d -> Sql.Scoped d m required -> Bool
+let use_scope_dialect _ _ = true
+
+/// Checks that a spliced scope adds no `JOIN` clauses (`update` / `delete_from`).
+use_scope_pred : Sql.Scoped d Sql.PredOnly required -> Bool
+let use_scope_pred _ = true
+
+/// Checks that a spliced `Sql.Order` matches the query's dialect and that
+/// the query provides every table alias or column the ordering requires.
+use_order_tables : Record.Project provided required => provided -> Sql.Order d required -> Bool
+let use_order_tables _ _ = true
+
+/// Checks that a spliced `Sql.Order` matches the query's dialect.
+use_order_dialect : Sql.Proxy d -> Sql.Order d required -> Bool
+let use_order_dialect _ _ = true
+
 @inline
 /// `f x`, `x` typed first: the code of a query binds what it reads so that
 /// a value of the wrong type is wrong where the query uses it.
 with : a -> (a -> b) -> b
 let with x f = f x
 
-/// Checked SQL text or a slot with the values to bind at that position.
-/// Only a SQLite list can supply more or fewer than one value.
-type Part = Words String | Values Int (List Erased)
+/// Context threaded while rendering dynamic SQL fragments into a template.
+type alias SpliceCtx = {
+  prefix : String
+  origin : Int
+  target_alias : String
+  target_table : Int
+  target_via : List String
+  table_shift : Int
+}
+
+/// Top-level rendering context for a query before any fragment splice.
+root_ctx : String -> SpliceCtx
+let root_ctx prefix = {
+  prefix
+  origin = 0
+  target_alias = ""
+  target_table = 0
+  target_via = []
+  table_shift = 0
+}
+
+/// Shifts a fragment-local table index into the enclosing query's table list.
+shift_table : SpliceCtx -> Int -> Int
+let shift_table ctx n = ctx.table_shift + n
+
+/// Whether `target` appears in `names` (used for SQLite `via` column lookup
+/// on polymorphic scopes).
+has_name : List String -> String -> Bool
+let has_name names target = List.any (== target) names
+
+/// Checked SQL text, a polymorphic target-table alias, a slot producing
+/// erased runtime parameters from `SpliceCtx`, or a spliced fragment carrying
+/// its own table list and optional target-table binding.
+type Part =
+  | Words String
+  | TargetAlias
+  | Values Int (SpliceCtx -> List Erased)
+  | Fragment (List Part) (List Erased)
+  | Bound String Int (List String) (List Part) (List Erased)
+
+/// Internal runtime data of a `Sql.Scoped` fragment.
+type alias ScopeData = {
+  joins : List Part
+  predicates : List (List Part)
+  tables : List Erased
+}
+
+/// Internal runtime data of a `Sql.Order` fragment.
+type alias OrderData = {
+  items : List (List Part)
+  tables : List Erased
+}
+
+/// Wraps internal scope data into the opaque `Sql.Scoped` type.
+wrap_scope : ScopeData -> Sql.Scoped d m tables
+foreign pure wrap_scope from "flick:rt" "identity"
+
+/// Unwraps a `Sql.Scoped` fragment into its internal parts and tables.
+unwrap_scope : Sql.Scoped d m tables -> ScopeData
+foreign pure unwrap_scope from "flick:rt" "identity"
+
+/// Wraps internal order data into the opaque `Sql.Order` type.
+wrap_order : OrderData -> Sql.Order d tables
+foreign pure wrap_order from "flick:rt" "identity"
+
+/// Unwraps a `Sql.Order` fragment into its internal items and tables.
+unwrap_order : Sql.Order d tables -> OrderData
+foreign pure unwrap_order from "flick:rt" "identity"
+
+@inline
+/// Builds a predicate-only PostgreSQL scope (polymorphic in join mode `m`).
+scope_pg : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Pg m tables
+let scope_pg _ data = wrap_scope data
+
+@inline
+/// Builds a PostgreSQL scope that introduces `JOIN` clauses.
+scope_pg_join : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Pg Sql.WithJoins tables
+let scope_pg_join _ data = wrap_scope data
+
+@inline
+/// Builds a predicate-only SQLite scope (polymorphic in join mode `m`).
+scope_sqlite : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Sqlite m tables
+let scope_sqlite _ data = wrap_scope data
+
+@inline
+/// Builds a SQLite scope that introduces `JOIN` clauses.
+scope_sqlite_join : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Sqlite Sql.WithJoins tables
+let scope_sqlite_join _ data = wrap_scope data
+
+@inline
+/// Builds a checked PostgreSQL `ORDER BY` specification.
+order_pg : (tables -> Unit) -> OrderData -> Sql.Order Sql.Pg tables
+let order_pg _ data = wrap_order data
+
+@inline
+/// Builds a checked SQLite `ORDER BY` specification.
+order_sqlite : (tables -> Unit) -> OrderData -> Sql.Order Sql.Sqlite tables
+let order_sqlite _ data = wrap_order data
 
 /// Include the entire clause, with its slots, only for a present capture.
 optional : Option a -> List Part -> List Part
@@ -174,6 +336,85 @@ let optional guard parts =
   match guard with
   | None -> []
   | Some _ -> parts
+
+/// Include the clause, with its slots, only when the boolean guard is `true`.
+when_true : Bool -> List Part -> List Part
+let when_true guard parts = if guard then parts else []
+
+/// Include a three-state filter on a nullable column: omitted for `Any`,
+/// `IS NULL` for `IsNull`, or equality with the bound value for `Equal`.
+filter_three : Sql.Filter a -> List Part -> (a -> List Part) -> List Part
+let filter_three filter when_null when_equal =
+  match filter with
+  | Sql.Any -> []
+  | Sql.IsNull -> when_null
+  | Sql.Equal v -> when_equal v
+
+/// Include a conditional `SET` assignment when the `Option` is `Some`.
+set_opt : Option a -> (a -> List Part) -> List Part
+let set_opt opt render_set =
+  match opt with
+  | None -> []
+  | Some v -> render_set v
+
+/// Include a three-state `SET` assignment: skipped for `Keep`, `= NULL` for
+/// `SetNull`, or `= $n` for `Set`.
+set_patch : Sql.Patch a -> List Part -> (a -> List Part) -> List Part
+let set_patch patch when_null when_set =
+  match patch with
+  | Sql.Keep -> []
+  | Sql.SetNull -> when_null
+  | Sql.Set v -> when_set v
+
+/// Extract joins of a spliced scope (typechecked in the phantom typing lambda).
+scope_joins : Erased -> List Part
+let scope_joins raw =
+  let data = unwrap_erased_scope raw
+  if List.is_empty data.joins then [] else [Fragment data.joins data.tables]
+
+/// Extract joins of a spliced scope bound to a target table alias.
+scope_joins_bound : String -> Int -> List String -> Erased -> List Part
+let scope_joins_bound alias table via_cols raw =
+  let data = unwrap_erased_scope raw
+  if List.is_empty data.joins then [] else [Bound alias table via_cols data.joins data.tables]
+
+/// Extract predicates of a spliced scope, preserving its local table indices.
+scope_predicates : Erased -> List (List Part)
+let scope_predicates raw =
+  let data = unwrap_erased_scope raw
+  List.filter_map
+    (fun p -> if List.is_empty p then None else Some [Fragment p data.tables])
+    data.predicates
+
+/// Extract predicates of a spliced scope bound to a target table alias.
+scope_predicates_bound : String -> Int -> List String -> Erased -> List (List Part)
+let scope_predicates_bound alias table via_cols raw =
+  let data = unwrap_erased_scope raw
+  List.filter_map
+    (fun p -> if List.is_empty p then None else Some [Bound alias table via_cols p data.tables])
+    data.predicates
+
+/// Extract ordering items of a spliced `Sql.Order`.
+order_items : Erased -> List (List Part)
+let order_items raw =
+  let data = unwrap_erased_order raw
+  List.filter_map
+    (fun it -> if List.is_empty it then None else Some [Fragment it data.tables])
+    data.items
+
+/// Extract ordering items of a spliced `Sql.Order` bound to a target table alias.
+order_items_bound : String -> Int -> List String -> Erased -> List (List Part)
+let order_items_bound alias table via_cols raw =
+  let data = unwrap_erased_order raw
+  List.filter_map
+    (fun it -> if List.is_empty it then None else Some [Bound alias table via_cols it data.tables])
+    data.items
+
+unwrap_erased_scope : Erased -> ScopeData
+foreign pure unwrap_erased_scope from "flick:rt" "identity"
+
+unwrap_erased_order : Erased -> OrderData
+foreign pure unwrap_erased_order from "flick:rt" "identity"
 
 /// Join active predicates, omitting WHERE when none remain.
 filters : List (List Part) -> List Part
@@ -184,34 +425,82 @@ let filters predicates =
   else
     [Words " WHERE "] ++ List.concat (List.intersperse [Words " AND "] active)
 
+/// Join active `ORDER BY` items, omitting `ORDER BY` when none remain.
+orders : List (List Part) -> List Part
+let orders items =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) items
+  if List.is_empty active then
+    []
+  else
+    [Words " ORDER BY "] ++ List.concat (List.intersperse [Words ", "] active)
+
+/// Join active `SET` assignments with `, `.
+sets : List (List Part) -> List Part
+let sets items =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) items
+  List.concat (List.intersperse [Words ", "] active)
+
 type alias Rendered = {
   text : String
   params : List Erased
-  seen : List { slot : Int; markers : String }
+  tables : List Erased
+  seen : List { origin : Int; slot : Int; markers : String }
+  next_origin : Int
 }
 
-/// Number the active slots in SQL order. A repeated parameter refers to
-/// the same markers, even across a nested query or an omitted clause.
-render : String -> Rendered -> Part -> Rendered
-let render prefix acc part =
+/// Number the active slots in SQL order within `ctx.origin`. A repeated
+/// parameter inside the same scope refers to the same markers; spliced
+/// fragments allocate fresh scopes and shift their local table indices.
+render_in : SpliceCtx -> Rendered -> Part -> Rendered
+let render_in ctx acc part =
   match part with
   | Words words -> { ...acc; text = acc.text ++ words }
-  | Values slot values ->
-    match List.find (fun entry -> entry.slot == slot) acc.seen with
+  | TargetAlias -> { ...acc; text = acc.text ++ ctx.target_alias }
+  | Values slot make_values ->
+    match List.find (fun entry -> entry.origin == ctx.origin && entry.slot == slot) acc.seen with
     | Some entry -> { ...acc; text = acc.text ++ entry.markers }
     | None ->
+      let values = make_values ctx
       let first = List.length acc.params + 1
       let markers =
         if List.is_empty values then
           "SELECT NULL WHERE FALSE"
         else
-          List.map_indexed (fun i _ -> prefix ++ Int.to_string (first + i)) values
+          List.map_indexed (fun i _ -> ctx.prefix ++ Int.to_string (first + i)) values
           |> String.join ", "
       {
+        ...acc
         text = acc.text ++ markers
         params = acc.params ++ values
-        seen = [{ slot; markers }] ++ acc.seen
+        seen = [{ origin = ctx.origin; slot; markers }] ++ acc.seen
       }
+  | Fragment inner_parts inner_tables ->
+    let child_origin = acc.next_origin
+    let child_shift = List.length acc.tables
+    let acc1 = {
+      ...acc
+      tables = acc.tables ++ inner_tables
+      next_origin = child_origin + 1
+    }
+    let child_ctx = { ...ctx; origin = child_origin; table_shift = child_shift }
+    List.fold_left (render_in child_ctx) acc1 inner_parts
+  | Bound alias table_idx via_cols inner_parts inner_tables ->
+    let child_origin = acc.next_origin
+    let child_shift = List.length acc.tables
+    let acc1 = {
+      ...acc
+      tables = acc.tables ++ inner_tables
+      next_origin = child_origin + 1
+    }
+    let child_ctx = {
+      prefix = ctx.prefix
+      origin = child_origin
+      target_alias = alias
+      target_table = ctx.table_shift + table_idx
+      target_via = via_cols
+      table_shift = child_shift
+    }
+    List.fold_left (render_in child_ctx) acc1 inner_parts
 
 /// Build the same template record as a fixed query. SQL names and words
 /// come from the plugin. Only placeholder indices become text here.
@@ -222,5 +511,22 @@ assemble :
   List Erased ->
   { text : String; tables : List Erased; params : List Erased; columns : List Erased }
 let assemble prefix parts tables columns =
-  let result = List.fold_left (render prefix) { text = ""; params = []; seen = [] } parts
-  { text = result.text; tables; params = result.params; columns }
+  let init = { text = ""; params = []; tables; seen = []; next_origin = 1 }
+  let result = List.fold_left (render_in (root_ctx prefix)) init parts
+  { text = result.text; tables = result.tables; params = result.params; columns }
+
+/// Assemble a partial `UPDATE` whose `SET` clauses are all conditional,
+/// returning `None` if no column would be updated.
+assemble_optional_update :
+  String ->
+  { before : List Part; sets : List (List Part); after : List Part } ->
+  List Erased ->
+  List Erased ->
+  Option { text : String; tables : List Erased; params : List Erased; columns : List Erased }
+let assemble_optional_update prefix update tables columns =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) update.sets
+  if List.is_empty active then
+    None
+  else
+    let body = update.before ++ List.concat (List.intersperse [Words ", "] active) ++ update.after
+    Some (assemble prefix body tables columns)

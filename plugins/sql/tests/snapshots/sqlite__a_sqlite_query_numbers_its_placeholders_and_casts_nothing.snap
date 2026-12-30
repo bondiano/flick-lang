@@ -1,5 +1,6 @@
 ---
 source: plugins/sql/tests/sqlite.rs
+assertion_line: 55
 expression: code
 ---
 Sql.Derive.with
@@ -10,6 +11,7 @@ Sql.Derive.with
         (Sql.Derive.with ((Sql.Derive.columns Notes.table) : _) (fun a0 ->
           (Sql.Derive.checked
             [
+              (Sql.Derive.nullable_value c0),
               (Sql.Derive.tested (Sql.Derive.sqlite_param px1 c0)),
               (Sql.Derive.equal (Sql.Derive.value (a0).score) (Sql.Derive.sqlite_param px2 c1)),
               (Sql.Derive.equal (Sql.Derive.value (a0).id) ((p).since : _)),

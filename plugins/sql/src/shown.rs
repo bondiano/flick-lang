@@ -5,19 +5,19 @@
 //! its SQL type's, as a codec or an enum makes it.
 
 use flick_plugin::{Block, Place};
-use serde::{Deserialize, Serialize};
 
 use crate::dialect::Dialect;
 use crate::migration::is_migration;
 use crate::table;
+use crate::wire::{Reader, Writer};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub sql: String,
     pub columns: Vec<ShownColumn>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownColumn {
     pub name: String,
     pub kind: String,
@@ -26,6 +26,47 @@ pub struct ShownColumn {
     pub nullable: bool,
     pub write: String,
     pub via: bool,
+}
+
+impl Shown {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        self.encode(&mut w);
+        w.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Reader::decode(bytes, Self::decode)
+    }
+
+    pub fn encode(&self, w: &mut Writer) {
+        w.str(&self.sql);
+        w.slice(&self.columns, |w, c| {
+            w.str(&c.name);
+            w.str(&c.kind);
+            w.str(&c.base);
+            w.str(&c.ty);
+            w.bool(c.nullable);
+            w.str(&c.write);
+            w.bool(c.via);
+        });
+    }
+
+    pub fn decode(r: &mut Reader<'_>) -> Option<Self> {
+        let sql = r.string()?;
+        let columns = r.vec(|r| {
+            Some(ShownColumn {
+                name: r.string()?,
+                kind: r.string()?,
+                base: r.string()?,
+                ty: r.string()?,
+                nullable: r.bool()?,
+                write: r.string()?,
+                via: r.bool()?,
+            })
+        })?;
+        Some(Self { sql, columns })
+    }
 }
 
 /// A table of a module, by the name of its row type.

@@ -349,6 +349,9 @@ impl Projection<'_> {
         let def = self.definition(module, name)?;
         let params = params(&def.kind);
         let mut shown = Vec::new();
+        let opaque_non_type = params
+            .iter()
+            .any(|k| !matches!(k, Kind::Type | Kind::ErrorRow | Kind::ServiceRow));
         for (kind, a) in params.iter().zip(&args) {
             match kind {
                 Kind::Region | Kind::CaptureRow => {
@@ -357,11 +360,17 @@ impl Projection<'_> {
                     ));
                 }
                 Kind::ErrorRow | Kind::ServiceRow => shown.push(self.row(a, vars)?),
-                _ => shown.push(self.ty(a, vars)?),
+                Kind::Type => shown.push(self.ty(a, vars)?),
+                // Data-kind and higher-kind arguments are erased because
+                // `declare.rs` projects such types as non-generic brands.
+                _ => {}
             }
         }
         if args.len() != params.len() {
             return Err(format!("`{name}` is not fully applied"));
+        }
+        if opaque_non_type {
+            return Ok(self.qualified(module, name));
         }
         if let Form::Alias {
             params: names,

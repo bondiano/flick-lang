@@ -67,15 +67,12 @@ let by_slug reader slug = sql {
 find : Option BigInt -> String ->{Async, Database} Option Row
 let find reader slug = Db.first (by_slug reader slug)
 
-/// The public list or a reader's feed, newest first. Only the active
-/// membership tests appear in the query, so each article still gives one row.
-rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg {} Row
-let rows reader listing limit offset =
+/// Shared article filters spliced into both `rows` and `total` without
+/// duplicating predicates or wrapping the table in an `IN` subquery.
+listing_filters : Listing -> Sql.Scope Pg { a : Articles }
+let listing_filters listing =
   let (f, feed) = filters listing
-  sql {
-    from a in Articles
-    join u in Users on u.id == a.author_id
-    where_some $f.author, u.username == $f.author
+  sql scope {
     where_some $f.tag, exists (sql {
       from at in ArticleTags
       join t in Tags on t.id == at.tag_id
@@ -93,6 +90,18 @@ let rows reader listing limit offset =
       where fo.followed_id == a.author_id && fo.follower_id == $feed
       select fo.followed_id
     })
+  }
+
+/// The public list or a reader's feed, newest first. Only the active
+/// membership tests appear in the query, so each article still gives one row.
+rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg {} Row
+let rows reader listing limit offset =
+  let (f, _) = filters listing
+  sql {
+    from a in Articles
+    join u in Users on u.id == a.author_id
+    where_some $f.author, u.username == $f.author
+    use $(listing_filters listing)
     order_by desc a.created_at, desc a.id
     limit $limit
     offset $offset
@@ -113,27 +122,11 @@ let rows reader listing limit offset =
 /// Count the same articles before pagination. Only the author filter needs Users.
 total : Listing -> Sql.Template Pg {} { n : BigInt }
 let total listing =
-  let (f, feed) = filters listing
+  let (f, _) = filters listing
   sql {
     from a in Articles
     join_some u in Users, $f.author on u.id == a.author_id && u.username == $f.author
-    where_some $f.tag, exists (sql {
-      from at in ArticleTags
-      join t in Tags on t.id == at.tag_id
-      where at.article_id == a.id && t.name == $f.tag
-      select at.article_id
-    })
-    where_some $f.favorited, exists (sql {
-      from fv in Favorites
-      join fu in Users on fu.id == fv.user_id
-      where fv.article_id == a.id && fu.username == $f.favorited
-      select fv.article_id
-    })
-    where_some $feed, exists (sql {
-      from fo in Follows
-      where fo.followed_id == a.author_id && fo.follower_id == $feed
-      select fo.followed_id
-    })
+    use $(listing_filters listing)
     select { n = count_all }
   }
 

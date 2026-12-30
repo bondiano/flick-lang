@@ -7,9 +7,10 @@ use flick_plugin::{Block, Compiler, Completion, Fact, Hover, Span};
 use crate::shown::Shown;
 
 use super::parse::{self, E, Query, Tok};
+use super::{BlockHeader, FragmentKind, FragmentTables, declared_fragment_tables, parse_header};
 
 /// The clause words, with what each does.
-pub const CLAUSES: [(&str, &str); 21] = [
+pub const CLAUSES: [(&str, &str); 26] = [
     ("from", "Introduces a table alias: `from alias in Table`."),
     ("join", "Joins a table; followed by `on condition`."),
     (
@@ -20,10 +21,22 @@ pub const CLAUSES: [(&str, &str); 21] = [
         "on",
         "The join condition, checked against the aliases introduced so far.",
     ),
+    (
+        "use",
+        "Splices a checked `Sql.Scope` or `Sql.JoinScope`: `use $(scope)` or `use alias with $(scope)`.",
+    ),
     ("where", "Filters rows before grouping."),
     (
         "where_some",
         "Includes the condition only for Some: `where_some $name, u.name == $name`.",
+    ),
+    (
+        "where_when",
+        "Includes the condition only when a Bool capture is true: `where_when $active, u.active`.",
+    ),
+    (
+        "where_filter",
+        "Applies a three-state `Sql.Filter` (`Any | IsNull | Equal`) to a nullable column.",
     ),
     (
         "join_some",
@@ -37,7 +50,7 @@ pub const CLAUSES: [(&str, &str); 21] = [
     ("having", "Filters groups; aggregate functions are allowed."),
     (
         "order_by",
-        "Orders results; use `asc` or `desc` before an expression.",
+        "Orders results; use `asc`/`desc` on columns or splice a typed `Sql.Order` with `order_by $(sort)`.",
     ),
     ("limit", "Limits the number of result rows."),
     ("offset", "Skips result rows."),
@@ -54,8 +67,19 @@ pub const CLAUSES: [(&str, &str); 21] = [
         "Inserts into a table with `values { column = value }`.",
     ),
     ("values", "The column values to insert."),
-    ("update", "Updates a table with `set { column = value }`."),
-    ("set", "The column values to update."),
+    (
+        "update",
+        "Updates a table with `set`, `set_some`, or `set_patch`.",
+    ),
+    ("set", "The unconditional column values to update."),
+    (
+        "set_some",
+        "Updates columns whose captured `Option` values are `Some`.",
+    ),
+    (
+        "set_patch",
+        "Applies three-state `Sql.Patch` (`Keep | Set | SetNull`) updates to nullable columns.",
+    ),
     ("delete_from", "Deletes rows from a table."),
     (
         "returning",
@@ -154,24 +178,25 @@ fn subqueries<'q>(e: &'q E, out: &mut Vec<Named<'q>>, tables: &mut Vec<Span>) {
     }
 }
 
+fn walk_paths<'q>(e: &'q E, out: &mut Vec<&'q [Tok]>) {
+    match e {
+        E::Path(words, _) => out.push(words),
+        E::Sub(q) => paths(q, out),
+        E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => walk_paths(inner, out),
+        E::Binary(_, l, r, _) => {
+            walk_paths(l, out);
+            walk_paths(r, out);
+        }
+        E::Apply(_, args, _) => args.iter().for_each(|a| walk_paths(a, out)),
+        E::Record(fields, _) => fields.iter().for_each(|(_, v)| walk_paths(v, out)),
+        E::Capture { .. } | E::Literal(_) => {}
+    }
+}
+
 /// The paths of `q`, with the clause word they stand in.
 fn paths<'q>(q: &'q Query, out: &mut Vec<&'q [Tok]>) {
-    fn walk<'q>(e: &'q E, out: &mut Vec<&'q [Tok]>) {
-        match e {
-            E::Path(words, _) => out.push(words),
-            E::Sub(q) => paths(q, out),
-            E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => walk(inner, out),
-            E::Binary(_, l, r, _) => {
-                walk(l, out);
-                walk(r, out);
-            }
-            E::Apply(_, args, _) => args.iter().for_each(|a| walk(a, out)),
-            E::Record(fields, _) => fields.iter().for_each(|(_, v)| walk(v, out)),
-            E::Capture { .. } | E::Literal(_) => {}
-        }
-    }
     for c in &q.clauses {
-        c.items.iter().for_each(|e| walk(e, out));
+        c.items.iter().for_each(|e| walk_paths(e, out));
     }
 }
 
@@ -223,9 +248,26 @@ fn row(columns: &[(String, String)], nullable: bool) -> String {
     format!("{{ {} }}", fields.join("; "))
 }
 
-/// What the editor shows at `offset` of the query `block`.
+fn push_header_tables<'a>(
+    header_tables: &'a FragmentTables,
+    named: &mut Vec<Named<'a>>,
+    tables: &mut Vec<Span>,
+) {
+    if let FragmentTables::Explicit(bindings) = header_tables {
+        for (alias, _, span) in bindings {
+            named.push(Named {
+                alias,
+                table: *span,
+                nullable: false,
+            });
+            tables.push(*span);
+        }
+    }
+}
+
+/// What the editor shows at `offset` of the query, scope, or order `block`.
 pub fn hover(block: &Block, offset: u32, facts: &[Fact]) -> Option<Hover> {
-    let q = parsed(block)?;
+    let header = parse_header(block).ok()?;
     let toks = parse::tokens(block, block.body().rest());
     let t = toks
         .iter()
@@ -244,7 +286,23 @@ pub fn hover(block: &Block, offset: u32, facts: &[Fact]) -> Option<Hover> {
     }
     let mut named = Vec::new();
     let mut tables = Vec::new();
-    aliases(&q, &mut named, &mut tables);
+    let mut all = Vec::new();
+    let order_items;
+    let query_ast;
+    if let BlockHeader::Fragment(FragmentKind::Order, header_tables) = &header {
+        push_header_tables(header_tables, &mut named, &mut tables);
+        order_items = parse::order_items(&toks, block.whole()).ok()?;
+        for e in &order_items {
+            walk_paths(e, &mut all);
+        }
+    } else {
+        if let BlockHeader::Fragment(_, header_tables) = &header {
+            push_header_tables(header_tables, &mut named, &mut tables);
+        }
+        query_ast = parsed(block)?;
+        aliases(&query_ast, &mut named, &mut tables);
+        paths(&query_ast, &mut all);
+    }
     if let Some(table) = tables.iter().find(|s| s.start <= offset && offset < s.end) {
         let cols = columns(facts, *table)?;
         return at(md(
@@ -266,21 +324,20 @@ pub fn hover(block: &Block, offset: u32, facts: &[Fact]) -> Option<Hover> {
             "",
         ));
     }
-    let mut all = Vec::new();
-    paths(&q, &mut all);
     let words = all.iter().find(|w| w.iter().any(|x| x.span == t.span))?;
+    let binder = match &header {
+        BlockHeader::Query(Some(b)) => Some(b.text.as_str()),
+        _ => None,
+    };
     match &words[..] {
-        [binder, label]
-            if block.arguments().first().map(|a| block.text_of(a.span))
-                == Some(binder.text.as_str()) =>
-        {
+        [b, label] if binder == Some(b.text.as_str()) => {
             let span = Span {
-                start: binder.span.start,
+                start: b.span.start,
                 end: label.span.end,
             };
             let fact = facts.iter().find(|f| f.span == span)?;
             at(md(
-                &format!("{}.{} : {}", binder.text, label.text, fact.ty.shown),
+                &format!("{}.{} : {}", b.text, label.text, fact.ty.shown),
                 "flick",
                 "",
             ))
@@ -336,13 +393,17 @@ pub fn complete(
     {
         return Vec::new();
     }
-    let named = written_aliases(&toks);
+    let mut named = header_aliases(block);
+    named.extend(written_aliases(&toks));
     if member {
         let Some(word) = before.filter(|t| t.span.end == offset) else {
             return Vec::new();
         };
-        let binder = block.arguments().first().map(|t| block.text_of(t.span));
-        if binder == Some(word.text.as_str()) {
+        let binder = match parse_header(block).ok() {
+            Some(BlockHeader::Query(Some(b))) => Some(b.text),
+            _ => None,
+        };
+        if binder.as_deref() == Some(word.text.as_str()) {
             let declared = super::declared_types(block).unwrap_or_default();
             return declared.iter().map(|(l, t)| item(l, Some(t))).collect();
         }
@@ -382,6 +443,32 @@ pub fn complete(
     out.extend(CLAUSES.iter().map(|(w, d)| item(w, Some(d))));
     out.extend(FUNCTIONS.iter().map(|(w, d)| item(w, Some(d))));
     out
+}
+
+/// The aliases declared in the header or signature of a `sql scope` / `sql order`.
+fn header_aliases(block: &Block) -> Vec<(String, String, bool)> {
+    let Ok(BlockHeader::Fragment(kind, tables)) = parse_header(block) else {
+        return Vec::new();
+    };
+    match tables {
+        FragmentTables::Explicit(bindings) => bindings
+            .into_iter()
+            .map(|(alias, path, _)| {
+                let table = path
+                    .iter()
+                    .map(|w| w.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                (alias.text, table, false)
+            })
+            .collect(),
+        FragmentTables::FromSignature => declared_fragment_tables(block, kind)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(alias, table)| (alias, table, false))
+            .collect(),
+        FragmentTables::Poly(_) => Vec::new(),
+    }
 }
 
 /// The aliases the words of a query introduce: `from x in T`, `join x in
@@ -437,7 +524,7 @@ fn written_aliases(toks: &[Tok]) -> Vec<(String, String, bool)> {
 /// The columns of `table`, as its plugin published them.
 fn published(table: &str, compiler: &mut dyn Compiler) -> Option<Vec<(String, String)>> {
     let data = compiler.published(table)?;
-    let shown: Shown = serde_json::from_slice(&data).ok()?;
+    let shown: Shown = Shown::from_bytes(&data)?;
     Some(
         (shown.columns.iter())
             .map(|c| {

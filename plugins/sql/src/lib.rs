@@ -16,13 +16,13 @@ mod migration;
 mod query;
 mod shown;
 mod table;
+mod wire;
 
 pub use dialect::Dialect;
 use flick_plugin::{
     Arena, Block, Compiler, Completion, Diagnostic, Fact, HeadSpec, Hover, Piece, Plugin,
     PluginMetadata, Published,
 };
-use serde::{Deserialize, Serialize};
 
 /// The plugin, for the dialect of the project's database.
 #[derive(Debug, Clone, Copy, Default)]
@@ -50,15 +50,31 @@ pub fn metadata() -> PluginMetadata {
 
 /// What the plugin learns from a group: the schema its migrations build,
 /// and the tables its `sql table` blocks declare.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 struct Whole {
     migrations: migration::State,
     tables: Vec<shown::Named>,
 }
 
 impl Whole {
+    fn encode(&self) -> Vec<u8> {
+        let mut w = wire::Writer::default();
+        self.migrations.encode(&mut w);
+        w.slice(&self.tables, |w, (module, name, shown)| {
+            w.str(module);
+            w.str(name);
+            shown.encode(w);
+        });
+        w.into_bytes()
+    }
+
     fn of(state: &[u8]) -> Self {
-        serde_json::from_slice(state).unwrap_or_default()
+        wire::Reader::decode(state, |r| {
+            let migrations = migration::State::decode(r)?;
+            let tables = r.vec(|r| Some((r.string()?, r.string()?, shown::Shown::decode(r)?)))?;
+            Some(Self { migrations, tables })
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -83,7 +99,7 @@ impl Plugin for Sql {
             migrations,
             tables: shown::tables(blocks, self.dialect),
         };
-        serde_json::to_vec(&whole).unwrap_or_default()
+        whole.encode()
     }
 
     fn publish(&self, state: &[u8]) -> Vec<Published> {
@@ -93,7 +109,7 @@ impl Plugin for Sql {
             .map(|(module, name, shown)| Published {
                 module,
                 name,
-                data: serde_json::to_vec(&shown).unwrap_or_default(),
+                data: shown.to_bytes(),
             })
             .collect()
     }
@@ -196,7 +212,8 @@ mod tests {
 
     use crate::migration::UNAPPLIED;
     use crate::query::{
-        AMBIGUOUS, GENERATED, MISPLACED, MISSING, NO_COLUMN, NO_TABLE, TWICE, UNDECLARED, UNGROUPED,
+        AMBIGUOUS, DYNAMIC_ORDER, GENERATED, MISPLACED, MISSING, NO_COLUMN, NO_TABLE, NON_NULL,
+        TWICE, UNDECLARED, UNGROUPED,
     };
     use crate::table::{DUPLICATE, MALFORMED};
     use crate::{MISMATCH, UNSUPPORTED};
@@ -205,8 +222,17 @@ mod tests {
     fn std_explains_every_code_of_the_plugin() {
         let explain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/std/explain");
         let queries = [
-            NO_COLUMN, NO_TABLE, AMBIGUOUS, TWICE, UNGROUPED, MISPLACED, MISSING, GENERATED,
+            NO_COLUMN,
+            NO_TABLE,
+            AMBIGUOUS,
+            TWICE,
+            UNGROUPED,
+            MISPLACED,
+            MISSING,
+            GENERATED,
             UNDECLARED,
+            NON_NULL,
+            DYNAMIC_ORDER,
         ];
         for code in [DUPLICATE, MALFORMED, MISMATCH, UNAPPLIED, UNSUPPORTED]
             .into_iter()

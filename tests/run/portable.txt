@@ -292,6 +292,7 @@ stdlib/process/child_process
 stdlib/process/wait_large_output
 stdlib/effect/values
 sql/queries
+sql/scopes
 stdlib/effect/mutable_ref
 stdlib/effect/clock
 stdlib/effect/schedule

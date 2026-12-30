@@ -96,6 +96,8 @@ Codec.Derive
 Json
 Sql
 Sql.Derive
+Sql.Scope
+Sql.Order
 Database
 Database.Migrate
 Test

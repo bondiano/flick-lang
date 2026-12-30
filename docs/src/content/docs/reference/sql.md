@@ -150,15 +150,18 @@ order whatever order they are written in:
 | `join x in T` / `left_join x in T`, then `on e` | inner and left joins |
 | `where e` | a `Bool` condition without aggregates |
 | `where_some $value, e` | include this condition only for `Some` |
+| `where_when $flag, e` | include this condition only when `$flag : Bool` is `true` |
+| `where_filter col, $filter` | three-state `Sql.Filter` (`Any \| IsNull \| Equal`) on a nullable column (`std/Q015` on `NonNull`) |
 | `join_some x in T, $value on e` | include this inner join only for `Some`. Only its `on` can use `x` |
+| `use $(scope)`, `use x with $(scope)` | splice a reusable `Sql.Scope` or `Sql.JoinScope` flat into the query's `JOIN`/`WHERE` |
 | `group_by e, …` | grouping keys |
 | `having e` | a condition on groups |
 | `select { label = e; … }`, `select a.x, b.y`, `select a` | the results; written as a list each takes its column's name, an alias alone selects all its columns |
-| `order_by e, asc e, desc e` | ordering |
+| `order_by e, asc e, desc e, $(sort)` | ordering; splice a checked `Sql.Order` with `$(sort)` (`std/Q016` for bare `$param`) |
 | `limit e`, `offset e` | `Int`s |
 | `union (sql { … })`, `union_all (sql { … })` | a query with the same results in the same order |
 | `insert_into T`, `values { column = e; … }` | an insert |
-| `update T`, `set { column = e; … }`, `where e` | an update |
+| `update T`, `set { … }`, `set_some { … }`, `set_patch { … }`, `where e` | an update; returns `Option (Sql.Template …)` when all setters are conditional |
 | `delete_from T`, `where e` | a delete |
 | `returning …` | results of an insert, update or delete, like `select` |
 
@@ -171,7 +174,7 @@ has it: `std/Q003` otherwise), parameters, captures, literals, `== != < <= > >=`
 
 | Function | Meaning |
 | - | - |
-| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL` |
+| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL`; requires a nullable column/expression or `Option` capture (`std/Q015` on `Sql.NonNull`) |
 | `is_not_distinct_from a b` | null-safe equality |
 | `coalesce a b` | the first that is not `NULL` |
 | `count e`, `count_all` | `COUNT(e)`, `COUNT(*)`: a `BigInt`, never `NULL` |
@@ -248,6 +251,90 @@ would fail to typecheck here. On PostgreSQL a named parameter such as
 to numbered placeholders, one per element, or an empty subquery for `[]`.
 A named list parameter is `std/Q014` on SQLite because the template needs
 its length before binding.
+
+## Reusable scopes, dynamic `ORDER BY` and partial updates
+
+`sql scope` builds a checked predicate or join fragment (`Sql.Scope d tables`
+for predicates, `Sql.JoinScope d tables` when it adds `join`/`left_join`/`join_some`)
+that splices flat into `from`, `update`, or `delete_from` via `use $(scope)`.
+Declare table aliases in the header (`sql scope (a in Articles, u in Users) { … }`),
+from the signature (`Sql.Scope Pg { a : Articles; u : Users }`), or generically
+for any table with matching columns via `sql scope on row { … }` (spliced with
+`use $(scope)` on a single table or `use a with $(scope)` in a multi-table join).
+
+Combine scopes with `Sql.Scope.empty`, `Sql.Scope.all` (`AND`), `Sql.Scope.any`
+(`OR`, rejecting `Sql.JoinScope` at compile time), and `Sql.Scope.with_joins`.
+`where_when $flag, pred` guards on a `Bool`, and `where_filter col, $f` applies
+a three-state `Sql.Filter` (`Any | IsNull | Equal v`) to a `Sql.Nullable` column.
+
+`sql order` builds a checked `Sql.Order d tables` (`Sql.Order.empty`, `concat`,
+`all`) spliced via `order_by $(sort)`. Bare captures, parameters or literals in
+`order_by` fail with `std/Q016` instead of binding a constant `ORDER BY $1`.
+
+Partial `update` supports `set_some { col = $opt }` (`Option`) and
+`set_patch { col = $patch }` (`Sql.Patch`: `Keep | Set v | SetNull`, rejecting
+`Sql.NonNull` with `std/Q015` and `Sql.Generated` with `std/Q008`). When every
+setter is conditional, `sql { … }` returns `Option (Sql.Template d p r)` and
+yields `None` if nothing would be written.
+
+```flick
+# import Sql exposing (Pg)
+# import Sql.Scope
+# import Sql.Order
+# sql table Users "users" {
+#   id : bigint primary key generated always as BigInt
+#   username : text not null as String
+#   bio : text as String
+# }
+# sql table Articles "articles" {
+#   id : bigint primary key generated always as BigInt
+#   author_id : bigint not null as BigInt
+#   title : text not null as String
+#   summary : text as String
+#   published : boolean not null as Bool
+#   created_at : text not null as String
+# }
+#
+matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg { a : Articles; u : Users }
+let matching author published_only summary = sql scope {
+  where_some $author, u.username == $author
+  where_when $published_only, a.published
+  where_filter a.summary, $summary
+}
+
+newest : Sql.Order Pg { a : Articles }
+let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
+
+page_rows :
+  Option String -> Bool -> Sql.Filter String -> Sql.Order Pg { a : Articles } ->
+  Sql.Template Pg {} { id : BigInt; title : String }
+let page_rows author published_only summary sort = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  order_by $(sort)
+  select a.id, a.title
+}
+
+page_total : Option String -> Bool -> Sql.Filter String -> Sql.Template Pg {} { total : BigInt }
+let page_total author published_only summary = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  select { total = count_all }
+}
+
+patch_article :
+  BigInt -> Option String -> Sql.Patch String ->
+  Option (Sql.Template Pg {} { id : BigInt })
+let patch_article id title summary = sql {
+  update Articles
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  where Articles.id == $id
+  returning { id = Articles.id }
+}
+```
 
 ## Reusing templates
 

@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: "fbb7d326067f8a32"
+source_hash: "6a0e5d1ebe679df6"
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
@@ -164,15 +164,18 @@ let balances_of id =
 | `join x in T` / `left_join x in T`, затем `on e` | внутреннее и левое соединения |
 | `where e` | условие типа `Bool` без агрегатных функций |
 | `where_some $value, e` | добавляет условие только при `Some` |
+| `where_when $flag, e` | добавляет условие только когда `$flag : Bool` истинно |
+| `where_filter col, $filter` | трёхсостоятельный `Sql.Filter` (`Any \| IsNull \| Equal`) для nullable-столбца (`std/Q015` для `NonNull`) |
 | `join_some x in T, $value on e` | добавляет внутреннее соединение только при `Some`. Псевдоним `x` доступен лишь в этом `on` |
+| `use $(scope)`, `use x with $(scope)` | вставляет переиспользуемый `Sql.Scope` или `Sql.JoinScope` напрямую в `JOIN`/`WHERE` |
 | `group_by e, …` | ключи группировки |
 | `having e` | условие для групп |
 | `select { label = e; … }`, `select a.x, b.y`, `select a` | задаёт результат; в списке каждый столбец сохраняет своё имя, а отдельный псевдоним таблицы выбирает все её столбцы |
-| `order_by e, asc e, desc e` | задаёт порядок строк |
+| `order_by e, asc e, desc e, $(sort)` | задаёт порядок строк; для динамической сортировки подставляйте проверенный `Sql.Order` через `$(sort)` (`std/Q016` для голого `$param`) |
 | `limit e`, `offset e` | принимают значения `Int` |
 | `union (sql { … })`, `union_all (sql { … })` | объединяет с запросом, у которого такие же результирующие столбцы в том же порядке |
 | `insert_into T`, `values { column = e; … }` | вставка |
-| `update T`, `set { column = e; … }`, `where e` | обновление |
+| `update T`, `set { … }`, `set_some { … }`, `set_patch { … }`, `where e` | обновление; возвращает `Option (Sql.Template …)`, если все сеттеры условные |
 | `delete_from T`, `where e` | удаление |
 | `returning …` | результаты вставки, обновления или удаления, как у `select` |
 
@@ -187,7 +190,7 @@ let balances_of id =
 
 | Функция | Значение |
 | - | - |
-| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL` |
+| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL`; требует nullable-столбец/выражение или захват `Option` (`std/Q015` на `Sql.NonNull`) |
 | `is_not_distinct_from a b` | равенство, безопасное при `NULL` |
 | `coalesce a b` | первое значение, отличное от `NULL` |
 | `count e`, `count_all` | `COUNT(e)`, `COUNT(*)`: `BigInt`, никогда не `NULL` |
@@ -268,6 +271,93 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 нумерованный параметр, а для `[]` подставляет пустой подзапрос.
 Именованный параметр-список в SQLite вызывает `std/Q014`, поскольку длину
 списка нужно знать ещё при построении шаблона.
+
+## Переиспользуемые области, динамический `ORDER BY` и частичный `UPDATE`
+
+`sql scope` строит проверяемый фрагмент условий или соединений
+(`Sql.Scope d tables` для предикатов, `Sql.JoinScope d tables` при наличии
+`join`/`left_join`/`join_some`), который вставляется плоско в `from`, `update`
+или `delete_from` через `use $(scope)`. Псевдонимы таблиц задаются в заголовке
+(`sql scope (a in Articles, u in Users) { … }`), из сигнатуры
+(`Sql.Scope Pg { a : Articles; u : Users }`) или полиморфно по столбцам через
+`sql scope on row { … }` (подстановка `use $(scope)` для одной таблицы или
+`use a with $(scope)` в многотабличном соединении).
+
+Для композиции есть `Sql.Scope.empty`, `Sql.Scope.all` (`AND`), `Sql.Scope.any`
+(`OR`, отклоняет `Sql.JoinScope` на этапе компиляции) и `Sql.Scope.with_joins`.
+`where_when $flag, pred` включает условие по `Bool`, а `where_filter col, $f`
+применяет трёхсостоятельный `Sql.Filter` (`Any | IsNull | Equal v`) к
+`Sql.Nullable`-столбцу.
+
+`sql order` строит проверяемый `Sql.Order d tables` (`Sql.Order.empty`,
+`concat`, `all`), подставляемый через `order_by $(sort)`. Голые захваты,
+параметры и литералы в `order_by` отклоняются с `std/Q016`, защищая от
+бесполезной сортировки по константе `ORDER BY $1`.
+
+Частичный `update` поддерживает `set_some { col = $opt }` (`Option`) и
+`set_patch { col = $patch }` (`Sql.Patch`: `Keep | Set v | SetNull`, отклоняя
+`Sql.NonNull` с `std/Q015` и `Sql.Generated` с `std/Q008`). Когда все сеттеры
+условные, `sql { … }` возвращает `Option (Sql.Template d p r)` и даёт `None`,
+если ни один столбец не меняется.
+
+```flick
+# import Sql exposing (Pg)
+# import Sql.Scope
+# import Sql.Order
+# sql table Users "users" {
+#   id : bigint primary key generated always as BigInt
+#   username : text not null as String
+#   bio : text as String
+# }
+# sql table Articles "articles" {
+#   id : bigint primary key generated always as BigInt
+#   author_id : bigint not null as BigInt
+#   title : text not null as String
+#   summary : text as String
+#   published : boolean not null as Bool
+#   created_at : text not null as String
+# }
+#
+matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg { a : Articles; u : Users }
+let matching author published_only summary = sql scope {
+  where_some $author, u.username == $author
+  where_when $published_only, a.published
+  where_filter a.summary, $summary
+}
+
+newest : Sql.Order Pg { a : Articles }
+let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
+
+page_rows :
+  Option String -> Bool -> Sql.Filter String -> Sql.Order Pg { a : Articles } ->
+  Sql.Template Pg {} { id : BigInt; title : String }
+let page_rows author published_only summary sort = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  order_by $(sort)
+  select a.id, a.title
+}
+
+page_total : Option String -> Bool -> Sql.Filter String -> Sql.Template Pg {} { total : BigInt }
+let page_total author published_only summary = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  select { total = count_all }
+}
+
+patch_article :
+  BigInt -> Option String -> Sql.Patch String ->
+  Option (Sql.Template Pg {} { id : BigInt })
+let patch_article id title summary = sql {
+  update Articles
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  where Articles.id == $id
+  returning { id = Articles.id }
+}
+```
 
 ## Повторное использование шаблонов
 
