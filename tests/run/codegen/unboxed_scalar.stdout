@@ -16,6 +16,5 @@ true
 [<1>]
 (true, false, true, true)
 (true, true, false)
-(true, [Hour 1, Hour 2])
+(true, [Hour 1, Hour 13])
 (Some "c", 2)
-2
