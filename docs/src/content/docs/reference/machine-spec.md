@@ -42,6 +42,11 @@ spec UploadRules for Upload {
   invariant "bytes never go down" on before, event, after =
     after.bytes >= before.bytes
 
+  invariant "all bytes are committed" on before, event, after, commands =
+    match commands with
+      | [Upload.Audit, Upload.Commit bytes] -> bytes == after.bytes
+      | _ -> true
+
   explore bounded {
     max_depth 12
     event_domain Append.count = [1, 2]
@@ -86,15 +91,9 @@ is a late one, and the scenario refuses it before the machine sees it, as
 
 `invariant "name" on state = condition` holds in the first state and in every
 state after it. `invariant "name" on before, event, after = condition` holds of
-every accepted input. A fourth name gets the commands of that step, and `event`
-is `Machine.Spec.Event e` or `Machine.Spec.Completion c`:
-
-```flick
-invariant "all bytes are committed" on before, event, after, commands =
-  match commands with
-    | [Upload.Audit, Upload.Commit bytes] -> bytes == after.bytes
-    | _ -> true
-```
+every accepted input. A fourth name gets the commands of that step, as in
+"all bytes are committed" above. `event` is `Machine.Spec.Event e` or
+`Machine.Spec.Completion c`.
 
 `flick spec verify` starts in the initial state and gives the machine every
 input in every state it reaches, the nearest states first. It keeps apart two
@@ -109,10 +108,11 @@ UploadRules in App.UploadRules
         src/App/UploadRules.fl:28:3: does not hold in `Writing { bytes = 0 }`
         1. Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
         2. Append { count = 1 }: Writing { bytes = 1 } -> Writing { bytes = 0 }
+  bounded   all bytes are committed
   20 states, 51 steps, the furthest state 5 from the start
   `Append.count` was only 1, 2
 
-1 passed, 1 failed
+2 passed, 1 failed
 ```
 
 | Answer | Means |

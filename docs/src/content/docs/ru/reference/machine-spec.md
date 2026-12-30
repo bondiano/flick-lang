@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "e4fc2c92092e595c"
+source_hash: "c80942690d9b508e"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -42,6 +42,11 @@ spec UploadRules for Upload {
 
   invariant "bytes never go down" on before, event, after =
     after.bytes >= before.bytes
+
+  invariant "all bytes are committed" on before, event, after, commands =
+    match commands with
+      | [Upload.Audit, Upload.Commit bytes] -> bytes == after.bytes
+      | _ -> true
 
   explore bounded {
     max_depth 12
@@ -87,15 +92,9 @@ spec UploadRules for Upload {
 
 `invariant "имя" on state = условие` верно в начальном состоянии и в каждом
 следующем. `invariant "имя" on before, event, after = условие` верно для каждого
-принятого входа. Четвёртое имя получает команды этого шага, а `event` — это
-`Machine.Spec.Event e` или `Machine.Spec.Completion c`:
-
-```flick
-invariant "all bytes are committed" on before, event, after, commands =
-  match commands with
-    | [Upload.Audit, Upload.Commit bytes] -> bytes == after.bytes
-    | _ -> true
-```
+принятого входа. Четвёртое имя получает команды этого шага, как в примере выше
+у "all bytes are committed". `event` — это `Machine.Spec.Event e` или
+`Machine.Spec.Completion c`.
 
 `flick spec verify` начинает с начального состояния и подаёт автомату каждый
 вход в каждом состоянии, до которого доходит, сначала в ближайших. Два
@@ -110,10 +109,11 @@ UploadRules in App.UploadRules
         src/App/UploadRules.fl:28:3: does not hold in `Writing { bytes = 0 }`
         1. Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
         2. Append { count = 1 }: Writing { bytes = 1 } -> Writing { bytes = 0 }
+  bounded   all bytes are committed
   20 states, 51 steps, the furthest state 5 from the start
   `Append.count` was only 1, 2
 
-1 passed, 1 failed
+2 passed, 1 failed
 ```
 
 | Ответ | Что означает |
