@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"on Closed + ^Missed _ -> stay\")"
+---
+```flick
+completion Ring = Missed String
+```
+
+- in `Closed` → `Closed`

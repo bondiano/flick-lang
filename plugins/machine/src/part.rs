@@ -61,12 +61,17 @@ impl<'b> Part<'b> {
     }
 
     /// The span from the first token to the last.
-    fn span(self) -> Option<Span> {
+    pub fn span(self) -> Option<Span> {
         let (first, last) = (self.tokens.first()?, self.tokens.last()?);
         Some(Span {
             start: first.span.start,
             end: last.span.end,
         })
+    }
+
+    /// Whether a bracket of the part is not closed.
+    pub fn is_open(self) -> bool {
+        (self.tokens.iter()).fold(0, |depth, t| nested(depth, self.text(*t))) > 0
     }
 
     /// The whole clause of the part, its word with it.

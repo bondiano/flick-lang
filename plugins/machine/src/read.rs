@@ -91,7 +91,11 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
             return refuse(usage, block.whole());
         }
     };
-    let clauses = clauses(block)?;
+    let (stray, clauses) = clauses(block);
+    if !stray.tokens.is_empty() {
+        let expected = "expected a clause of the machine: `state`, `event`, `on` or another";
+        return refuse(expected, stray.here());
+    }
     let of = |word: &'static str| (clauses.iter()).filter(move |(w, _)| *w == word);
     for word in [
         "data",
@@ -184,9 +188,10 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
     Ok(machine)
 }
 
-/// The clauses of the body: each word and the tokens after it.
-fn clauses(block: &Block) -> Read<Vec<(&'static str, Part<'_>)>> {
-    let mut rest = Part {
+/// What stands before the first clause of the body, and the clauses: each word
+/// and the tokens after it.
+pub fn clauses(block: &Block) -> (Part<'_>, Vec<(&'static str, Part<'_>)>) {
+    let all = Part {
         block,
         tokens: block.body().rest(),
         word: block.whole(),
@@ -198,22 +203,21 @@ fn clauses(block: &Block) -> Read<Vec<(&'static str, Part<'_>)>> {
             .find(|w| *w == block.text_of(token.span))
             .filter(|w| starts_line(block, token.span.start) && (*w != "data" || next == Some("{")))
     };
+    let (stray, mut rest) = all.split(|i, _| word(all.tokens, i).is_some());
     let mut clauses = Vec::new();
-    while !rest.tokens.is_empty() {
+    while let [first, ..] = rest.tokens
+        && let Some(clause) = word(rest.tokens, 0)
+    {
         let tokens = rest.tokens;
-        let Some(clause) = word(tokens, 0) else {
-            let expected = "expected a clause of the machine: `state`, `event`, `on` or another";
-            return refuse(expected, rest.here());
-        };
         let (own, from) = rest.split(|i, _| i > 0 && word(tokens, i).is_some());
         let part = Part {
-            word: tokens[0].span,
+            word: first.span,
             ..own.with(&own.tokens[1..])
         };
         clauses.push((clause, part));
         rest = from;
     }
-    Ok(clauses)
+    (stray, clauses)
 }
 
 /// `publish model`.

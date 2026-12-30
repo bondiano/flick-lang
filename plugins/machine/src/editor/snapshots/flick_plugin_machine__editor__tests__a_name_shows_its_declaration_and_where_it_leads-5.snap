@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"on Closed + Missed _ ^when true -> stay\")"
+---
+```flick
+on state + event when condition -> outcome
+```
+
+The condition of the rule. When it is false, the machine refuses with `GuardFailed`.

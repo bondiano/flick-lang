@@ -3,10 +3,12 @@
 //! ordinary types and the pure function `step` of the module it stands in.
 
 use flick_plugin::{
-    Arena, Block, Compiler, Diagnostic, Fact, HeadSpec, Hover, Piece, Plugin, PluginMetadata,
+    Arena, Block, Compiler, Completion, Diagnostic, Fact, HeadSpec, Highlight, Hover, Piece,
+    Plugin, PluginMetadata,
 };
 
 mod code;
+mod editor;
 mod layout;
 mod part;
 mod protocol;
@@ -45,11 +47,30 @@ impl Plugin for MachinePlugin {
         Ok(code::arena(block, &read::read(block, compiler)?))
     }
 
+    fn complete(
+        &self,
+        block: &Block,
+        _state: &[u8],
+        offset: u32,
+        member: bool,
+        _compiler: &mut dyn Compiler,
+    ) -> Vec<Completion> {
+        editor::complete(block, offset, member)
+    }
+
     fn hover(&self, block: &Block, _state: &[u8], offset: u32, _facts: &[Fact]) -> Option<Hover> {
-        (offset > block.whole().end).then(|| Hover {
-            markdown: ABOUT.into(),
-            span: block.whole(),
-        })
+        // an offset past the block asks about its head
+        if offset > block.whole().end {
+            return Some(Hover {
+                markdown: ABOUT.into(),
+                span: block.whole(),
+            });
+        }
+        editor::hover(block, offset)
+    }
+
+    fn highlight(&self, block: &Block, _state: &[u8]) -> Vec<Highlight> {
+        editor::highlight(block)
     }
 
     fn format(
