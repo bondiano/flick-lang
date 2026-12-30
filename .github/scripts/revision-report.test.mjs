@@ -145,4 +145,6 @@ test("the example workflow gives a pull request nothing to take", () => {
   assert.match(all, /^permissions:\n  contents: read\n\n/m);
   assert.doesNotMatch(all, /pull_request_target|secrets|github\.token|GITHUB_TOKEN/);
   assert.match(all, /persist-credentials: false/);
+  // a filter would let through what the command reads and the filter does not name
+  assert.doesNotMatch(all, /paths(-ignore)?:/);
 });

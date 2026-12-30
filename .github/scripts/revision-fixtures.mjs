@@ -269,6 +269,7 @@ test("the example workflow passes and fails with the comparison", () => {
     ["pull-kept", { [STOCK]: stock() }, 0, "preserved"],
     ["pull-broken", { [LIMITS]: limits(105) }, 1, "changed"],
     ["pull-manifest", { "flick.toml": "[project" }, 2, undefined],
+    ["pull-forged", { [STOCK]: stock({ take: "( // ```\r```\r# preserved" }) }, 1, "incomplete"],
   ]) {
     // the base went on after the branch was made, as it does
     const { dir, baseline } = changed(name, change);
@@ -290,7 +291,11 @@ test("the example workflow passes and fails with the comparison", () => {
       encoding: "utf8",
     });
     assert.equal(run.status, status, run.stdout + run.stderr);
-    assert.match(readFileSync(summary, "utf8"), new RegExp(`flick prove --against ${base} `));
+    const shown = readFileSync(summary, "utf8");
+    assert.match(shown, new RegExp(`flick prove --against ${base} `));
+    // no line of the pull request leaves the block
+    for (const line of shown.split(/\r\n?|\n/)) assert.match(line, /^( {4}|$)/);
+    if (name === "pull-forged") assert.match(shown, /```/);
     const { event } = comparison(readFileSync(path.join(temporary, "prove/report.jsonl"), "utf8"));
     assert.equal(event?.outcome, outcome);
   }

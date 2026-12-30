@@ -6,12 +6,11 @@
 # code, the token reads the repository, and there is no secret to take. Keep the
 # event `pull_request`. `pull_request_target` would run with the rights of your
 # repository. To change what is asked, change this file in a pull request of its
-# own: one that changes it runs with its own version.
+# own: one that changes it runs with its own version. It has no filter of paths:
+# lock files count too, and a required check that a filter skips never reports.
 name: Verified refactoring
 
-on:
-  pull_request:
-    paths: ["src/**", "flick.toml", "flick.lock", ".github/workflows/prove.yml"]
+on: pull_request
 
 permissions:
   contents: read
@@ -33,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: bondiano/flick-lang@f3d9be1684322226f1297cde75b6494c703b1e8c # v0.5.0
         with:
-          version: v0.6.0
+          version: v0.6.0 # the first release that has `--against`
       # The first parent of the merge commit is the base it was made on. This
       # holds for `pull_request` events only: for `push` the base is
       # `github.event.before`, which has to be fetched.
@@ -48,7 +47,9 @@ jobs:
           flick prove --against "$base" --diagnostics json 2> "$out/report.jsonl" || status=$?
           # a second process, for a person to read
           flick prove --against "$base" > "$out/report.txt" 2>&1 || true
-          { echo '```text'; cat "$out/command.txt" "$out/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # The report quotes lines of the pull request. A line with a fence would
+          # end a fenced block, and what follows would be read as Markdown.
+          { echo; cat "$out/command.txt" "$out/report.txt" | tr -d '\r' | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
 
           # one whole report, of these two commits, that agrees with the exit code
           jq -es --arg base "$base" --arg head "$GITHUB_SHA" --argjson status "$status" '
