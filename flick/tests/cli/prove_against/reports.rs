@@ -1,5 +1,8 @@
 //! The whole of both reports for one comparison of a module.
 
+use std::fs;
+use std::path::Path;
+
 use serde_json::json;
 
 use super::{UNITS, compare, compare_json, event, git, repository, text};
@@ -237,4 +240,25 @@ Changed: `narrowed` allows less, `weakened` promises less.
         },
     ]);
     assert_eq!(compare_json(&repository, &[])["functions"], expected);
+}
+
+#[test]
+fn a_wrong_body_of_the_corpus_is_read_without_its_sentence() {
+    let of = |revision: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/revisions/wrong-result")
+            .join(revision)
+            .join("App/Inventory.fl");
+        fs::read_to_string(path).expect("a module of the corpus")
+    };
+    let module = "src/App/Inventory.fl";
+    let repository = repository("against_corpus", &[(module, &of("baseline"))]);
+    repository.write(module, &of("candidate"));
+    assert_eq!(
+        compare_json(&repository, &[])["functions"][0]["counterexample"],
+        json!({
+            "kind": "behavior", "arguments": { "available": "1", "used": "1" },
+            "baseline": "0", "candidate": "1"
+        })
+    );
 }
