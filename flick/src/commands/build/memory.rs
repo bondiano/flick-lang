@@ -11,6 +11,7 @@ use flick_core::source::SourceMap;
 use super::{BuildCommand, BuildPlan};
 use crate::args::ReportFormat;
 use crate::artifact::Artifact;
+#[cfg(feature = "wasm-backends")]
 use crate::backends::Selected;
 use crate::memory_report::{Input, Report};
 use crate::sources::FsHost;
