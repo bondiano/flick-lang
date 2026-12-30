@@ -461,3 +461,42 @@ fn a_server_fn_and_server_name_are_blocks_of_std_without_an_import() {
     let src = "let f server fn = server\nlet g server = (server)\nlet h = call server double 21\n";
     assert!(parse_str(src).diagnostics.is_empty());
 }
+
+#[test]
+fn sql_scope_and_order_blocks_parse_as_plugin_expressions() {
+    let mut catalog = test_catalog();
+    catalog.push(HeadRule {
+        head: "sql".into(),
+        module: "Sql".into(),
+        implicit: true,
+        bare: false,
+        declarations: vec!["table".into(), "migration".into()],
+        named: false,
+        top: false,
+        bracket_args: false,
+    });
+    for src in [
+        "let s = sql scope { where u.active }\n",
+        "let s = sql scope (a in Articles, u in Users) { where u.id == a.author_id }\n",
+        "let s = sql scope on row { where row.tenant_id == $tid }\n",
+        "let o = sql order (a in Articles) { desc a.created_at, desc a.id }\n",
+        "let o = sql order { desc a.id }\n",
+    ] {
+        let parsed = parse_with(src, &catalog);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{src}: {:?}",
+            parsed.diagnostics
+        );
+        let sexp = super::tests::sexp_of(&parsed.tree, src);
+        assert!(sexp.contains("PluginExpr sql"), "{src}: {sexp}");
+    }
+    // `scope { ... }` outside `sql` stays an ordinary scope expression.
+    let ordinary = parse_with("let x = scope { 1 }\n", &catalog);
+    assert!(
+        ordinary.diagnostics.is_empty(),
+        "{:?}",
+        ordinary.diagnostics
+    );
+    assert!(!super::tests::sexp_of(&ordinary.tree, "let x = scope { 1 }\n").contains("PluginExpr"));
+}

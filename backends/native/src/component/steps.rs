@@ -10,7 +10,8 @@ use flick_backend::{
 };
 
 use super::metadata::{serialize_exports, serialize_sourcemap};
-use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
+use super::native_inputs;
+use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy, OptLevel};
 use super::wasm_steps::append_wasm_link;
 use crate::codegen::EmittedModule;
 use crate::codegen::target::TargetKind;
@@ -54,7 +55,7 @@ pub fn build_result(
     ir_only: bool,
     strip: bool,
     wasm_async_callbacks: bool,
-    prebuilt_runtime: Option<Vec<u8>>,
+    prebuilt_runtime: Option<String>,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
     let single = emitted.cgus.len() == 1;
@@ -169,7 +170,7 @@ fn append_native_link(
     emitted: &EmittedModule,
     policy: &BuildPolicy,
     strip: bool,
-    prebuilt_runtime: Option<Vec<u8>>,
+    prebuilt_runtime: Option<String>,
     unit_inputs: &[UnitLinkInput],
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
@@ -224,6 +225,7 @@ fn append_native_link(
     }
 
     let clang_tool = find_tool(request, "clang")?;
+    let declared_inputs = native_inputs::resolve(request)?;
     let mut link_deps: Vec<String> = unit_inputs.iter().map(|u| u.step_id.clone()).collect();
     let mut link_inputs: Vec<InputRef> = unit_inputs
         .iter()
@@ -231,15 +233,19 @@ fn append_native_link(
         .collect();
     let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
 
-    if let (true, Some(archive_bytes)) = (use_archive, prebuilt_runtime) {
-        artifacts.push(Artifact {
-            id: "native-rt-archive".into(),
-            path: "libflick_rt.a".into(),
-            kind: ArtifactKind::Object,
-            bytes: archive_bytes,
-        });
-        link_inputs.push(InputRef::Artifact("native-rt-archive".into()));
-        link_objs.push("libflick_rt.a".into());
+    native_inputs::append_stub_steps(
+        &declared_inputs,
+        &clang_tool,
+        policy,
+        steps,
+        &mut link_deps,
+        &mut link_inputs,
+        &mut link_objs,
+    );
+
+    if let (true, Some(archive_id)) = (use_archive, prebuilt_runtime) {
+        link_objs.push(format!(".flick-inputs/{archive_id}"));
+        link_inputs.push(InputRef::Source(archive_id));
     }
 
     // Compile each C99 runtime slice into its own cacheable object step so
@@ -332,6 +338,10 @@ fn append_native_link(
     }
     let exe_name = native_executable_name(request);
     args.extend(link_objs);
+    for lib in &declared_inputs.link_libs {
+        args.push(format!("-l{lib}"));
+    }
+    args.extend(declared_inputs.ldflags.iter().cloned());
     args.push("-lm".into());
     args.push("-o".into());
     args.push(exe_name.clone());
@@ -353,11 +363,12 @@ fn append_native_link(
         }],
     });
     let is_test = !request.test_roots.is_empty();
+    let run_name = request.entries.first().map_or("main", |e| e.name.as_str());
     launches.push(Launch {
         name: if is_test {
             "test".into()
         } else {
-            "main".into()
+            run_name.into()
         },
         kind: if is_test {
             LaunchKind::Test
@@ -404,22 +415,35 @@ fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds per-CGU opt/llc steps and direct -O0 llc fast path"
+)]
 fn build_ir_and_obj_steps(
     request: &BuildRequest,
     emitted: &EmittedModule,
     policy: &BuildPolicy,
     skip_llc: bool,
 ) -> Result<(Vec<ToolchainStep>, Vec<UnitLinkInput>), Vec<Diagnostic>> {
-    let opt_tool = find_tool(request, "opt")?;
+    // At `-O0` without LTO, `opt -passes=verify` runs no transforms and only
+    // re-serializes `.ll -> .bc`; `llc` reads and verifies `.ll` directly,
+    // saving one tool spawn and bitcode round-trip per CGU.
+    let skip_opt = policy.llvm_opt == OptLevel::O0 && !skip_llc;
+    let opt_tool = if skip_opt {
+        None
+    } else {
+        Some(find_tool(request, "opt")?)
+    };
     let llc_tool = if skip_llc {
         None
     } else {
         Some(find_tool(request, "llc")?)
     };
     let opt_passes = policy.llvm_opt.opt_passes(policy.lto);
-    let single = emitted.cgus.len() == 1;
-    let mut steps = Vec::with_capacity(emitted.cgus.len() * if skip_llc { 1 } else { 2 });
+    let steps_per_unit = usize::from(opt_tool.is_some()) + usize::from(llc_tool.is_some());
+    let mut steps = Vec::with_capacity(emitted.cgus.len() * steps_per_unit);
     let mut link_inputs = Vec::with_capacity(emitted.cgus.len());
+    let single = emitted.cgus.len() == 1;
 
     for unit in &emitted.cgus {
         let (ir_id, opt_id, bc_id, bc_path, llc_id, obj_id, obj_path) = if single {
@@ -444,24 +468,26 @@ fn build_ir_and_obj_steps(
             )
         };
 
-        let mut opt_args = vec![format!("-passes={opt_passes}")];
-        if let Some(mattr) = emitted.profile.llvm_mattr() {
-            opt_args.push(format!("-mattr={mattr}"));
+        if let Some(opt) = &opt_tool {
+            let mut opt_args = vec![format!("-passes={opt_passes}")];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                opt_args.push(format!("-mattr={mattr}"));
+            }
+            opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
+            steps.push(ToolchainStep {
+                id: opt_id.clone(),
+                dependencies: Vec::new(),
+                toolchain: opt.clone(),
+                arguments: opt_args,
+                environment: Vec::new(),
+                inputs: vec![InputRef::Artifact(ir_id.clone())],
+                outputs: vec![StepOutput {
+                    id: bc_id.clone(),
+                    path: bc_path.clone(),
+                    kind: ArtifactKind::Object,
+                }],
+            });
         }
-        opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
-        steps.push(ToolchainStep {
-            id: opt_id.clone(),
-            dependencies: Vec::new(),
-            toolchain: opt_tool.clone(),
-            arguments: opt_args,
-            environment: Vec::new(),
-            inputs: vec![InputRef::Artifact(ir_id)],
-            outputs: vec![StepOutput {
-                id: bc_id.clone(),
-                path: bc_path.clone(),
-                kind: ArtifactKind::Object,
-            }],
-        });
 
         if let Some(llc) = &llc_tool {
             let mut llc_args = vec![
@@ -478,14 +504,19 @@ fn build_ir_and_obj_steps(
             ) {
                 llc_args.push("-relocation-model=pic".into());
             }
-            llc_args.extend([bc_path, "-o".into(), obj_path.clone()]);
+            let (in_path, llc_deps, codegen_input) = if opt_tool.is_some() {
+                (bc_path, vec![opt_id], InputRef::Artifact(bc_id))
+            } else {
+                (unit.filename.clone(), Vec::new(), InputRef::Artifact(ir_id))
+            };
+            llc_args.extend([in_path, "-o".into(), obj_path.clone()]);
             steps.push(ToolchainStep {
                 id: llc_id.clone(),
-                dependencies: vec![opt_id],
+                dependencies: llc_deps,
                 toolchain: llc.clone(),
                 arguments: llc_args,
                 environment: Vec::new(),
-                inputs: vec![InputRef::Artifact(bc_id)],
+                inputs: vec![codegen_input],
                 outputs: vec![StepOutput {
                     id: obj_id.clone(),
                     path: obj_path.clone(),

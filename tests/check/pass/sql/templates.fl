@@ -9,23 +9,23 @@ sql table Users "users" {
   email : text as String
 }
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql { from u in Users; select u.name }
 
-pairs : Sql.Template Pg {} { id : BigInt; name : String }
+pairs : Sql.Template Pg Sql.ReadOnly {} { id : BigInt; name : String }
 let pairs = sql { from u in Users; select u.id, u.name }
 
-emails : Sql.Template Pg {} { email : Option String }
+emails : Sql.Template Pg Sql.ReadOnly {} { email : Option String }
 let emails = sql { from u in Users; select u.email }
 
 /// A column that may be `NULL` is compared as its values.
-known : Sql.Template Pg {} { id : BigInt }
+known : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let known = sql { from u in Users; where is_in u.name $emails; select u.id }
 
-named : String -> Sql.Template Pg {} { id : BigInt }
+named : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let named name = sql { from u in Users; where u.name == $name; select u.id }
 
-some : String -> Sql.Template Pg { n : Int } { id : BigInt }
+some : String -> Sql.Template Pg Sql.ReadOnly { n : Int } { id : BigInt }
 let some name = sql p {
   from u in Users
   where is_in u.id $(named name) && exists $pairs
@@ -34,7 +34,9 @@ let some name = sql p {
 }
 
 /// Array membership keeps SQL nullability and infers the type of an empty list.
-members : List String -> Sql.Template Pg { ids : List BigInt } { known : Bool; found : Option Bool }
+members :
+  List String ->
+  Sql.Template Pg Sql.ReadOnly { ids : List BigInt } { known : Bool; found : Option Bool }
 let members names = sql p {
   from u in Users
   where in_list u.id p.ids
@@ -42,7 +44,7 @@ let members names = sql p {
 }
 
 /// Omission and membership in the empty list are distinct.
-filtered : Option (List BigInt) -> Sql.Template Pg {} { id : BigInt }
+filtered : Option (List BigInt) -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let filtered ids = sql {
   from u in Users
   where_some $ids, in_list u.id $ids
@@ -50,7 +52,7 @@ let filtered ids = sql {
 }
 
 /// An alias of the same column can reuse the named array in a subquery.
-repeated : Sql.Template Pg { ids : List BigInt } { id : BigInt }
+repeated : Sql.Template Pg Sql.ReadOnly { ids : List BigInt } { id : BigInt }
 let repeated = sql p {
   from u in Users
   where in_list u.id p.ids

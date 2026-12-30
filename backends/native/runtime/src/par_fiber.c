@@ -216,7 +216,7 @@ static void fiber_worker_job(void *raw) {
     pthread_mutex_lock(&f->mu);
     f->failed = failed;
     if (failed) { f->err_bits = ebits; f->err_is_ptr = eptr; } else { f->res_bits = ctx.out_bits; }
-    f->done = 1;
+    __atomic_store_n(&f->done, 1, __ATOMIC_RELEASE);
     if (f->int_counted) { f->int_counted = 0; (void)__atomic_sub_fetch(&flick_par_int_pending, 1, __ATOMIC_SEQ_CST); }
     pthread_cond_broadcast(&f->cv);
     pthread_mutex_unlock(&f->mu);
@@ -224,11 +224,23 @@ static void fiber_worker_job(void *raw) {
 }
 
 static void fiber_wait_done_locked(flick_par_fiber_t *f) {
-    while (!f->done) {
+    while (!__atomic_load_n(&f->done, __ATOMIC_ACQUIRE)) {
         pthread_mutex_unlock(&f->mu);
         if (flick_par_pool_help_one()) { pthread_mutex_lock(&f->mu); continue; }
+        struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+        uint64_t end_ns = (uint64_t)t0.tv_sec * 1000000000ull + (uint64_t)t0.tv_nsec + 250000ull;
+        for (uint32_t sp = 0u; !__atomic_load_n(&f->done, __ATOMIC_ACQUIRE); ++sp) {
+            if ((sp & 63u) == 63u) {
+                if (flick_par_pool_help_one()) break;
+                clock_gettime(CLOCK_MONOTONIC, &t1);
+                if ((uint64_t)t1.tv_sec * 1000000000ull + (uint64_t)t1.tv_nsec >= end_ns) break;
+            }
+#if defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause(); __builtin_ia32_pause(); __builtin_ia32_pause(); __builtin_ia32_pause();
+#endif
+        }
         pthread_mutex_lock(&f->mu);
-        if (f->done) break;
+        if (__atomic_load_n(&f->done, __ATOMIC_ACQUIRE)) break;
         flick_par_pool_enter_blocking();
         pthread_cond_wait(&f->cv, &f->mu);
         flick_par_pool_leave_blocking();

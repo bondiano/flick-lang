@@ -69,6 +69,8 @@ enum Runner {
     Backends,
     /// `just bench-native-codegen`, with LLVM tools and an AVX2 host.
     NativeCodegen,
+    /// `just conformance-native`, with host `clang` and `llvm-ar`.
+    NativeConformance,
     /// `just model`, with `--include-ignored`.
     Model,
     /// No recipe: a probe or a generator, listed in `MANUAL` with its reason.
@@ -149,6 +151,10 @@ const ANCHORS: &[(&str, &str)] = &[
         "bench-native-codegen",
         "cargo test -p flick-backend-native --lib -- --ignored --nocapture --test-threads=1 measure_",
     ),
+    (
+        "conformance-native",
+        "runtime_archive_builds_with_host_clang_and_llvm_ar",
+    ),
     ("wasm-plugins", "wasm-plugin-tests"),
     ("wasm-plugins", "wasm-default-backend"),
     ("wasm-plugin-tests", "wasm-backend-tests"),
@@ -208,6 +214,9 @@ fn runner(test: &Ignored) -> Runner {
         ("flick", "plugins", _) => Runner::Plugins,
         ("flick-backend-native", "flick-backend-native", name) if name.starts_with("measure_") => {
             Runner::NativeCodegen
+        }
+        ("flick", "flick", "runtime_archive_builds_with_host_clang_and_llvm_ar") => {
+            Runner::NativeConformance
         }
         ("flick-backend", "component_host", _)
         | ("flick", "backends", _)
@@ -462,7 +471,11 @@ fn assert_classification(tests: &[Ignored], terms: &[Term]) {
                     );
                 }
             }
-            Runner::E2eCases | Runner::Postgres | Runner::Conduit | Runner::Plugins => {
+            Runner::E2eCases
+            | Runner::Postgres
+            | Runner::Conduit
+            | Runner::Plugins
+            | Runner::NativeConformance => {
                 assert!(
                     excluded.is_some(),
                     "{}: owned by another recipe, and `e2e-tests` does not exclude it",

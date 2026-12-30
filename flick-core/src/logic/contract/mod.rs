@@ -4,12 +4,15 @@
 //! verification, and contract diagnostics (`T087`–`T089`, `T082`–`T084`).
 
 pub mod cert;
+mod closed;
 pub mod defs;
 mod domain;
+mod equality;
 pub mod eval;
 mod state;
 pub mod term;
 mod value;
+mod verdict;
 pub mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -21,15 +24,19 @@ use crate::source::Span;
 use super::{DOMAIN_V2, Data, Program, Refused, Ty};
 
 pub use cert::{ContractCert, LeafCert, PathCert, RangeCert};
+pub use closed::Closed;
 pub use defs::{
-    AdmittedV2, ContractDepNode, ContractOrder, admit_v2, collect_ir_contract_deps, order_contracts,
+    AdmittedV2, ContractDepNode, ContractOrder, admit_v2, admit_v2_for_module,
+    collect_ir_contract_deps, order_contracts,
 };
-pub use domain::{Context, Domain, domain};
+pub use domain::{Context, Domain, domain, meets, prove};
+pub use equality::{Difference, same_value};
 pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };
 pub use value::Value;
+pub use verdict::{Breach, Verdict, breach};
 pub use verify::{check_contract_cert, check_contract_cert_with_budgets};
 
 /// The extracted specification of one contracted function in `PureTotalV2`.

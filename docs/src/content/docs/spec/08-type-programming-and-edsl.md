@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: "8a76385b4091ae7c"
+source_hash: "41a5fed45af0800f"
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }`, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, the MVU browser and server hosts, and Effect CLI.
@@ -26,7 +26,7 @@ Constraint solving has a budget per checked definition: `solver-steps` (100 000)
 
 ## SQL: a short signature, full inference of the result
 
-`sql table Name "table" { … }` declares the row type `Name` and its table; the compiler never connects to a database. `sql [p] { … }` is a pure, checked `Sql.Template Pg params row`. The name after `sql` binds the parameters, whose types follow from where they are used; `$name` captures a value of the program as a placeholder.
+`sql table Name "table" { … }` declares the row type `Name` and its table; the compiler never connects to a database. `sql [p] { … }` is a pure, checked `Sql.Template Pg contract params row`. The name after `sql` binds the parameters, whose types follow from where they are used; `$name` captures a value of the program as a placeholder.
 
 ```flick
 # import Sql exposing (Pg, EncodeError, DbError, DecodeError)
@@ -50,7 +50,7 @@ type alias BalanceRow = {
   balance : Option BigDecimal;
 }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances = sql params {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -80,7 +80,7 @@ A block consists of clauses, one per line or separated by `;`; the continuation 
 
 A result that may be `NULL` — a nullable column, a column of a `left_join`ed table, an aggregate other than `count` — has type `Option t`, once: two left joins do not make `Option (Option t)`. `==` is SQL's comparison, and `where` keeps only rows where the condition is true; `is_null`, `is_not_null` and `is_not_distinct_from` are separate functions.
 
-`Sql.bind` binds parameters without I/O; only `Database.query` and `Database.execute` talk to the database. Values never enter the SQL text: each parameter and literal is a placeholder, and tables, aliases and columns come from metadata. A refused parameter is `EncodeError`, a response that does not match the query `DecodeError`, a refusal of the server or driver `DbError`. Correlated and `LATERAL` subqueries, recursive CTEs, window functions, `RIGHT` and `FULL` joins and DDL are outside the checked subset; `Sql.unsafe_query` runs raw SQL with an explicit decoder, and only an `Sql.Identifier` names a table or a column there. See [SQL](../../reference/sql/) for tables, transactions, migrations and cancellation.
+`Sql.bind` binds parameters without I/O; only `Database.query`, `Database.read` and `Database.execute` talk to the database. Values never enter the SQL text: each parameter and literal is a placeholder, and tables, aliases and columns come from metadata. A refused parameter is `EncodeError`, a response that does not match the query `DecodeError`, a refusal of the server or driver `DbError`. Correlated and `LATERAL` subqueries, recursive CTEs, window functions, `RIGHT` and `FULL` joins and DDL are outside the checked subset; `Sql.unsafe_query` and `Sql.unsafe_execute` run raw SQL, and only an `Sql.Identifier` names a table or a column there. See [SQL](../../reference/sql/) for tables, transactions, migrations and cancellation.
 
 ## UI eDSL and portable views
 

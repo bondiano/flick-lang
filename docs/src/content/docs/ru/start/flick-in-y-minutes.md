@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "35adaa50a9965294"
+source_hash: "c194ecd68d850510"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -1075,7 +1075,7 @@ sql table Stops "stops" {
   platform : text as String
 }
 
-lookup : Sql.Template Pg { code : String } { platform : Option String }
+lookup : Sql.Template Pg Sql.ReadOnly { code : String } { platform : Option String }
 let lookup = sql p {
   from stop in Stops
   where stop.code == p.code

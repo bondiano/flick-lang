@@ -156,6 +156,8 @@ pub struct OptimizeReport {
     pub inline: ModuleInlineStats,
     /// Automatic transient-session analysis counters for this target.
     pub transient: super::transient::TransientStats,
+    /// Deterministic dirty-body worklist traversal counters (#2554).
+    pub worklist: super::worklist::WorklistStats,
 }
 
 /// Whether the surrounding expression preserves natural typed representations

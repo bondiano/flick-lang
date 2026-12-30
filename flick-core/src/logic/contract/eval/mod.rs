@@ -14,10 +14,10 @@ mod prove;
 pub(super) use counterexample::display_param_name;
 
 use crate::logic::omega::{self, Outcome};
-use crate::logic::{DOMAIN_V2, Data, Program};
+use crate::logic::{DOMAIN_V2, Data, Program, Ty};
 use crate::source::Span;
 
-use super::cert::{ContractCert, PathCert};
+use super::cert::{ContractCert, LeafCert, PathCert};
 use super::defs::AdmittedV2;
 use super::state::{
     Budgets, EvalMode, INT_MAX, INT_MIN, PathState, SymEnv, SymVal, admit_contract,
@@ -25,7 +25,7 @@ use super::state::{
     negate_bool_val, refuse, to_bool_formula,
 };
 use super::term::{LangTypes, Term, TermKind};
-use super::{ContractFailure, ContractSpec, Counterexample, VerifiedContracts};
+use super::{ContractFailure, ContractSpec, Counterexample, Value, VerifiedContracts};
 
 type EvalCont<'b, 'a> =
     &'b mut dyn FnMut(&mut Solver<'a>, SymVal, &mut PathState) -> Result<PathCert, ContractFailure>;
@@ -155,6 +155,56 @@ pub fn prove_with_budgets(
         domain: DOMAIN_V2,
         root,
     })
+}
+
+/// The value of a term that has no variable and names no definition.
+pub(super) fn evaluate(
+    term: &Term,
+    data: &Data,
+    lang: &LangTypes,
+) -> Result<Value, ContractFailure> {
+    let spec = ContractSpec {
+        module: String::new(),
+        name: String::new(),
+        decl_span: term.span,
+        contract_span: term.span,
+        params: Vec::new(),
+        result_ty: Ty::Bool,
+        requires: Vec::new(),
+        ensures: Vec::new(),
+    };
+    let budgets = Budgets::default();
+    let mut solver = Solver {
+        spec: &spec,
+        defs: &AdmittedV2::default(),
+        data,
+        verified: &VerifiedContracts::new(),
+        lang,
+        steps: budgets.max_steps,
+        depth: 0,
+        max_depth: budgets.max_depth,
+        paths: 1,
+        max_paths: budgets.max_paths,
+        omega_budget: budgets.omega_budget,
+        caller_span: term.span,
+        in_foreign: false,
+    };
+    let mut found = Value::Any;
+    let (env, state) = (SymEnv::default(), &mut PathState::default());
+    solver.eval_term(
+        term,
+        &env,
+        EvalMode::Body,
+        state,
+        &mut |_, result, state| {
+            found = counterexample::value(&result, state, &[], None);
+            Ok(PathCert::Leaf(LeafCert::Trivial))
+        },
+    )?;
+    if found.term(term.span).is_none() {
+        return refuse(term.span, "a function is no value of the domain");
+    }
+    Ok(found)
 }
 
 struct Solver<'a> {

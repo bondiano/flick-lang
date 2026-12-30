@@ -24,7 +24,7 @@ sql table Accounts "accounts" {
   balance : numeric not null default as BigDecimal.BigDecimal
 }
 
-by_name : Sql.Template Pg { name : String } { id : UserId; email : Option String }
+by_name : Sql.Template Pg Sql.ReadOnly { name : String } { id : UserId; email : Option String }
 let by_name = sql p {
   from u in Users
   where u.name == p.name && is_not_null u.email
@@ -36,6 +36,7 @@ let by_name = sql p {
 totals :
   Sql.Template
     Pg
+    Sql.ReadOnly
     { min : BigInt }
     {
       name : String
@@ -50,7 +51,7 @@ let totals = sql p {
   select { name = u.name; accounts = count a.id; total = sum a.balance }
 }
 
-rich : Sql.Template Pg {} { name : String }
+rich : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let rich = sql {
   from u in Users
   where is_in
@@ -68,20 +69,22 @@ let rich = sql {
   })
 }
 
-add : Sql.Template Pg { name : String; email : Option String } { id : UserId }
+add : Sql.Template Pg Sql.WriteRows { name : String; email : Option String } { id : UserId }
 let add = sql p {
   insert_into Users
   values { name = p.name; email = p.email }
   returning { id = Users.id }
 }
 
-add_without_returning : Sql.Template Pg { name : String; email : Option String } {}
+add_without_returning : Sql.Template Pg Sql.WriteOnly { name : String; email : Option String } {}
 let add_without_returning = sql p {
   insert_into Users
   values { name = p.name; email = p.email }
 }
 
-by_id : UserId -> Sql.Template Pg {} { name : String; balance : Option BigDecimal.BigDecimal }
+by_id :
+  UserId ->
+  Sql.Template Pg Sql.ReadOnly {} { name : String; balance : Option BigDecimal.BigDecimal }
 let by_id id = sql {
   from u in Users
   left_join a in Accounts on a.user_id == u.id
@@ -92,7 +95,7 @@ let by_id id = sql {
 default_name : String
 let default_name = "nobody"
 
-rename : UserId -> Option String -> Sql.Template Pg { name : String } { id : UserId }
+rename : UserId -> Option String -> Sql.Template Pg Sql.WriteRows { name : String } { id : UserId }
 let rename id email = sql p {
   update Users
   set { name = p.name; email = $email }
@@ -100,7 +103,8 @@ let rename id email = sql p {
   returning { id = Users.id }
 }
 
-by_owner : { name : String; email : Option String } -> Sql.Template Pg {} { id : UserId }
+by_owner :
+  { name : String; email : Option String } -> Sql.Template Pg Sql.ReadOnly {} { id : UserId }
 let by_owner who = sql {
   from u in Users
   where u.name == $who.name && u.name != $(String.trim default_name)
@@ -108,7 +112,7 @@ let by_owner who = sql {
 }
 
 /// A filter that may be absent: an `Option` capture is `NULL` when `None`.
-of_name : Option String -> Sql.Template Pg {} { id : UserId }
+of_name : Option String -> Sql.Template Pg Sql.ReadOnly {} { id : UserId }
 let of_name name = sql {
   from u in Users
   where is_null $name || u.name == $name
@@ -116,7 +120,7 @@ let of_name name = sql {
 }
 
 /// The accounts of the users named `name`: a template other queries reuse.
-named : String -> Sql.Template Pg {} { user_id : UserId }
+named : String -> Sql.Template Pg Sql.ReadOnly {} { user_id : UserId }
 let named name = sql {
   from a in Accounts
   join u in Users on u.id == a.user_id
@@ -125,7 +129,7 @@ let named name = sql {
 }
 
 /// Templates as subqueries: their placeholders follow those before them.
-composed : String -> Sql.Template Pg { n : Int } { name : String }
+composed : String -> Sql.Template Pg Sql.ReadOnly { n : Int } { name : String }
 let composed other = sql p {
   from u in Users
   where u.name != $other && is_in u.id $(named "Ada") && exists $(named other)
@@ -135,7 +139,7 @@ let composed other = sql p {
 
 /// A skipped subquery drops its literal too. Named parameters and
 /// repeated captures still bind once, across the remaining clauses.
-page : Option UserId -> Option String -> Sql.Template Pg { n : Int } { name : String }
+page : Option UserId -> Option String -> Sql.Template Pg Sql.ReadOnly { n : Int } { name : String }
 let page owner name = sql p {
   from u in Users
   where_some $owner, exists (sql {

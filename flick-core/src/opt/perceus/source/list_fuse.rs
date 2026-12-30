@@ -7,6 +7,7 @@
 //! escape, or shadow standard library modules.
 
 use std::collections::BTreeSet;
+use std::ptr;
 
 use flick_backend_support::Known;
 use flick_backend_support::opt::fuse_list::{self, FusionReport};
@@ -119,7 +120,7 @@ fn is_fused_stdlib_module(module: &str) -> bool {
 }
 
 fn module_matches_builtin(module: &Module, builtin: &Module) -> bool {
-    if module == builtin {
+    if ptr::eq(module, builtin) || module == builtin {
         return true;
     }
     if module.items.len() != builtin.items.len()

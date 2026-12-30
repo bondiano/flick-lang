@@ -46,7 +46,7 @@ pub(in crate::logic::contract) fn display_param_name(raw: &str) -> Option<&str> 
 }
 
 /// What `model` says of `val`: [`Value::Any`] where it says nothing.
-fn value(
+pub(super) fn value(
     val: &SymVal,
     state: &PathState,
     model: &[i128],

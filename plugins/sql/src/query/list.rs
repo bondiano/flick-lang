@@ -3,7 +3,7 @@
 
 use super::expr::value;
 use super::parse::E;
-use super::{Cx, Known, Phase, Scope, Sql, Val, W};
+use super::{CaptureRole, Cx, Known, Phase, Scope, Sql, Val, W};
 use crate::dialect::Dialect;
 use crate::table::MALFORMED;
 
@@ -28,7 +28,7 @@ pub(super) fn membership(cx: &mut Cx, scope: &Scope, args: &[E], phase: Phase) -
         E::Capture { inner, .. } => {
             let k = cx.reference(span, *inner);
             let capture = &mut cx.captures[k];
-            capture.list = true;
+            capture.role = CaptureRole::List;
             capture.form = Some(form);
             (capture.slot, W::Capture(k))
         }

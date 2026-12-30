@@ -1,0 +1,220 @@
+// Reusable query scopes, dynamic ORDER BY, partial UPDATE (set_some / set_patch),
+// where_when, three-state Sql.Filter, and strict is_null / is_not_null.
+module App.ScopesOrderPatch exposing (..)
+
+import Sql exposing (Pg)
+import Sql.Scope
+import Sql.Order
+
+type TenantId = TenantId String
+
+tenant_id_codec : PureCodec String TenantId
+let tenant_id_codec = Sql.codec (fun s -> Ok (TenantId s)) (fun (TenantId s) -> s)
+
+sql table Users "users" {
+  id : bigint primary key generated always as BigInt
+  tenant_id : text not null as TenantId via tenant_id_codec
+  username : text not null as String
+  bio : text as String
+  deleted_at : text as String
+}
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  tenant_id : text not null as TenantId via tenant_id_codec
+  author_id : bigint not null as BigInt
+  title : text not null as String
+  summary : text as String
+  published : boolean not null as Bool
+  created_at : text not null as String
+  updated_at : text not null as String
+  deleted_at : text as String
+}
+
+sql table Tags "tags" {
+  id : bigint primary key generated always as BigInt
+  name : text not null as String
+}
+
+sql table ArticleTags "article_tags" {
+  article_id : bigint not null as BigInt
+  tag_id : bigint not null as BigInt
+}
+
+type alias ArticleFilter = {
+  author : Option String
+  tag : Option String
+  published_only : Bool
+  summary : Sql.Filter String
+}
+
+// Concrete multi-table scope inferred from the signature (bare `sql scope { … }`).
+article_filters : ArticleFilter -> Sql.Scope Pg {} { a : Articles; u : Users }
+let article_filters f = sql scope {
+  where_some $f.author, u.username == $f.author
+  where_when $f.published_only, a.published
+  where_filter a.summary, $f.summary
+  where_some $f.tag, exists (sql {
+    from at in ArticleTags
+    join t in Tags on t.id == at.tag_id
+    where at.article_id == a.id && t.name == $f.tag
+    select at.article_id
+  })
+}
+
+// Concrete scope with explicit header and conditional join (`Sql.JoinScope`).
+with_author : Option String -> Sql.JoinScope Pg {} { a : Articles }
+let with_author author = sql scope (a in Articles) {
+  join_some u in Users, $author on u.id == a.author_id && u.username == $author
+}
+
+// Table-polymorphic scopes (single alias `row`, works across any matching table).
+by_tenant : TenantId -> Sql.Scope Pg {} { tenant_id : Sql.Column TenantId Sql.NonNull w }
+let by_tenant tid = sql scope on row {
+  where row.tenant_id == $tid
+}
+
+not_deleted : Sql.Scope Pg {} { deleted_at : Sql.Column String Sql.Nullable w }
+let not_deleted = sql scope on row {
+  where is_null row.deleted_at
+}
+
+// Composing predicate scopes with all / any / empty.
+combined_pred : String -> String -> Sql.Scope Pg {} { a : Articles }
+let combined_pred t1 t2 =
+  Sql.Scope.all [
+    Sql.Scope.empty,
+    Sql.Scope.any [
+      sql scope (a in Articles) { where a.title == $t1 },
+      sql scope (a in Articles) { where a.title == $t2 },
+    ],
+  ]
+
+// Composing a predicate scope with a join scope via `Sql.Scope.with_joins`.
+combined_join : Option String -> String -> Sql.JoinScope Pg {} { a : Articles }
+let combined_join author title =
+  Sql.Scope.all [
+    with_author author,
+    Sql.Scope.with_joins (sql scope (a in Articles) { where a.title == $title }),
+  ]
+
+// Dynamic ORDER BY specifications and combinators.
+newest_first : Sql.Order Pg { a : Articles }
+let newest_first = sql order { desc a.created_at, desc a.id }
+
+by_title : Sql.Order Pg { a : Articles }
+let by_title = sql order (a in Articles) { asc a.title }
+
+poly_id_order : Sql.Order Pg { id : Sql.Column BigInt Sql.NonNull Sql.Generated }
+let poly_id_order = sql order on row { desc row.id }
+
+merged_order : Sql.Order Pg { a : Articles }
+let merged_order = Sql.Order.concat by_title (Sql.Order.all [Sql.Order.empty, newest_first])
+
+// Single shared scope spliced into both paginated rows and total count.
+page_rows :
+  ArticleFilter ->
+  TenantId ->
+  Sql.Order Pg { a : Articles } ->
+  { limit : Int; offset : Int } ->
+  Sql.Template Pg Sql.ReadOnly {} { id : BigInt; title : String; username : String }
+let page_rows f tid sort paging = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(article_filters f)
+  use a with $(by_tenant tid)
+  use a with $(not_deleted)
+  order_by $(sort), asc a.id
+  limit $paging.limit
+  offset $paging.offset
+  select a.id, a.title, u.username
+}
+
+page_total : ArticleFilter -> TenantId -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
+let page_total f tid = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(article_filters f)
+  use a with $(by_tenant tid)
+  use a with $(not_deleted)
+  select { total = count_all }
+}
+
+// Single-table query accepts both concrete `{ a : Articles }` and polymorphic `row` scopes.
+single_table : Option String -> TenantId -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let single_table author tid = sql {
+  from a in Articles
+  use $(with_author author)
+  use $(by_tenant tid)
+  use $(not_deleted)
+  order_by $(poly_id_order)
+  select a.id
+}
+
+// Strict is_null / is_not_null allowed on nullable columns, left_join columns, and Option captures.
+nullable_checks : Option String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let nullable_checks opt = sql {
+  from u in Users
+  left_join a in Articles on a.author_id == u.id
+  where is_null u.bio && is_not_null a.title && is_null $opt
+  select u.id
+}
+
+// All-conditional partial UPDATE returns Option (Sql.Template ...).
+patch_article :
+  TenantId ->
+  BigInt ->
+  Option String ->
+  Sql.Patch String ->
+  Option (Sql.Template Pg Sql.WriteRows {} { id : BigInt; title : String; summary : Option String })
+let patch_article tid id title summary = sql {
+  update Articles
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  use $(by_tenant tid)
+  where Articles.id == $id
+  returning { id = Articles.id; title = Articles.title; summary = Articles.summary }
+}
+
+// Mixed unconditional + conditional UPDATE returns plain Sql.Template.
+touch_article :
+  TenantId ->
+  BigInt ->
+  String ->
+  { title : Option String; summary : Sql.Patch String } ->
+  Sql.Template Pg Sql.WriteOnly {} {}
+let touch_article tid id now patch = sql {
+  update Articles
+  set { updated_at = $now }
+  set_some { title = $patch.title }
+  set_patch { summary = $patch.summary }
+  use $(by_tenant tid)
+  where Articles.id == $id
+}
+
+// DELETE using a polymorphic scope.
+delete_for_tenant : TenantId -> BigInt -> Sql.Template Pg Sql.WriteOnly {} {}
+let delete_for_tenant tid id = sql {
+  delete_from Articles
+  use $(by_tenant tid)
+  where Articles.id == $id
+}
+
+// Bare `sql scope` / `sql order` inherit table maps in tail position after
+// local `let` bindings and across `match` / `if` branches.
+bare_after_let : Bool -> Sql.Scope Pg {} { a : Articles }
+let bare_after_let only_live =
+  let flag = only_live
+  sql scope {
+    where_when $flag, a.published
+  }
+
+bare_order_match : Bool -> Sql.Order Pg { a : Articles }
+let bare_order_match newest =
+  match newest with
+  | true -> sql order {
+    desc a.id
+  }
+  | false -> sql order {
+    asc a.title, desc a.id
+  }

@@ -108,10 +108,11 @@ let follows reader author =
 /// The reader follows the author; twice is once.
 follow : BigInt -> BigInt ->{Async, Database} Unit
 let follow reader author =
-  Db.run_once
+  Db.run
     (sql {
       insert_into Follows
       values { follower_id = $reader; followed_id = $author }
+      on_conflict (Follows.follower_id, Follows.followed_id) do_nothing
     })
 
 /// The reader stops following the author.

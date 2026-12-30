@@ -10,6 +10,7 @@ mod branch;
 mod calls;
 mod clause_calls;
 mod domain;
+mod equality;
 mod extract;
 mod replay;
 mod soundness;

@@ -32,7 +32,7 @@ fn last(query: &str) -> Result<String, Vec<String>> {
 #[test]
 fn a_query_is_its_text_and_the_function_of_its_types() {
     let code = last(
-        "balances : Sql.Template Pg { user_id : BigInt } { name : String; balance : Option BigDecimal.BigDecimal }\nlet balances =\n  sql params {\n    from user in Users\n    left_join account in Accounts on account.user_id == user.id\n    where user.id == params.user_id && user.name != $(\"x\")\n    select { name = user.name; balance = account.balance }\n  }",
+        "balances : Sql.Template Pg Sql.ReadOnly { user_id : BigInt } { name : String; balance : Option BigDecimal.BigDecimal }\nlet balances =\n  sql params {\n    from user in Users\n    left_join account in Accounts on account.user_id == user.id\n    where user.id == params.user_id && user.name != $(\"x\")\n    select { name = user.name; balance = account.balance }\n  }",
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
     insta::assert_snapshot!(code);
@@ -44,10 +44,10 @@ fn a_query_is_its_text_and_the_function_of_its_types() {
 fn parameters_on_lines_of_their_own_are_declared() {
     let query = "let q =\n  sql params {\n    from user in Users\n    where user.id == params.user_id && user.name == params.name\n    select { name = user.name }\n  }";
     let separated = last(&format!(
-        "q : Sql.Template Pg {{ user_id : BigInt; name : String }} {{ name : String }}\n{query}"
+        "q : Sql.Template Pg Sql.ReadOnly {{ user_id : BigInt; name : String }} {{ name : String }}\n{query}"
     ));
     let lined = last(&format!(
-        "q : Sql.Template Pg {{\n  user_id : BigInt\n  name : String\n}} {{ name : String }}\n{query}"
+        "q : Sql.Template Pg Sql.ReadOnly {{\n  user_id : BigInt\n  name : String\n}} {{ name : String }}\n{query}"
     ));
     assert!(separated.is_ok(), "{separated:?}");
     assert_eq!(lined, separated);
@@ -206,6 +206,114 @@ fn list_membership_binds_one_array_per_column_without_scalar_casts() {
         (
             "let q ids = sql { from u in Users; where in_list (u.id + 1n) $ids; select u.id }",
             "Q010 `(u.id + 1n)`: `in_list` expects a column first",
+        ),
+    ] {
+        assert_eq!(last(query).expect_err(query), [expected], "{query}");
+    }
+}
+
+#[test]
+fn scopes_orders_and_partial_updates_expand_and_validate() {
+    let scope = last(
+        "f : Option String -> Sql.Scope Pg {} { u : Users }\nlet f name = sql scope { where_some $name, u.name == $name }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(scope.contains("Sql.Derive.scope"), "{scope}");
+    assert!(!scope.contains("scope_join"), "{scope}");
+
+    let tagged_bare = last(
+        "f : Sql.Scope Pg { tenant : String } { u : Users } -> Sql.Scope Pg { tenant : String } { u : Users }\nlet f s = sql scope { use $(s) }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        tagged_bare.contains("Sql.Derive.add_scope_tags"),
+        "{tagged_bare}"
+    );
+
+    let join_scope = last(
+        "let f name = sql scope (u in Users) { join_some a in Accounts, $name on a.user_id == u.id && u.name == $name }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(join_scope.contains("Sql.Derive.scope_join"), "{join_scope}");
+
+    let union_drops_tags = last(
+        "let q s = sql { from u in Users; use $(s); select u.id; union (sql { from u2 in Users; select u2.id }) }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        !union_drops_tags.contains("Sql.Derive.with_scope_tags"),
+        "{union_drops_tags}"
+    );
+
+    let poly_scope =
+        last("let f name = sql scope on row { where row.name == $name && is_null row.email }")
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        poly_scope.contains("Sql.Derive.TargetAlias"),
+        "{poly_scope}"
+    );
+    assert!(
+        poly_scope.contains("Sql.Derive.nullable_column"),
+        "{poly_scope}"
+    );
+
+    let order = last("let o = sql order (u in Users) { desc u.id, asc u.name }")
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(order.contains("Sql.Derive.order_pg"), "{order}");
+
+    let opt_upd = last(
+        "let u name email = sql { update Users; set_some { name = $name }; set_patch { email = $email }; where Users.id == 1n }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(opt_upd.contains("Sql.Derive.query_opt"), "{opt_upd}");
+    assert!(
+        opt_upd.contains("Sql.Derive.assemble_optional_update"),
+        "{opt_upd}"
+    );
+
+    let mixed_upd = last(
+        "let u name email = sql { update Users; set { name = $name }; set_patch { email = $email }; where Users.id == 1n }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(mixed_upd.contains("Sql.Derive.sets"), "{mixed_upd}");
+    assert!(!mixed_upd.contains("query_opt"), "{mixed_upd}");
+
+    for (query, expected) in [
+        (
+            "let q = sql { from u in Users; where is_null u.name; select u.id }",
+            "Q015 `u.name`: `u.name` is `NonNull` and cannot be SQL `NULL`",
+        ),
+        (
+            "let q = sql { from u in Users; where is_not_null u.name; select u.id }",
+            "Q015 `u.name`: `u.name` is `NonNull` and cannot be SQL `NULL`",
+        ),
+        (
+            "let q f = sql { from u in Users; where_filter u.name, $f; select u.id }",
+            "Q015 `u.name`: `u.name` is `NonNull`; `where_filter` requires a `Sql.Nullable` column",
+        ),
+        (
+            "let q col = sql { from u in Users; order_by $col; select u.id }",
+            "Q016 `$col`: a parameter, bare capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
+        ),
+        (
+            "let q = sql p { from u in Users; order_by p.col; select u.id }",
+            "Q016 `p.col`: a parameter, bare capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
+        ),
+        (
+            "let q col = sql { from u in Users; order_by desc $col; select u.id }",
+            "Q016 `desc $col`: a parameter, capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
+        ),
+        (
+            "let q p = sql { update Users; set_patch { name = $p }; where Users.id == 1n }",
+            "Q015 `name = $p`: `name` is `NonNull`; `set_patch` requires a `Sql.Nullable` column (use `set_some` instead)",
+        ),
+        (
+            "let q id = sql { update Users; set_some { id = $id }; where Users.name == \"a\" }",
+            "Q008 `id = $id`: the database generates `id`: it cannot be written",
+        ),
+        (
+            "let q n = sql { update Users; set { name = \"a\" }; set_some { name = $n }; where Users.id == 1n }",
+            "Q004 `name = $n`: `name` is given twice",
         ),
     ] {
         assert_eq!(last(query).expect_err(query), [expected], "{query}");

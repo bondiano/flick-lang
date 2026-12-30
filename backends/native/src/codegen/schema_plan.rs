@@ -350,10 +350,11 @@ impl FnLower<'_> {
                         else {
                             return None;
                         };
-                        let opt_ty = eff_val_ty.map_or(LlvmType::Ptr, |t| {
-                            self.catalog.resolve_type(self.program, t)
-                        });
                         let inner_ty = inner_plan.llvm_type();
+                        let opt_ty = eff_val_ty
+                            .map(|t| self.catalog.resolve_type(self.program, t))
+                            .filter(|ty| *ty != LlvmType::Ptr)
+                            .unwrap_or_else(|| self.catalog.resolve_option_layout(inner_ty));
                         Some(NativeCodecKind::Json(NativeSchemaPlan::TaggedOption {
                             inner: Box::new(inner_plan),
                             inner_ty,
@@ -428,14 +429,14 @@ impl FnLower<'_> {
                     }
                     ("schemaOption", [inner]) => {
                         let it = self.resolve_schema_rec(inner, depth + 1, vis)?;
+                        let inner_ty = it.llvm_type();
                         let opt_ty = expr
                             .ty
                             .as_ref()
                             .and_then(|t| self.unwrap_schema_type(t))
-                            .map_or(LlvmType::Ptr, |t| {
-                                self.catalog.resolve_type(self.program, &t)
-                            });
-                        let inner_ty = it.llvm_type();
+                            .map(|t| self.catalog.resolve_type(self.program, &t))
+                            .filter(|ty| *ty != LlvmType::Ptr)
+                            .unwrap_or_else(|| self.catalog.resolve_option_layout(inner_ty));
                         Some(NativeSchemaPlan::Option {
                             inner: Box::new(it),
                             inner_ty,
@@ -475,13 +476,6 @@ impl FnLower<'_> {
         if items.len() > 64 {
             return None;
         }
-        let rec_ty = whole
-            .ty
-            .as_ref()
-            .and_then(|t| self.unwrap_schema_type(t))
-            .map_or(LlvmType::Ptr, |t| {
-                self.catalog.resolve_type(self.program, &t)
-            });
         let mut parsed = Vec::with_capacity(items.len());
         for item in items {
             let (fh, fargs) = split_spine(item);
@@ -503,6 +497,17 @@ impl FnLower<'_> {
             parsed.push((label.clone(), fplan, flt));
         }
         parsed.sort_by(|a, b| cmp_utf16(&a.0, &b.0));
+        let rec_ty = whole
+            .ty
+            .as_ref()
+            .and_then(|t| self.unwrap_schema_type(t))
+            .map(|t| self.catalog.resolve_type(self.program, &t))
+            .filter(|ty| *ty != LlvmType::Ptr)
+            .unwrap_or_else(|| {
+                let labels: Vec<String> = parsed.iter().map(|(l, _, _)| l.clone()).collect();
+                let field_tys: Vec<LlvmType> = parsed.iter().map(|(_, _, lt)| *lt).collect();
+                self.catalog.resolve_record_layout(labels, field_tys)
+            });
         Some(NativeSchemaPlan::Record {
             fields: parsed,
             rec_ty,

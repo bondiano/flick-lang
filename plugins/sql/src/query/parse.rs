@@ -9,14 +9,18 @@ use flick_plugin::{Block, Diagnostic, Span, Token, TokenKind};
 use crate::table::MALFORMED;
 
 /// The words that start a clause.
-pub const CLAUSES: [&str; 21] = [
+pub const CLAUSES: [&str; 30] = [
     "from",
     "join",
     "join_some",
     "left_join",
     "on",
+    "use",
     "where",
+    "where_all",
     "where_some",
+    "where_when",
+    "where_filter",
     "group_by",
     "having",
     "order_by",
@@ -27,8 +31,13 @@ pub const CLAUSES: [&str; 21] = [
     "union_all",
     "insert_into",
     "values",
+    "on_conflict",
+    "do_nothing",
+    "do_update",
     "update",
     "set",
+    "set_some",
+    "set_patch",
     "delete_from",
     "returning",
 ];
@@ -77,7 +86,7 @@ pub enum Op {
 }
 
 impl Op {
-    fn of(text: &str) -> Option<Op> {
+    pub(super) fn of(text: &str) -> Option<Op> {
         Some(match text {
             "||" => Op::Or,
             "&&" => Op::And,
@@ -99,7 +108,7 @@ impl Op {
 
     /// The binding powers of Flick's table: `||`, `&&` and `++` group to
     /// the right, the others to the left.
-    fn powers(self) -> (u8, u8) {
+    pub(super) fn powers(self) -> (u8, u8) {
         match self {
             Op::Or => (4, 4),
             Op::And => (6, 6),
@@ -135,7 +144,7 @@ impl Op {
 }
 
 /// The operand of a prefix operator binds tighter than `*`.
-const PREFIX: u8 = 18;
+pub(super) const PREFIX: u8 = 18;
 
 /// An expression of a clause.
 #[derive(Debug, Clone)]
@@ -177,11 +186,11 @@ impl E {
 /// A parse that failed: what is wrong, where.
 pub type Wrong = Diagnostic;
 
-fn wrong(message: impl Into<String>, span: Span) -> Wrong {
+pub(super) fn wrong(message: impl Into<String>, span: Span) -> Wrong {
     Diagnostic::error(message, span).with_code(MALFORMED)
 }
 
-fn join(a: Span, b: Span) -> Span {
+pub(super) fn join(a: Span, b: Span) -> Span {
     Span {
         start: a.start,
         end: b.end,
@@ -210,6 +219,43 @@ pub fn query(binder: Option<Tok>, body: &[Tok], whole: Span) -> Result<Query, Wr
     p.clauses(binder, 0, body.len(), whole)
 }
 
+/// The comma- or semicolon-separated items inside a `sql order { … }` block.
+pub fn order_items(body: &[Tok], whole: Span) -> Result<Vec<E>, Wrong> {
+    let closing = closing(body)?;
+    let mut p = Parser {
+        toks: body,
+        closing: &closing,
+    };
+    let mut items = Vec::new();
+    let mut at = 0;
+    let end = body.len();
+    while at < end {
+        if matches!(body[at].text.as_str(), "," | ";") {
+            at += 1;
+            continue;
+        }
+        let (e, next) = p.expr(at, end, 0)?;
+        items.push(e);
+        at = next;
+        if at < end {
+            if !matches!(body[at].text.as_str(), "," | ";") {
+                return Err(wrong(
+                    "expected `,`, `;` or the end of `sql order`",
+                    body[at].span,
+                ));
+            }
+            at += 1;
+        }
+    }
+    if items.is_empty() {
+        return Err(wrong(
+            "an empty `sql order` block; use `Sql.Order.empty` instead",
+            whole,
+        ));
+    }
+    Ok(items)
+}
+
 /// The index of the closing bracket of each opening one.
 fn closing(toks: &[Tok]) -> Result<Vec<usize>, Wrong> {
     let mut out = vec![usize::MAX; toks.len()];
@@ -235,19 +281,19 @@ fn closing(toks: &[Tok]) -> Result<Vec<usize>, Wrong> {
     }
 }
 
-struct Parser<'t> {
-    toks: &'t [Tok],
-    closing: &'t [usize],
+pub(super) struct Parser<'t> {
+    pub(super) toks: &'t [Tok],
+    pub(super) closing: &'t [usize],
 }
 
 /// Whether `t` starts a clause.
-fn at_clause(t: &Tok) -> bool {
+pub(super) fn at_clause(t: &Tok) -> bool {
     matches!(t.kind, TokenKind::Ident | TokenKind::Keyword) && CLAUSES.contains(&t.text.as_str())
 }
 
 impl Parser<'_> {
     /// The clauses of the tokens `start..end`.
-    fn clauses(
+    pub(super) fn clauses(
         &mut self,
         binder: Option<Tok>,
         start: usize,
@@ -292,7 +338,7 @@ impl Parser<'_> {
     }
 
     /// The index after the token at `i`, past its brackets.
-    fn skip(&self, i: usize) -> usize {
+    pub(super) fn skip(&self, i: usize) -> usize {
         match self.closing[i] {
             usize::MAX => i + 1,
             close => close + 1,
@@ -305,6 +351,23 @@ impl Parser<'_> {
         let last = self.toks[end - 1].span;
         let span = join(word.span, last);
         let mut at = start + 1;
+        if matches!(word.text.as_str(), "where_all" | "do_nothing" | "do_update") {
+            if at < end {
+                return Err(wrong(
+                    format!("`{}` takes no arguments", word.text),
+                    self.toks[at].span,
+                ));
+            }
+            return Ok(Clause {
+                word,
+                alias: None,
+                items: Vec::new(),
+                span,
+            });
+        }
+        if word.text == "on_conflict" {
+            return self.on_conflict_clause(word, at, end, span);
+        }
         let mut alias = None;
         if matches!(
             word.text.as_str(),
@@ -331,6 +394,19 @@ impl Parser<'_> {
                 ));
             }
             at += 1;
+        } else if word.text == "use"
+            && let Some(target) = self
+                .toks
+                .get(at)
+                .filter(|t| at < end && matches!(t.kind, TokenKind::Ident | TokenKind::Con))
+            && self
+                .toks
+                .get(at + 1)
+                .filter(|_| at + 1 < end)
+                .is_some_and(|t| t.text == "with")
+        {
+            alias = Some(target.clone());
+            at += 2;
         }
         let mut items = Vec::new();
         while at < end {
@@ -361,224 +437,55 @@ impl Parser<'_> {
         })
     }
 
-    /// The expression from `at` on, before `end`, its operators binding
-    /// at least `min`; and where it ends.
-    fn expr(&mut self, at: usize, end: usize, min: u8) -> Result<(E, usize), Wrong> {
-        let (mut lhs, mut at) = self.prefix(at, end)?;
-        while at < end {
-            let t = &self.toks[at];
-            let Some(op) = (t.kind == TokenKind::Punct)
-                .then(|| Op::of(&t.text))
-                .flatten()
-            else {
-                break;
-            };
-            let (left, right) = op.powers();
-            if left < min {
-                break;
-            }
-            let (rhs, next) = self.expr(at + 1, end, right)?;
-            if op.comparison()
-                && let Some(n) = self.toks.get(next).filter(|_| next < end)
-                && Op::of(&n.text).is_some_and(Op::comparison)
-            {
-                let message =
-                    "comparison operators do not chain; combine the comparisons with `&&`";
-                return Err(wrong(message, n.span));
-            }
-            let span = join(lhs.span(), rhs.span());
-            lhs = E::Binary(op, Box::new(lhs), Box::new(rhs), span);
-            at = next;
-        }
-        Ok((lhs, at))
-    }
-
-    fn prefix(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
-        let Some(t) = self.toks.get(at).filter(|_| at < end) else {
-            let near = self
-                .toks
-                .get(at.saturating_sub(1))
-                .map_or(Span { start: 0, end: 0 }, |t| t.span);
-            return Err(wrong("expected an expression", near));
-        };
-        if t.text == "not" || t.text == "-" {
-            let (operand, next) = self.expr(at + 1, end, PREFIX)?;
-            let span = join(t.span, operand.span());
-            let e = if t.text == "not" {
-                E::Not(Box::new(operand), span)
-            } else {
-                E::Neg(Box::new(operand), span)
-            };
-            return Ok((e, next));
-        }
-        self.application(at, end)
-    }
-
-    /// An atom, applied to the atoms after it when it is a name.
-    fn application(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
-        let (head, mut next) = self.atom(at, end)?;
-        let E::Path(words, _) = &head else {
-            return Ok((head, next));
-        };
-        let [name] = &words[..] else {
-            return Ok((head, next));
-        };
-        if name.kind != TokenKind::Ident {
-            return Ok((head, next));
-        }
-        let name = name.clone();
-        let mut args = Vec::new();
-        while next < end && self.at_atom(next) {
-            let (arg, after) = self.atom(next, end)?;
-            args.push(arg);
-            next = after;
-        }
-        if args.is_empty() {
-            return Ok((head, next));
-        }
-        let span = join(name.span, args.last().map_or(name.span, E::span));
-        Ok((E::Apply(name, args, span), next))
-    }
-
-    fn at_atom(&self, at: usize) -> bool {
-        let t = &self.toks[at];
-        match t.kind {
-            TokenKind::Ident => !at_clause(t),
-            TokenKind::Con | TokenKind::Number | TokenKind::String => true,
-            TokenKind::Keyword => matches!(t.text.as_str(), "true" | "false" | "sql"),
-            TokenKind::Punct => matches!(t.text.as_str(), "(" | "$" | "{"),
-        }
-    }
-
-    fn atom(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
-        let t = &self.toks[at];
-        match (t.kind, t.text.as_str()) {
-            (TokenKind::Ident | TokenKind::Con | TokenKind::Keyword, "sql") => self.sub(at, end),
-            (TokenKind::Ident | TokenKind::Con, _) => Ok(self.path(at, end)),
-            (TokenKind::Number | TokenKind::String, _) | (TokenKind::Keyword, "true" | "false") => {
-                Ok((E::Literal(t.clone()), at + 1))
-            }
-            (TokenKind::Punct, "(") => {
-                let close = self.closing[at];
-                let (inner, after) = self.expr(at + 1, close, 0)?;
-                if after != close {
-                    return Err(wrong("expected `)`", self.toks[after].span));
-                }
-                let span = join(t.span, self.toks[close].span);
-                Ok((E::Paren(Box::new(inner), span), close + 1))
-            }
-            (TokenKind::Punct, "$") => self.capture(at, end),
-            (TokenKind::Punct, "{") => self.record(at),
-            _ => {
-                let message = "this is not a SQL expression: use columns, parameters, literals, operators and SQL functions";
-                Err(wrong(message, t.span))
-            }
-        }
-    }
-
-    /// `name`, `a.b`, `Users.id`: names joined by `.` right after them.
-    fn path(&self, at: usize, end: usize) -> (E, usize) {
-        let mut words = vec![self.toks[at].clone()];
-        let mut i = at + 1;
-        while i + 1 < end
-            && self.toks[i].text == "."
-            && self.toks[i].span.start == words.last().map_or(0, |w| w.span.end)
-            && matches!(self.toks[i + 1].kind, TokenKind::Ident | TokenKind::Con)
-        {
-            words.push(self.toks[i + 1].clone());
-            i += 2;
-        }
-        let span = join(
-            words[0].span,
-            words.last().map_or(words[0].span, |w| w.span),
-        );
-        (E::Path(words, span), i)
-    }
-
-    /// `$name`, `$name.field` or `$(e)`, the Flick expression right after
-    /// `$`.
-    fn capture(&self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
-        let dollar = &self.toks[at];
-        let next = self
-            .toks
-            .get(at + 1)
-            .filter(|n| at + 1 < end && n.span.start == dollar.span.end);
-        let Some(next) = next else {
-            return Err(wrong("expected a name or `(` right after `$`", dollar.span));
-        };
-        let after = match (next.kind, next.text.as_str()) {
-            (TokenKind::Punct, "(") => self.closing[at + 1] + 1,
-            (TokenKind::Ident | TokenKind::Con, _) => self.path(at + 1, end).1,
-            _ => return Err(wrong("expected a name or `(` right after `$`", dollar.span)),
-        };
-        let inner = join(next.span, self.toks[after - 1].span);
-        Ok((
-            E::Capture {
-                inner,
-                span: join(dollar.span, inner),
-            },
-            after,
-        ))
-    }
-
-    /// `{ label = e; … }`: a field starts at `label =`.
-    fn record(&mut self, at: usize) -> Result<(E, usize), Wrong> {
-        let close = self.closing[at];
-        let mut fields = Vec::new();
-        let mut i = at + 1;
-        while i < close {
-            if self.toks[i].text == ";" {
-                i += 1;
-                continue;
-            }
-            let label = &self.toks[i];
-            let eq = self.toks.get(i + 1).filter(|_| i + 1 < close);
-            if label.kind != TokenKind::Ident || eq.is_none_or(|e| e.text != "=") {
-                return Err(wrong("expected a field `label = value`", label.span));
-            }
-            let mut j = i + 2;
-            while j < close && self.toks[j].text != ";" && !self.field_start(j, close) {
-                j = self.skip(j);
-            }
-            let (value, after) = self.expr(i + 2, j, 0)?;
-            if after != j {
+    fn on_conflict_clause(
+        &mut self,
+        word: Tok,
+        at: usize,
+        end: usize,
+        span: Span,
+    ) -> Result<Clause, Wrong> {
+        let mut items = Vec::new();
+        if at < end {
+            if self.toks[at].text != "(" {
                 return Err(wrong(
-                    "expected `;` or the end of the record",
-                    self.toks[after].span,
+                    "`on_conflict` expects parenthesized target columns: `on_conflict (Table.col, …)`",
+                    self.toks[at].span,
                 ));
             }
-            fields.push((label.clone(), value));
-            i = j;
+            let close = self.closing[at];
+            if close + 1 != end {
+                return Err(wrong(
+                    "unexpected token after `on_conflict (…)`",
+                    self.toks[close + 1].span,
+                ));
+            }
+            let mut inner = at + 1;
+            while inner < close {
+                let (e, next) = self.expr(inner, close, 0)?;
+                items.push(e);
+                inner = next;
+                if inner < close {
+                    if self.toks[inner].text != "," {
+                        return Err(wrong(
+                            "expected `,` or `)` in `on_conflict (…)`",
+                            self.toks[inner].span,
+                        ));
+                    }
+                    inner += 1;
+                }
+            }
+            if items.is_empty() {
+                return Err(wrong(
+                    "`on_conflict (…)` needs at least one target column",
+                    span,
+                ));
+            }
         }
-        let span = join(self.toks[at].span, self.toks[close].span);
-        Ok((E::Record(fields, span), close + 1))
-    }
-
-    /// Whether a field `label = …` starts at `i`, before `close`.
-    fn field_start(&self, i: usize, close: usize) -> bool {
-        self.toks[i].kind == TokenKind::Ident && i + 1 < close && self.toks[i + 1].text == "="
-    }
-
-    /// `sql { … }` or `sql name { … }` in a query: a subquery.
-    fn sub(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
-        let mut i = at + 1;
-        let binder = (self.toks.get(i))
-            .filter(|t| i < end && t.kind == TokenKind::Ident)
-            .cloned();
-        if binder.is_some() {
-            i += 1;
-        }
-        if self
-            .toks
-            .get(i)
-            .filter(|_| i < end)
-            .is_none_or(|t| t.text != "{")
-        {
-            return Err(wrong("expected `{` after `sql`", self.toks[at].span));
-        }
-        let close = self.closing[i];
-        let span = join(self.toks[at].span, self.toks[close].span);
-        let query = self.clauses(binder, i + 1, close, span)?;
-        Ok((E::Sub(Box::new(query)), close + 1))
+        Ok(Clause {
+            word,
+            alias: None,
+            items,
+            span,
+        })
     }
 }

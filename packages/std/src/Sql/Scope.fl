@@ -1,0 +1,104 @@
+/// Combinators for composing and proof-tagging reusable checked SQL query
+/// scopes (`Sql.Scope` and `Sql.JoinScope`).
+module Sql.Scope exposing (empty, all, any, combine, with_joins, tag)
+
+import List
+import Record
+import Row
+import Sql
+import Sql.Derive as Derive
+
+retag_scope : Sql.Scoped d m t1 tables -> Sql.Scoped d m2 t2 tables
+foreign pure retag_scope from "flick:rt" "identity"
+
+/// An empty untagged scope that adds no joins and no predicates.
+empty : Sql.Scoped d m {} tables
+let empty = Derive.wrap_scope { joins = []; predicates = []; tables = [] }
+
+/// Widens a predicate-only `Sql.Scope` to a `Sql.JoinScope`, preserving its
+/// proof tags.
+with_joins : Sql.Scope d tags tables -> Sql.JoinScope d tags tables
+let with_joins s = retag_scope s
+
+/// Attaches a proof tag under label `l` to a scope. Constructing the call
+/// requires a runtime witness value of type `t`, so callers outside the module
+/// defining an opaque witness type cannot forge its proof tag.
+tag :
+  forall (m : Sql.ScopeMode) (l : Symbol) d t tags tables.
+  Record.Label l ->
+  t ->
+  Sql.Scoped d m tags tables ->
+  Sql.Scoped d m (Row.Overlay tags (Record.Field l t)) tables
+let tag _ _ s = retag_scope s
+
+/// Combines two scopes with SQL `AND`, merging joins in order and overlaying
+/// both proof-tag records via `Row.Overlay`.
+combine :
+  forall (m : Sql.ScopeMode) d t1 t2 tables.
+  Sql.Scoped d m t1 tables -> Sql.Scoped d m t2 tables -> Sql.Scoped d m (Row.Overlay t1 t2) tables
+let combine left right =
+  let l = Derive.unwrap_scope left
+  let r = Derive.unwrap_scope right
+  let joins =
+    (if List.is_empty l.joins then [] else [Derive.Fragment l.joins l.tables])
+      ++ (if List.is_empty r.joins then [] else [Derive.Fragment r.joins r.tables])
+  let active d =
+    List.filter_map
+      (fun p -> if List.is_empty p then None else Some [Derive.Fragment p d.tables])
+      d.predicates
+  let predicates = active l ++ active r
+  retag_scope (Derive.wrap_scope { joins; predicates; tables = [] })
+
+/// Combines a list of scopes with SQL `AND`, merging any joins in order.
+/// Proof tags are cleared to `{}` because an empty list applies no predicates;
+/// use `combine` or separate `use $(…)` clauses to preserve proof tags.
+all : List (Sql.Scoped d m tags tables) -> Sql.Scoped d m {} tables
+let all scopes =
+  let data = List.map Derive.unwrap_scope scopes
+  let joins =
+    List.flat_map
+      (fun d -> if List.is_empty d.joins then [] else [Derive.Fragment d.joins d.tables])
+      data
+  let predicates =
+    List.flat_map
+      (fun d ->
+        List.filter_map
+          (fun p -> if List.is_empty p then None else Some [Derive.Fragment p d.tables])
+          d.predicates
+      )
+      data
+  Derive.wrap_scope { joins; predicates; tables = [] }
+
+/// Combines predicate-only scopes with SQL `OR`. Scopes that add `JOIN`
+/// clauses (`Sql.JoinScope`) are rejected at compile time. Proof tags are
+/// cleared to `{}` because disjunction or an empty list weakens guarantees.
+any : List (Sql.Scope d tags tables) -> Sql.Scoped d m {} tables
+let any scopes =
+  let branches =
+    List.filter_map
+      (fun s ->
+        let d = Derive.unwrap_scope s
+        let active = List.filter (fun p -> not (List.is_empty p)) d.predicates
+        if List.is_empty active then
+          None
+        else
+          let joined =
+            match active with
+            | [one] -> one
+            | many ->
+              [Derive.Words "("]
+                ++ List.concat (List.intersperse [Derive.Words " AND "] many)
+                ++ [Derive.Words ")"]
+          Some [Derive.Fragment joined d.tables]
+      )
+      scopes
+  let predicates =
+    match branches with
+    | [] -> []
+    | [one] -> [one]
+    | many -> [
+      [Derive.Words "("]
+        ++ List.concat (List.intersperse [Derive.Words " OR "] many)
+        ++ [Derive.Words ")"],
+    ]
+  Derive.wrap_scope { joins = []; predicates; tables = [] }

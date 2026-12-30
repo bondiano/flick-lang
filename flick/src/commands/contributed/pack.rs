@@ -196,6 +196,7 @@ mod tests {
             warnings_as_errors: false,
             offline: false,
             allow_tool: Vec::new(),
+            session: None,
         }
     }
 

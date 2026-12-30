@@ -1,0 +1,116 @@
+// Rejected proof-tag bypasses: untagged queries, Sql.unsafe_query/execute,
+// union dropping tags, list combinators (all/any) erasing tags, wrong witness
+// type, and polymorphic tagged scope column/nullability mismatch at `use`.
+module App.TaggedScopesFail exposing (..)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Sql.Scope
+import Database exposing (Database)
+import Codec
+import Schema
+
+type TenantProof = TenantProof
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  tenant_id : text not null as String
+  title : text not null as String
+}
+
+sql table Tags "tags" {
+  id : bigint primary key generated always as BigInt
+  name : text not null as String
+}
+
+for_tenant :
+  String ->
+  Sql.Scope Pg { tenant : TenantProof } { tenant_id : Sql.Column String Sql.NonNull w }
+let for_tenant tid =
+  Sql.Scope.tag (Record.label : Record.Label "tenant") TenantProof
+    (sql scope on row { where row.tenant_id == $tid })
+
+run_tenant_read :
+  Record.HasField "tenant" tags TenantProof =>
+  Sql.Query Pg (Sql.Contract Sql.Read Sql.HasRows tags) a ->{Async, Database; EncodeError, DbError, DecodeError}
+  List a
+let run_tenant_read q = Database.read q
+
+run_tenant_write :
+  forall (rows : Sql.Rows) tags a.
+  Record.HasField "tenant" tags TenantProof =>
+  Sql.Query Pg (Sql.Contract Sql.Write rows tags) a ->{Async, Database; EncodeError, DbError}
+  Int
+let run_tenant_write q = Database.execute q
+
+// 1. Plain untagged query is rejected by the tenant-gated executor.
+untagged_read : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt }
+let untagged_read () =
+  let tpl = sql {
+    from a in Articles
+    select a.id
+  }
+  run_tenant_read (Sql.bind tpl {})
+//^^^^^^^^^^^^^^^ FLICK-C001
+
+// 2. Sql.unsafe_query and Sql.unsafe_execute carry {} tags and cannot satisfy a proof tag.
+unsafe_read_blocked : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List Unknown
+let unsafe_read_blocked () =
+  run_tenant_read (Sql.unsafe_query [Sql.unsafe_text "SELECT 1"] (Codec.json Schema.unknown))
+//^^^^^^^^^^^^^^^ FLICK-C001
+
+unsafe_write_blocked : Unit ->{Async, Database; EncodeError, DbError} Int
+let unsafe_write_blocked () =
+  run_tenant_write (Sql.unsafe_execute [Sql.unsafe_text "DELETE FROM articles"])
+//^^^^^^^^^^^^^^^^ FLICK-C001
+
+// 3. `union` clears proof tags so an untagged branch cannot smuggle rows.
+union_drops_tag : String ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt }
+let union_drops_tag tid =
+  let tpl = sql {
+    from a in Articles
+    use $(for_tenant tid)
+    select a.id
+    union (sql { from b in Articles; select b.id })
+  }
+  run_tenant_read (Sql.bind tpl {})
+//^^^^^^^^^^^^^^^ FLICK-C001
+
+// 4. `Sql.Scope.all` and `Sql.Scope.any` erase tags to `{}` so empty lists cannot forge a tag.
+all_erases_tag : String ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt }
+let all_erases_tag tid =
+  let s = Sql.Scope.all [for_tenant tid]
+  let tpl = sql {
+    from a in Articles
+    use $(s)
+    select a.id
+  }
+  run_tenant_read (Sql.bind tpl {})
+//^^^^^^^^^^^^^^^ FLICK-C001
+
+any_erases_tag : String ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt }
+let any_erases_tag tid =
+  let s = Sql.Scope.any [for_tenant tid]
+  let tpl = sql {
+    from a in Articles
+    use $(s)
+    select a.id
+  }
+  run_tenant_read (Sql.bind tpl {})
+//^^^^^^^^^^^^^^^ FLICK-C001
+
+// 5. Wrong witness type cannot forge a TenantProof tag.
+wrong_witness :
+  String -> Sql.Scope Pg { tenant : TenantProof } { tenant_id : Sql.Column String Sql.NonNull w }
+let wrong_witness tid =
+  let raw = sql scope on row { where row.tenant_id == $tid }
+  Sql.Scope.tag (Record.label : Record.Label "tenant") "fake" raw
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003
+
+// 6. Polymorphic tagged scope checks column presence on `use` span.
+missing_tenant_column : String -> Sql.Template Pg (Sql.Contract Sql.Read Sql.HasRows { tenant : TenantProof }) {} { id : BigInt }
+let missing_tenant_column tid = sql {
+  from t in Tags
+  use $(for_tenant tid)
+//^^^^^^^^^^^^^^^^^^^^^ FLICK-C001
+  select t.id
+}

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "c28eae74cba05854"
+source_hash: "631f14dae22b0e14"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -1489,7 +1489,7 @@ let read_config path =
     File.read_all file
   }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances =
   sql params {
     from user in Users

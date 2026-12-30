@@ -12,8 +12,9 @@ use Standing::{Added, Affected, DependencyNotIsolated, NoLongerExposed, Removed,
 
 mod host_files;
 mod identity;
+mod own;
 
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// Those of Flick: a file of the host is no source.
 fn paths(files: Files) -> Vec<PathBuf> {
@@ -23,7 +24,7 @@ fn paths(files: Files) -> Vec<PathBuf> {
 }
 
 /// What `files`, by their path in the source root, define.
-fn defined(files: Files) -> Definitions {
+pub(super) fn defined(files: Files) -> Definitions {
     defined_for(files, &[], None)
 }
 
@@ -79,8 +80,8 @@ fn function(name: &str, body: &str) -> String {
     format!("{name} : Int -> Int\nlet {name} n = {body}\n\n")
 }
 
-const MAIN: &str = "App/Main.fl";
-const LOW: &str = "App/Low.fl";
+pub(super) const MAIN: &str = "App/Main.fl";
+pub(super) const LOW: &str = "App/Low.fl";
 
 #[test]
 fn a_function_is_paired_by_its_module_and_name_alone() {

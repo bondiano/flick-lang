@@ -1,14 +1,19 @@
 //! The functions of a finished analysis, for a reader that asks the logic
 //! more of them than whether each keeps its contract.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 
-use super::{CheckedContract, build_spec, check_params};
-use crate::logic::Program;
-use crate::logic::contract::{
-    Budgets, Context, ContractFailure, ContractSpec, ContractSummary, Domain, LangTypes,
-    VerifiedContracts, domain,
+use super::{
+    CheckedContract, body_of, build_spec, check_admissible, check_params, hints, signature,
 };
+use crate::logic::contract::{
+    AdmittedV2, Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary,
+    Domain, LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module,
+    breach, domain, extract, meets, prove,
+};
+use crate::logic::{self, Data, Def, Program, Refused};
+use crate::source::{FileId, Span};
 
 /// By the module and name the IR has each under.
 type Functions = BTreeMap<(String, String), CheckedContract>;
@@ -49,20 +54,192 @@ impl<'a> Reading<'a> {
         reading
     }
 
+    /// What the logic has of a function: one of the host is outside the domain.
+    fn function(&self, key: &(String, String)) -> Result<&'a CheckedContract, ContractFailure> {
+        let (module, name) = key;
+        self.functions.get(key).ok_or_else(|| {
+            let item = self.program.item(module, name);
+            let span = item.map_or(Span::new(FileId::default(), 0, 0), |item| item.span);
+            let why = format!("`{name}` is foreign code, which the domain does not admit");
+            ContractFailure::Refused(Refused { span, why })
+        })
+    }
+
     /// Whether some input meets the `require` clauses of a function, whatever
-    /// its body is, or `None` for one that is not in the analysis.
-    pub fn domain(&self, key: &(String, String)) -> Option<Result<Domain, ContractFailure>> {
-        let function = self.functions.get(key)?;
-        let context = Context {
-            data: &function.info.data,
+    /// its body is.
+    pub fn domain(&self, key: &(String, String)) -> Result<Domain, ContractFailure> {
+        let function = self.function(key)?;
+        check_params(&function.contract, &function.info)?;
+        let spec = self.spec(key, function)?;
+        domain(&spec, self.context(&function.info.data))
+    }
+
+    /// Whether a function keeps its own contract. One without a contract has
+    /// to give a value for all arguments.
+    pub fn own(&self, key: &(String, String)) -> Verdict<Breach> {
+        let kept = self.function(key).and_then(|f| self.kept(key, f));
+        kept.unwrap_or_else(|why| Verdict::of(Err(why), |_| None))
+    }
+
+    /// Whether the independent checker accepts that a function allows the
+    /// arguments `input`.
+    pub fn allows(&self, key: &(String, String), input: &[Value]) -> bool {
+        (self.functions.get(key)).is_some_and(|function| {
+            (self.spec(key, function))
+                .is_ok_and(|spec| meets(&spec, input, self.context(&function.info.data)))
+        })
+    }
+
+    fn kept(
+        &self,
+        key: &(String, String),
+        function: &CheckedContract,
+    ) -> Result<Verdict<Breach>, ContractFailure> {
+        check_admissible(&function.contract, &function.info)?;
+        let spec = self.spec(key, function)?;
+        let context = self.context(&function.info.data);
+        let result = match &function.verdict {
+            Some(verdict) => verdict.as_ref().map(|_| ()).map_err(Clone::clone),
+            None => prove(&spec, &self.body(function, &spec)?, context),
+        };
+        Ok(Verdict::of(result, |found| {
+            let body = self.closed(key, "own").ok()?;
+            let promises = self.promises(&spec, function).ok()?;
+            breach(&spec, found, &body, &promises, context)
+        }))
+    }
+
+    /// Each `ensure` clause as a function of the arguments and the result.
+    fn promises(
+        &self,
+        spec: &ContractSpec,
+        function: &CheckedContract,
+    ) -> Result<Vec<Closed>, ContractFailure> {
+        let result: Rc<str> = "$result".into();
+        let params = spec.params.iter().cloned();
+        let of_result = ContractSpec {
+            params: (params.chain([(result.clone(), spec.result_ty.clone())])).collect(),
+            result_ty: logic::Ty::Bool,
+            ..spec.clone()
+        };
+        let promise = |(clause, span): &(Term, Span)| {
+            let applied = TermKind::App {
+                func: Rc::new(clause.clone()),
+                arg: Rc::new(Term::new(TermKind::Var(result.clone()), *span)),
+                arg_first: false,
+            };
+            self.close(&of_result, &Term::new(applied, *span), function, "own")
+        };
+        spec.ensures.iter().map(promise).collect()
+    }
+
+    fn context<'b>(&'b self, data: &'b Data) -> Context<'b> {
+        Context {
+            data,
             program: self.program,
             verified: &self.verified,
             lang: self.lang,
             budgets: Budgets::default(),
+        }
+    }
+
+    /// A function without the definitions and contracts it reaches, to be read
+    /// beside that of another analysis; `revision` tells the two apart.
+    pub fn closed(
+        &self,
+        key: &(String, String),
+        revision: &str,
+    ) -> Result<Closed, ContractFailure> {
+        let function = self.function(key)?;
+        let CheckedContract { contract, info, .. } = function;
+        check_admissible(contract, info)?;
+        let (module, name) = key;
+        if self.program.runs_on_host(module, name) {
+            let why = format!("`{name}` has `@native` code, which the domain does not admit");
+            let span = contract.decl_span;
+            return Err(ContractFailure::Refused(Refused { span, why }));
+        }
+        let mut spec = signature(module, contract, info);
+        spec.name.clone_from(name);
+        self.close(&spec, &self.body(function, &spec)?, function, revision)
+    }
+
+    /// The `require` clauses of a function over its parameters, each on its
+    /// own as [`Self::closed`] makes its body. A failure if some input allowed
+    /// by one reaches arithmetic of a helper, or a call outside the contract of
+    /// the function called: a clause is read over the integers, and there the
+    /// program may have another value.
+    pub fn required(
+        &self,
+        key: &(String, String),
+        revision: &str,
+    ) -> Result<Vec<Closed>, ContractFailure> {
+        let function = self.function(key)?;
+        let spec = ContractSpec {
+            result_ty: logic::Ty::Bool,
+            ensures: Vec::new(),
+            ..self.spec(key, function)?
         };
-        let spec = check_params(&function.contract, &function.info)
-            .and_then(|()| self.spec(key, function));
-        Some(spec.and_then(|spec| domain(&spec, context)))
+        let clauses: Vec<&Term> = spec.requires.iter().map(|(clause, _)| clause).collect();
+        let (defs, data) = self.reached(&spec, &clauses, function)?;
+        // Closed, a clause no longer shows which of its arithmetic is a
+        // helper's. A proof that nothing can fail reads the clauses on all
+        // paths, where one that fails would stop at the first.
+        let done = Term::new(TermKind::BoolLit(true), spec.contract_span);
+        prove(&spec, &done, self.context(&data))?;
+        let close = |clause: &&Term| Closed::new(&spec, clause, &defs, &data, revision, self.lang);
+        clauses.iter().map(close).collect()
+    }
+
+    fn body(
+        &self,
+        function: &CheckedContract,
+        spec: &ContractSpec,
+    ) -> Result<Term, ContractFailure> {
+        let CheckedContract { contract, info, .. } = function;
+        let body = body_of(&function.module, contract, info, self.program)?;
+        extract(
+            body,
+            &hints(&spec.params, self.lang),
+            self.program,
+            self.lang,
+        )
+        .map_err(ContractFailure::Refused)
+    }
+
+    /// `term` over the parameters of `spec`, whose clauses are not read.
+    fn close(
+        &self,
+        spec: &ContractSpec,
+        term: &Term,
+        function: &CheckedContract,
+        revision: &str,
+    ) -> Result<Closed, ContractFailure> {
+        let (defs, data) = self.reached(spec, &[term], function)?;
+        Closed::new(spec, term, &defs, &data, revision, self.lang)
+    }
+
+    /// The definitions that `terms` of a function reach, and the data types of
+    /// all of them.
+    fn reached(
+        &self,
+        spec: &ContractSpec,
+        terms: &[&Term],
+        function: &CheckedContract,
+    ) -> Result<(AdmittedV2, Data), ContractFailure> {
+        let (module, span) = (Some(&*spec.module), spec.decl_span);
+        let summarized = HashSet::<(String, String)>::new();
+        let defs = admit_v2_for_module(terms, module, self.program, &summarized, self.lang, span)
+            .map_err(ContractFailure::Refused)?;
+        let mut data = function.info.data.clone();
+        for (def, _) in defs.defs() {
+            if let Def::Value { module, name } = &**def
+                && let Some(helper) = self.functions.get(&(module.clone(), name.clone()))
+            {
+                data.extend(&helper.info.data);
+            }
+        }
+        Ok((defs, data))
     }
 
     fn spec(

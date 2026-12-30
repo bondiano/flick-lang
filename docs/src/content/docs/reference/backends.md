@@ -115,6 +115,20 @@ The Wasm backend supports `storage.local` for `mut` regions, local records with 
 
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
+## Storage capability negotiation matrix
+
+Every backend component advertises its verified mutable-storage capabilities in `describe` and re-checks the reached program in both `check-target` and `generate`. Unsupported operations are refused with `FLICK-P012` before output publication; a component never accepts an explicit atomic or zero-copy requirement by substituting a blocking or copying implementation.
+
+| Backend / profile | Verified native capabilities | Pure parallel combinators | Declined (`FLICK-P012`) |
+| - | - | - | - |
+| `flick/native` (`linux-x86_64`, `linux-aarch64`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `storage.atomic`, `storage.publication`, `storage.publication.rc`, `memory.no-alloc` | Work-stealing native thread pool (and `Sequential` / `Workers 1` fallback) | Undeclared capabilities or unsupported private storage |
+| `flick/native` (`wasm32*`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `memory.no-alloc` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.publication`, `storage.publication.rc` |
+| `flick/wasm` | `storage.local`, `memory.no-alloc` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.transfer`, `storage.publication` |
+| `flick/js`, `flick/go` | Target runtime representations (`storage.local` where supported by runtime) | Permitted sequential fallback matching oracle | Undeclared/unsupported low-level storage capabilities |
+| External Lua (`bondiano/flick-lua`) & third-party components | Negotiated strictly from each component's pinned `describe` / `check-target` capabilities (prospective external profiles) | Permitted sequential fallback when pure | Any reached storage capability missing from `describe` / `check-target` |
+
+Capability changes alter the backend descriptor and component pin SHA-256, invalidating cached build artifacts. Unreached built-in code demands no storage capability, and older programs that use no storage operations remain valid against components with empty capability sets.
+
 ## JavaScript runtime modes
 
 On `flick/js`, the JavaScript runtime mode is independent of component identity:

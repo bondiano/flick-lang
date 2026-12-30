@@ -472,7 +472,7 @@ impl UnboxedCatalog {
         None
     }
 
-    fn try_register_product(
+    pub(super) fn try_register_product(
         &mut self,
         fields: Vec<LlvmType>,
         record_labels: Option<Vec<String>>,
@@ -485,7 +485,12 @@ impl UnboxedCatalog {
         Some(LlvmType::Agg(id))
     }
 
-    fn register(&mut self, kind: AggKind, fields: Vec<LlvmType>, byte_size: u32) -> AggId {
+    pub(super) fn register(
+        &mut self,
+        kind: AggKind,
+        fields: Vec<LlvmType>,
+        byte_size: u32,
+    ) -> AggId {
         self.register_with_labels(kind, fields, byte_size, None)
     }
 
@@ -536,7 +541,7 @@ impl UnboxedCatalog {
             .retain(|_, (_, ty)| !matches!(*ty, LlvmType::Agg(id) if id.0 >= limit));
     }
 
-    fn struct_byte_size(&self, fields: &[LlvmType]) -> u32 {
+    pub(super) fn struct_byte_size(&self, fields: &[LlvmType]) -> u32 {
         let mut offset = 0u32;
         let mut max_align = 1u32;
         for &ft in fields {

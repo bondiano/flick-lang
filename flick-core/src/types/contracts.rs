@@ -19,6 +19,10 @@ use crate::syntax::kind::SyntaxKind as K;
 
 /// What the checker settled of one function for the verifier.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing the logic refuses"
+)]
 pub struct ContractInfo {
     pub name: String,
     /// Source range of the `LetDecl`.
@@ -31,6 +35,8 @@ pub struct ContractInfo {
     pub has_effects: bool,
     /// True for both explicit and inferred recursion.
     pub recursive: bool,
+    /// Whether it has a `@native` clause, for whichever target.
+    pub native: bool,
     /// Parameter types in order, lowered to `logic::Ty`.
     pub params: Vec<logic::Ty>,
     /// Result type after applying `params`, lowered to `logic::Ty`.
@@ -152,6 +158,7 @@ impl Checker<'_> {
                 has_dicts,
                 has_effects,
                 recursive,
+                native: decl.nodes().any(|n| n.kind == K::NativeOverride),
                 params,
                 result,
                 data,

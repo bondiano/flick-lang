@@ -1,0 +1,128 @@
+// Against a real PostgreSQL: on_conflict (do_nothing, do_update with excluded,
+// partial index predicate, do_update where, returning), where_all, dynamic-only
+// empty-filter WHERE FALSE safety (0 rows affected), Database.{read, query, execute},
+// and Sql.unsafe_execute. Run by `flick/tests/sql_postgres.rs`.
+module App.OnConflict exposing (main)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Database exposing (Database)
+import Database.Migrate exposing (MigrationError(..))
+import Host
+import Platform
+
+sql migration 1 "tags" {
+  create table tags (
+    id bigint primary key generated always as identity,
+    name text not null unique,
+    hits integer not null default 0,
+    active boolean not null default true
+  );
+  create table active_labels (
+    id bigint primary key generated always as identity,
+    code text not null,
+    label text not null,
+    active boolean not null default true
+  );
+  create unique index active_labels_code_idx on active_labels (code) where active;
+}
+
+insert_ignore : Sql.Template Pg Sql.WriteOnly { name : String; hits : Int } {}
+let insert_ignore = sql p {
+  insert_into Tags
+  values { name = p.name; hits = p.hits }
+  on_conflict (Tags.name) do_nothing
+}
+
+upsert_hits :
+  Sql.Template Pg Sql.WriteRows { name : String; hits : Int } { id : BigInt; hits : Int }
+let upsert_hits = sql p {
+  insert_into Tags
+  values { name = p.name; hits = p.hits }
+  on_conflict (Tags.name) do_update set { hits = Tags.hits + excluded.hits }
+  where excluded.hits > 0
+  returning { id = Tags.id; hits = Tags.hits }
+}
+
+upsert_active_label :
+  Sql.Template Pg Sql.WriteRows { code : String; label : String } { code : String; label : String }
+let upsert_active_label = sql p {
+  insert_into ActiveLabels
+  values { code = p.code; label = p.label }
+  on_conflict (ActiveLabels.code) where ActiveLabels.active do_update set { label = excluded.label }
+  returning { code = ActiveLabels.code; label = ActiveLabels.label }
+}
+
+all_tags : Sql.Template Pg Sql.ReadOnly {} { name : String; hits : Int }
+let all_tags = sql {
+  from t in Tags
+  order_by t.name
+  select { name = t.name; hits = t.hits }
+}
+
+by_name : Option String -> Sql.Scope Pg {} { name : Sql.Column String Sql.NonNull w }
+let by_name name = sql scope on row {
+  where_some $name, row.name == $name
+}
+
+delete_guarded : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
+let delete_guarded name = sql {
+  delete_from Tags
+  use $(by_name name)
+}
+
+clear_tags : Sql.Template Pg Sql.WriteOnly {} {}
+let clear_tags = sql {
+  delete_from Tags
+  where_all
+}
+
+run : Unit ->{Host.Console, Async, Database; MigrationError, EncodeError, DbError, DecodeError} Unit
+let run () =
+  ignore (Database.Migrate.run migrations)
+
+  // 1. on_conflict do_nothing (first inserts, second skips).
+  let n1 = Database.execute (Sql.bind insert_ignore { name = "fp"; hits = 1 })
+  let n2 = Database.execute (Sql.bind insert_ignore { name = "fp"; hits = 99 })
+  Platform.stdout_line ("do_nothing " ++ show n1 ++ " " ++ show n2)
+
+  // 2. on_conflict do_update with excluded + do_update where + returning.
+  let u1 = Database.query (Sql.bind upsert_hits { name = "fp"; hits = 4 })
+  let u2 = Database.query (Sql.bind upsert_hits { name = "fp"; hits = 0 })
+  let u3 = Database.query (Sql.bind upsert_hits { name = "sql"; hits = 2 })
+  Platform.stdout_line
+    ("upsert "
+      ++ show (List.map .hits u1)
+      ++ " "
+      ++ show (List.map .hits u2)
+      ++ " "
+      ++ show (List.map .hits u3))
+
+  // 3. Partial unique index on_conflict (code) where active do_update.
+  let p1 = Database.query (Sql.bind upsert_active_label { code = "k1"; label = "v1" })
+  let p2 = Database.query (Sql.bind upsert_active_label { code = "k1"; label = "v2" })
+  Platform.stdout_line ("partial " ++ show (List.map .label p1) ++ " " ++ show (List.map .label p2))
+
+  // 4. Database.read strictly reads.
+  let rows = Database.read (Sql.bind all_tags {})
+  Platform.stdout_line ("read " ++ show (List.map (fun r -> r.name ++ ":" ++ show r.hits) rows))
+
+  // 5. Dynamic-only delete with empty filter -> WHERE FALSE (0 rows), active filter -> 1 row, where_all -> rest.
+  let d0 = Database.execute (Sql.bind (delete_guarded None) {})
+  let d1 = Database.execute (Sql.bind (delete_guarded (Some "sql")) {})
+  let d_all = Database.execute (Sql.bind clear_tags {})
+  Platform.stdout_line ("deletes " ++ show d0 ++ " " ++ show d1 ++ " " ++ show d_all)
+
+  // 6. Sql.unsafe_execute works with Database.execute.
+  let raw = Database.execute (Sql.unsafe_execute [Sql.unsafe_text "DELETE FROM active_labels"])
+  Platform.stdout_line ("unsafe_execute " ++ show raw)
+
+main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  let url = Option.with_default "" (Platform.env "DATABASE_URL")
+  provide (Database.pg (Database.config url)) {
+    try run () with
+    | MigrationError message -> Platform.stdout_line ("migration error " ++ message)
+    | DbError e -> Platform.stdout_line ("database error " ++ e.code ++ " " ++ e.message)
+    | EncodeError e -> Platform.stdout_line ("encode error " ++ e.parameter ++ " " ++ e.message)
+    | DecodeError e -> Platform.stdout_line ("decode error " ++ e.column ++ ": " ++ e.message)
+  }

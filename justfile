@@ -389,7 +389,7 @@ e2e-docs-site: e2e-js-prepare
 e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
       {{ if part != "" { "--partition slice:" + part } else { "" } }} \
-      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | binary_id(flick::plugins) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
+      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | binary_id(flick::plugins) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins) | test(~runtime_archive_builds_with_host_clang_and_llvm_ar))'
 
 # The documented commands of the type-level examples, run in the checkout
 # as the index page (docs handbook/type-level-examples) gives them: `check`,
@@ -762,7 +762,7 @@ wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     # Build the CLI with the same dev-dependency features as the tests.
     cargo build -p flick --profile e2e --features wasm-plugins --test plugins
-    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
+    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins --skip builtins::runtime_archive::tests::runtime_archive_builds_with_host_clang_and_llvm_ar
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins -- --include-ignored

@@ -5,13 +5,55 @@
 //! representations, together with the matching builtin declarations. Missing,
 //! incomplete, unresolved and conflicting facts fail closed before lowering.
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
+use std::ptr;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::C_FORM;
 use crate::iface::{Export, Interface, Namespace, support};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ir::builtins::builtin_module_of;
 use crate::ir::memory::{Intrinsic, Name};
 use crate::types::lang::Lang;
 use crate::types::{Atom, Binder, Elem, Form, Kind, Type, TypeDef};
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validated_builtin_interfaces() -> &'static Mutex<HashSet<usize>> {
+    static CACHE: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_validated_static_builtin(interface: &Interface) -> bool {
+    let addr = ptr::from_ref(interface) as usize;
+    validated_builtin_interfaces()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&addr)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn record_validated_static_builtin(interface: &Interface) {
+    if let Some(builtin) = builtin_module_of(&interface.module, false)
+        && ptr::eq(interface, builtin.declarations.as_ref())
+    {
+        let addr = ptr::from_ref(interface) as usize;
+        validated_builtin_interfaces()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(addr);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn is_validated_static_builtin(_interface: &Interface) -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+fn record_validated_static_builtin(_interface: &Interface) {}
 
 pub(super) struct ScalarContext<'a> {
     values: HashMap<Name, &'a Type>,
@@ -72,6 +114,7 @@ impl<'a> ScalarContext<'a> {
         // Facts without a supplied owning root still come from nested/support
         // views and must agree exactly, independently of traversal order.
         for interface in &roots {
+            let prevalidated = is_validated_static_builtin(interface);
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(entries) = interface.tags.get(C_FORM) {
                 for (type_name, form) in entries {
@@ -82,19 +125,22 @@ impl<'a> ScalarContext<'a> {
             }
             for export in &interface.exports {
                 if export.entity.module == interface.module {
-                    context.export(export)?;
+                    context.export(export, prevalidated)?;
                 }
             }
         }
         let mut pending = roots;
         while let Some(interface) = pending.pop() {
-            if interface.incomplete {
-                return Err(format!(
-                    "incomplete declaration context {}",
-                    interface.module
-                ));
+            let prevalidated = is_validated_static_builtin(interface);
+            if !prevalidated {
+                if interface.incomplete {
+                    return Err(format!(
+                        "incomplete declaration context {}",
+                        interface.module
+                    ));
+                }
+                support::validate(interface)?;
             }
-            support::validate(interface)?;
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(entries) = interface.tags.get(C_FORM) {
                 for (type_name, form) in entries {
@@ -107,11 +153,11 @@ impl<'a> ScalarContext<'a> {
             pending.extend(interface.modules.values());
             let mut entities = HashSet::new();
             for export in &interface.exports {
-                if !entities.insert(&export.entity) {
+                if !prevalidated && !entities.insert(&export.entity) {
                     return Err(format!("duplicate declaration fact {:?}", export.entity));
                 }
                 if !authoritative.contains(&export.entity) {
-                    context.export(export)?;
+                    context.export(export, prevalidated)?;
                 }
             }
             for support in &interface.support_types {
@@ -119,22 +165,28 @@ impl<'a> ScalarContext<'a> {
                     context.definition(
                         &Name::new(&support.entity.module, &support.entity.name),
                         &support.definition,
+                        prevalidated,
                     )?;
                 }
+            }
+            if !prevalidated && interface.modules.is_empty() {
+                record_validated_static_builtin(interface);
             }
         }
         context.recursive = recursive_aliases(&context.definitions);
         Ok(context)
     }
 
-    fn export(&mut self, export: &'a Export) -> Result<(), String> {
+    fn export(&mut self, export: &'a Export, prevalidated: bool) -> Result<(), String> {
         let key = Name::new(&export.entity.module, &export.entity.name);
         if export.entity.namespace == Namespace::Value {
             let scheme = export
                 .scheme
                 .as_ref()
                 .ok_or_else(|| format!("missing declaration scheme {key:?}"))?;
-            validate_type(scheme).map_err(|message| format!("{key:?} scheme: {message}"))?;
+            if !prevalidated {
+                validate_type(scheme).map_err(|message| format!("{key:?} scheme: {message}"))?;
+            }
             if let Some(previous) = self.values.insert(key.clone(), scheme)
                 && previous != scheme
             {
@@ -144,18 +196,25 @@ impl<'a> ScalarContext<'a> {
         if export.entity.namespace == Namespace::Type
             && let Some(definition) = &export.definition
         {
-            self.definition(&key, definition)?;
+            self.definition(&key, definition, prevalidated)?;
         }
         Ok(())
     }
 
-    fn definition(&mut self, key: &Name, definition: &'a TypeDef) -> Result<(), String> {
-        validate_kind(&definition.kind)
-            .map_err(|message| format!("{key:?} definition kind: {message}"))?;
-        if let Form::Alias { params, body, .. } = &definition.form {
-            validate_type(body).map_err(|message| format!("{key:?} alias body: {message}"))?;
-            if params.iter().collect::<HashSet<_>>().len() != params.len() {
-                return Err(format!("duplicate alias parameters {key:?}"));
+    fn definition(
+        &mut self,
+        key: &Name,
+        definition: &'a TypeDef,
+        prevalidated: bool,
+    ) -> Result<(), String> {
+        if !prevalidated {
+            validate_kind(&definition.kind)
+                .map_err(|message| format!("{key:?} definition kind: {message}"))?;
+            if let Form::Alias { params, body, .. } = &definition.form {
+                validate_type(body).map_err(|message| format!("{key:?} alias body: {message}"))?;
+                if params.iter().collect::<HashSet<_>>().len() != params.len() {
+                    return Err(format!("duplicate alias parameters {key:?}"));
+                }
             }
         }
         if let Some(previous) = self.definitions.insert(key.clone(), definition)

@@ -44,7 +44,7 @@ type alias Row = {
 type alias Fields = { title : String; description : String; body : String }
 
 /// A lookup by the unique slug, without pagination or list filters.
-by_slug : Option BigInt -> String -> Sql.Template Pg {} Row
+by_slug : Option BigInt -> String -> Sql.Template Pg Sql.ReadOnly {} Row
 let by_slug reader slug = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -67,15 +67,12 @@ let by_slug reader slug = sql {
 find : Option BigInt -> String ->{Async, Database} Option Row
 let find reader slug = Db.first (by_slug reader slug)
 
-/// The public list or a reader's feed, newest first. Only the active
-/// membership tests appear in the query, so each article still gives one row.
-rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg {} Row
-let rows reader listing limit offset =
+/// Shared article filters spliced into both `rows` and `total` without
+/// duplicating predicates or wrapping the table in an `IN` subquery.
+listing_filters : Listing -> Sql.Scope Pg {} { a : Articles }
+let listing_filters listing =
   let (f, feed) = filters listing
-  sql {
-    from a in Articles
-    join u in Users on u.id == a.author_id
-    where_some $f.author, u.username == $f.author
+  sql scope {
     where_some $f.tag, exists (sql {
       from at in ArticleTags
       join t in Tags on t.id == at.tag_id
@@ -93,6 +90,18 @@ let rows reader listing limit offset =
       where fo.followed_id == a.author_id && fo.follower_id == $feed
       select fo.followed_id
     })
+  }
+
+/// The public list or a reader's feed, newest first. Only the active
+/// membership tests appear in the query, so each article still gives one row.
+rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg Sql.ReadOnly {} Row
+let rows reader listing limit offset =
+  let (f, _) = filters listing
+  sql {
+    from a in Articles
+    join u in Users on u.id == a.author_id
+    where_some $f.author, u.username == $f.author
+    use $(listing_filters listing)
     order_by desc a.created_at, desc a.id
     limit $limit
     offset $offset
@@ -111,41 +120,28 @@ let rows reader listing limit offset =
   }
 
 /// Count the same articles before pagination. Only the author filter needs Users.
-total : Listing -> Sql.Template Pg {} { n : BigInt }
+total : Listing -> Sql.Template Pg Sql.ReadOnly {} { n : BigInt }
 let total listing =
-  let (f, feed) = filters listing
+  let (f, _) = filters listing
   sql {
     from a in Articles
     join_some u in Users, $f.author on u.id == a.author_id && u.username == $f.author
-    where_some $f.tag, exists (sql {
-      from at in ArticleTags
-      join t in Tags on t.id == at.tag_id
-      where at.article_id == a.id && t.name == $f.tag
-      select at.article_id
-    })
-    where_some $f.favorited, exists (sql {
-      from fv in Favorites
-      join fu in Users on fu.id == fv.user_id
-      where fv.article_id == a.id && fu.username == $f.favorited
-      select fv.article_id
-    })
-    where_some $feed, exists (sql {
-      from fo in Follows
-      where fo.followed_id == a.author_id && fo.follower_id == $feed
-      select fo.followed_id
-    })
+    use $(listing_filters listing)
     select { n = count_all }
   }
 
-/// A page and the number of articles across all pages.
+/// A page and the number of articles across all pages, read from one snapshot.
 page : Option BigInt -> Listing -> { limit : Int; offset : Int } ->{Async, Database} (List Row, Int)
 let page reader listing at =
-  let found = Db.rows (rows reader listing at.limit at.offset)
-  let n = Option.map .n (Db.first (total listing)) |> Option.with_default 0n
-  (found, Int.truncate (BigInt.to_number n))
+  Db.read_snapshot
+    (task {
+      let found = Db.rows (rows reader listing at.limit at.offset)
+      let n = Option.map .n (Db.first (total listing)) |> Option.with_default 0n
+      (found, Int.truncate (BigInt.to_number n))
+    })
 
 /// A page's tags in the order each author gave them.
-tags : List BigInt -> Sql.Template Pg {} { article_id : BigInt; name : String }
+tags : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { article_id : BigInt; name : String }
 let tags ids = sql {
   from at in ArticleTags
   join t in Tags on t.id == at.tag_id
@@ -155,7 +151,7 @@ let tags ids = sql {
 }
 
 /// Count favorites only for the articles on the page.
-counts : List BigInt -> Sql.Template Pg {} { article_id : BigInt; n : BigInt }
+counts : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { article_id : BigInt; n : BigInt }
 let counts ids = sql {
   from fv in Favorites
   where in_list fv.article_id $ids
@@ -205,22 +201,13 @@ let all_tags () =
 /// The id of the tag `name`, made if there is none.
 tag_id : String ->{Async, Database} BigInt
 let tag_id name =
-  let existing =
-    Db.first
-      (sql {
-        from t in Tags
-        where t.name == $name
-        select t.id
-      })
-  match existing with
-  | Some row -> row.id
-  | None ->
-    Db.insert_id
-      (sql {
-        insert_into Tags
-        values { name = $name }
-        returning { id = Tags.id }
-      })
+  Db.insert_id
+    (sql {
+      insert_into Tags
+      values { name = $name }
+      on_conflict (Tags.name) do_update set { name = excluded.name }
+      returning { id = Tags.id }
+    })
 
 /// Replaces the tags of the article, in their order.
 set_tags : BigInt -> List String ->{Async, Database} Unit
@@ -286,10 +273,11 @@ let delete id =
 /// The user favors the article; twice is once.
 favorite : BigInt -> BigInt ->{Async, Database} Unit
 let favorite user article =
-  Db.run_once
+  Db.run
     (sql {
       insert_into Favorites
       values { user_id = $user; article_id = $article }
+      on_conflict (Favorites.user_id, Favorites.article_id) do_nothing
     })
 
 /// The user takes their favorite back.

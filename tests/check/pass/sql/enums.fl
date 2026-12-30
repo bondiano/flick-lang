@@ -15,7 +15,7 @@ sql table Requests "requests" {
   code : integer as Code
 }
 
-by_role : Sql.Template Pg { role : Role } { id : BigInt; code : Option Code }
+by_role : Sql.Template Pg Sql.ReadOnly { role : Role } { id : BigInt; code : Option Code }
 let by_role = sql p {
   from r in Requests
   where r.role == p.role

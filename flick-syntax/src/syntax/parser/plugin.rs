@@ -51,6 +51,7 @@ pub(super) fn at_block(p: &Parser) -> bool {
     let brackets = rule.is_some_and(|r| r.bracket_args);
     let mut depth = 0u32;
     let mut arguments = 0usize;
+    let mut has_scope_kw = false;
     for i in p.pos + 1..p.toks.len() {
         if p.sep_at(i).is_some() {
             break;
@@ -70,10 +71,14 @@ pub(super) fn at_block(p: &Parser) -> bool {
             // where `{` ends the head, as after `provide`, it is not the body
             K::LBrace if !p.flags.no_brace => return true,
             k if is_argument(k) => arguments += 1,
+            K::ScopeKw if arguments == 0 => {
+                arguments += 1;
+                has_scope_kw = true;
+            }
             _ => break,
         }
     }
-    depth == 0 && arguments > 0 && allow_bodiless
+    depth == 0 && arguments > 0 && allow_bodiless && !has_scope_kw
 }
 
 /// Whether the current head's line reaches `{` across balanced head arguments.
@@ -90,7 +95,7 @@ fn has_brace_on_line(p: &Parser, brackets: bool) -> bool {
             K::RBracket if brackets && depth > 0 => depth -= 1,
             _ if depth > 0 => {}
             K::LBrace => return true,
-            k if is_argument(k) => {}
+            k if is_argument(k) || k == K::ScopeKw => {}
             _ => break,
         }
     }
@@ -121,11 +126,21 @@ pub(super) fn block(p: &mut Parser) -> SyntaxKind {
 /// The arguments of a head on its line, `( … )`, and `[ … ]` when
 /// `brackets`, kept as tokens.
 fn arguments(p: &mut Parser, brackets: bool) {
+    let mut first = true;
     loop {
         match p.current() {
-            K::LParen => raw_group(p, K::LParen, K::RParen, K::PluginArgs),
-            K::LBracket if brackets => raw_group(p, K::LBracket, K::RBracket, K::PluginArgs),
-            k if is_argument(k) => p.bump(),
+            K::LParen => {
+                raw_group(p, K::LParen, K::RParen, K::PluginArgs);
+                first = false;
+            }
+            K::LBracket if brackets => {
+                raw_group(p, K::LBracket, K::RBracket, K::PluginArgs);
+                first = false;
+            }
+            k if is_argument(k) || (first && k == K::ScopeKw) => {
+                p.bump();
+                first = false;
+            }
             _ => break,
         }
     }

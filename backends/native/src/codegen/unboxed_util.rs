@@ -369,3 +369,40 @@ fn collect_named_refs(ty: &TypeRef, out: &mut BTreeSet<(String, String)>) {
         _ => {}
     }
 }
+
+impl super::unboxed::UnboxedCatalog {
+    /// Resolves the LLVM representation of `Option T` from its payload LLVM type,
+    /// matching `try_unbox_nominal` even when a schema AST node lacks a monomorphic `TypeRef`.
+    pub fn resolve_option_layout(&mut self, payload_ty: LlvmType) -> LlvmType {
+        let fields = vec![LlvmType::I1, payload_ty];
+        let bytes = self.struct_byte_size(&fields);
+        if bytes <= super::unboxed::MAX_UNBOXED_BYTES {
+            let id = self.register(
+                super::unboxed::AggKind::OptionTag {
+                    nullary_tag: 0,
+                    payload_tag: 1,
+                    payload_ty,
+                },
+                fields,
+                bytes,
+            );
+            LlvmType::Agg(id)
+        } else {
+            LlvmType::Ptr
+        }
+    }
+
+    /// Resolves the LLVM representation of a closed record from its UTF-16-sorted
+    /// labels and field LLVM types, matching `resolve_type_uncached` for `IrType::Record`.
+    pub fn resolve_record_layout(
+        &mut self,
+        labels: Vec<String>,
+        fields: Vec<LlvmType>,
+    ) -> LlvmType {
+        if fields.is_empty() || fields.len() > super::unboxed::MAX_UNBOXED_FIELDS {
+            return LlvmType::Ptr;
+        }
+        self.try_register_product(fields, Some(labels))
+            .unwrap_or(LlvmType::Ptr)
+    }
+}
