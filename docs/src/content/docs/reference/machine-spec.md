@@ -512,7 +512,7 @@ Each is one JSON object, which any other language can write too:
 | - | - |
 | `Turn` | the program has decided on an event or an outcome. It has what others may see of the new state and the commands in their order, or the reason of the refusal |
 | `Sent` | a command is about to run. `attempt` is a name that no other try has |
-| `Late` | an outcome came for an attempt that has one already. The machine does not get it |
+| `Late` | an outcome came for an attempt that the machine waits for no more. The machine does not get it |
 | `Gap` | something is missing here, and why |
 | `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 
