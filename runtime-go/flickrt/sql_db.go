@@ -135,12 +135,52 @@ func (c *txConn) Release(destroy bool) {
 	}
 }
 
+type txOptions struct {
+	isolation string
+	readOnly  bool
+}
+
+var defaultTxOptions = txOptions{isolation: "READ COMMITTED", readOnly: false}
+
+func validIsolation(level string) bool {
+	return level == "READ COMMITTED" || level == "REPEATABLE READ" || level == "SERIALIZABLE"
+}
+
+func txStateError(message string) Value {
+	return NewData(sqlDbErrorTag, Rec("code", "25001", "message", message, "constraint", None))
+}
+
+func nestedTxConflict(active, requested txOptions) string {
+	if !validIsolation(requested.isolation) {
+		return "unsupported transaction isolation level: " + requested.isolation
+	}
+	if active.isolation != requested.isolation {
+		return "cannot change transaction isolation level from " + active.isolation + " to " + requested.isolation + " inside an active transaction"
+	}
+	if active.readOnly && !requested.readOnly {
+		return "cannot start a read-write nested transaction inside a read-only transaction"
+	}
+	return ""
+}
+
+func beginStatement(opts *txOptions) string {
+	if opts == nil {
+		return "BEGIN"
+	}
+	mode := "READ WRITE"
+	if opts.readOnly {
+		mode = "READ ONLY"
+	}
+	return "BEGIN ISOLATION LEVEL " + opts.isolation + ", " + mode
+}
+
 // pgDatabase runs statements: on a borrowed connection each, or on the one
 // of a transaction.
 type pgDatabase struct {
-	pool  PgPool
-	conn  PgConn // a transaction's
-	depth int
+	pool   PgPool
+	conn   PgConn // a transaction's
+	depth  int
+	txOpts txOptions
 }
 
 func (d *pgDatabase) run(fb *Fiber, text string, args []*string) *PgResult {
@@ -257,12 +297,29 @@ const databaseKey = "Database.Database"
 // transaction runs `body` between `open` and `close` on success, or the
 // statements of `undo` on failure; an interruption ends it with its
 // connection, which the server rolls back.
-func (d *pgDatabase) transaction(fb *Fiber, body Value) Value {
+func (d *pgDatabase) transaction(fb *Fiber, opts *txOptions, body Value) Value {
 	conn, depth := d.conn, d.depth
-	open, close, undo := "BEGIN", "COMMIT", []string{"ROLLBACK"}
+	var open, close string
+	var undo []string
+	var active txOptions
 	if conn == nil {
+		if opts != nil && !validIsolation(opts.isolation) {
+			Fail(txStateError("unsupported transaction isolation level: " + opts.isolation))
+		}
+		active = defaultTxOptions
+		if opts != nil {
+			active = *opts
+		}
+		open, close, undo = beginStatement(opts), "COMMIT", []string{"ROLLBACK"}
 		conn = &txConn{PgConn: acquire(fb, d.pool)}
 	} else {
+		active = d.txOpts
+		if opts != nil {
+			if msg := nestedTxConflict(active, *opts); msg != "" {
+				Fail(txStateError(msg))
+			}
+			active.readOnly = active.readOnly || opts.readOnly
+		}
 		name := "flick_savepoint_" + strconv.Itoa(depth)
 		open, close = "SAVEPOINT "+name, "RELEASE SAVEPOINT "+name
 		undo = []string{"ROLLBACK TO SAVEPOINT " + name, "RELEASE SAVEPOINT " + name}
@@ -273,7 +330,7 @@ func (d *pgDatabase) transaction(fb *Fiber, body Value) Value {
 			conn.Release(destroy)
 		}
 	}
-	pinned := &pgDatabase{pool: d.pool, conn: conn, depth: depth + 1}
+	pinned := &pgDatabase{pool: d.pool, conn: conn, depth: depth + 1, txOpts: active}
 	if _, cause := catch(func() Value { return pgExec(fb, conn, open, nil, false) }); cause != nil {
 		hand(true)
 		panic(&Failure{cause})
@@ -313,10 +370,7 @@ func (d *pgDatabase) transaction(fb *Fiber, body Value) Value {
 	return out
 }
 
-// DatabaseTransaction is `Database.transaction body`: on one connection,
-// committed when it succeeds and rolled back when it fails; inside
-// another, a savepoint.
-func DatabaseTransaction(fb *Fiber, body Value) Value {
+func currentPgDatabase(fb *Fiber) *pgDatabase {
 	impl, ok := fb.env.get(databaseKey)
 	if !ok {
 		panic(Defect{"Service not found: " + databaseKey})
@@ -329,7 +383,22 @@ func DatabaseTransaction(fb *Fiber, body Value) Value {
 	if !ok {
 		panic(Defect{"Error: this `Database` runs no transactions"})
 	}
-	return d.(*pgDatabase).transaction(fb, body)
+	return d.(*pgDatabase)
+}
+
+// DatabaseTransaction is `Database.transaction body`: on one connection,
+// committed when it succeeds and rolled back when it fails; inside
+// another, a savepoint.
+func DatabaseTransaction(fb *Fiber, body Value) Value {
+	return currentPgDatabase(fb).transaction(fb, nil, body)
+}
+
+// DatabaseTransactionWith is `Database.transaction_with opts body`: explicit
+// isolation level and read-only mode on a new transaction, savepoint when
+// nested with compatible options, or SQLSTATE 25001 when nested options conflict.
+func DatabaseTransactionWith(fb *Fiber, isolation, readOnly, body Value) Value {
+	opts := txOptions{isolation: isolation.(string), readOnly: Bool(readOnly)}
+	return currentPgDatabase(fb).transaction(fb, &opts, body)
 }
 
 func millis(o Value) time.Duration {

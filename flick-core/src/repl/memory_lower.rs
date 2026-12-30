@@ -448,6 +448,12 @@ fn combined_modules_from<'a>(
         .iter()
         .flat_map(|module| module.items.iter().flat_map(|item| globals(module, item)))
         .collect();
+    let shadowed_modules: HashSet<&str> = shadowed.iter().map(|n| n.module.as_str()).collect();
+    let has_explicit_instances = explicit.iter().any(|m| {
+        m.items
+            .iter()
+            .any(|i| matches!(i.kind, ItemKind::Instance { .. }))
+    });
     let mut resolved: Vec<Cow<'a, Module>> = explicit.iter().map(Cow::Borrowed).collect();
     for builtin in reachable {
         let selected = if env.is_some() && !builtin.alternatives.is_empty() {
@@ -455,7 +461,11 @@ fn combined_modules_from<'a>(
         } else {
             Cow::Borrowed(&builtin.module)
         };
-        resolved.push(fallback_module(selected, &shadowed));
+        if !has_explicit_instances && !shadowed_modules.contains(selected.name.as_str()) {
+            resolved.push(selected);
+        } else {
+            resolved.push(fallback_module(selected, &shadowed));
+        }
     }
     resolved
 }

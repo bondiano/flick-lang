@@ -1,17 +1,18 @@
-//! The clauses of a `SELECT` and of `INSERT`, `UPDATE` and `DELETE`.
-//! Clauses may be written in any order after the first; they are checked
-//! in SQL's order: tables, `where`, `group_by`, `select`, `having`,
-//! `order_by`, `limit`, `offset`, then `union`.
+//! The clauses of a `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `sql scope` and
+//! `sql order`. Clauses may be written in any order after the first; they
+//! are checked in SQL's order: tables, `where`, `group_by`, `select`,
+//! `having`, `order_by`, `limit`, `offset`, then `union`.
 
 use std::mem;
 
-use flick_plugin::Span;
+use flick_plugin::{Span, TokenKind};
 
 use super::expr::{column_of, value};
+use super::filters::{OrderEntry, filters, guarded, order_entry};
 use super::parse::{self, Clause, E};
 use super::text::{Piece, Sql, quote};
 use super::write::write;
-use super::{Alias, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
+use super::{Alias, AliasSql, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
 use crate::dialect::Dialect;
 use crate::shown::Shown;
 use crate::table::MALFORMED;
@@ -68,35 +69,24 @@ pub(super) fn nested(cx: &mut Cx, e: &E) -> Option<Query> {
     statement(cx, q)
 }
 
-/// The table of `from x in T`: a `sql table` or a table of migrations, as
-/// the module names it.
-pub(super) fn table_alias(cx: &mut Cx, alias: &str, table: &E) -> Option<Alias> {
-    let span = table.span();
-    let named = match table {
-        E::Path(words, _)
-            if words
-                .last()
-                .is_some_and(|w| w.kind == flick_plugin::TokenKind::Con) =>
-        {
-            Some(words)
-        }
-        _ => None,
-    };
-    let Some(words) = named else {
-        let message = "a query reads a table by its name: a `sql table` or a table of migrations";
-        cx.error(MALFORMED, span, message);
-        return None;
-    };
-    let written: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
-    let written = written.join(".");
+/// Look up a published `sql table` by its written module path.
+pub(super) fn lookup_table(
+    cx: &mut Cx,
+    alias: &str,
+    written: String,
+    table_name: String,
+    span: Span,
+) -> Option<Alias> {
     let published = cx.compiler.published(&written);
-    let shown: Option<Shown> = published.and_then(|d| serde_json::from_slice(&d).ok());
+    let shown: Option<Shown> = published.and_then(|d| Shown::from_bytes(&d));
     let Some(shown) = shown else {
-        let name = words.last().map_or("", |w| w.text.as_str());
-        cx.error(MALFORMED, span, format!("`{name}` is not a `sql table`"));
+        cx.error(
+            MALFORMED,
+            span,
+            format!("`{table_name}` is not a `sql table`"),
+        );
         return None;
     };
-    let table_name = words.last().map_or(String::new(), |w| w.text.clone());
     cx.tables.push(Table {
         written,
         at: span,
@@ -109,16 +99,39 @@ pub(super) fn table_alias(cx: &mut Cx, alias: &str, table: &E) -> Option<Alias> 
         table: cx.tables.len() - 1,
         var: cx.vars.len() - 1,
         nullable: false,
+        sql: AliasSql::Quoted,
     })
 }
 
-fn alias_of(cx: &mut Cx, clause: &Clause) -> Option<Alias> {
+/// The table of `from x in T`: a `sql table` or a table of migrations, as
+/// the module names it.
+pub(super) fn table_alias(cx: &mut Cx, alias: &str, table: &E) -> Option<Alias> {
+    let span = table.span();
+    let named = match table {
+        E::Path(words, _) if words.last().is_some_and(|w| w.kind == TokenKind::Con) => Some(words),
+        _ => None,
+    };
+    let Some(words) = named else {
+        let message = "a query reads a table by its name: a `sql table` or a table of migrations";
+        cx.error(MALFORMED, span, message);
+        return None;
+    };
+    let written: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    let written = written.join(".");
+    let table_name = words.last().map_or(String::new(), |w| w.text.clone());
+    lookup_table(cx, alias, written, table_name, span)
+}
+
+pub(super) fn alias_of(cx: &mut Cx, clause: &Clause) -> Option<Alias> {
     let name = clause.alias.as_ref()?;
-    if cx
-        .outer
-        .iter()
-        .any(|outer| outer.scope.aliases.iter().any(|a| a.name == name.text))
-    {
+    if cx.outer.iter().any(|outer| {
+        outer.scope.aliases.iter().any(|a| a.name == name.text)
+            || outer
+                .scope
+                .poly
+                .as_ref()
+                .is_some_and(|p| p.name == name.text)
+    }) {
         let message = format!(
             "the alias `{}` shadows a table of the enclosing query",
             name.text
@@ -155,7 +168,10 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         "left_join",
         "join_some",
         "on",
+        "use",
         "where_some",
+        "where_when",
+        "where_filter",
         "where",
         "group_by",
         "having",
@@ -168,7 +184,9 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     ];
     misplaced(cx, clauses, &allowed, "a `from` query");
     let (scope, mut sql) = from(cx, clauses)?;
-    sql.append(filters(cx, &scope, clauses));
+    let (scope_joins, where_sql, used_scopes) = filters(cx, &scope, clauses, false);
+    sql.append(scope_joins);
+    sql.append(where_sql);
     let groups: Vec<Val> = (all(clauses, "group_by").flat_map(|c| &c.items))
         .map(|n| value(cx, &scope, n, Phase::Row))
         .collect();
@@ -186,14 +204,18 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     let having: Vec<(Val, Span)> = (all(clauses, "having").flat_map(|c| &c.items))
         .map(|n| (condition(cx, &scope, n, Phase::Grouped), n.span()))
         .collect();
-    let order: Vec<(Val, &str, Span)> = (all(clauses, "order_by").flat_map(|c| &c.items))
-        .map(|n| order_by(cx, &scope, n))
+    let order: Vec<OrderEntry> = (all(clauses, "order_by").flat_map(|c| &c.items))
+        .map(|n| order_entry(cx, &scope, n, Phase::Grouped, false))
         .collect();
     let grouped = !groups.is_empty() || !having.is_empty() || items.iter().any(|i| i.2.agg);
     if grouped {
+        let order_static = order.iter().filter_map(|o| match o {
+            OrderEntry::Static(v, _, s) => Some((v, *s)),
+            OrderEntry::Dynamic(_) => None,
+        });
         let checked: Vec<(&Val, Span)> = (items.iter().map(|(_, _, v, s)| (v, *s)))
             .chain(having.iter().map(|(v, s)| (v, *s)))
-            .chain(order.iter().map(|(v, _, s)| (v, *s)))
+            .chain(order_static)
             .collect();
         for (v, span) in checked {
             in_groups(cx, v, &groups, span);
@@ -207,69 +229,35 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         text.append(Sql::join(having.iter().map(|h| h.0.sql.clone()), " AND "));
     }
     if !order.is_empty() {
-        text.push(" ORDER BY ");
-        let keys = order.iter().map(|(v, d, _)| {
-            let mut key = v.sql.clone();
-            key.push(d);
-            key
-        });
-        text.append(Sql::join(keys, ", "));
-    }
-    let columns = items.into_iter().map(|i| i.0).collect();
-    Some(paging(cx, &scope, clauses, text, columns))
-}
-
-/// Check the predicate even when the guard will be None. The guard is
-/// evaluated once, and its uses inside this clause share one placeholder.
-fn guarded(cx: &mut Cx, scope: &Scope, clause: &Clause, prefix: &str, predicate: &E) -> Sql {
-    let word = &clause.word.text;
-    let [first, second] = &clause.items[..] else {
-        let message = format!("`{word}` needs two expressions separated by `,`");
-        cx.error(MALFORMED, clause.span, message);
-        return Sql::default();
-    };
-    let guard = if word == "where_some" { first } else { second };
-    let E::Capture { inner, span } = guard else {
-        let message = format!("the guard of `{word}` must capture an Option with `$`");
-        cx.error(MALFORMED, guard.span(), message);
-        return Sql::default();
-    };
-    let k = cx.capture(cx.block.text_of(*span).to_owned(), *span, *inner);
-    cx.captures[k].guard = Some(k);
-    cx.guards.push(k);
-    let value = condition(cx, scope, predicate, Phase::Row);
-    cx.guards.pop();
-    Sql(vec![Piece::When(k, Sql::wrap(prefix, value.sql, ""))])
-}
-
-/// Preserve source order across mandatory and conditional predicates.
-fn filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> Sql {
-    let mut conditions = Vec::new();
-    let mut optional = false;
-    for clause in clauses {
-        match clause.word.text.as_str() {
-            "where" => conditions.extend(
-                clause
-                    .items
-                    .iter()
-                    .map(|e| condition(cx, scope, e, Phase::Row).sql),
-            ),
-            "where_some" => {
-                optional = true;
-                if let Some(predicate) = clause.items.last() {
-                    conditions.push(guarded(cx, scope, clause, "", predicate));
+        let dynamic_order = order.iter().any(|o| matches!(o, OrderEntry::Dynamic(_)));
+        if dynamic_order {
+            let entries = order
+                .into_iter()
+                .map(|o| match o {
+                    OrderEntry::Static(v, d, _) => {
+                        let mut key = v.sql;
+                        key.push(d);
+                        key
+                    }
+                    OrderEntry::Dynamic(piece) => Sql(vec![piece]),
+                })
+                .collect();
+            text.0.push(Piece::OrderBy(entries));
+        } else {
+            text.push(" ORDER BY ");
+            let keys = order.into_iter().filter_map(|o| match o {
+                OrderEntry::Static(v, d, _) => {
+                    let mut key = v.sql;
+                    key.push(d);
+                    Some(key)
                 }
-            }
-            _ => {}
+                OrderEntry::Dynamic(_) => None,
+            });
+            text.append(Sql::join(keys, ", "));
         }
     }
-    if optional {
-        Sql(vec![Piece::Where(conditions)])
-    } else if conditions.is_empty() {
-        Sql::default()
-    } else {
-        Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
-    }
+    let columns = items.into_iter().map(|i| i.0).collect();
+    Some(paging(cx, &scope, clauses, text, columns, used_scopes))
 }
 
 /// `from` and the joins: the aliases and the `FROM` clause.
@@ -341,6 +329,7 @@ fn paging(
     clauses: &[Clause],
     mut text: Sql,
     mut columns: Vec<Out>,
+    mut used_scopes: Vec<usize>,
 ) -> Query {
     for word in ["limit", "offset"] {
         for clause in all(clauses, word) {
@@ -353,7 +342,9 @@ fn paging(
             text.append(v.sql);
         }
     }
+    let mut has_union = false;
     for clause in clauses.iter().filter(|c| c.word.text.starts_with("union")) {
+        has_union = true;
         // SQLite takes no parentheses around the members of a union
         if cx.dialect == Dialect::Sqlite {
             cx.unsupported(clause.word.span, &format!("`{}`", clause.word.text));
@@ -376,20 +367,17 @@ fn paging(
         joined.push(")");
         text = joined;
     }
-    Query { sql: text, columns }
-}
-
-/// `order_by e`, `order_by asc e` or `order_by desc e`.
-fn order_by(cx: &mut Cx, scope: &Scope, e: &E) -> (Val, &'static str, Span) {
-    if let E::Apply(head, args, span) = e
-        && let [arg] = &args[..]
-        && (head.text == "asc" || head.text == "desc")
-    {
-        let v = value(cx, scope, arg, Phase::Grouped);
-        let dir = if head.text == "asc" { " ASC" } else { " DESC" };
-        return (v, dir, *span);
+    if has_union {
+        // A union branch may return rows outside the left branch's scopes.
+        used_scopes.clear();
     }
-    (value(cx, scope, e, Phase::Grouped), "", e.span())
+    Query {
+        sql: text,
+        columns,
+        is_write: false,
+        used_scopes,
+        optional_update: None,
+    }
 }
 
 /// In a grouped query a column outside an aggregate must be grouped.
@@ -480,9 +468,7 @@ pub(super) fn projection(
             continue;
         }
         let label = match e {
-            E::Path(words, _)
-                if words.len() > 1 || words[0].kind == flick_plugin::TokenKind::Ident =>
-            {
+            E::Path(words, _) if words.len() > 1 || words[0].kind == TokenKind::Ident => {
                 words.last().map(|w| w.text.clone())
             }
             _ => None,

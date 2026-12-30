@@ -7,7 +7,8 @@
 //     [--scenarios cold,warm-deps,noop,comment,body,signature-effect,dep-edit] \
 //     [--jobs 4] [--scale-lines 100000]
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +63,40 @@ function runLaneBuild(lane, cfg) {
  * Executes one paired `(workload, scenario)` for a single round in alternating
  * order with strictly isolated caches and outside-timer clean verification.
  */
+function startFlickSession(flickBin, socketPath, env) {
+  const child = spawn(
+    flickBin,
+    ["session", "serve", "--socket", socketPath, "--idle-secs", "300", "--max-projects", "16"],
+    { env, stdio: "ignore" },
+  );
+  const deadline = Date.now() + 15_000;
+  const buf = new Int32Array(new SharedArrayBuffer(4));
+  while (Date.now() < deadline) {
+    if (existsSync(socketPath)) return child;
+    Atomics.wait(buf, 0, 0, 20);
+  }
+  child.kill("SIGTERM");
+  throw new Error(`flick session did not bind socket ${socketPath}`);
+}
+
+function stopFlickSession(flickBin, socketPath, env, child) {
+  try {
+    spawnSync(flickBin, ["session", "stop", "--socket", socketPath], {
+      env,
+      stdio: "ignore",
+      timeout: 5_000,
+    });
+  } catch {
+    // ignore
+  }
+  try {
+    child.kill("SIGTERM");
+    child.unref();
+  } catch {
+    // ignore
+  }
+}
+
 export function runScenarioPair({
   workload,
   scenario,
@@ -74,6 +109,7 @@ export function runScenarioPair({
   scratchRoot,
   wasmtimeSeed,
   goStdSeed,
+  sessionMode = "oneshot",
 }) {
   const results = [];
   for (const lane of order) {
@@ -94,6 +130,13 @@ export function runScenarioPair({
       jobs,
       scenario === "cold" ? null : wasmtimeSeed,
     );
+    let sessionChild = null;
+    let sessionSocket = null;
+    if (lane === "flick" && sessionMode === "persistent" && scenario !== "cold") {
+      sessionSocket = path.join(sampleRoot, "flick-session.sock");
+      sessionChild = startFlickSession(flickBin, sessionSocket, env);
+      env.FLICK_SESSION = sessionSocket;
+    }
 
     if (scenario !== "cold" && lane === "go" && goStdSeed) {
       cpSync(goStdSeed, env.GOCACHE, { recursive: true });
@@ -154,7 +197,7 @@ export function runScenarioPair({
         type: "sample",
         workload: workload.name,
         scenario,
-        sessionMode: "oneshot",
+        sessionMode: scenario === "cold" ? "oneshot" : sessionMode,
         cacheState,
         round,
         order,
@@ -215,7 +258,7 @@ export function runScenarioPair({
         type: "sample",
         workload: workload.name,
         scenario,
-        sessionMode: "oneshot",
+        sessionMode: scenario === "cold" ? "oneshot" : sessionMode,
         cacheState,
         round,
         order,
@@ -239,6 +282,9 @@ export function runScenarioPair({
       };
     }
     results.push(sample);
+    if (sessionChild && sessionSocket) {
+      stopFlickSession(flickBin, sessionSocket, env, sessionChild);
+    }
     rmSync(sampleRoot, { recursive: true, force: true });
   }
   return results;
@@ -255,6 +301,7 @@ export function runSuite(options) {
     wideCount = 32,
     deepDepth = 20,
     scaleLines = 100_000,
+    sessionMode = "oneshot",
     outFile = null,
     reproduceCommand = null,
   } = options;
@@ -335,6 +382,7 @@ export function runSuite(options) {
             scratchRoot,
             wasmtimeSeed,
             goStdSeed,
+            sessionMode,
           });
           records.push(...pair);
         }
@@ -365,6 +413,7 @@ function main() {
       "wide-count": { type: "string", default: "32" },
       "deep-depth": { type: "string", default: "20" },
       "scale-lines": { type: "string", default: "100000" },
+      session: { type: "string", default: "oneshot" },
     },
   });
   const workloads = (values.only ?? values.workloads).split(",").filter(Boolean);
@@ -373,6 +422,7 @@ function main() {
   const jobs = Number(values.jobs);
   assert.ok(Number.isInteger(rounds) && rounds >= 1, "--rounds must be >= 1");
   assert.ok(Number.isInteger(jobs) && jobs >= 1, "--jobs must be >= 1");
+  assert.ok(values.session === "oneshot" || values.session === "persistent", "--session must be oneshot or persistent");
   const reproduceCommand = `node tools/perf/build-pairs/run.mjs ${process.argv.slice(2).join(" ")}`.trim();
   const { report } = runSuite({
     flickBin: values.flick,
@@ -385,6 +435,7 @@ function main() {
     wideCount: Number(values["wide-count"]),
     deepDepth: Number(values["deep-depth"]),
     scaleLines: Number(values["scale-lines"]),
+    sessionMode: values.session,
     reproduceCommand,
   });
   console.log(formatMarkdownReport(report));

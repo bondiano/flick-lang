@@ -15,7 +15,7 @@ use flick_core::project::Project;
 use super::Prepared;
 use crate::backends::options::{self, OFFICIAL_NATIVE, ResolvedOptions};
 use crate::builtins::runtime_archive::{
-    RUNTIME_ARCHIVE_INPUT_PREFIX, RuntimeArchiveSpec, host_clang_version, load_verified,
+    RUNTIME_ARCHIVE_INPUT_PREFIX, RuntimeArchiveSpec, host_clang_version, load_or_build_verified,
 };
 use crate::commands::build::BuildPlan;
 use crate::sources::FsHost;
@@ -210,14 +210,14 @@ impl Prepared {
             is_wasm,
             clang_version: clang_version.clone(),
         };
-        let Some(bytes) = load_verified(&spec) else {
+        let Some((bytes, sha256)) = load_or_build_verified(&spec) else {
             return;
         };
         let id = format!(
             "{RUNTIME_ARCHIVE_INPUT_PREFIX}{}/libflick_rt.a",
             spec.guest_key()
         );
-        self.input(id, InputKind::Resource, bytes);
+        self.input_hashed(id, InputKind::Resource, sha256, bytes);
     }
 }
 

@@ -20,7 +20,6 @@ use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::resolve_root;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::backends::{self, Selected};
-use crate::cache;
 use crate::command::{Command, Outcome};
 use crate::memory_report::Report;
 use crate::package_cache;
@@ -44,6 +43,7 @@ pub(super) use publication::{paths as publication_paths, publish_artifacts, writ
 #[cfg(test)]
 mod publication_tests;
 mod record;
+mod session;
 pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot_tests;
@@ -306,7 +306,9 @@ impl BuildCommand {
             .zip(cached_plan.as_ref())
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none() && resolved.get("store").is_none())
-            .and_then(|((p, output), key)| self.cached(p, output, &progress, key, &current));
+            .and_then(|((p, output), key)| {
+                self.cached(host, p, &roots, output, &progress, key, &current)
+            });
         if let Some(diagnostics) = cached {
             if !diagnostics.is_empty()
                 && let Err(error) = current()
@@ -318,14 +320,14 @@ impl BuildCommand {
                 diagnostics,
             };
         }
-        // only a build that compiles reads the built-in modules and loads the
-        // component, which loads meanwhile: a cache hit restored its artifacts above
-        if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
-            return outcome;
-        }
+        // Start loading the component and IR index in the background while
+        // built-in interfaces prepare and modules compile.
         #[cfg(feature = "wasm-backends")]
         if let Selected::Component(package) = &backend {
             package.prefetch(plan.stages_by_class);
+        }
+        if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
+            return outcome;
         }
         progress.stage("Compiling Flick modules");
         let mut kept = self.modules.as_ref().map(|modules| modules.borrow_mut());
@@ -443,7 +445,7 @@ impl BuildCommand {
         {
             progress.stage("Saving build cache");
             if let Some(before) = &initial_key {
-                cache::store(&cached::state_root(p), before, &emitted.artifacts);
+                self.store_cache(host, p, &roots, &output, before, &emitted.artifacts);
             }
         }
         Outcome {

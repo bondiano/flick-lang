@@ -13,6 +13,7 @@ use super::escape::DirectClosure;
 use super::expr::FnLower;
 use super::expr_foreign_call::unwrap_kernel_arg;
 use super::kernel_list::strip_wrappers;
+use super::kernel_stream_fuse_queue::{collect_fold2_caps, collect_stage_caps, flatten_spec_app};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::types::LlvmType;
@@ -59,6 +60,7 @@ impl FnLower<'_> {
         init_expr: &SpecExpr,
         fold_expr: &SpecExpr,
         stream_expr: &SpecExpr,
+        stream_first: bool,
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
@@ -97,33 +99,38 @@ impl FnLower<'_> {
             collect_stage_caps(st, &mut cap_live);
         }
 
-        let mut init_live = cap_live.clone();
-        match source {
-            StreamSource::Range(lo, hi) => {
-                collect_used_locals(lo, &self.direct_closures, &mut init_live);
-                collect_used_locals(hi, &self.direct_closures, &mut init_live);
-            }
-            StreamSource::Queue(q) => {
-                collect_used_locals(q, &self.direct_closures, &mut init_live);
-            }
-        }
-        let init_raw = self.lower_expr_live(init_expr, &init_live)?;
-        let init_val = self.coerce(init_raw, acc_ty);
         let acc_slot = self.fw.fresh_reg("sf.acc");
         self.fw.emit_alloca(&acc_slot, &acc_ty.ir_name());
-        self.fw.emit(&format!(
-            "store {} {}, ptr {acc_slot}",
-            acc_ty.ir_name(),
-            init_val.repr
-        ));
 
         match source {
             StreamSource::Range(lo_expr, hi_expr) => {
-                let mut lo_live = cap_live.clone();
-                collect_used_locals(hi_expr, &self.direct_closures, &mut lo_live);
-                let lo_v = self.lower_expr_live(lo_expr, &lo_live)?;
+                let (lo_v, hi_v, init_raw) = if stream_first {
+                    let mut hi_live = cap_live.clone();
+                    collect_used_locals(init_expr, &self.direct_closures, &mut hi_live);
+                    let mut lo_live = hi_live.clone();
+                    collect_used_locals(hi_expr, &self.direct_closures, &mut lo_live);
+                    let lo_v = self.lower_expr_live(lo_expr, &lo_live)?;
+                    let hi_v = self.lower_expr_live(hi_expr, &hi_live)?;
+                    let init_raw = self.lower_expr_live(init_expr, &cap_live)?;
+                    (lo_v, hi_v, init_raw)
+                } else {
+                    let mut init_live = cap_live.clone();
+                    collect_used_locals(lo_expr, &self.direct_closures, &mut init_live);
+                    collect_used_locals(hi_expr, &self.direct_closures, &mut init_live);
+                    let init_raw = self.lower_expr_live(init_expr, &init_live)?;
+                    let mut lo_live = cap_live.clone();
+                    collect_used_locals(hi_expr, &self.direct_closures, &mut lo_live);
+                    let lo_v = self.lower_expr_live(lo_expr, &lo_live)?;
+                    let hi_v = self.lower_expr_live(hi_expr, &cap_live)?;
+                    (lo_v, hi_v, init_raw)
+                };
+                let init_val = self.coerce(init_raw, acc_ty);
+                self.fw.emit(&format!(
+                    "store {} {}, ptr {acc_slot}",
+                    acc_ty.ir_name(),
+                    init_val.repr
+                ));
                 let lo_i = self.coerce(lo_v, LlvmType::I32);
-                let hi_v = self.lower_expr_live(hi_expr, &cap_live)?;
                 let hi_i = self.coerce(hi_v, LlvmType::I32);
 
                 let lo64 = self.fw.fresh_reg("sf.lo");
@@ -174,14 +181,34 @@ impl FnLower<'_> {
                 self.fw.start_block(&l_end);
             }
             StreamSource::Queue(q_expr) => {
+                let (q_val, rel_q, init_raw) = if stream_first {
+                    let mut q_live = cap_live.clone();
+                    collect_used_locals(init_expr, &self.direct_closures, &mut q_live);
+                    let (q_val, rel_q) = self.borrow_expr(q_expr, &q_live)?;
+                    let init_raw = self.lower_expr_live(init_expr, &cap_live)?;
+                    (q_val, rel_q, init_raw)
+                } else {
+                    let mut init_live = cap_live.clone();
+                    collect_used_locals(q_expr, &self.direct_closures, &mut init_live);
+                    let init_raw = self.lower_expr_live(init_expr, &init_live)?;
+                    let (q_val, rel_q) = self.borrow_expr(q_expr, &cap_live)?;
+                    (q_val, rel_q, init_raw)
+                };
+                let init_val = self.coerce(init_raw, acc_ty);
+                self.fw.emit(&format!(
+                    "store {} {}, ptr {acc_slot}",
+                    acc_ty.ir_name(),
+                    init_val.repr
+                ));
                 self.emit_fused_queue_loop(
                     q_expr,
+                    &q_val,
+                    rel_q,
                     &stages,
                     &fold_target,
                     &acc_slot,
                     acc_ty,
-                    &cap_live,
-                )?;
+                );
             }
         }
 
@@ -458,38 +485,4 @@ fn unbox_lambda_body(body: &SpecExpr, target_ty: Option<&TypeRef>) -> SpecExpr {
         out.rep = ValueRep::Unboxed(t.clone());
     }
     out
-}
-
-fn flatten_spec_app(expr: &SpecExpr) -> (&SpecExpr, Vec<&SpecExpr>) {
-    let mut args = Vec::new();
-    let mut cur = expr;
-    loop {
-        cur = strip_wrappers(cur);
-        if let SpecExprKind::App { func, arg, .. } = &cur.kind {
-            args.push(arg.as_ref());
-            cur = func;
-        } else {
-            args.reverse();
-            return (cur, args);
-        }
-    }
-}
-
-fn collect_stage_caps(stage: &StreamStage, out: &mut BTreeSet<String>) {
-    let target = match stage {
-        StreamStage::Map(t) | StreamStage::Filter(t) => t,
-    };
-    if let StageTarget::DirectLambda(dc) = target {
-        for (cname, _) in &dc.captures {
-            out.insert(cname.clone());
-        }
-    }
-}
-
-fn collect_fold2_caps(target: &FoldTarget2, out: &mut BTreeSet<String>) {
-    if let FoldTarget2::DirectLambda(dc) = target {
-        for (cname, _) in &dc.captures {
-            out.insert(cname.clone());
-        }
-    }
 }

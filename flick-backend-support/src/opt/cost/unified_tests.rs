@@ -296,7 +296,18 @@ fn declined_speculative_call_is_not_retried_unchanged_across_rounds() {
         local("a", at(15, 16)),
         at(10, 20),
     );
-    let entry = value_item("entry", vec![bind_param("a")], call);
+    // Include a sibling constant fold so round 1 marks `entry` dirty and round 2
+    // revisits `entry`, proving the per-site retry tracker skips the unchanged call.
+    let sibling_fold = add_ints(
+        Expr::new(ExprKind::Lit(Lit::Int(1)), at(21, 22)),
+        Expr::new(ExprKind::Lit(Lit::Int(2)), at(23, 24)),
+        at(21, 24),
+    );
+    let entry = value_item(
+        "entry",
+        vec![bind_param("a")],
+        add_ints(call, sibling_fold, at(10, 25)),
+    );
     let mut module = test_module(vec![helper, entry]);
 
     let zero_savings = ConfigurableCost {

@@ -107,6 +107,10 @@ pub enum Commands {
     Mcp(McpArguments),
     /// Start an interactive Flick REPL session.
     Repl(Box<ReplArguments>),
+    /// Manage a bounded local compiler session that reuses warm built-ins,
+    /// backend images, and per-project module caches across invocations.
+    #[command(subcommand)]
+    Session(SessionCommand),
     /// A command the project's backend or one of its plugins adds, flat or
     /// as `contributor:command`.
     #[command(external_subcommand)]
@@ -176,6 +180,39 @@ pub struct GlobalArguments {
     /// outside a project; a project allows its tools in `[tools]`.
     #[arg(long = "allow-tool", global = true, value_name = "TOOL")]
     pub allow_tool: Vec<String>,
+
+    /// Optional Unix socket path of a running local compiler session
+    /// (`flick session serve`, or `FLICK_SESSION`); falls back to standalone CLI if unavailable.
+    #[arg(long, global = true, value_name = "SOCKET")]
+    pub session: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub enum SessionCommand {
+    /// Serve local `build` and `check` requests over a private Unix socket.
+    Serve {
+        /// Path of the Unix domain socket to bind.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+        /// Exit cleanly after this many idle seconds (default: 300).
+        #[arg(long, default_value_t = 300)]
+        idle_secs: u64,
+        /// Maximum distinct project module caches retained in memory (default: 16).
+        #[arg(long, default_value_t = 16)]
+        max_projects: usize,
+    },
+    /// Report status and cache telemetry of a running local compiler session.
+    Status {
+        /// Path of the Unix domain socket.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+    },
+    /// Ask a running local compiler session to shut down cleanly.
+    Stop {
+        /// Path of the Unix domain socket.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+    },
 }
 
 #[derive(Args)]

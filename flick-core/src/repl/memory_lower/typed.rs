@@ -7,7 +7,7 @@ use crate::ir::{ItemKind, Module};
 use crate::opt::perceus::{self, LowerError};
 use crate::project::Compilation;
 
-use super::reachability::reachable_builtins;
+use super::reachability::reachable_builtins_for_build;
 #[cfg(target_arch = "wasm32")]
 use super::vm_native_env;
 use super::{combined_modules_from, declarations_from, module_dirs};
@@ -44,7 +44,7 @@ pub fn lower_compilation_typed(
             (*module.ir).clone()
         })
         .collect();
-    let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
+    let reachable = reachable_builtins_for_build(&explicit_ir, modules);
     let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
     let ir = combined_modules_from(

@@ -299,8 +299,9 @@ impl BlockSource {
         self
     }
 
-    /// Whether the block is the whole body of `decl`, a `let` that `sig`
-    /// declares.
+    /// Whether the block is in tail position of `decl`, a `let` that `sig`
+    /// declares (the whole body, the final expression after local bindings, or
+    /// a branch of a tail `if`, `match`, or lambda).
     fn whole_body_of(&self, decl: &Node, sig: &Node) -> bool {
         if decl.kind != K::LetDecl {
             return false;
@@ -308,8 +309,26 @@ impl BlockSource {
         let parts = let_parts(decl, &self.text);
         let named =
             parts.name.is_some() && parts.name.as_deref() == signature_name(sig, &self.text);
-        let items: Vec<&Node> = parts.body.iter().flat_map(|b| b.nodes()).collect();
-        named && matches!(items[..], [only] if only.range().0 == self.head_at)
+        named && parts.body.is_some_and(|body| self.in_tail_position(body))
+    }
+
+    fn in_tail_position(&self, node: &Node) -> bool {
+        if node.kind == K::PluginExpr && node.range().0 == self.head_at {
+            return true;
+        }
+        match node.kind {
+            K::Block | K::ParenExpr | K::FunExpr => node
+                .nodes()
+                .last()
+                .is_some_and(|n| self.in_tail_position(n)),
+            K::IfExpr => node.nodes().skip(1).any(|n| self.in_tail_position(n)),
+            K::MatchExpr | K::ClauseFunExpr => node
+                .nodes()
+                .filter(|n| n.kind == K::MatchArm)
+                .filter_map(|arm| arm.nodes().last().filter(|n| n.kind == K::Block))
+                .any(|body| self.in_tail_position(body)),
+            _ => false,
+        }
     }
 
     /// The range of the signature above the block in the module text.

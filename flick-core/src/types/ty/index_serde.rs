@@ -421,25 +421,17 @@ fn malformed<E: de::Error>() -> E {
     E::custom("a malformed type-level expression")
 }
 
-/// `#[serde(with)]` for the body a `type let` publishes.
+/// Serialization and decoding helpers for the body a `type let` publishes.
 pub(crate) mod body_option {
-    use super::{Arc, Body, Deserialize, Deserializer, Serialize, Serializer, Type};
+    use super::{Arc, Body, Serialize, Serializer, Type};
 
     #[allow(clippy::ref_option, reason = "serde passes the field by reference")]
     pub(crate) fn serialize<S: Serializer>(b: &Option<Arc<Body>>, s: S) -> Result<S::Ok, S::Error> {
         b.as_deref().map(super::body).serialize(s)
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Arc<Body>>, D::Error> {
-        Option::<Type>::deserialize(d)?
-            .map(|t| {
-                super::read_body(&t)
-                    .map(Arc::new)
-                    .ok_or_else(super::malformed)
-            })
-            .transpose()
+    pub(crate) fn decode_type(t: &Type) -> Option<Arc<Body>> {
+        super::read_body(t).map(Arc::new)
     }
 }
 

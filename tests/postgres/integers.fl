@@ -24,7 +24,11 @@ sql migration 1 "counters" {
 type alias CounterRow = { remaining : Int; bonus : Option Int; ratio : Float }
 
 insert_counter :
-  Sql.Template Pg { id : Int; remaining : Int; bonus : Option Int; ratio : Float } CounterRow
+  Sql.Template
+    Pg
+    Sql.WriteRows
+    { id : Int; remaining : Int; bonus : Option Int; ratio : Float }
+    CounterRow
 let insert_counter = sql p {
   insert_into Counters
   values { id = p.id; remaining = p.remaining; bonus = p.bonus; ratio = p.ratio }
@@ -35,7 +39,8 @@ let insert_counter = sql p {
   }
 }
 
-all_counters : Sql.Template Pg {} { id : Int; remaining : Int; bonus : Option Int; ratio : Float }
+all_counters :
+  Sql.Template Pg Sql.ReadOnly {} { id : Int; remaining : Int; bonus : Option Int; ratio : Float }
 let all_counters = sql {
   from c in Counters
   order_by c.id
@@ -47,7 +52,7 @@ let all_counters = sql {
   }
 }
 
-counter_stats : Sql.Template Pg {} { total : Option Float; average : Option Float }
+counter_stats : Sql.Template Pg Sql.ReadOnly {} { total : Option Float; average : Option Float }
 let counter_stats = sql {
   from c in Counters
   select { total = sum c.remaining; average = avg c.remaining }

@@ -619,6 +619,30 @@ conflicts across packages and against any root `go.mod` (`FLICK-P040`), writes
 the required modules into the generated program's `go.mod`, and generates (or
 merges from a root `go.sum`) the program's `go.sum` during the Go build.
 
+For `flick/native`, native build and link inputs are declared structurally under
+`[target.native]`:
+
+```toml
+[target.native]
+stubs = ["src/native_stub.c"]
+include = ["include"]
+link = ["m"]
+pkg-config = ["sqlite3"]
+cflags = ["-DFOO=1"]
+ldflags = ["-Wl,--as-needed"]
+```
+
+- `stubs` and `include` declare project-relative C99 sources and header
+  directories that the compiler stages as content-addressed inputs into
+  isolated host `clang` steps; changing a stub invalidates the build and step
+  caches, and undeclared files are not readable by the step.
+- `link` and `pkg-config` accept structural library and module identifiers
+  (no leading `-` or path traversal).
+- `cflags` and `ldflags` are **root-only**: the root project may pass raw
+  compiler or linker flags to the pinned host tool adapter, while any
+  dependency package setting `cflags` or `ldflags` is refused with `FLICK-P058`
+  naming that dependency.
+
 Two packages must name one target dependency with the
 same text, and the backend's manifest (such as `package.json` or `go.mod`) with it, or the
 build and `flick install` report `FLICK-P040`. The old `[js.dependencies]`

@@ -1065,7 +1065,7 @@ sql table Stops "stops" {
   platform : text as String
 }
 
-lookup : Sql.Template Pg { code : String } { platform : Option String }
+lookup : Sql.Template Pg Sql.ReadOnly { code : String } { platform : Option String }
 let lookup = sql p {
   from stop in Stops
   where stop.code == p.code

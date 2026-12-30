@@ -23,20 +23,78 @@ kind Nullability = NonNull | Nullable
 
 /// What an `INSERT` must give a column: a value, nothing when it has a
 /// default, and never a value when the database generates it.
-kind Write = Required | Defaulted | Generated
+kind ColumnWrite = Required | Defaulted | Generated
 
 /// A column holding values of `t`.
-type Column t (n : Nullability) (w : Write)
+type Column t (n : Nullability) (w : ColumnWrite)
 
 /// The table `name` whose columns are the record `cols` of `Column`s.
 type Table (name : Symbol) cols
 
-/// The shape of a query with named parameters `p` not yet bound, giving
-/// rows `r`.
-type Template d p r
+/// Whether a SQL statement reads rows (`SELECT`) or mutates data (`INSERT`,
+/// `UPDATE`, `DELETE`).
+kind Statement = Read | Write
 
-/// A query with its parameters bound, giving rows `r`.
-type Query d r
+/// Whether a SQL statement produces result rows (`SELECT`, or a write with
+/// `returning`) or only an affected row count.
+kind Rows = HasRows | NoRows
+
+/// Compile-time statement contract for `Template` and `Query`: `op`
+/// distinguishes `Read` from `Write`, `rows` distinguishes `HasRows` from
+/// `NoRows`, and `tags` carries proof witnesses from spliced scopes (`{}` when
+/// untagged).
+type Contract (op : Statement) (rows : Rows) (tags : Type)
+
+/// Shorthand contract for a `SELECT` query returning rows.
+type alias ReadOnly = Contract Read HasRows {}
+
+/// Shorthand contract for a write (`INSERT`, `UPDATE`, `DELETE`) with `returning`.
+type alias WriteRows = Contract Write HasRows {}
+
+/// Shorthand contract for a write (`INSERT`, `UPDATE`, `DELETE`) without `returning`.
+type alias WriteOnly = Contract Write NoRows {}
+
+/// The shape of a query for dialect `d` and statement contract `c`, with named
+/// parameters `p` not yet bound, giving rows `r`.
+type Template d c p r
+
+/// A query for dialect `d` and statement contract `c` with its parameters
+/// bound, giving rows `r`.
+type Query d c r
+
+/// Whether a reusable scope introduces `JOIN` clauses or only predicates.
+/// Predicate-only scopes may be combined with `Sql.Scope.any` (`OR`) and
+/// spliced into `update` and `delete_from`; scopes with joins may only be
+/// combined with `Sql.Scope.all` (`AND`) and spliced into `from` queries.
+kind ScopeMode = PredOnly | WithJoins
+
+/// A reusable checked SQL predicate or join fragment over table aliases or
+/// target-table columns `tables`, for dialect `d`, join mode `m`, and proof
+/// tag record `tags` (`{}` when untagged).
+type Scoped d (m : ScopeMode) (tags : Type) (tables : Type)
+
+/// A reusable checked SQL predicate fragment over `tables` with proof tags
+/// `tags`: usable in `from`, `update`, `delete_from`, `Sql.Scope.combine`,
+/// `Sql.Scope.all`, and `Sql.Scope.any`.
+type alias Scope d tags tables = Scoped d PredOnly tags tables
+
+/// A reusable checked SQL fragment that may add `JOIN` clauses over `tables`
+/// with proof tags `tags`: usable in `from` queries, `Sql.Scope.combine`, and
+/// `Sql.Scope.all`.
+type alias JoinScope d tags tables = Scoped d WithJoins tags tables
+
+/// A reusable checked SQL `ORDER BY` specification over `tables`.
+type Order d tables
+
+/// A three-state filter for a nullable column: skip the filter (`Any`),
+/// match SQL `NULL` (`IsNull`), or compare against a value (`Equal`).
+type Filter a = Any | IsNull | Equal a
+  deriving Eq, Show
+
+/// A three-state partial update for a nullable column: leave untouched
+/// (`Keep`), write a new value (`Set`), or write SQL `NULL` (`SetNull`).
+type Patch a = Keep | Set a | SetNull
+  deriving Eq, Show
 
 /// A parameter its codec could not encode.
 type error EncodeError = EncodeError { parameter : String; message : String }
@@ -61,20 +119,20 @@ foreign pure codec from "flick:sql" "sqlCodec"
   retention call
 
 /// Binds the parameters: no I/O.
-bind : Template d p r -> p -> Query d r
+bind : Template d c p r -> p -> Query d c r
 foreign pure bind from "flick:sql" "sqlBind"
 
 /// The SQL text of a query, with placeholders for its parameters: `$n` for
 /// PostgreSQL, `?n` for SQLite.
-text : Query d r -> String
+text : Query d c r -> String
 foreign pure text from "flick:sql" "sqlText"
 
 /// The SQL text of a template: the same as of any query bound from it.
-template_text : Template d p r -> String
+template_text : Template d c p r -> String
 foreign pure template_text from "flick:sql" "sqlTemplateText"
 
 /// How many parameters a query passes beside its text.
-parameter_count : Query d r -> Int
+parameter_count : Query d c r -> Int
 foreign pure parameter_count from "flick:sql" "sqlParameterCount"
 
 /// A checked SQL identifier: letters, digits and `_`, not starting with a
@@ -105,8 +163,17 @@ foreign pure param from "flick:sql" "sqlRawParam"
 /// Raw SQL outside the checked subset, its rows decoded by `decoder`:
 /// `int2`, `int4` and floats as numbers, `bool` as booleans, `json` parsed,
 /// anything else as its text.
-unsafe_query : List Raw -> PureCodec Json a -> Query Pg a
+unsafe_query : List Raw -> PureCodec Json a -> Query Pg ReadOnly a
 foreign pure unsafe_query from "flick:sql" "sqlRawQuery"
+
+/// Internal raw command builder sharing the `sqlRawQuery` runtime representation.
+raw_command : List Raw -> Unit -> Query Pg WriteOnly {}
+foreign pure raw_command from "flick:sql" "sqlRawQuery"
+
+/// Raw SQL command outside the checked subset (DDL, maintenance, or writes
+/// returning no rows): run through `Database.execute`.
+unsafe_execute : List Raw -> Query Pg WriteOnly {}
+let unsafe_execute pieces = raw_command pieces ()
 
 /// What a `sql table` block compiles to.
 make_table : a -> b

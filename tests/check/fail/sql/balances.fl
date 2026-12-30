@@ -22,7 +22,7 @@ sql table Accounts "accounts" {
   balance : numeric not null as BigDecimal
 }
 
-plain : Sql.Template Pg {} { balance : BigDecimal }
+plain : Sql.Template Pg Sql.ReadOnly {} { balance : BigDecimal }
 let plain = sql {
   from u in Users;
   left_join a in Accounts on a.user_id == u.id;
@@ -30,23 +30,23 @@ let plain = sql {
 }
 //~ FLICK-T003 @26:13-30:2 `Option BigDecimal` is not `BigDecimal`
 
-mistyped : Sql.Template Pg { owner : UserId } {}
+mistyped : Sql.Template Pg Sql.WriteOnly { owner : UserId } {}
 let mistyped = sql p { insert_into Accounts; values { user_id = p.owner; balance = "ten" } }
 //                                                                                 ^^^^^ FLICK-T003 expected `BigDecimal`, found `String`
 
-dialect : Sql.Template Pg {} { name : String }
+dialect : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let dialect = sql { from u in Users; select { name = ifnull u.name "nobody" } }
 //                                                   ^^^^^^ std/Q010 `ifnull` is not a SQL function
 
-raw_id : Sql.Template Pg { user_id : BigInt } { name : String }
+raw_id : Sql.Template Pg Sql.ReadOnly { user_id : BigInt } { name : String }
 let raw_id = sql p { from u in Users; where u.id == p.user_id; select { name = u.name } }
-//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 found `Template Pg { user_id : UserId } { name : String }`
+//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 found `Template Pg (Contract Read HasRows {}) { user_id : UserId } { name : String }`
 
-listed : List UserId -> Sql.Template Pg {} { name : String }
+listed : List UserId -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let listed ids = sql { from u in Users; where $ids == $ids; select { name = u.name } }
 //                                            ^^^^ FLICK-C001 no instance for `Param (List UserId) _`
 //                                                    ^^^^ FLICK-C001 no instance for `Param (List UserId) _`
 
 unbound : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List { name : String }
 let unbound () = Database.query (sql { from u in Users; select { name = u.name } })
-//                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg _`, found `Template Pg {} { name : String }`
+//                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg (Contract _ HasRows _) _`, found `Template Pg (Contract Read HasRows {}) {} { name : String }`

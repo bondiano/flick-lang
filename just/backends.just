@@ -54,7 +54,7 @@ wasm-backend-host-tests: backend-fixtures backend-test-runtimes
 
 # The CLI with components, then the conformance of the JS one.
 wasm-backend-cli-tests: backend-fixtures backend-test-runtimes
-    cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
+    cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins --skip builtins::runtime_archive::tests::runtime_archive_builds_with_host_clang_and_llvm_ar
     node --test tools/backend-conformance/report.test.mjs
     node tools/backend-conformance/index.mjs {{flick}} target/backends/js.wasm
 
@@ -133,6 +133,7 @@ conformance-cross-engine *args:
 # foreign C99 ABI/boundary consumers, debug/release/offline/cache parity, T2
 # profiles, toolchain error diagnostics, and AArch64 cross-codegen check.
 conformance-native *args:
+    cargo test -p flick --bin flick -- --ignored builtins::runtime_archive::tests::runtime_archive_builds_with_host_clang_and_llvm_ar
     cargo build -p flick
     node --test tools/backend-conformance/native.test.mjs
     node tools/backend-conformance/native.mjs target/debug/flick {{args}}

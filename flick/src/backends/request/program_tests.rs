@@ -84,6 +84,10 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
         unreached_service,
         unreached_handler,
         lang_owner_mod,
+        "Server",
+        "HttpApi.Derive",
+        "Stream.Core",
+        "HashMap",
     ] {
         assert!(
             builtin_names.contains(&candidate),

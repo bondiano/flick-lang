@@ -10,30 +10,30 @@ sql table Users "users" {
   email : text as String
 }
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql { from u in Users; select u.name }
 
-pairs : Sql.Template Pg {} { id : BigInt; name : String }
+pairs : Sql.Template Pg Sql.ReadOnly {} { id : BigInt; name : String }
 let pairs = sql { from u in Users; select u.id, u.name }
 
-by_name : Sql.Template Pg { name : String } { name : String }
+by_name : Sql.Template Pg Sql.ReadOnly { name : String } { name : String }
 let by_name = sql p { from u in Users; where u.name == p.name; select u.name }
 
-wrong_type : Sql.Template Pg {} { id : BigInt }
+wrong_type : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_type = sql { from u in Users; where is_in u.id $names; select u.id }
 //                                                       ^^^^^^ std/Q010 `is_in` compares `BigInt` with a template of `String`
 
-two : Sql.Template Pg {} { id : BigInt }
+two : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let two = sql { from u in Users; where is_in u.id $pairs; select u.id }
 //                                                ^^^^^^ std/Q010 the template of `is_in` selects exactly one result, not 2
 
-open : Sql.Template Pg {} { id : BigInt }
+open : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let open = sql { from u in Users; where is_in u.name $by_name; select u.id }
-//                                                   ^^^^^^^^ FLICK-T003 expected `Template Pg {} _`, found `Template Pg { name : String } { name : String }`
+//                                                   ^^^^^^^^ FLICK-T003 expected `Template Pg (Contract Read HasRows {}) {} _`, found `Template Pg ReadOnly { name : String } { name : String }`
 
-removed : Sql.Template Pg {} {}
+removed : Sql.Template Pg Sql.WriteOnly {} {}
 let removed = sql { delete_from Users; where Users.id == 1n }
 
-no_result : Sql.Template Pg {} { id : BigInt }
+no_result : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let no_result = sql { from u in Users; where is_in u.id $removed; select u.id }
-//                                                      ^^^^^^^^ std/Q010 the template of `is_in` selects exactly one result, not 0
+//                                                      ^^^^^^^^ FLICK-T003 expected `Template Pg (Contract Read HasRows _) {} _`, found `Template Pg WriteOnly {} {}`

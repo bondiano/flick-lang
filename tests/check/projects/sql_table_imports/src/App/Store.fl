@@ -7,13 +7,13 @@ import App.Schema exposing (People, Pets)
 //                                  ^^^^ FLICK-R012 `Pets` is imported but never used
 import App.Schema as Schema
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql {
   from p in People
   select p.name
 }
 
-count_people : Sql.Template Pg {} { n : BigInt }
+count_people : Sql.Template Pg Sql.ReadOnly {} { n : BigInt }
 let count_people = sql {
   from p in Schema.People
   select { n = count_all }

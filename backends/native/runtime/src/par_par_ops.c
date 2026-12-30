@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 typedef struct par_all_state {
     pthread_mutex_t mu;
@@ -77,7 +78,7 @@ static uint64_t par_slot_task(void *raw) {
             st->results[idx] = (uint64_t)(uintptr_t)flick_par_cause_from_thrown(eb, ef);
             st->has_result[idx] = 1u;
         } else {
-            if (!st->failed) { st->failed = 1; st->err_bits = eb; st->err_flags = ef; }
+            if (!st->failed) { st->err_bits = eb; st->err_flags = ef; __atomic_store_n(&st->failed, 1, __ATOMIC_RELEASE); }
             else if ((ef & FLICK_ERR_PTR_BIT) != 0u && eb != 0u) flick_rc_release((flick_header_t *)(uintptr_t)eb);
         }
     } else {
@@ -85,11 +86,11 @@ static uint64_t par_slot_task(void *raw) {
             st->results[idx] = box.out;
             st->has_result[idx] = 1u;
         } else {
-            if (!st->failed) { st->failed = 1; st->err_bits = eb; st->err_flags = ef; }
+            if (!st->failed) { st->err_bits = eb; st->err_flags = ef; __atomic_store_n(&st->failed, 1, __ATOMIC_RELEASE); }
             else if ((ef & FLICK_ERR_PTR_BIT) != 0u && eb != 0u) flick_rc_release((flick_header_t *)(uintptr_t)eb);
         }
     }
-    st->active -= 1u;
+    __atomic_store_n(&st->active, st->active - 1u, __ATOMIC_RELEASE);
     st->finished += 1u;
     pthread_cond_broadcast(&st->cv);
     pthread_mutex_unlock(&st->mu);
@@ -115,11 +116,20 @@ static void *run_parallel_list(
     st.tasks = tasks; st.run_fn = run_fn; st.n = n; st.next_idx = 0u;
     st.active = 0u; st.finished = 0u; st.limit = lim; st.out_is_ptr = out_is_ptr;
     st.mode = mode; st.failed = 0; st.err_bits = 0u; st.err_flags = 0u;
-    st.results = (uint64_t *)calloc(n, sizeof(uint64_t));
-    st.has_result = (uint8_t *)calloc(n, sizeof(uint8_t));
-    st.fibers = (flick_par_fiber_t **)calloc(n, sizeof(flick_par_fiber_t *));
+    uint64_t s_res[16];
+    uint8_t s_has[16];
+    flick_par_fiber_t *s_fib[16];
+    int heap_buf = n > 16u;
+    if (!heap_buf) {
+        for (uint32_t i = 0u; i < n; ++i) { s_res[i] = 0u; s_has[i] = 0u; s_fib[i] = NULL; }
+        st.results = s_res; st.has_result = s_has; st.fibers = s_fib;
+    } else {
+        st.results = (uint64_t *)calloc(n, sizeof(uint64_t));
+        st.has_result = (uint8_t *)calloc(n, sizeof(uint8_t));
+        st.fibers = (flick_par_fiber_t **)calloc(n, sizeof(flick_par_fiber_t *));
+        if (st.results == NULL || st.has_result == NULL || st.fibers == NULL) abort();
+    }
     st.scope = flick_par_scope_open_detached();
-    if (st.results == NULL || st.has_result == NULL || st.fibers == NULL) abort();
 
     int32_t interrupted = 0;
     pthread_mutex_lock(&st.mu);
@@ -137,6 +147,22 @@ static void *run_parallel_list(
             pthread_mutex_lock(&st.mu);
         }
         if (st.failed || interrupted || (st.next_idx == n && st.active == 0u)) break;
+        pthread_mutex_unlock(&st.mu);
+        struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+        uint64_t end_ns = (uint64_t)t0.tv_sec * 1000000000ull + (uint64_t)t0.tv_nsec + 250000ull;
+        for (uint32_t sp = 0u; ; ++sp) {
+            if (__atomic_load_n(&st.failed, __ATOMIC_ACQUIRE) != 0
+                || (__atomic_load_n(&st.active, __ATOMIC_ACQUIRE) == 0u && st.next_idx == n)) break;
+            if ((sp & 63u) == 63u) {
+                clock_gettime(CLOCK_MONOTONIC, &t1);
+                if ((uint64_t)t1.tv_sec * 1000000000ull + (uint64_t)t1.tv_nsec >= end_ns) break;
+            }
+#if defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause(); __builtin_ia32_pause(); __builtin_ia32_pause(); __builtin_ia32_pause();
+#endif
+        }
+        pthread_mutex_lock(&st.mu);
+        if (st.failed || interrupted || (st.next_idx == n && st.active == 0u)) break;
         if (flick_par_fiber_wait_cond_interruptible(&st.cv, &st.mu) != 0) interrupted = 1;
     }
     pthread_mutex_unlock(&st.mu);
@@ -145,7 +171,7 @@ static void *run_parallel_list(
     for (uint32_t i = 0u; i < n; ++i) {
         if (st.fibers[i] != NULL) flick_rc_release((flick_header_t *)st.fibers[i]);
     }
-    free(st.fibers);
+    if (heap_buf) free(st.fibers);
     flick_rc_release(&tasks->header);
     pthread_cond_destroy(&st.cv);
     pthread_mutex_destroy(&st.mu);
@@ -159,7 +185,7 @@ static void *run_parallel_list(
                 }
             }
         }
-        free(st.results); free(st.has_result);
+        if (heap_buf) { free(st.results); free(st.has_result); }
         if (interrupted && !st.failed) flick_err_throw(0u, FLICK_ERR_INT_BIT);
         flick_err_throw(st.err_bits, st.err_flags);
     }
@@ -171,7 +197,7 @@ static void *run_parallel_list(
     void *arr = flick_par_array_from_bits(
         st.results, n, elem_size, elem_kind, (flick_elem_fn)elem_drop, (flick_elem_fn)elem_ret,
         (flick_elem_box_fn)elem_box, (flick_elem_unbox_fn)elem_unbox);
-    free(st.results); free(st.has_result);
+    if (heap_buf) { free(st.results); free(st.has_result); }
     return arr;
 }
 

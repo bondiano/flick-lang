@@ -7,7 +7,11 @@
 //! integrity-framed via [`super::verified`] so damaged, truncated, or stale
 //! entries degrade safely to a cache miss and self-heal on the next write.
 
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::UNIX_EPOCH;
 
 use flick_backend::{ArtifactKind, StepOutput, ToolchainStep};
 use flick_core::project::store;
@@ -18,13 +22,95 @@ use tracing::debug;
 use super::verified;
 use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit};
 
-const KIND: &str = "toolchain-step-v1";
+const KIND: &str = "toolchain-step-v2";
+const RAM_CACHE_MAX_ENTRIES: usize = 512;
+const RAM_CACHE_MAX_BYTES: usize = 32 << 20;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct StoredOutput {
     path: String,
     kind: u8,
+    #[serde(with = "serde_bytes")]
     bytes: Vec<u8>,
+}
+
+#[derive(Serialize)]
+struct StoredOutputRef<'a> {
+    path: &'a str,
+    kind: u8,
+    #[serde(with = "serde_bytes")]
+    bytes: &'a [u8],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime_ns: u128,
+    ctime_ns: i128,
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    #[cfg(unix)]
+    let (ctime_ns, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+            meta.ino(),
+        )
+    };
+    #[cfg(not(unix))]
+    let (ctime_ns, ino) = (0, 0);
+    Some(FileStamp {
+        len: meta.len(),
+        mtime_ns,
+        ctime_ns,
+        ino,
+    })
+}
+
+struct StepRamCache {
+    total_bytes: usize,
+    entries: HashMap<PathBuf, (FileStamp, Vec<Artifact>)>,
+}
+
+impl StepRamCache {
+    fn new() -> Self {
+        Self {
+            total_bytes: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    fn insert(&mut self, path: PathBuf, stamp: FileStamp, outputs: Vec<Artifact>) {
+        let entry_bytes: usize = outputs.iter().map(|a| a.contents.len()).sum();
+        if entry_bytes > RAM_CACHE_MAX_BYTES / 4 {
+            return;
+        }
+        if self.entries.len() >= RAM_CACHE_MAX_ENTRIES
+            || self.total_bytes.saturating_add(entry_bytes) > RAM_CACHE_MAX_BYTES
+        {
+            self.entries.clear();
+            self.total_bytes = 0;
+        }
+        if let Some((_, old)) = self.entries.insert(path, (stamp, outputs)) {
+            let old_bytes: usize = old.iter().map(|a| a.contents.len()).sum();
+            self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry_bytes);
+    }
+}
+
+fn ram_cache() -> &'static Mutex<StepRamCache> {
+    static CACHE: OnceLock<Mutex<StepRamCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(StepRamCache::new()))
 }
 
 /// Aggregated hit/miss telemetry for one `execute::run` invocation.
@@ -166,6 +252,21 @@ fn entry_path(dir: &Path, action: &str) -> Option<PathBuf> {
 /// Loads and validates cached outputs for `action`; returns `None` on miss or damage.
 pub(crate) fn load(dir: &Path, action: &str, expected: &[StepOutput]) -> Option<Vec<Artifact>> {
     let path = entry_path(dir, action)?;
+    let stamp = file_stamp(&path)?;
+    if let Some((cached_stamp, cached_outputs)) = ram_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entries
+        .get(&path)
+        && *cached_stamp == stamp
+        && cached_outputs.len() == expected.len()
+        && cached_outputs
+            .iter()
+            .zip(expected)
+            .all(|(a, decl)| a.path == decl.path && a.kind == decl.kind)
+    {
+        return Some(cached_outputs.clone());
+    }
     let raw = verified::read(&path, KIND, action, EXECUTABLE_CACHE_BYTES)?;
     let stored: Vec<StoredOutput> = ciborium::from_reader(raw.as_slice()).ok()?;
     if stored.len() != expected.len() {
@@ -186,6 +287,10 @@ pub(crate) fn load(dir: &Path, action: &str, expected: &[StepOutput]) -> Option<
             kind,
         });
     }
+    ram_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path, stamp, out.clone());
     Some(out)
 }
 
@@ -194,18 +299,23 @@ pub(crate) fn store(dir: &Path, action: &str, outputs: &[Artifact]) {
     let Some(path) = entry_path(dir, action) else {
         return;
     };
-    let stored: Vec<StoredOutput> = outputs
+    let stored: Vec<StoredOutputRef<'_>> = outputs
         .iter()
-        .map(|a| StoredOutput {
-            path: a.path.clone(),
+        .map(|a| StoredOutputRef {
+            path: &a.path,
             kind: kind_tag(a.kind),
-            bytes: a.contents.clone(),
+            bytes: &a.contents,
         })
         .collect();
     let mut payload = Vec::new();
     if ciborium::into_writer(&stored, &mut payload).is_ok()
         && payload.len() <= EXECUTABLE_CACHE_BYTES
+        && verified::write(&path, KIND, action, payload).is_ok()
+        && let Some(stamp) = file_stamp(&path)
     {
-        let _ = verified::write(&path, KIND, action, payload);
+        ram_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path, stamp, outputs.to_vec());
     }
 }

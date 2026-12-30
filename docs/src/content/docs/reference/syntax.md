@@ -1448,7 +1448,7 @@ let read_config path =
     File.read_all file
   }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances =
   sql params {
     from user in Users

@@ -1,0 +1,231 @@
+// Against a real PostgreSQL: reusable Sql.Scope (rows + total, all/any,
+// JoinScope, polymorphic row scope with via codec), dynamic Sql.Order,
+// where_when, three-state Sql.Filter, and partial UPDATE (set_some / set_patch).
+module App.Main exposing (main)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Sql.Scope
+import Sql.Order
+import Database exposing (Database)
+import BigDecimal exposing (BigDecimal)
+import Host
+import Platform
+import App
+
+type UserId = UserId BigInt
+  deriving Show
+
+user_id : PureCodec BigInt UserId
+let user_id = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)
+
+sql table Users "users" {
+  id : bigint primary key generated always as UserId via user_id
+  name : text not null as String
+  email : text as String
+}
+
+sql table Accounts "accounts" {
+  id : bigint primary key generated always as BigInt
+  user_id : bigint not null as UserId via user_id
+  balance : numeric not null default as BigDecimal
+}
+
+add_user : Sql.Template Pg Sql.WriteRows { name : String; email : Option String } { id : UserId }
+let add_user = sql p {
+  insert_into Users
+  values { name = p.name; email = p.email }
+  returning { id = Users.id }
+}
+
+open_account :
+  Sql.Template Pg Sql.WriteRows { owner : UserId; balance : BigDecimal } { id : BigInt }
+let open_account = sql p {
+  insert_into Accounts
+  values { user_id = p.owner; balance = p.balance }
+  returning { id = Accounts.id }
+}
+
+type alias UserFilter = {
+  id : Option UserId
+  name : Option String
+  only_with_accounts : Bool
+  email : Sql.Filter String
+}
+
+user_scope : UserFilter -> Sql.Scope Pg {} { u : Users }
+let user_scope f = sql scope {
+  where_some $f.id, u.id == $f.id
+  where_some $f.name, u.name == $f.name
+  where_when $f.only_with_accounts, exists (sql {
+    from a in Accounts
+    where a.user_id == u.id
+    select a.id
+  })
+  where_filter u.email, $f.email
+}
+
+with_min_balance : Option BigDecimal -> Sql.JoinScope Pg {} { u : Users }
+let with_min_balance min_bal = sql scope (u in Users) {
+  join_some a in Accounts, $min_bal on a.user_id == u.id && a.balance >= $min_bal
+}
+
+by_owner : UserId -> Sql.Scope Pg {} { user_id : Sql.Column UserId Sql.NonNull w }
+let by_owner owner = sql scope on row {
+  where row.user_id == $owner
+}
+
+page_rows :
+  UserFilter ->
+  Sql.Order Pg { u : Users } ->
+  Int ->
+  Int ->
+  Sql.Template Pg Sql.ReadOnly {} { name : String; email : Option String }
+let page_rows f sort limit offset = sql {
+  from u in Users
+  use $(user_scope f)
+  order_by $(sort)
+  limit $limit
+  offset $offset
+  select u.name, u.email
+}
+
+page_total : UserFilter -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
+let page_total f = sql {
+  from u in Users
+  use $(user_scope f)
+  select { total = count_all }
+}
+
+any_name_rows :
+  List String -> Sql.Order Pg { u : Users } -> Sql.Template Pg Sql.ReadOnly {} { name : String }
+let any_name_rows names sort =
+  let scopes = List.map (fun n -> sql scope (u in Users) { where u.name == $n }) names
+  sql {
+    from u in Users
+    use $(Sql.Scope.any scopes)
+    order_by $(sort)
+    select u.name
+  }
+
+joined_rows : Option BigDecimal -> Sql.Template Pg Sql.ReadOnly {} { name : String }
+let joined_rows min_bal = sql {
+  from u in Users
+  use $(with_min_balance min_bal)
+  order_by u.name
+  select u.name
+}
+
+owner_accounts : UserId -> Sql.Template Pg Sql.ReadOnly {} { balance : BigDecimal }
+let owner_accounts owner = sql {
+  from a in Accounts
+  use $(by_owner owner)
+  order_by a.balance
+  select a.balance
+}
+
+patch_user :
+  UserId ->
+  Option String ->
+  Sql.Patch String ->
+  Option (Sql.Template Pg Sql.WriteRows {} { name : String; email : Option String })
+let patch_user id name email = sql {
+  update Users
+  set_some { name = $name }
+  set_patch { email = $email }
+  where Users.id == $id
+  returning { name = Users.name; email = Users.email }
+}
+
+one :
+  (Sql.Template Pg (Sql.Contract op Sql.HasRows tags) p r, p, r) ->{Async, Database; EncodeError, DbError, DecodeError}
+  r
+let one (template, params, fallback) =
+  match Database.query (Sql.bind template params) with
+  | [row] -> row
+  | _ -> fallback
+
+run : Unit ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let run () =
+  let ada =
+    (one (add_user, { name = "Ada"; email = Some "ada@example.org" }, { id = UserId 0n })).id
+  let bob = (one (add_user, { name = "Bob"; email = None }, { id = UserId 0n })).id
+  let cara =
+    (one (add_user, { name = "Cara"; email = Some "cara@example.org" }, { id = UserId 0n })).id
+  ignore (one (open_account, { owner = ada; balance = BigDecimal.from_integer 100n }, { id = 0n }))
+  ignore (one (open_account, { owner = cara; balance = BigDecimal.from_integer 25n }, { id = 0n }))
+
+  let asc_name = sql order (u in Users) { asc u.name }
+  let desc_name = sql order (u in Users) { desc u.name }
+
+  // Point lookup SQL (checked by EXPLAIN GENERIC_PLAN in sql_postgres.rs).
+  let point =
+    Sql.bind
+      (page_rows
+        { id = Some ada; name = None; only_with_accounts = false; email = Sql.Any }
+        asc_name
+        10
+        0)
+      {}
+  Platform.stdout_line (Sql.text point)
+  Platform.stdout_line (show (Sql.parameter_count point))
+  Platform.stdout_line (show (Database.query point))
+
+  // Shared scope: rows + total with only_with_accounts=true and email=Any.
+  let active_f = { id = None; name = None; only_with_accounts = true; email = Sql.Any }
+  let active_rows = Sql.bind (page_rows active_f desc_name 10 0) {}
+  let active_total = Sql.bind (page_total active_f) {}
+  Platform.stdout_line (show (Database.query active_rows))
+  Platform.stdout_line (show (Database.query active_total))
+
+  // Three-state Sql.Filter: IsNull and Equal.
+  let null_f = { id = None; name = None; only_with_accounts = false; email = Sql.IsNull }
+  Platform.stdout_line (show (Database.query (Sql.bind (page_rows null_f asc_name 10 0) {})))
+  Platform.stdout_line (show (Database.query (Sql.bind (page_total null_f) {})))
+
+  let eq_f = {
+    id = None
+    name = None
+    only_with_accounts = false
+    email = Sql.Equal "cara@example.org"
+  }
+  Platform.stdout_line (show (Database.query (Sql.bind (page_rows eq_f asc_name 10 0) {})))
+
+  // Dynamic Sql.Scope.any + dynamic Sql.Order.
+  Platform.stdout_line
+    (show (Database.query (Sql.bind (any_name_rows ["Cara", "Ada"] desc_name) {})))
+  Platform.stdout_line (show (Database.query (Sql.bind (any_name_rows [] asc_name) {})))
+
+  // Sql.JoinScope with conditional join.
+  Platform.stdout_line
+    (show (Database.query (Sql.bind (joined_rows (Some (BigDecimal.from_integer 50n))) {})))
+
+  // Polymorphic row scope with via codec UserId.
+  Platform.stdout_line (show (Database.query (Sql.bind (owner_accounts ada) {})))
+
+  // Partial UPDATE: empty -> None, set_some only, set_patch SetNull, set_patch Set.
+  match patch_user bob None Sql.Keep with
+  | None -> Platform.stdout_line "patch_none"
+  | Some _ -> Platform.stdout_line "unexpected"
+
+  match patch_user ada (Some "Ada Lovelace") Sql.Keep with
+  | None -> Platform.stdout_line "unexpected"
+  | Some tpl -> Platform.stdout_line (show (Database.query (Sql.bind tpl {})))
+
+  match patch_user ada None Sql.SetNull with
+  | None -> Platform.stdout_line "unexpected"
+  | Some tpl -> Platform.stdout_line (show (Database.query (Sql.bind tpl {})))
+
+  match patch_user ada None (Sql.Set "lovelace@example.org") with
+  | None -> Platform.stdout_line "unexpected"
+  | Some tpl -> Platform.stdout_line (show (Database.query (Sql.bind tpl {})))
+
+main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  match Platform.env "DATABASE_URL" with
+  | None -> App.fail "DATABASE_URL is not set"
+  | Some url ->
+    let layer = Database.pg { ...Database.config url; max_connections = 2 }
+    try provide layer { run () } with
+    | DecodeError e -> Platform.stdout_line ("DecodeError " ++ e.column ++ ": " ++ e.message)
+    | DbError e -> Platform.stdout_line ("DbError " ++ e.code ++ ": " ++ e.message)
+    | EncodeError e -> Platform.stdout_line ("EncodeError " ++ e.parameter ++ ": " ++ e.message)

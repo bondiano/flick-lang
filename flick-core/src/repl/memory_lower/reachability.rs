@@ -2,6 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ptr;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread;
 
 use flick_ir::Dict;
 
@@ -14,7 +18,7 @@ use crate::types;
 use super::edges::push_template_edges;
 
 /// The modules every phrase reaches: those the lowering itself names and
-/// those they reach. The browser build has no `String.Normalize`.
+/// those they reach.
 pub(super) const CORE_SEED_BUILTINS: &[&str] = &[
     "Prelude",
     "Instances",
@@ -43,7 +47,48 @@ pub(super) const CORE_SEED_BUILTINS: &[&str] = &[
     "Fail",
 ];
 
+/// Minimal core seeds required by closed-world typed Memory IR projection
+/// during `flick build` (avoids pulling unreferenced Unicode tables like
+/// `String.NormalizeData` / `String.CaseData` unless actually reached).
+pub(super) const BUILD_SEED_BUILTINS: &[&str] = &[
+    "Prelude",
+    "Instances",
+    "Flick.Defect",
+    "Option",
+    "Result",
+    "Std.Base",
+    "String",
+    "Record",
+    "Int",
+    "Float",
+    "Ref",
+    "Fail",
+];
+
 pub(super) fn reachable_builtins(
+    explicit: &[Module],
+    compiled: &[Compiled],
+    extra_declarations: &[Interface],
+    extra_seeds: &[&str],
+) -> Vec<&'static LoweredBuiltin> {
+    reachable_builtins_with_seeds(
+        CORE_SEED_BUILTINS,
+        explicit,
+        compiled,
+        extra_declarations,
+        extra_seeds,
+    )
+}
+
+pub(super) fn reachable_builtins_for_build(
+    explicit: &[Module],
+    compiled: &[Compiled],
+) -> Vec<&'static LoweredBuiltin> {
+    reachable_builtins_with_seeds(BUILD_SEED_BUILTINS, explicit, compiled, &[], &[])
+}
+
+fn reachable_builtins_with_seeds(
+    base_seeds: &[&str],
     explicit: &[Module],
     compiled: &[Compiled],
     extra_declarations: &[Interface],
@@ -55,10 +100,7 @@ pub(super) fn reachable_builtins(
         .enumerate()
         .map(|(idx, (name, _))| (*name, idx))
         .collect();
-    let mut pending: Vec<String> = CORE_SEED_BUILTINS
-        .iter()
-        .map(|&name| name.to_owned())
-        .collect();
+    let mut pending: Vec<String> = base_seeds.iter().map(|&name| name.to_owned()).collect();
     pending.extend(extra_seeds.iter().map(|&name| name.to_owned()));
     for module in explicit {
         collect_module_refs(module, &mut pending);
@@ -69,6 +111,10 @@ pub(super) fn reachable_builtins(
     for iface in extra_declarations {
         pending.push(iface.module.clone());
         collect_interface_refs(iface, &mut pending);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(edges) = build::builtin_edges_cached(false) {
+        return reachable_builtins_parallel(sources, &by_name, &edges, pending);
     }
     let mut needed = vec![false; sources.len()];
     while let Some(name) = pending.pop() {
@@ -90,6 +136,139 @@ pub(super) fn reachable_builtins(
         }
         push_template_edges(&name, &mut pending);
     }
+    needed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, used)| used.then(|| build::builtin_module_at(idx, false)).flatten())
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_iface_edges(
+    idx: usize,
+    sources: &[(&'static str, &'static str)],
+    by_name: &HashMap<&str, usize>,
+    interfaces: &[Interface],
+) -> &'static [usize] {
+    static CACHE: OnceLock<Vec<OnceLock<Vec<usize>>>> = OnceLock::new();
+    let slots = CACHE.get_or_init(|| (0..sources.len()).map(|_| OnceLock::new()).collect());
+    slots[idx]
+        .get_or_init(|| {
+            let mut names = Vec::new();
+            if let Some(iface) = interfaces.get(idx) {
+                collect_interface_refs(iface, &mut names);
+            }
+            push_template_edges(sources[idx].0, &mut names);
+            let mut out: Vec<usize> = names
+                .into_iter()
+                .filter_map(|n| by_name.get(n.as_str()).copied())
+                .collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        })
+        .as_slice()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_decl_edges_slot(len: usize, idx: usize) -> &'static OnceLock<Vec<usize>> {
+    static CACHE: OnceLock<Vec<OnceLock<Vec<usize>>>> = OnceLock::new();
+    &CACHE.get_or_init(|| (0..len).map(|_| OnceLock::new()).collect())[idx]
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reachable_builtins_parallel(
+    sources: &[(&'static str, &'static str)],
+    by_name: &HashMap<&str, usize>,
+    edges: &[Vec<usize>],
+    pending_names: Vec<String>,
+) -> Vec<&'static LoweredBuiltin> {
+    let interfaces = types::builtins_of(false);
+    let mut needed = vec![false; sources.len()];
+    let mut expanded_decl = vec![false; sources.len()];
+    let mut stack: Vec<usize> = pending_names
+        .into_iter()
+        .filter_map(|n| by_name.get(n.as_str()).copied())
+        .collect();
+
+    loop {
+        while let Some(idx) = stack.pop() {
+            if needed[idx] {
+                continue;
+            }
+            needed[idx] = true;
+            if let Some(row) = edges.get(idx) {
+                for &target in row {
+                    if !needed[target] {
+                        stack.push(target);
+                    }
+                }
+            }
+            for &target in cached_iface_edges(idx, sources, by_name, interfaces) {
+                if !needed[target] {
+                    stack.push(target);
+                }
+            }
+        }
+        let to_expand: Vec<usize> = needed
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &used)| (used && !expanded_decl[idx]).then_some(idx))
+            .collect();
+        if to_expand.is_empty() {
+            break;
+        }
+        let uncached: Vec<usize> = to_expand
+            .iter()
+            .copied()
+            .filter(|&idx| cached_decl_edges_slot(sources.len(), idx).get().is_none())
+            .collect();
+        let workers = uncached.len().clamp(1, 8);
+        if workers > 1 {
+            thread::scope(|scope| {
+                for w in 0..workers {
+                    let slice = &uncached;
+                    let _ = thread::Builder::new().spawn_scoped(scope, move || {
+                        for &idx in slice.iter().skip(w).step_by(workers) {
+                            if let Some(builtin) = build::builtin_module_at(idx, false) {
+                                let _ = &*builtin.declarations;
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        for idx in to_expand {
+            expanded_decl[idx] = true;
+            let targets = cached_decl_edges_slot(sources.len(), idx).get_or_init(|| {
+                let mut names = Vec::new();
+                if let Some(builtin) = build::builtin_module_at(idx, false) {
+                    for alt in &builtin.alternatives {
+                        for item in alt.clauses.iter().flatten().chain(&alt.fallback) {
+                            collect_item_refs(item, &mut names);
+                        }
+                    }
+                    collect_interface_refs(&builtin.declarations, &mut names);
+                }
+                let mut out: Vec<usize> = names
+                    .into_iter()
+                    .filter_map(|n| by_name.get(n.as_str()).copied())
+                    .collect();
+                out.sort_unstable();
+                out.dedup();
+                out
+            });
+            for &target in targets {
+                if !needed[target] {
+                    stack.push(target);
+                }
+            }
+        }
+        if stack.is_empty() {
+            break;
+        }
+    }
+
     needed
         .into_iter()
         .enumerate()

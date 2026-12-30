@@ -77,16 +77,19 @@ impl BuiltinModules {
     }
 }
 
-/// One built-in module lowered on demand for the default JS environment,
-/// alongside the exact text whose byte offsets its spans use (relocated to `FileId(0)`).
+pub type LazyDecl = LazyLock<Arc<Interface>, Box<dyn FnOnce() -> Arc<Interface> + Send>>;
+
 pub struct LoweredBuiltin {
     pub module: ir::Module,
     pub source: BuiltinSource,
     pub alternatives: Vec<ir::NativeAlternative>,
-    pub declarations: Arc<Interface>,
+    pub declarations: LazyDecl,
 }
 
 impl LoweredBuiltin {
+    pub fn eager_decl(decl: Arc<Interface>) -> LazyDecl {
+        LazyLock::new(Box::new(move || decl))
+    }
     /// Module as `env` selects its `@native` clauses; as the default
     /// environment does without one.
     pub fn module_for(&self, env: Option<&types::NativeOverrideEnv>) -> ir::Module {
@@ -129,7 +132,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
                     text: module.text.to_owned(),
                 },
                 alternatives: Vec::new(),
-                declarations,
+                declarations: LoweredBuiltin::eager_decl(declarations),
             }
         })
         .expect("built-in index checked")
@@ -191,7 +194,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
                 text: module.text.to_owned(),
             },
             alternatives,
-            declarations,
+            declarations: LoweredBuiltin::eager_decl(declarations),
         }
     }
 }
@@ -212,16 +215,12 @@ fn builtin_from_bundle(bundle: &BuiltinModules, idx: usize) -> LoweredBuiltin {
             text: source.text.clone(),
         },
         alternatives,
-        declarations: Arc::clone(&bundle.declarations[idx]),
+        declarations: LoweredBuiltin::eager_decl(Arc::clone(&bundle.declarations[idx])),
     }
 }
 
-/// Lowers and caches the built-in module at `idx` in [`types::builtin_sources`]
-/// for the default JS environment without lowering the rest of the standard library.
-///
-/// When a host has installed a persistent store ([`keep_module_store`],
-/// the native CLI disk cache), reads from the cached bundle instead of re-checking and re-lowering
-/// individual stdlib modules from scratch on every invocation.
+/// Lowers and caches the built-in module at `idx` on demand (reading from the
+/// persistent store when installed).
 pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static LoweredBuiltin> {
     let len = types::builtin_sources().len();
     if idx >= len {
@@ -402,7 +401,7 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
             text: lowered.source.text.clone(),
         });
         alternatives.push(Vec::new());
-        declarations.push(lowered.declarations.clone());
+        declarations.push(Arc::clone(&lowered.declarations));
     }
     BuiltinModules {
         modules,

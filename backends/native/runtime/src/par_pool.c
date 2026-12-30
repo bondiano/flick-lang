@@ -7,7 +7,6 @@
 #ifndef __wasm__
 #include <errno.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -16,7 +15,7 @@
 enum {
     WS_DEQUE_CAP = 1024u, WS_DEQUE_MASK = WS_DEQUE_CAP - 1u,
     WS_GLOBAL_CAP = 4096u, WS_GLOBAL_MASK = WS_GLOBAL_CAP - 1u,
-    WS_MAX_WORKERS = 64u, WS_MAX_SPARES = 64u, WS_SPIN = 32, WS_MAX_HELP = 16
+    WS_MAX_WORKERS = 64u, WS_MAX_SPARES = 64u, WS_SPIN_NS = 350000, WS_MAX_HELP = 16
 };
 
 #define ALOAD(p, m) __atomic_load_n((p), (m))
@@ -205,10 +204,17 @@ static void *ws_worker_main(void *raw) {
     for (;;) {
         ws_task_t task;
         int got = try_fetch_task(t_wid, &rng, &task);
-        for (int sp = 0; !got && sp < WS_SPIN; ++sp) {
-            if (sp == 16) (void)sched_yield();
-            else { for (int p = 0; p < 4; ++p) ws_pause(); }
-            got = try_fetch_task(t_wid, &rng, &task);
+        if (!got && ALOAD(&P.live_workers, __ATOMIC_RELAXED) <= 8u) {
+            uint64_t deadline = ws_mono_ns() + (uint64_t)WS_SPIN_NS;
+            for (uint32_t sp = 0u; !got; ++sp) {
+                if (ALOAD(&P.shutting_down, __ATOMIC_RELAXED) != 0) break;
+                if (ALOAD(&P.g_count, __ATOMIC_RELAXED) > 0u && try_fetch_global(&task)) { got = 1; break; }
+                if ((sp & 63u) == 63u) {
+                    if (try_fetch_task(t_wid, &rng, &task)) { got = 1; break; }
+                    if (ws_mono_ns() >= deadline) break;
+                }
+                ws_pause(); ws_pause(); ws_pause(); ws_pause();
+            }
         }
         if (got) { run_one_task(&task); continue; }
         LOCK();
@@ -216,10 +222,11 @@ static void *ws_worker_main(void *raw) {
             if (global_pop_locked(&task)) { UNLOCK(); (void)AADD(&P.global_pops, 1u, __ATOMIC_RELAXED); run_one_task(&task); break; }
             (void)AADD(&P.idle_workers, 1u, __ATOMIC_SEQ_CST);
             if (steal_any(t_wid, &rng, &task)) { (void)ASUB(&P.idle_workers, 1u, __ATOMIC_SEQ_CST); UNLOCK(); run_one_task(&task); break; }
-            if (P.shutting_down) { (void)ASUB(&P.idle_workers, 1u, __ATOMIC_SEQ_CST); UNLOCK(); flick_rc_pool_drain(); t_wid = -1; return NULL; }
+            if (ALOAD(&P.shutting_down, __ATOMIC_ACQUIRE)) { (void)ASUB(&P.idle_workers, 1u, __ATOMIC_SEQ_CST); UNLOCK(); flick_rc_pool_drain(); t_wid = -1; return NULL; }
             P.parks += 1u;
             pthread_cond_wait(&P.cv, &P.mu);
             (void)ASUB(&P.idle_workers, 1u, __ATOMIC_SEQ_CST);
+            if (global_pop_locked(&task)) { UNLOCK(); (void)AADD(&P.global_pops, 1u, __ATOMIC_RELAXED); run_one_task(&task); break; }
             if (steal_any(t_wid, &rng, &task)) { UNLOCK(); run_one_task(&task); break; }
         }
     }
@@ -244,6 +251,21 @@ static void *ws_spare_main(void *raw) {
 
 static void pool_atexit(void) { flick_par_pool_shutdown(); }
 
+static void spawn_one_worker_locked(void) {
+    uint32_t bg = P.budget > 1u ? P.budget : 0u;
+    uint32_t idx = ALOAD(&P.live_workers, __ATOMIC_RELAXED);
+    if (P.shutting_down || idx >= bg) return;
+    ws_worker_t *w = &P.workers[idx];
+    w->idx = idx; w->rng = 0x12345678u + idx * 2654435761u;
+    w->deque.top = 0; w->deque.bottom = 0; w->started = 0;
+    pthread_attr_t attr; pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, (size_t)(512u * 1024u));
+    if (pthread_create(&w->tid, &attr, ws_worker_main, w) == 0) {
+        w->started = 1; (void)AADD(&P.live_workers, 1u, __ATOMIC_RELEASE);
+    }
+    pthread_attr_destroy(&attr);
+}
+
 static void pool_ensure_init(void) {
     if (__builtin_expect(ALOAD(&P.initialized, __ATOMIC_ACQUIRE) != 0, 1)) return;
     LOCK();
@@ -252,18 +274,6 @@ static void pool_ensure_init(void) {
         const char *st = getenv("FLICK_PAR_STATS");
         P.stats_on_exit = (st != NULL && st[0] == '1');
         P.shutting_down = 0;
-        uint32_t bg = P.budget > 1u ? P.budget : 0u;
-        pthread_attr_t attr; pthread_attr_init(&attr);
-        (void)pthread_attr_setstacksize(&attr, (size_t)(512u * 1024u));
-        for (uint32_t i = 0u; i < bg; ++i) {
-            ws_worker_t *w = &P.workers[i];
-            w->idx = i; w->rng = 0x12345678u + i * 2654435761u;
-            w->deque.top = 0; w->deque.bottom = 0; w->started = 0;
-            if (pthread_create(&w->tid, &attr, ws_worker_main, w) == 0) {
-                w->started = 1; (void)AADD(&P.live_workers, 1u, __ATOMIC_RELEASE);
-            } else { break; }
-        }
-        pthread_attr_destroy(&attr);
         (void)atexit(pool_atexit);
         ASTORE(&P.initialized, 1, __ATOMIC_RELEASE);
     }
@@ -283,8 +293,14 @@ static void wake_or_spawn_spare_locked(void) {
 
 static void maybe_wake_worker(void) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    uint32_t bg = P.budget > 1u ? P.budget : 0u;
     if (ALOAD(&P.idle_workers, __ATOMIC_SEQ_CST) > 0u) {
         LOCK(); if (ALOAD(&P.idle_workers, __ATOMIC_RELAXED) > 0u) pthread_cond_signal(&P.cv); UNLOCK();
+    } else if (ALOAD(&P.live_workers, __ATOMIC_ACQUIRE) < bg) {
+        LOCK();
+        if (ALOAD(&P.idle_workers, __ATOMIC_RELAXED) > 0u) pthread_cond_signal(&P.cv);
+        else spawn_one_worker_locked();
+        UNLOCK();
     } else if (ALOAD(&P.blocking_workers, __ATOMIC_ACQUIRE) > 0u) {
         LOCK(); wake_or_spawn_spare_locked(); UNLOCK();
     }
@@ -303,7 +319,9 @@ int flick_par_pool_submit_cancellable(flick_pool_job_fn fn, flick_pool_job_fn ca
     if (P.shutting_down) { UNLOCK(); run_one_task(&task); return 1; }
     int pushed = global_push_locked(task);
     if (pushed) {
+        uint32_t bg = P.budget > 1u ? P.budget : 0u;
         if (ALOAD(&P.idle_workers, __ATOMIC_RELAXED) > 0u) pthread_cond_signal(&P.cv);
+        else if (ALOAD(&P.live_workers, __ATOMIC_RELAXED) < bg) spawn_one_worker_locked();
         else if (P.blocking_workers > 0u) wake_or_spawn_spare_locked();
         UNLOCK(); return 1;
     }
@@ -338,7 +356,12 @@ void flick_par_pool_enter_blocking(void) {
     for (uint32_t i = 0u; !has && i < P.live_workers; ++i) {
         if (ALOAD(&P.workers[i].deque.top, __ATOMIC_ACQUIRE) < ALOAD(&P.workers[i].deque.bottom, __ATOMIC_ACQUIRE)) has = 1;
     }
-    if (has) { if (ALOAD(&P.idle_workers, __ATOMIC_RELAXED) > 0u) pthread_cond_signal(&P.cv); else wake_or_spawn_spare_locked(); }
+    uint32_t bg = P.budget > 1u ? P.budget : 0u;
+    if (has) {
+        if (ALOAD(&P.idle_workers, __ATOMIC_RELAXED) > 0u) pthread_cond_signal(&P.cv);
+        else if (ALOAD(&P.live_workers, __ATOMIC_RELAXED) < bg) spawn_one_worker_locked();
+        else wake_or_spawn_spare_locked();
+    }
     UNLOCK();
 }
 
@@ -377,7 +400,7 @@ void flick_par_pool_shutdown(void) {
     if (ALOAD(&P.initialized, __ATOMIC_ACQUIRE) == 0) return;
     LOCK();
     if (P.shutting_down) { UNLOCK(); return; }
-    P.shutting_down = 1; uint32_t nw = P.live_workers, ns = P.live_spares;
+    ASTORE(&P.shutting_down, 1, __ATOMIC_RELEASE); uint32_t nw = P.live_workers, ns = P.live_spares;
     pthread_cond_broadcast(&P.cv); pthread_cond_broadcast(&P.cv_spare);
     UNLOCK();
     for (uint32_t i = 0u; i < nw; ++i) if (P.workers[i].started) { (void)pthread_join(P.workers[i].tid, NULL); P.workers[i].started = 0; }

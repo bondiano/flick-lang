@@ -33,6 +33,7 @@ import Conduit.Server.{
   Accounts,
   Articles,
   Comments,
+  Db,
   Present,
   Session as Auth exposing (Authorized, InSession, Session),
   Slug,
@@ -73,8 +74,14 @@ let own what author =
 /// A page of previews, and how many articles the listing has in all.
 listed : Articles.Listing -> Option Float -> Option Float ->InSession ArticlesBody
 let listed listing limit offset =
-  let (rows, total) = Articles.page (Auth.reader ()) listing (Slug.page limit offset)
-  let details = Articles.details (List.map .id rows)
+  let reader = Auth.reader ()
+  let (rows, total, details) =
+    Db.read_snapshot
+      (task {
+        let (rows, total) = Articles.page reader listing (Slug.page limit offset)
+        let details = Articles.details (List.map .id rows)
+        (rows, total, details)
+      })
   let articles = List.map (fun row -> Model.preview (Present.article row (details row.id))) rows
   { articles; articlesCount = total }
 

@@ -400,7 +400,11 @@ fn try_lower_direct_single_perform(
     }
     let arg_val = if let Some(arg_expr) = arg_opt {
         let v = lower.lower_expr_live(strip_outer_box(arg_expr), &arg_live)?;
-        lower.coerce(v, arg_ty)
+        if arg_ty == LlvmType::Ptr && matches!(param_pat, SpecPat::Bind(_) | SpecPat::Wild) {
+            v
+        } else {
+            lower.coerce(v, arg_ty)
+        }
     } else {
         LlvmVal::unit()
     };

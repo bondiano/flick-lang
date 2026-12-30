@@ -400,3 +400,50 @@ fn class_with_capture_polymorphic_methods_emits_typescript_interface() {
         );
     }
 }
+
+#[test]
+fn data_kinded_types_and_their_aliases_emit_non_generic_brands() {
+    let builtins = types::builtins();
+    let sql = builtins
+        .iter()
+        .find(|i| i.module == "Sql")
+        .expect("Sql built-in interface");
+    let lookup = |m: &str| builtins.iter().find(|i| i.module == m).cloned();
+    let package = |_: &str| None;
+    let projection = Projection::new("Sql", &lookup, &package);
+    let (decls, refused) = projection.declarations(sql);
+    assert!(refused.is_empty(), "Sql declarations refused: {refused:?}");
+    let joined = decls.join("\n");
+    assert!(
+        joined.contains("export interface Scoped { readonly \"~flick/brand\":"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("export type Scope<D, Tags, Tables> = Scoped;"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("export type JoinScope<D, Tags, Tables> = Scoped;"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("export interface Contract { readonly \"~flick/brand\":"),
+        "{joined}"
+    );
+    let database = builtins
+        .iter()
+        .find(|i| i.module == "Database")
+        .expect("Database built-in interface");
+    let db_projection = Projection::new("Database", &lookup, &package);
+    for name in ["query", "read", "execute", "transaction_with"] {
+        let scheme = database
+            .exports
+            .iter()
+            .find(|e| e.entity.name == name)
+            .and_then(|e| e.scheme.as_ref())
+            .unwrap_or_else(|| panic!("Database.{name} export"));
+        db_projection
+            .value(scheme)
+            .unwrap_or_else(|err| panic!("Database.{name} refused: {err}"));
+    }
+}

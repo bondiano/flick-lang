@@ -17,6 +17,7 @@ use crate::types::{Instance, Lends, ModuleSignature, Type, TypeDef};
 
 mod abi;
 mod certificate;
+mod flat_de;
 mod invariant;
 mod strip;
 mod template;
@@ -86,7 +87,7 @@ impl Decl {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Export {
     #[serde(flatten)]
     pub entity: Entity,

@@ -14,7 +14,7 @@ use super::run::{find_project, generations, locked};
 use super::test::verdict;
 use crate::args::{CleanArguments, GlobalArguments};
 use crate::artifact::{resolve_root, validate_root};
-use crate::cache::{inputs_path, remove_recorded};
+use crate::cache::{TRIVIA_DIR, inputs_path, remove_recorded};
 use crate::command::Outcome;
 use crate::report;
 
@@ -35,7 +35,7 @@ pub fn clean(options: &CleanArguments, global: &GlobalArguments) -> Outcome {
     for path in ["test", "run"].into_iter().chain(
         options
             .cache
-            .then_some(["cache", verdict::DIR])
+            .then_some(["cache", TRIVIA_DIR, verdict::DIR])
             .into_iter()
             .flatten(),
     ) {
@@ -63,7 +63,7 @@ pub fn clean(options: &CleanArguments, global: &GlobalArguments) -> Outcome {
     let _ = fs::remove_dir_all(root.join(cache::DIR).join("test"));
     let kept = clean_generations(root);
     if options.cache {
-        for path in ["cache", verdict::DIR] {
+        for path in ["cache", TRIVIA_DIR, verdict::DIR] {
             let _ = fs::remove_dir_all(root.join(cache::DIR).join(path));
         }
         let _ = fs::remove_file(inputs_path(root));
