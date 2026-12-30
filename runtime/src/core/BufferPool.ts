@@ -4,7 +4,7 @@
 import { item } from "../internal.ts";
 import { ArenaBuffer, type Items, type Placed, PlacedArena, SLOT_BYTES, fillItems, layoutOf } from "./Arena.ts";
 import { none, type Option, some } from "./data.ts";
-import { usage } from "./usage.ts";
+import { usage } from "../usage.ts";
 
 class Lease extends ArenaBuffer {
   readonly pool: BufferPool;

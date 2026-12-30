@@ -289,7 +289,9 @@ fn program(
     let identity = file.map(|file| sha256(&file.contents));
     let modules = (stage == Some(Stage::GeneratedSource)).then(|| parts::modules(input.artifacts));
     let mut allocations = Allocations::unknown("only a run shows how many there are".into());
-    if let Some((profile, ran_as)) = input.profile.zip(modules.as_deref().or(identity.as_deref()))
+    if let Some((profile, ran_as)) = input
+        .profile
+        .zip(modules.as_deref().or(identity.as_deref()))
         && let Some(measured) = &profile.measured
     {
         allocations = ran(input.target, ran_as, profile, measured, &mut figures);
@@ -428,8 +430,7 @@ fn ran(
         ("heap after the run", run.retained),
         ("backing after the run", run.backing),
     ];
-    let others =
-        (others.into_iter()).filter_map(|(name, bytes)| Some((name.to_owned(), bytes?)));
+    let others = (others.into_iter()).filter_map(|(name, bytes)| Some((name.to_owned(), bytes?)));
     figures.extend(peaks.chain(others).map(|(name, bytes)| Figure {
         name,
         of: Quantity::TargetMemory,

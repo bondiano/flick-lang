@@ -14,10 +14,9 @@ use flick_backend::{
 use serde::{Deserialize, Serialize};
 
 use super::tools::{self, Tool};
-pub(super) use crate::artifact::MANIFEST as FILE;
 use crate::artifact::Artifact;
+pub(super) use crate::artifact::MANIFEST as FILE;
 use crate::static_areas::StaticAreas;
-
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {

@@ -1,8 +1,8 @@
 // The memory log: with FLICK_MEMORY set to a file, a program on Node writes
-// there, when its main has ended, what the runtime counted (core/usage.ts) and
+// there, when its main has ended, what the runtime counted (usage.ts) and
 // what the engine still holds, as one JSON object that
 // `flick build --memory-report` reads. The runners load this module only then.
-import { usage } from "../core/usage.ts";
+import { usage } from "../usage.ts";
 import { writeStderr } from "./cause.ts";
 
 type Process = NodeJS.Process;

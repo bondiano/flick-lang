@@ -922,9 +922,6 @@
 @flick-lang/runtime/core/text stringToLower
 @flick-lang/runtime/core/text stringToNumber
 @flick-lang/runtime/core/text stringToUpper
-@flick-lang/runtime/core/usage opened
-@flick-lang/runtime/core/usage took
-@flick-lang/runtime/core/usage usage
 @flick-lang/runtime/core/values EQ
 @flick-lang/runtime/core/values GT
 @flick-lang/runtime/core/values LT

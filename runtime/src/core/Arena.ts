@@ -3,7 +3,7 @@
 // checked independently by flick-model, not by host garbage collection.
 import { item } from "../internal.ts";
 import { err, none, ok, type Option, type Result, some } from "./data.ts";
-import { opened, took, usage } from "./usage.ts";
+import { opened, took, usage } from "../usage.ts";
 
 export class Arena {
   #slots: Array<unknown> | undefined = [];

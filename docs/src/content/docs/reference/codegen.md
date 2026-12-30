@@ -603,7 +603,7 @@ manifest of its build, which pins the runtime and the adapter. After a change of
 any of them the report does not show the run. `allocations` stays `null`,
 because no engine tells how many objects it made. In a browser there is no file
 to write; code of the host can read the same counters as `usage` from
-`@flick-lang/runtime/core/usage`.
+`@flick-lang/runtime/usage`.
 
 A block that does not grow does not mean that a loop allocates nothing. Below,
 only the leases of the last line show in `made`; the bytes come from the engine

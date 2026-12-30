@@ -62,7 +62,13 @@ impl Display for Program {
         } = &self.allocations;
         line(f, "allocations", *count, *basis, source)?;
         for (kind, count) in made {
-            line(f, kind, Some(*count), Basis::Measured, "made by the runtime")?;
+            line(
+                f,
+                kind,
+                Some(*count),
+                Basis::Measured,
+                "made by the runtime",
+            )?;
         }
         self.regions.iter().try_for_each(|region| region.fmt(f))
     }

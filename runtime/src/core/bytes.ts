@@ -1,6 +1,6 @@
 import { item } from "../internal.ts";
 import { err, none, ok, some, type Option, type Result } from "./data.ts";
-import { usage } from "./usage.ts";
+import { usage } from "../usage.ts";
 
 const emptyData = /*#__PURE__*/ new Uint8Array(0);
 const utf8Encoder = /*#__PURE__*/ new TextEncoder();

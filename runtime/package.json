@@ -54,6 +54,7 @@
     "dist/rt",
     "dist/internal.*",
     "dist/tags.*",
+    "dist/usage.*",
     "browser.d.mts",
     "dist/browser"
   ],
