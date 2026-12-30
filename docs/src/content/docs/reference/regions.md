@@ -245,7 +245,12 @@ let summed () = mut {
   other element, `String`, `BigInt`, a record or an option among them, takes
   the 16 bytes of a Go interface and what it points to. The type of the
   elements decides, not the function that makes the array, and a fixed length
-  does not promise the stack. Both VM tiers, Reference and the Engine, keep
+  does not promise the stack. A release build for JS keeps 40 or more numbers
+  of up to four bytes, so all but `Float`, `Int64` and `UInt64`, in a typed
+  array such as `Uint8Array`, with the same widths. It does so where the code
+  that makes the array knows the type or is called with it known; a shorter
+  array, any other element and a debug build have the ordinary array of 8
+  bytes a slot. `to_list` always gives an ordinary list. Both VM tiers, Reference and the Engine, keep
   the elements in a list in a cell for now: there `set` copies them and takes
   time proportional to the length.
 

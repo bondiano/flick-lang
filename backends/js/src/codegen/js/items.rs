@@ -10,6 +10,8 @@ use flick_ir::{Lit, Pat};
 use flick_pretty::{Document, docvec};
 
 use super::doc::{After, Before, Head, Js, Stmt, call, lines, object};
+#[cfg(feature = "release-opt")]
+use super::layout;
 use super::{Callee, Gen, Target, names};
 use crate::codegen::order::post_order;
 use crate::ir::{Expr, ExprKind, Item, ItemKind};
@@ -55,6 +57,7 @@ impl<'d> Gen<'_, 'd> {
             #[cfg(feature = "release-opt")]
             ItemKind::Value {
                 name,
+                type_params,
                 dicts,
                 body:
                     Expr {
@@ -80,8 +83,13 @@ impl<'d> Gen<'_, 'd> {
                         p
                     })
                     .collect();
+                self.layout = self.layouts.get(name).and_then(|&i| {
+                    let var = type_params.get(i)?;
+                    layout::one_type(self.module, name, i, var, body).then(|| var.clone())
+                });
                 let (mut stmts, worker) = self
                     .block(|g| g.lambda_with_dicts(&dict_heads, params, body, Some(target), true));
+                self.layout = None;
                 self.givens.truncate(mark);
                 let id = names::ident(name);
                 let total = dicts.len() + params.len();
