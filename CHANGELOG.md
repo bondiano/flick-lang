@@ -67,10 +67,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
   still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
-  [state machines](docs/src/content/docs/reference/machine.md): a block with
-  states, events and rules gives types and a pure `step` to the next state
-  and its commands. Editors explain a block, and `flick inspect --emit machine`
-  prints its rules. `.iface` is version 60.
+  [state machines](docs/src/content/docs/reference/machine.md): a block gives
+  types and a pure `step` to the next state and its commands. `flick spec`
+  [checks one](docs/src/content/docs/reference/machine-spec.md) by scenarios
+  and invariants. `.iface` is version 60.
 - A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows

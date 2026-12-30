@@ -11,7 +11,7 @@ use crate::read::clauses;
 mod tests;
 
 /// A word, how it is written, what it inserts and what it means.
-type Word = (&'static str, &'static str, &'static str, &'static str);
+pub type Word = (&'static str, &'static str, &'static str, &'static str);
 
 const CLAUSES: &[Word] = &[
     (
@@ -287,12 +287,27 @@ fn first_after(tokens: &[Token], word: Span) -> usize {
         .unwrap_or(tokens.len())
 }
 
-fn inserted(&(word, syntax, snippet, help): &Word) -> Completion {
+pub fn inserted(&(word, syntax, snippet, help): &Word) -> Completion {
     Completion {
         label: word.into(),
         detail: Some(syntax.into()),
         documentation: Some(help.into()),
         snippet: Some(snippet.into()),
+    }
+}
+
+/// What the editor shows of a word of the block's own.
+pub fn explained(span: Span, &(_, syntax, _, help): &Word) -> Hover {
+    Hover {
+        markdown: format!("```flick\n{syntax}\n```\n\n{help}"),
+        span,
+    }
+}
+
+pub fn keyword(span: Span) -> Highlight {
+    Highlight {
+        span,
+        kind: HighlightKind::Keyword,
     }
 }
 
@@ -355,8 +370,8 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
     };
     let word = block.text_of(token.span);
     if token.kind != TokenKind::Con {
-        let (_, syntax, _, help) = own_words(block).find(|(span, _)| *span == token.span)?.1;
-        return Some(shown(format!("```flick\n{syntax}\n```\n\n{help}")));
+        let (span, word) = own_words(block).find(|(span, _)| *span == token.span)?;
+        return Some(explained(span, word));
     }
     // `Other.Open` is of another module
     if i > 0 && block.text_of(block.tokens[i - 1].span) == "." {
@@ -390,12 +405,7 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
 
 /// Each word of the plugin's own as a keyword.
 pub fn highlight(block: &Block) -> Vec<Highlight> {
-    own_words(block)
-        .map(|(span, _)| Highlight {
-            span,
-            kind: HighlightKind::Keyword,
-        })
-        .collect()
+    own_words(block).map(|(span, _)| keyword(span)).collect()
 }
 
 /// The words that are the block's own, not of the user's code, in their order.

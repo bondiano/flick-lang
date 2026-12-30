@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "searched(&right, UPLOAD_RULES)"
+---
+byte budget: CheckedWithinBounds
+bytes never go down: CheckedWithinBounds
+only sealed bytes are published: CheckedWithinBounds
+all bytes are committed: CheckedWithinBounds
+11 inputs, 26 states, 65 steps, 5 deep, Finished

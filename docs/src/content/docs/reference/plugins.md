@@ -178,10 +178,11 @@ and with the span of the block it stands for:
 | declaration | `let`, signature, `type alias`, `type` with constructors and `deriving` (maybe `unboxed`), `type error` with constructor fields and `deriving`, `service` / `effect` with operations (`tail` / `abort` / `control`), `class` with optional context and functional dependencies, `instance` with members, a group of several or none, documentation of one, a function with the value that reads a constant given to it, hole |
 
 The compiler checks the arena before it uses it: names must lex as names,
-numbers be finite, holes lie in the body and not overlap, an expression or a
-declaration be used once (a type may stand in several places, as in a
-signature and an annotation, and a pattern too, as the props of a component
-its setup and its render bind), and its size and depth are bounded. A block
+numbers be finite, holes lie in the body and not overlap (except that a
+pattern hole may be one word of an expression hole, which it binds there), an
+expression or a declaration be used once (a type may stand in several places,
+as in a signature and an annotation, and a pattern too, as the props of a
+component its setup and its render bind), and its size and depth are bounded. A block
 is only the body of a `fun` or a `let`; its statements are `let`s,
 signatures, holes of them or expressions, and a hole of a declaration there is
 a `let` or a signature of the user's. A body with a module open names the

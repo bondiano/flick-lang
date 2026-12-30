@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  invariant \\\"a\\\" on before, event = true\")"
+---
+refused `before, event`: expected one name, for a state, or `before, event, after` and maybe `commands`, for a step

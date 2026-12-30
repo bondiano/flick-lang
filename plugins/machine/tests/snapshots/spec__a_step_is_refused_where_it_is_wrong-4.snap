@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    ask Push\"))"
+---
+refused `ask`: expected a step of the scenario: `start`, `send`, `complete` or `expect`

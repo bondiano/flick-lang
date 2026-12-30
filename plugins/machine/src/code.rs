@@ -41,16 +41,17 @@ const EITHER: &str = "State$Input";
 const ASKED: &str = "State$Asked";
 const DONE: &str = "State$Done";
 
-pub struct Code<'a> {
+/// Writes the code of a block that declares `declared`.
+pub struct Code<'a, D = Machine> {
     pub block: &'a Block,
-    pub machine: &'a Machine,
+    pub declared: &'a D,
     pub b: Builder,
 }
 
 pub fn arena(block: &Block, machine: &Machine) -> Arena {
     let mut code = Code {
         block,
-        machine,
+        declared: machine,
         b: Builder::new(block.whole()),
     };
     let phases: Vec<&Case> = machine.states.iter().chain(&machine.terminal).collect();
@@ -108,7 +109,7 @@ const COMPLETION: &str = "What became of a command: only what ran it may say so.
 const COMPLETE: &str =
     "Decides what became of a command. Export it only to what runs the commands.";
 
-impl Code<'_> {
+impl<D> Code<'_, D> {
     pub fn text(&self, token: Token) -> String {
         self.block.text_of(token.span).to_owned()
     }
@@ -125,7 +126,7 @@ impl Code<'_> {
         self.b.pat(Pat::Var(name.into()))
     }
 
-    fn hole(&mut self, span: Span) -> NodeId {
+    pub fn hole(&mut self, span: Span) -> NodeId {
         self.b.at(span).expr(Expr::Hole(span))
     }
 
@@ -137,9 +138,27 @@ impl Code<'_> {
         })
     }
 
+    pub fn defined(&mut self, name: &str, params: Vec<NodeId>, body: NodeId) -> NodeId {
+        self.b.at(self.block.whole()).decl(Decl::Let {
+            name: name.into(),
+            params,
+            ty: None,
+            body,
+            rec: false,
+        })
+    }
+}
+
+impl Code<'_> {
     /// `type name = cases`, or no value at all when there are none.
     fn union(&mut self, name: &str, cases: &[&Case], about: &str) -> NodeId {
-        self.b.at(self.block.whole());
+        let whole = self.block.whole();
+        // an editor goes to the clause from a name that it declares
+        let at = Span {
+            start: cases.first().map_or(whole.start, |c| c.name.span.start),
+            end: cases.last().map_or(whole.end, |c| c.name.span.end),
+        };
+        self.b.at(at);
         if cases.is_empty() {
             let ty = self.ty("Never");
             let alias = self.b.decl(Decl::Alias {
@@ -159,12 +178,12 @@ impl Code<'_> {
                 fields,
             });
         }
-        let decl = self.adt(name, constructors);
+        let decl = self.adt(at, name, constructors);
         self.b.doc(about, decl)
     }
 
-    fn adt(&mut self, name: &str, cases: Vec<Constructor>) -> NodeId {
-        self.b.at(self.block.whole()).decl(Decl::Adt {
+    fn adt(&mut self, at: Span, name: &str, cases: Vec<Constructor>) -> NodeId {
+        self.b.at(at).decl(Decl::Adt {
             name: name.into(),
             params: Vec::new(),
             cases,
@@ -175,11 +194,12 @@ impl Code<'_> {
 
     fn state(&mut self) -> NodeId {
         let mut fields = vec![self.ty("Phase")];
-        if self.machine.data.is_some() {
+        if self.declared.data.is_some() {
             let data = self.data_fields();
             fields.push(self.b.at(self.block.whole()).ty(Ty::Record(data)));
         }
         let decl = self.adt(
+            self.block.whole(),
             "State",
             vec![Constructor {
                 name: MAKE.into(),
@@ -205,7 +225,7 @@ impl Code<'_> {
     }
 
     fn initial(&mut self) -> [NodeId; 2] {
-        let machine = self.machine;
+        let machine = self.declared;
         let ty = self.b.at(self.block.whole()).ty(Ty::Name("State".into()));
         let signature = self.b.decl(Decl::Signature {
             name: "initial".into(),
@@ -224,29 +244,19 @@ impl Code<'_> {
         ]
     }
 
-    pub fn defined(&mut self, name: &str, params: Vec<NodeId>, body: NodeId) -> NodeId {
-        self.b.at(self.block.whole()).decl(Decl::Let {
-            name: name.into(),
-            params,
-            ty: None,
-            body,
-            rec: false,
-        })
-    }
-
     /// `type State$Input = State$Asked Event | State$Done Completion`.
     fn either(&mut self) -> NodeId {
         let cases = [(ASKED, "Event"), (DONE, "Completion")].map(|(name, ty)| Constructor {
             name: name.into(),
             fields: vec![self.ty(ty)],
         });
-        self.adt(EITHER, cases.into())
+        self.adt(self.block.whole(), EITHER, cases.into())
     }
 
     /// The pattern `State$Make phase data`.
     fn taken(&mut self) -> NodeId {
         let mut arguments = vec![self.var(PHASE)];
-        if self.machine.data.is_some() {
+        if self.declared.data.is_some() {
             arguments.push(self.var(DATA));
         }
         self.b.pat(Pat::Con {
@@ -261,7 +271,7 @@ impl Code<'_> {
             label: "phase".into(),
             value: self.name(PHASE),
         }];
-        if let Some(data) = &self.machine.data {
+        if let Some(data) = &self.declared.data {
             for (label, _) in &data.fields {
                 let (record, label) = (self.name(DATA), self.text(*label));
                 let value = self.b.expr(Expr::Get {
@@ -321,7 +331,7 @@ impl Code<'_> {
         let pair = [PHASE, INPUT].map(|n| self.name(n)).into();
         let scrutinee = self.b.expr(Expr::Tuple(pair));
         let mut body = self.b.expr(Expr::Match { scrutinee, arms });
-        if let Some(data) = self.machine.data.as_ref().filter(|d| self.reads(d.word)) {
+        if let Some(data) = self.declared.data.as_ref().filter(|d| self.reads(d.word)) {
             let (held, word) = (self.name(DATA), self.b.pat(Pat::Hole(data.word)));
             body = self.matched(held, word, body);
         }
@@ -333,7 +343,7 @@ impl Code<'_> {
     /// a warning.
     fn reads(&self, word: Span) -> bool {
         let name = self.block.text_of(word);
-        self.machine.rules.iter().any(|rule| {
+        self.declared.rules.iter().any(|rule| {
             (self.block.tokens.iter())
                 .filter(|t| rule.whole.start <= t.span.start && t.span.end <= rule.whole.end)
                 .any(|t| self.block.text_of(t.span) == name)
@@ -341,7 +351,7 @@ impl Code<'_> {
     }
 
     fn arms(&mut self) -> Vec<Arm> {
-        let machine = self.machine;
+        let machine = self.declared;
         let mut arms = Vec::new();
         for rule in &machine.rules {
             let phase = self.b.at(rule.phase.1).pat(Pat::Hole(rule.phase.1));
@@ -452,7 +462,7 @@ impl Code<'_> {
         };
         let fields = self.fields(updates);
         self.b.at(rule.whole);
-        let data = self.machine.data.is_some().then(|| {
+        let data = self.declared.data.is_some().then(|| {
             let base = self.name(DATA);
             if fields.is_empty() {
                 return base;

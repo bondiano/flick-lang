@@ -1,4 +1,5 @@
-//! What an editor shows of a `machine` block and of the names it gives.
+//! What an editor shows of a `machine` block, of the names it gives and of a
+//! `spec` block.
 
 use flick_core::ide::Ide;
 use flick_core::project;
@@ -7,7 +8,7 @@ use flick_core::source::SourceMap;
 use crate::machines::project_of;
 
 const LAMP: &str =
-    "module App.Lamp exposing (Event(..), Phase(..), State, initial, observe, paths, step)
+    "module App.Lamp exposing (Event(..), Phase(..), State, initial, model, observe, paths, step)
 
 import Machine exposing (plugin machine)
 
@@ -79,4 +80,65 @@ fn a_block_and_the_names_it_gives_are_explained() {
     };
     assert_eq!(labels("Off + ", 0, false), "Toggle Wait");
     assert_eq!(labels("= data", 0, true), "colour hours");
+}
+
+const LAMP_RULES: &str = "module App.LampRules exposing (LampRules)
+
+import App.Lamp as Lamp
+import Machine.Spec exposing (plugin spec)
+
+spec LampRules for Lamp {
+  scenario \"waits\" {
+    start
+    send Wait { long = 2 }
+    expect phase On
+    expect state.hours == 0
+  }
+}
+";
+
+#[test]
+fn a_spec_block_is_explained() {
+    let mut sources = SourceMap::default();
+    let files = [("Lamp", LAMP), ("LampRules", LAMP_RULES)];
+    let (host, project, roots) = project_of(&files, &mut sources);
+    let analysis = project::analyze(&host, &mut sources, Some(&project), &roots);
+    let ide = Ide {
+        analysis: &analysis,
+        sources: &sources,
+    };
+    let file = analysis.module("App.LampRules").expect("a module").file;
+    let place = |needle: &str| {
+        let found = LAMP_RULES.find(needle).expect("the place");
+        u32::try_from(found).expect("an offset")
+    };
+    let hover = |needle: &str| (ide.hover(file, place(needle))).map_or_else(String::new, |h| h.0);
+
+    let errors = analysis.diagnostics.iter().map(|d| &*d.message);
+    assert_eq!(errors.collect::<Vec<_>>(), [""; 0]);
+    let word = hover("send Wait");
+    assert!(word.contains("Gives the machine an event"), "{word}");
+    // the names of the machine and the user's own code keep their types
+    let event = hover("Wait {");
+    assert!(event.contains("Wait :"), "{event}");
+    let phase = hover("On\n");
+    assert!(phase.contains("On : Phase"), "{phase}");
+    let field = hover("hours ==");
+    assert!(field.contains("Int"), "{field}");
+
+    // and lead to the clause that declares them
+    let (symbol, _) = ide.symbol_at(file, place("Wait {")).expect("a symbol");
+    let found = ide.definition(&symbol).expect("a definition");
+    let declared = LAMP.find("Toggle | Wait").expect("the events");
+    assert_eq!(usize::try_from(found.start), Ok(declared));
+    let used = ide.references(&symbol).into_iter();
+    assert!(
+        used.map(|(file, at)| (file, at.0))
+            .any(|at| at == (file, place("Wait {")))
+    );
+
+    let steps = ide.complete(file, place("send Wait"), false).into_iter();
+    let mut labels: Vec<String> = steps.map(|c| c.label).collect();
+    labels.sort();
+    assert_eq!(labels.join(" "), "complete expect send start");
 }

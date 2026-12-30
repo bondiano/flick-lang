@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    send\"))"
+---
+refused `send`: expected an event after `send`

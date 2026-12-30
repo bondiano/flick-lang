@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  scenario \\\"one\\\" {}\")"
+---
+refused `scenario`: a scenario begins with `start`

@@ -24,7 +24,7 @@ editing there, and follow it where it is more specific.
 | Resolver, checker | `flick-core/src/{resolve,types}/` |
 | FFI binding import and check | `flick-ffi/src/ffi/` |
 | Lowering and shared IR | `flick-core/src/ir/`, `flick-ir/` |
-| State machines read from the IR | `flick-spec/`, `plugins/machine/` |
+| State machines read from the IR, their specs | `flick-spec/`, `flick-explore/`, `plugins/machine/` |
 | Optimization and backends | `flick-core/src/{opt,codegen}/`, `backends/`, `flick-backend/` |
 | Shared Wasmtime host | `flick-wasmtime-host/` |
 | CLI, project execution, LSP | `flick/src/`, `flick-core/src/{project,ide}/` |

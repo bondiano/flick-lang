@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "door(&format!(\"{property}{OPENED}\"))"
+---
+any: unsupported: `List.Core.any`, which has `List.Core.length`, code of the host
+  at `invariant "any" on state = List.any (== state.opened) [0, 1]`
+opened at most once: VerifiedFinite
+9 inputs, 5 states, 9 steps, 3 deep, Finished

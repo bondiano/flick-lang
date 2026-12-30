@@ -1,0 +1,6 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: whole
+---
+opened at most once: VerifiedFinite
+9 inputs, 5 states, 9 steps, 3 deep, Finished
