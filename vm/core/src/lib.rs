@@ -34,6 +34,7 @@ pub mod ref_collection;
 pub mod region_invalidator;
 pub mod sandbox;
 pub mod shared_bytes;
+pub mod storage_bytes;
 
 pub use accounting::{
     Accounting, CountingHooks, Fuel, FuelCounter, Unmetered, charge, with_alloc_accounting,
@@ -70,3 +71,4 @@ pub use plugins_host::{PluginHostBridge, PluginInputEvent, PluginWindowBridge, P
 pub use region_invalidator::RegionInvalidator;
 pub use sandbox::{Capability, LimitKind};
 pub use shared_bytes::SharedBytes;
+pub use storage_bytes::{MachineBytes, StorageBytes};

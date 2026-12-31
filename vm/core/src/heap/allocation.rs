@@ -30,6 +30,8 @@ impl Heap {
             live_eager_finalizers: 0,
             ref_schedule: RefSchedule::default(),
             closed_blocks: Vec::new(),
+            reserved: Arc::default(),
+            storage: StorageBytes::default(),
             edit_token_gen: 0,
         }
     }

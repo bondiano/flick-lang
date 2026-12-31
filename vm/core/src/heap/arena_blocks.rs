@@ -25,6 +25,8 @@ impl Heap {
         contents
             .try_reserve_exact(ArenaBlock::max_requests(budget))
             .ok()?;
+        let slots = contents.capacity() * size_of::<Value>();
+        let block = block.counted(&self.reserved, slots);
         let root = self.allocate(Data::Arena {
             execution,
             contents,
@@ -105,5 +107,25 @@ impl Heap {
             self.live_bytes = self.live_bytes.saturating_sub(block.reserved_bytes());
         }
         ended
+    }
+
+    /// What the storage takes now.
+    fn storage_now(&self) -> StorageBytes {
+        StorageBytes {
+            objects: self.objects.capacity() * size_of::<Slot>(),
+            metadata: self.free_list.capacity() * size_of::<usize>(),
+            backing: self.reserved.now(),
+            machine: None,
+        }
+    }
+
+    /// The most each part of the storage took: of this heap, and of the
+    /// machines that ran on it.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        self.storage.most(StorageBytes {
+            backing: self.reserved.most(),
+            ..self.storage_now()
+        })
     }
 }

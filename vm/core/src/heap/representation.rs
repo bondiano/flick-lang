@@ -433,6 +433,10 @@ pub struct Heap {
     ref_schedule: RefSchedule,
     // Blocks of closed arenas, until the last host operation on them ends.
     closed_blocks: Vec<(ObjectId, Box<ArenaBlock>)>,
+    // What the blocks of arenas take.
+    reserved: Arc<Reserved>,
+    // The most that this heap took with those of finished runs beside it.
+    storage: StorageBytes,
     // Monotonic generator for non-zero transient session edit tokens.
     edit_token_gen: u64,
 }
