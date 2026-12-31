@@ -63,6 +63,8 @@ mod queries;
 mod reads;
 mod run;
 #[cfg(feature = "native-project")]
+mod shared_packages;
+#[cfg(feature = "native-project")]
 mod stored;
 mod world;
 

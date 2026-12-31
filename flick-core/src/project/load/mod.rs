@@ -271,7 +271,7 @@ fn run_in(
         == Some("library");
     #[cfg(not(feature = "native-project"))]
     let library_target = false;
-    // a check lowers the modules of source packages only to save them;
+    // a check lowers the modules of fetched packages only to save them;
     // a selected target or environment also needs IR for reachable-use preflight
     let check_only = matches!(mode, Mode::Check | Mode::Prove);
     #[cfg(feature = "ide")]

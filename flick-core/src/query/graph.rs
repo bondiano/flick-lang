@@ -129,6 +129,38 @@ impl Graph {
         !self.lock().ran.is_empty()
     }
 
+    /// Takes the answers of `other` too. They are of other projects, and like
+    /// all of an earlier process count only once their reads are the same.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn adopt(&mut self, other: Self) {
+        let state = (self.state.get_mut()).unwrap_or_else(PoisonError::into_inner);
+        let other = (other.state.into_inner()).unwrap_or_else(PoisonError::into_inner);
+        let kinds: Vec<u16> = (other.kinds.iter())
+            .map(|(name, version)| state.kind(name, *version))
+            .collect();
+        let places: Vec<u32> = (other.nodes.iter())
+            .map(|node| state.node(kinds[usize::from(node.kind)], &node.key))
+            .collect();
+        for (node, &place) in other.nodes.into_iter().zip(&places) {
+            let at = &mut state.nodes[place as usize];
+            for answer in node.answer.into_iter().chain(node.older) {
+                let reads = (answer.reads.iter())
+                    .map(|read| Read {
+                        node: places[read.node as usize],
+                        ..*read
+                    })
+                    .collect();
+                let answer = Answer { reads, ..answer };
+                match &at.answer {
+                    None => at.answer = Some(answer),
+                    Some(known) if known.reads == answer.reads => {}
+                    Some(_) => at.older.push(answer),
+                }
+            }
+            at.older.truncate(OLDER);
+        }
+    }
+
     /// Forgets the answers of queries that `keep` does not want.
     pub(crate) fn retain(&mut self, keep: impl Fn(&str, &str) -> bool) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);

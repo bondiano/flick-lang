@@ -1,4 +1,4 @@
-//! Modules of source packages that earlier runs checked and lowered. A host
+//! Modules of fetched packages that earlier runs checked and lowered. A host
 //! keeps them under a key of everything their checking depends on and
 //! hands them back; a run takes their interfaces and IR instead of parsing
 //! and checking their sources again.
@@ -75,7 +75,9 @@ pub struct PackageCache<'a> {
     /// project: the compiler and its `std`, as the host identifies them.
     pub salt: &'a str,
     /// What identifies the sources of the package in a source directory: the
-    /// checksum `flick.lock` pins for a fetched one, else its files.
+    /// checksum `flick.lock` pins for a fetched one. A package without an
+    /// identity is not saved whole: its modules change one by one, as those of
+    /// the project do.
     pub identity: &'a dyn Fn(&Path, Option<&str>) -> Option<String>,
     /// The modules an earlier run saved under a key.
     pub saved: &'a dyn Fn(&str) -> Option<Vec<CachedModule>>,
@@ -119,7 +121,7 @@ impl Precompiled {
         }
     }
 
-    /// The libraries of `packages` with their keys and saved modules. A
+    /// The fetched libraries of `packages` with their keys and saved modules. A
     /// library's key covers the compiler, what checking reads of the
     /// configuration of the project, its sources, the plugins its blocks may
     /// be of and the keys of the libraries it depends on. A `--rt` build
@@ -183,6 +185,12 @@ impl Precompiled {
         let (package, module) = self.saved.get(name)?;
         let (_, dir) = self.packages.get(package)?;
         Some(dir.join(&module.path))
+    }
+
+    /// Whether the modules under `root` are saved under a key.
+    #[cfg(feature = "native-project")]
+    pub(super) fn saves(&self, root: &Root) -> bool {
+        matches!(root, Root::Package(name) if self.packages.contains_key(name))
     }
 
     /// Whether the saved module `name` belongs to the package in `dir`.

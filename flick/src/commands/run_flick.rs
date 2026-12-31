@@ -34,7 +34,7 @@ use flick_core::build::Extras;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::Host;
-use flick_core::project::{self, Compilation, Project};
+use flick_core::project::{self, Compilation, Project, TargetOverride};
 #[cfg(feature = "wasm-backends")]
 use flick_core::source::Span;
 use flick_core::source::{FileId, SourceMap};
@@ -106,8 +106,7 @@ pub(crate) fn prepare_target(
     })
 }
 
-/// Compiles `entry` with `overlays` without writing synthetic modules into the
-/// disk module cache.
+/// Compiles `entry` with `overlays`, which are no files.
 pub(crate) fn compile_overlay(
     host: &FsHost,
     project: Option<&Project>,
@@ -135,18 +134,18 @@ pub(crate) fn compile_overlay(
         None => None,
     };
     let effective = discovered.as_ref().or(project);
-    let (mut diagnostics, mut compilation) = package_cache::with_saved(|saved| {
-        let (diagnostics, compilation, fresh) = project::compile_with(
-            &overlay_host,
-            &mut sources,
-            effective,
-            slice::from_ref(&entry_path),
-            saved,
-            Some(rt),
-            None,
-        );
-        ((diagnostics, compilation), fresh)
-    });
+    let target = TargetOverride {
+        rt: Some(rt),
+        ..TargetOverride::default()
+    };
+    let (mut diagnostics, mut compilation) = package_cache::compile_for(
+        &overlay_host,
+        &mut sources,
+        effective,
+        slice::from_ref(&entry_path),
+        Some(&target),
+        None,
+    );
     if !diagnostics.iter().any(|d| d.severity == Severity::Error) {
         compilation.modules.retain(|c| !c.test);
         hooks::ir(effective, &mut compilation, &mut diagnostics);
