@@ -64,6 +64,7 @@ mod reads;
 mod run;
 #[cfg(feature = "native-project")]
 mod stored;
+mod world;
 
 #[cfg(feature = "native-project")]
 pub(super) use facts::exported_digest;

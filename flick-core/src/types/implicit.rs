@@ -59,7 +59,6 @@ pub(super) struct Implicit {
     pub when: Option<&'static str>,
     pub prelude: Option<&'static str>,
     pub roles: Option<u32>,
-    #[cfg_attr(not(feature = "native-project"), expect(dead_code))]
     pub flick: Option<&'static str>,
 }
 
@@ -173,6 +172,21 @@ pub fn enter_packages(packages: Vec<ImplicitPackage>) -> Result<World, String> {
 pub fn world_digest() -> Option<u64> {
     let _ = packages();
     keys().get(current_world().0).copied().flatten()
+}
+
+/// The digest of this world's implicit packages without the texts of their
+/// built-in modules, which say for themselves what they are.
+pub fn packages_outline() -> u64 {
+    let known = packages();
+    let mut hasher = DefaultHasher::new();
+    (&known.untrusted, &known.uses).hash(&mut hasher);
+    for package in &known.built_in {
+        let modules: Vec<&str> = package.modules.iter().map(|(name, _)| *name).collect();
+        (package.name, modules, package.go_bindings).hash(&mut hasher);
+        (package.target_dependencies, package.abi, package.when).hash(&mut hasher);
+        (package.prelude, package.roles, package.flick).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// Whether the modules of the implicit packages are known: set, built in or
