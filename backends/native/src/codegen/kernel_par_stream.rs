@@ -83,14 +83,14 @@ impl FnLower<'_> {
                 )))
             }
             ("flick:rt", "scopeCurrent") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
+                self.require_scope_runtime();
                 let reg = self.fw.fresh_reg("scope.cur");
                 self.fw
                     .emit(&format!("{reg} = call ptr @flick_par_scope_current()"));
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, reg)))
             }
             ("flick:rt", "scopeRun") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
+                self.require_scope_runtime();
                 let (_, cb_ret) = self.resolve_cb_param_ret(raw_args[0], LlvmType::Ptr, ret_ty);
                 let tramp = self.emit_scope_body_tramp(cb_ret, ret_ty);
                 let out_slot = self.fw.fresh_reg("sc.out");
@@ -99,6 +99,7 @@ impl FnLower<'_> {
                     "call void @flick_par_scope_run(ptr @{tramp}, ptr {}, ptr {out_slot})",
                     evaled[0].repr
                 ));
+                self.emit_wasm_err_check(true);
                 let res = self.fw.fresh_reg("sc.val");
                 self.fw.emit(&format!(
                     "{res} = load {}, ptr {out_slot}",

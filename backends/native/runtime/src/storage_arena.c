@@ -1,15 +1,9 @@
 /*
- * POSIX budgeted `Arena` (`PlacedArena`, `Arena.Buffer`), `BufferPool`, and
+ * Budgeted `Arena` (`PlacedArena`, `Arena.Buffer`), `BufferPool`, and
  * `Static.area` runtime matching `runtime/src/core/{Arena,BufferPool}.ts`.
  */
 #define _POSIX_C_SOURCE 200809L
-#include "flick_native_effect.h"
-#include "flick_par_internal.h"
-
-#ifndef __wasm__
-#include <pthread.h>
-#include <stdlib.h>
-#include <string.h>
+#include "flick_storage.h"
 
 enum {
     FLICK_ARENA_SLOT_BYTES = 16,
@@ -45,6 +39,13 @@ struct flick_par_bufpool {
 static void drop_par_abuf(flick_header_t *hdr) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)hdr;
     if (b->arena != NULL) { flick_rc_release(&b->arena->header); b->arena = NULL; }
+    FLICK_RECORD_GIVEN(sizeof(flick_par_abuf_t));
+}
+
+/* The record of a pool and its tables: a slot, its holder, its lease and a flag. */
+static size_t bufpool_bytes(const flick_par_bufpool_t *p) {
+    return sizeof(flick_par_bufpool_t)
+        + (size_t)p->slot_count * (2u * sizeof(void *) + sizeof(uint64_t) + sizeof(uint8_t));
 }
 
 static void drop_par_bufpool(flick_header_t *hdr) {
@@ -61,6 +62,7 @@ static void drop_par_bufpool(flick_header_t *hdr) {
     free(p->holders);
     free(p->gens);
     free(p->zero_on_return);
+    FLICK_RECORD_GIVEN(bufpool_bytes(p));
     pthread_mutex_destroy(&p->mu);
 }
 
@@ -93,7 +95,11 @@ void *flick_par_arena_support(int32_t code) {
     else if (code == 4) loc = "read-only flash";
     char msg[96];
     size_t p = 0u;
+#ifdef __wasm__
+    const char *pref = "native/wasm32 has no allocator for ";
+#else
     const char *pref = "native has no allocator for ";
+#endif
     while (pref[p] != '\0') { msg[p] = pref[p]; ++p; }
     size_t q = 0u;
     while (loc[q] != '\0' && p + 1u < sizeof(msg)) { msg[p++] = loc[q++]; }
@@ -107,6 +113,7 @@ static flick_par_arena_t *alloc_placed_arena(int32_t bytes, int attach_scope, vo
     flick_par_arena_t *a = attach_scope
         ? (flick_par_arena_t *)flick_par_arena_make(scope_ptr)
         : (flick_par_arena_t *)flick_par_arena_make_detached();
+    FLICK_PAYLOAD_TAKEN(bytes);
     a->block = blk;
     a->budget = (int64_t)bytes;
     a->offset = 0;
@@ -184,6 +191,7 @@ static flick_par_abuf_t *arena_buffer_in_locked(
     flick_par_abuf_t *b = (flick_par_abuf_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_par_abuf_t), FLICK_TAG_FOREIGN, drop_par_abuf);
     if (b == NULL) abort();
+    FLICK_RECORD_TAKEN(sizeof(flick_par_abuf_t));
     (void)flick_rc_retain(&a->header);
     b->arena = a;
     b->pool = NULL;
@@ -380,6 +388,7 @@ static flick_par_bufpool_t *make_bufpool_on(
     p->holders = (void **)calloc((size_t)slot_count, sizeof(void *));
     p->gens = (uint64_t *)calloc((size_t)slot_count, sizeof(uint64_t));
     p->zero_on_return = (uint8_t *)calloc((size_t)slot_count, sizeof(uint8_t));
+    FLICK_RECORD_TAKEN(bufpool_bytes(p));
     for (int32_t k = 0; k < slot_count; ++k) {
         flick_par_abuf_t *sl = arena_buffer_in_locked(a, spec, elem_count, fill_bits);
         if (sl == NULL) abort();
@@ -435,6 +444,7 @@ typedef struct bpool_reclaim_box {
 static void drop_reclaim_box(flick_header_t *hdr) {
     bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)hdr;
     if (rb->pool != NULL) { flick_rc_release(&rb->pool->header); rb->pool = NULL; }
+    FLICK_RECORD_GIVEN(sizeof(bpool_reclaim_box_t));
 }
 
 static void bpool_scope_reclaim(void *cl_ptr, void *exit_ptr) {
@@ -483,6 +493,7 @@ void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
         bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)flick_rc_alloc(
             (uint32_t)sizeof(bpool_reclaim_box_t), FLICK_TAG_FOREIGN, drop_reclaim_box);
         if (rb == NULL) abort();
+        FLICK_RECORD_TAKEN(sizeof(bpool_reclaim_box_t));
         (void)flick_rc_retain(&p->header);
         rb->pool = p;
         rb->slot_idx = found;
@@ -511,5 +522,3 @@ void flick_par_bpool_release(void *lease_ptr) {
     pthread_mutex_unlock(&p->mu);
     flick_rc_release(&b->header);
 }
-
-#endif /* !__wasm__ */

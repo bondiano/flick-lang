@@ -484,7 +484,7 @@ fn prepare_program(request: &BuildRequest) -> Result<(Program, TargetProfile)> {
     let profile = resolve_profile(request)?;
     let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
     let caps: &[&str] = if profile.kind == TargetKind::Wasm32 {
-        &["storage.local", "memory.no-alloc"]
+        &["storage.local", "storage.borrow", "memory.no-alloc"]
     } else {
         &NATIVE_STORAGE_CAPS
     };
