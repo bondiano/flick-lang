@@ -45,7 +45,7 @@ pub(super) struct Elab {
     /// checks see them.
     pub(super) outer: Vec<Type>,
     /// Pre-order branch/arm byte spans `[start, end]` of `IfType` and `MatchType`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) branches: Vec<[u32; 2]>,
     /// Pre-order byte spans of the applications, one for each argument.
     pub(super) calls: Vec<[u32; 2]>,
@@ -54,7 +54,7 @@ pub(super) struct Elab {
 /// How many places of branches and calls [`Elab`] has.
 #[derive(Clone, Copy)]
 pub(super) struct Noted {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     branches: usize,
     calls: usize,
 }
@@ -62,7 +62,7 @@ pub(super) struct Noted {
 impl Elab {
     pub(super) fn noted(&self) -> Noted {
         Noted {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             branches: self.branches.len(),
             calls: self.calls.len(),
         }
@@ -70,14 +70,14 @@ impl Elab {
 
     /// Drops the places noted since `mark`, whose terms are not kept.
     pub(super) fn forget_since(&mut self, mark: Noted) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.branches.truncate(mark.branches);
         self.calls.truncate(mark.calls);
     }
 
     /// Puts the places noted since `middle` before those from `start` to it.
     pub(super) fn swap_noted(&mut self, start: Noted, middle: Noted) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.branches[start.branches..].rotate_left(middle.branches - start.branches);
         self.calls[start.calls..].rotate_left(middle.calls - start.calls);
     }
@@ -139,7 +139,7 @@ impl Checker<'_> {
             }
             K::FunType => self.index_fun(&children, expected, node, cx),
             K::IfType => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 {
                     let branch_span = |b: Option<&&Node>| {
                         b.map_or([node.range().0, node.range().1], |n| {
@@ -349,7 +349,7 @@ impl Checker<'_> {
         let Some((scrutinee, arms)) = children.split_first() else {
             return reported();
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         for arm in arms {
             cx.branches.push([arm.range().0, arm.range().1]);
         }

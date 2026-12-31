@@ -98,7 +98,7 @@ pub(super) fn unused_locals(
 }
 
 /// Premise binders unused in the proof, its goal and later premises.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn unused_proof_premises(
     module: &Module,
     proof: &Node,

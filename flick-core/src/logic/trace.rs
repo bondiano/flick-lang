@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::defs::Admitted;
 use super::eval::{Env, Machine, Stop, Value};
 use super::show::show;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::show::source_name;
 use super::{Equation, Goal, Ty};
 use crate::source::Span;
@@ -45,13 +45,13 @@ pub(super) fn same_type(a: &Ty, b: &Ty) -> String {
     format!("same_type ({a}) ({b})")
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) struct Trace<'a> {
     pub steps: &'a mut Vec<ProofStep>,
     remaining: u64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl<'a> Trace<'a> {
     pub fn new(steps: &'a mut Vec<ProofStep>) -> Self {
         Self {
@@ -118,7 +118,7 @@ impl<'a> Terms<'a> {
         format!("{left} = {right}")
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn value(&mut self, value: Value) -> String {
         self.read(|_| Ok(value))
     }

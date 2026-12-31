@@ -285,7 +285,7 @@ impl Checker<'_> {
                 };
                 let cname = cname_tok.text(self.text).to_owned();
                 let rep = abi.rep(i);
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 let (record, record_written) = {
                     let written = variant_record_labels_written(variant, self.text);
                     let sorted = written.as_ref().map(|labels| {
@@ -295,7 +295,7 @@ impl Checker<'_> {
                     });
                     (sorted, written)
                 };
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(slim)]
                 let record = variant_record_labels_written(variant, self.text).map(|mut labels| {
                     flick_ir::sort_strings_utf16(&mut labels);
                     labels
@@ -308,7 +308,7 @@ impl Checker<'_> {
                     &cname,
                     rep,
                     record,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     record_written,
                 ) {
                     typing.ir_ctor_fields.insert(cname, cdecl.fields.clone());
@@ -325,7 +325,7 @@ impl Checker<'_> {
                     &name,
                     Rep::Tagged,
                     None,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     None,
                 )
             {
@@ -358,7 +358,7 @@ impl Checker<'_> {
         ctor_name: &str,
         rep: Rep,
         record: Option<Vec<String>>,
-        #[cfg(not(target_arch = "wasm32"))] record_written_order: Option<Vec<String>>,
+        #[cfg(not(slim))] record_written_order: Option<Vec<String>>,
     ) -> Option<ConstructorDecl> {
         let entity = self.env.entity(Namespace::Constructor, ctor_name);
         let scheme = self.env.value(&entity)?;
@@ -416,7 +416,7 @@ impl Checker<'_> {
             constraints,
             fields,
             record,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             record_written_order,
             result_args,
         })

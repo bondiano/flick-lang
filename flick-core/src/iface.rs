@@ -5,12 +5,12 @@
 //! the data and dictionary ABI, summaries of values and fingerprints.
 
 use std::collections::BTreeMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::Form;
 pub use crate::types::Variance;
 use crate::types::{Instance, Lends, ModuleSignature, Type, TypeDef};
@@ -120,7 +120,7 @@ pub struct Export {
     /// Intermediate re-exporting modules through which this entity reached the
     /// exporting module (excluding `entity.module` and the exporting module
     /// itself), so environment preflight checks gated facades in re-export chains.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<String>,
 }
@@ -146,7 +146,7 @@ pub struct SupportType {
 /// A local `let` or `let rec` signature (or explicit annotation) kept on
 /// `Compiled.declarations` for the reference model (`flick-model`). Never
 /// written to published `.iface` files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalScheme {
     /// Enclosing top-level item key (`name`, `instance <name>::<method>`,
@@ -188,7 +188,7 @@ pub struct Interface {
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
     /// Environment condition declared by `@when "..."` before the module header.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// The module's source did not parse in full, so a declaration may have
@@ -268,7 +268,7 @@ pub struct Interface {
     pub targets: Vec<Target>,
     /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
     /// for the reference model; always empty in published `.iface` files.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_schemes: Vec<LocalScheme>,
     /// The state machines the module declares; written by a build. They have
@@ -293,14 +293,14 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
     // where declarations are written, and their comments, change nothing for importers
     bare.source = None;
     bare.docs.clear();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     bare.local_schemes.clear();
     #[cfg(feature = "native-project")]
     bare.machines.clear();
     for export in &mut bare.exports {
         export.at = None;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     for def in bare
         .exports
         .iter_mut()

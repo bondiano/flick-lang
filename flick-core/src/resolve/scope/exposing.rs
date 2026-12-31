@@ -81,7 +81,7 @@ impl Scope<'_> {
             definition: None,
             blocked: def.blocked.clone(),
             at: Some([def.span.start, def.span.end]),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             via: Vec::new(),
         }
     }
@@ -173,7 +173,7 @@ impl Scope<'_> {
 /// when it differs from `export.entity.module` (so multi-hop re-export facades
 /// stay visible to environment preflight).
 fn reexported(export: &Export, via: Option<&str>) -> Export {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let mut out = export.clone();
         if let Some(module) = via
@@ -184,7 +184,7 @@ fn reexported(export: &Export, via: Option<&str>) -> Export {
         }
         out
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         let _ = via;
         export.clone()

@@ -31,7 +31,7 @@ pub struct BackendTagModel {
     pub foreign_spec: ForeignBackendSpec,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl BackendTagModel {
     fn matches_name(&self, name: &str) -> bool {
         self.short == name || self.id == name || self.tags.iter().any(|t| t == name)
@@ -218,7 +218,7 @@ impl NativeOverrideEnv {
 
     /// Whether `a` implies `b` over every valid environment world in this model.
     pub fn implies(&self, a: &when::Expr, b: &when::Expr) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let relevant = {
             let mut relevant = Vec::new();
             for (tag, _) in a.tags().into_iter().chain(b.tags()) {
@@ -228,7 +228,7 @@ impl NativeOverrideEnv {
             }
             relevant
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let relevant: [&str; 0] = [];
         let mut holds = true;
         for backend in &self.backends {
@@ -299,7 +299,7 @@ impl NativeOverrideEnv {
     /// If `cond` is satisfiable in valid worlds of exactly one known backend,
     /// returns that backend's foreign adapter specification.
     pub fn unique_backend_for(&self, cond: &when::Expr) -> Option<&ForeignBackendSpec> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let relevant = {
             let mut relevant = Vec::new();
             for (tag, _) in cond.tags() {
@@ -309,7 +309,7 @@ impl NativeOverrideEnv {
             }
             relevant
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let relevant: [&str; 0] = [];
         let mut found: Option<&ForeignBackendSpec> = None;
         for backend in &self.backends {
@@ -332,14 +332,14 @@ impl NativeOverrideEnv {
         found
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     fn for_each_backend_world(
         &self,
         backend: &BackendTagModel,
         relevant: &[&str],
         visit: &mut dyn FnMut(&[&str]) -> bool,
     ) -> bool {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         {
             let _ = relevant;
             if backend.short == "js" {
@@ -358,7 +358,7 @@ impl NativeOverrideEnv {
                 visit(&["go", "native"]) && visit(&["go", "cgo", "native"])
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             // Collect all hosts targeting this backend (declared hosts override built-ins of the same name).
             let mut hosts: Vec<(&str, Option<when::Expr>, Vec<&str>)> = backend
@@ -396,7 +396,7 @@ impl NativeOverrideEnv {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn enumerate_axes<'a>(
     axes: &'a [AxisTagModel],
     index: usize,

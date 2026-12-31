@@ -493,9 +493,9 @@ impl Loader<'_> {
                 interface: module.interface.clone(),
                 expansion: None,
                 projections: module.projections.clone(),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 parse: None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 syntax: None,
             });
         }

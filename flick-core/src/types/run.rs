@@ -21,7 +21,7 @@ fn checker_in<'a>(
         derived: derived_classes(module.tree, module.text),
         env,
         static_witnesses: context.witnesses,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         module_file: context.module_file,
         store,
         kinds,
@@ -197,7 +197,7 @@ fn finish_run_in_mode<'a>(
     checker.sugar_lints(module.tree);
     checker.attach_e001_mut_fixes(module, imported, context);
     let mut typing = checker.finish_typing_with(context);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if !checker.builtin {
         checker.classes.emit_stats();
     }

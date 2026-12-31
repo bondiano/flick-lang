@@ -18,7 +18,7 @@ pub struct Cert {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
     /// An incomplete or malformed expression encountered by editor recovery.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     Hole(Box<Failure>),
     Refl,
     Symm(Box<Cert>),
@@ -57,12 +57,12 @@ pub fn cert(e: &Expr, lemmas: &[Lemma]) -> Result<Cert, Failure> {
     read::<false>(e, lemmas)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn recover(e: &Expr, lemmas: &[Lemma]) -> Cert {
     read::<true>(e, lemmas).unwrap_or_else(|why| hole(e, why))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn hole(e: &Expr, why: Failure) -> Cert {
     Cert {
         kind: Rule::Hole(Box::new(why)),
@@ -73,7 +73,7 @@ fn hole(e: &Expr, why: Failure) -> Cert {
 fn read<const RECOVER: bool>(e: &Expr, lemmas: &[Lemma]) -> Result<Cert, Failure> {
     let child = |e: &Expr| {
         let found = read::<RECOVER>(e, lemmas);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if RECOVER {
             return Ok(found.unwrap_or_else(|why| hole(e, why)));
         }
@@ -99,7 +99,7 @@ fn read<const RECOVER: bool>(e: &Expr, lemmas: &[Lemma]) -> Result<Cert, Failure
                     Err(_) if RECOVER => continue,
                     Err(why) => return Err(why),
                 };
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if RECOVER && a.guard.is_some() {
                     let proof = hole(
                         &a.body,
@@ -255,7 +255,7 @@ impl Cert {
                 q.lemmas(out);
             }
             Rule::Case(_, arms) => arms.iter().for_each(|(_, p)| p.lemmas(out)),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Rule::Hole(_) => {}
             Rule::Refl | Rule::Fact(_) => {}
         }
@@ -264,7 +264,7 @@ impl Cert {
     /// The terms the certificate writes: what its rules name too.
     pub fn terms<'a>(&'a self, out: &mut Vec<&'a Term>) {
         match &self.kind {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Rule::Hole(_) => {}
             Rule::Refl | Rule::Fact(_) => {}
             Rule::Symm(p) | Rule::Funext(_, p) => p.terms(out),

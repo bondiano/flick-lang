@@ -10,13 +10,13 @@ use std::sync::Arc;
 use super::checking::levels;
 #[cfg(feature = "ide")]
 use super::{Mode, ModuleCache, analyze, analyze_with, run};
-#[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ide", not(slim)))]
 use crate::build::target_preflight;
 #[cfg(feature = "ide")]
 use crate::iface::{Interface, Namespace};
 #[cfg(feature = "ide")]
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-#[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ide", not(slim)))]
 use crate::project::config::BackendEnvironment;
 #[cfg(all(feature = "ide", feature = "native-project"))]
 use crate::project::config::TestConfig;
@@ -69,7 +69,7 @@ impl Host for Memory {
         )
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn handles_service(
         &self,
         _project: &Project,

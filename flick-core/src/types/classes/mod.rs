@@ -33,7 +33,7 @@ pub use coerce::{CoercedMethod, DictCoercion};
 pub use flick_ir::Dict;
 pub(super) use matching::match_type_for_vars;
 pub use matching::{Match, match_type};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -46,7 +46,7 @@ use super::typing::Range;
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 use crate::types::regions;
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(any(test, not(slim)))]
 pub(in crate::types) use solve::CacheCounters;
 #[cfg(test)]
 pub(in crate::types) use solve::CacheMode;
@@ -158,7 +158,7 @@ pub struct Wanted {
     pub order: u32,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Default)]
 pub(in crate::types) struct SolverStats {
     pub enabled: bool,
@@ -177,7 +177,7 @@ pub(in crate::types) struct SolverStats {
     pub max_depth: u64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl SolverStats {
     pub fn record_closure(&self, has_quant: bool) {
         if !self.enabled {
@@ -282,7 +282,7 @@ pub struct State {
     pub(super) unconditional_dup: HashMap<String, HashSet<String>>,
     pub(super) unconditional_discard: HashMap<String, HashSet<String>>,
     required: u32,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) stats: SolverStats,
 }
 
@@ -290,13 +290,13 @@ impl State {
     /// Solver state with tracing-gated timing/counter collection active when a
     /// `DEBUG` subscriber (such as `flick --timings`) is installed.
     pub(in crate::types) fn for_tracing() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             let mut state = Self::default();
             state.stats.enabled = tracing::enabled!(tracing::Level::DEBUG);
             state
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         {
             Self::default()
         }
@@ -308,7 +308,7 @@ impl State {
         self.cache.snapshot_counters()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) fn emit_stats(&self) {
         let counters = self.cache.snapshot_counters();
         self.stats.emit(&counters);

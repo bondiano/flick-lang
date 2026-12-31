@@ -118,11 +118,11 @@ pub fn builtins_of(stages_by_class: bool) -> &'static [Interface] {
 }
 
 fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         Vec::leak(check_builtins_interface_only(stages_by_class))
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         // on one core the pass without bodies would only add to the full check
         if parallel::cores() == 1 {
@@ -152,7 +152,7 @@ fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
 /// what a full check of each module against the ones before it says, on the
 /// available cores: a full check finds the same interfaces
 /// (`interface_only_builtins_match_full_check`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn check_builtins_on_cores(
     stages_by_class: bool,
 ) -> (&'static [Interface], Vec<(&'static str, Vec<Diagnostic>)>) {
@@ -174,7 +174,7 @@ fn check_builtins_on_cores(
 
 /// What `diagnostics`, the full check of the built-in module `i`, mean for
 /// a run, as [`try_builtins`] says it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn problem_of(
     i: usize,
     diagnostics: &mut [Diagnostic],
@@ -217,7 +217,7 @@ pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], Strin
     if let Some(&done) = slot.get() {
         return Ok(done);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if parallel::cores() > 1 {
         let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
         for (name, diagnostics) in reports {
@@ -476,12 +476,12 @@ pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {
 
 #[path = "builtins_lazy.rs"]
 mod lazy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[path = "builtins_parallel.rs"]
 mod parallel;
 
 pub use lazy::check_one_for_lowering;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use parallel::{Checked, check_after};
 
 #[cfg(test)]

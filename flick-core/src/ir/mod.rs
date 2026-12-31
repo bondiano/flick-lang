@@ -13,10 +13,10 @@ mod exports;
 pub mod identity;
 mod lower;
 mod print;
-#[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
+#[cfg(any(not(slim), feature = "native-project"))]
 pub(crate) use flick_backend_support::reach;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use exports::keep_lowered_evidence;
 pub use exports::{exports, fill_exports};
 pub use flick_ir::{
@@ -34,12 +34,12 @@ pub use lower::contracts::{LoweredContract, Reading, lang_types, lower_contracts
 #[cfg(all(test, feature = "contracts", feature = "native-project"))]
 pub(crate) use lower::contracts::{Replayed, replay_tests::lean as replay};
 pub use lower::lower;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use lower::lower_with_local_schemes;
 pub use lower::native::{
     NativeAlternative, native_alternatives, needs_native_selection, select_native,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use lower::proofs::observe_proofs;
 pub use lower::proofs::{
     LoweredProof, Proven, Run, check_proofs, laws_of, lower_proofs, replay_certificates,

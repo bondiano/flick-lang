@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::{Ide, tree};
 use crate::source::FileId;
 use crate::syntax::{cst::Node, kind::SyntaxKind as K};
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 use crate::types::ProofEvidence;
 use crate::types::{
     GoalSyntax, GoalType, LawObligation, ProofInfo, ProofStatus, Range, goal_syntax,
@@ -51,7 +51,7 @@ pub struct ProofView<'a> {
     pub instance: Option<&'a str>,
     pub obligations: &'a [LawObligation],
     pub normalization_steps: Option<u64>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub verification_steps: Option<u64>,
 }
 
@@ -67,9 +67,9 @@ impl Ide<'_> {
             .iter()
             .chain(&module.typing.laws)
             .find(|info| info.at == at)?;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let evidence = module.typing.proof_evidence.iter().find(|e| e.at == at);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let evidence: Option<&ProofEvidence> = None;
         let step_offset = step_offset(declaration, text, offset);
         let step = evidence
@@ -151,7 +151,7 @@ impl Ide<'_> {
             instance: evidence.and_then(|e| e.instance.as_deref()),
             obligations,
             normalization_steps: step.map(|s| s.normalization_steps),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             verification_steps: evidence.and_then(|e| e.verification_steps),
         })
     }

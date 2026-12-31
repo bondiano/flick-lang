@@ -86,7 +86,7 @@ impl Checker<'_> {
                 (b.kind.clone(), arg)
             })
             .collect();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let type_args = if self.skip_ir_types {
             type_args
         } else {

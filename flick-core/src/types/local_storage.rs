@@ -146,7 +146,7 @@ impl Checker<'_> {
         {
             return name.clone();
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Type::Skolem(id) = self.store.resolve(region)
             && let Some(key) = self.typing.scope_skolems.get(&id)
             && let Some(name) = self.typing.storage_blocks.get(key)

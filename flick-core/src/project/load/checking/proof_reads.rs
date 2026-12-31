@@ -79,7 +79,7 @@ impl Checking<'_> {
         let Some(cache) = self.cache else {
             return false;
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if cache.proof_search.is_some() {
             return false;
         }
@@ -87,7 +87,7 @@ impl Checking<'_> {
         if cache.store.is_some() {
             return false;
         }
-        #[cfg(all(target_arch = "wasm32", not(feature = "native-project")))]
+        #[cfg(all(slim, not(feature = "native-project")))]
         let _ = cache;
         self.cached_ir == CachedIr::Kept
             && self.lowers(loaded)

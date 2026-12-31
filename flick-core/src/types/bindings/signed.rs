@@ -15,7 +15,7 @@ impl Checker<'_> {
         scheme: Type,
         explicit: bool,
     ) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.typing
             .pending_local_schemes
             .push((decl.range(), scheme.clone()));

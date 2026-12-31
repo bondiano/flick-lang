@@ -11,10 +11,10 @@ mod prelude;
 use std::cell::OnceCell;
 use std::mem;
 use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::time::Instant;
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(any(test, not(slim)))]
 pub(in crate::types) use cache::CacheCounters;
 #[cfg(test)]
 pub(in crate::types) use cache::CacheMode;
@@ -30,7 +30,7 @@ use super::capability::capability_class;
 use super::matching::{Match, Subst};
 use super::solve_support::AtomicFdResult;
 use super::{Dict, RECORD_CLASSES, Wanted, WantedSite, has_metas, split, which};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::clock::micros;
 use crate::numeric::{Num, default_num};
 use crate::types::env::Instance;
@@ -111,7 +111,7 @@ impl Checker<'_> {
     /// Solves the constraints that can be solved now; with `report`, every
     /// other one is an error, otherwise it waits for more information.
     pub fn solve_classes(&mut self, report: bool) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let started = if self.classes.stats.enabled && !self.classes.stats.timing_entail {
             self.classes.stats.timing_entail = true;
             Some(Instant::now())
@@ -119,7 +119,7 @@ impl Checker<'_> {
             None
         };
         self.solve_classes_inner(report);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(started) = started {
             self.classes.stats.entail_micros = self
                 .classes
@@ -355,7 +355,7 @@ impl Checker<'_> {
 
     /// Whether `c` follows from `givens` and the instances in scope.
     pub fn entails(&mut self, c: &Type, givens: &[Type]) -> Outcome {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let started = if self.classes.stats.enabled && !self.classes.stats.timing_entail {
             self.classes.stats.timing_entail = true;
             Some(Instant::now())
@@ -365,7 +365,7 @@ impl Checker<'_> {
         let givens = self.closure_cached(givens);
         let c = self.canon(c);
         let outcome = self.entail(&c, &givens, &mut Vec::new());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(started) = started {
             self.classes.stats.entail_micros = self
                 .classes
@@ -396,7 +396,7 @@ impl Checker<'_> {
             self.classes.steps = self.classes.steps.saturating_add(1);
         }
         chain.push(c.clone());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.classes.stats.enabled {
             self.classes.stats.entail_calls = self.classes.stats.entail_calls.saturating_add(1);
             if !is_ownership {

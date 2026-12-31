@@ -5,15 +5,15 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::memo::EvalMemo;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::profile::CallCost;
 use super::profile::Profile;
 use crate::logic::conversion::Step;
 use crate::types::Checker;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::env::Form;
 use crate::types::ty::Type;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::ty::{Fun, Index, Term};
 
 /// The default reduction step budget for compilation.
@@ -146,7 +146,7 @@ impl EvalStats {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone)]
 pub(in crate::types) struct SelectedBranch {
     pub(in crate::types) module: String,
@@ -154,7 +154,7 @@ pub(in crate::types) struct SelectedBranch {
     pub(in crate::types) label: &'static str,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone)]
 struct ActiveDiagCall {
     module: String,
@@ -164,7 +164,7 @@ struct ActiveDiagCall {
     args: Vec<Type>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone, Default)]
 pub(in crate::types) struct DiagTrace {
     active: Vec<ActiveDiagCall>,
@@ -176,12 +176,12 @@ pub(in crate::types) struct DiagTrace {
 }
 
 /// How many calls a diagnostic points at.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const DIAG_CALLS: usize = 3;
 
 /// Bounded budget for normalizing arguments shown inside diagnostic traces so
 /// provenance formatting never spends fresh compile-scale budgets per frame.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const DIAG_SHOW_BUDGET: EvalBudget = EvalBudget {
     steps: 1_000,
     depth: 64,
@@ -189,7 +189,7 @@ const DIAG_SHOW_BUDGET: EvalBudget = EvalBudget {
     ..EvalBudget::INTERACTIVE
 };
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 #[derive(Debug, Clone, Default)]
 pub(in crate::types) struct DiagTrace;
 
@@ -221,7 +221,7 @@ pub(in crate::types) struct Fuel<'a> {
     pub(in crate::types) trace: Option<Vec<Step>>,
     pub(super) memo: EvalMemo,
     pub(super) profile: Option<Box<Profile>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) diag: Option<Box<DiagTrace>>,
 }
 
@@ -244,7 +244,7 @@ impl<'a> Fuel<'a> {
             trace: None,
             memo: EvalMemo::default(),
             profile: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             diag: None,
         }
     }
@@ -261,7 +261,7 @@ impl<'a> Fuel<'a> {
 
     pub(in crate::types) fn traced(budget: EvalBudget) -> Self {
         let fuel = Self::with_budget(budget);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let fuel = Fuel {
             diag: Some(Box::default()),
             ..fuel.profiled()
@@ -275,7 +275,7 @@ impl<'a> Fuel<'a> {
     }
 
     /// What was traced of the reduction that `stop` ended, for its diagnostic.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) fn trace_of(&mut self, stop: &Stop) -> Option<&DiagTrace> {
         if let Stop::Budget(kind) = stop {
             let costs = self.costs(*kind, DIAG_CALLS);
@@ -287,7 +287,7 @@ impl<'a> Fuel<'a> {
         self.diag.as_deref()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     #[allow(clippy::unused_self)]
     pub(in crate::types) fn trace_of(&mut self, _stop: &Stop) -> Option<&DiagTrace> {
         None
@@ -411,7 +411,7 @@ impl<'a> Fuel<'a> {
 }
 
 impl Checker<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn format_diag_app(&self, fun: &Fun, args: &[Type]) -> Type {
         let shown_args: Vec<Type> = args
             .iter()
@@ -426,7 +426,7 @@ impl Checker<'_> {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn push_diag_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) {
@@ -444,7 +444,7 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn finish_diag_call(
@@ -485,7 +485,7 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn record_branch(

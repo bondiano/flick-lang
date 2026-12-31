@@ -68,8 +68,8 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn logical_binary(&mut self, node: &Node, op: Token, lhs: &Node, rhs: &Node) -> Type {
         let bool_ = Type::lang(Lang::Bool);
         self.check(lhs, &bool_);

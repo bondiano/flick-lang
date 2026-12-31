@@ -94,10 +94,10 @@ impl Checker<'_> {
             if let Some(dict) = self.try_scoped_hit(probe, chain_len, start_depth) {
                 return EntailCacheBegin::Hit(Outcome::Solved(dict));
             }
-            #[cfg(any(test, not(target_arch = "wasm32")))]
+            #[cfg(any(test, not(slim)))]
             self.record_scoped_miss();
         } else {
-            #[cfg(any(test, not(target_arch = "wasm32")))]
+            #[cfg(any(test, not(slim)))]
             self.record_ground_miss_or_bypass(
                 is_ground,
                 ground_eligible,
@@ -152,7 +152,7 @@ impl Checker<'_> {
         }
         #[cfg(test)]
         self.classes.cache.record_ground_hit();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.classes.stats.enabled {
             self.classes.stats.cache_hits = self.classes.stats.cache_hits.saturating_add(1);
         }
@@ -178,25 +178,25 @@ impl Checker<'_> {
         if self.classes.ground_class_trace.is_some() {
             self.classes.ground_trace_tainted = true;
         }
-        #[cfg(any(test, not(target_arch = "wasm32")))]
+        #[cfg(any(test, not(slim)))]
         self.classes.cache.record_scoped_hit();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.classes.stats.enabled {
             self.classes.stats.cache_hits = self.classes.stats.cache_hits.saturating_add(1);
         }
         Some(dict)
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     fn record_scoped_miss(&mut self) {
         self.classes.cache.record_scoped_miss();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.classes.stats.enabled {
             self.classes.stats.cache_misses = self.classes.stats.cache_misses.saturating_add(1);
         }
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     fn record_ground_miss_or_bypass(
         &mut self,
         is_ground: bool,
@@ -207,7 +207,7 @@ impl Checker<'_> {
         let has_quant = !givens.quant.is_empty();
         if ground_eligible {
             if has_quant && ctx_summary.is_none() {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.classes.stats.enabled {
                     self.classes.stats.cache_bypassed_quant =
                         self.classes.stats.cache_bypassed_quant.saturating_add(1);
@@ -215,14 +215,14 @@ impl Checker<'_> {
             } else {
                 #[cfg(test)]
                 self.classes.cache.record_ground_miss();
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.classes.stats.enabled {
                     self.classes.stats.cache_misses =
                         self.classes.stats.cache_misses.saturating_add(1);
                 }
             }
         } else if is_ground && self.classes.excluding.is_none() && has_quant {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             if self.classes.stats.enabled {
                 self.classes.stats.cache_bypassed_quant =
                     self.classes.stats.cache_bypassed_quant.saturating_add(1);
@@ -323,7 +323,7 @@ impl Checker<'_> {
                         },
                     )
                 {
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     if self.classes.stats.enabled {
                         self.classes.stats.cache_inserts =
                             self.classes.stats.cache_inserts.saturating_add(1);
@@ -343,7 +343,7 @@ impl Checker<'_> {
                     },
                 )
             {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.classes.stats.enabled {
                     self.classes.stats.cache_inserts =
                         self.classes.stats.cache_inserts.saturating_add(1);

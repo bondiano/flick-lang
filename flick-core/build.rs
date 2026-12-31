@@ -47,6 +47,11 @@ use implicit_packages::IMPLICIT_PACKAGES;
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(slim)");
+    let browser = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32");
+    if browser && env::var_os("CARGO_FEATURE_TYPED_IR").is_none() {
+        println!("cargo:rustc-cfg=slim");
+    }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
 
     default_std_version(&output)?;

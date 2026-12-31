@@ -38,8 +38,8 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn open_apply(&mut self, head: &Node, args: &[&Node]) -> (Box<ApplyState>, Type) {
         let since = self.diagnostics.len();
         // a local `forall v. τ^v -> σ` keeps its argument out of its result
@@ -77,8 +77,8 @@ impl Checker<'_> {
         )
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn try_gather_args(
         &mut self,
         head: &Node,
@@ -94,8 +94,8 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn prepare_apply_step(
         &mut self,
         head: &Node,
@@ -144,8 +144,8 @@ impl Checker<'_> {
         }))
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     #[allow(clippy::too_many_arguments)]
     #[expect(
         clippy::boxed_local,
@@ -225,8 +225,8 @@ impl Checker<'_> {
         self.ownership_partial_apply(next, argument)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     #[allow(clippy::too_many_arguments)]
     fn apply_non_fun(
         &mut self,
@@ -251,8 +251,8 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn close_apply(
         &mut self,
         head: &Node,

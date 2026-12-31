@@ -5,7 +5,7 @@
 //! instance, or of a local dictionary, proves nothing of it.
 
 use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::slice;
 
 use flick_ir::{Dict, Expr, ExprKind};
@@ -14,30 +14,30 @@ use super::named::{Reading, named};
 use super::{Field, Proven, statement};
 use crate::diagnostics::Diagnostic;
 use crate::logic::{self, Arg, Cert, Failure, Lemma, Rule, Statement, Term, Ty};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::logic::{
     CandidateVerdict, LemmaAliases, ProofSearchRequest, ProofSearchResult, ProofSearchStatus,
     SEARCH_CANDIDATES, SEARCH_NORMALIZATION, SEARCH_PROBE_STEPS,
 };
 use crate::source::Span;
 use crate::types::{Bundle, GoalType};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::{LawObligation, ProofEvidence, ProofStatus};
 
 /// The laws of a class, by its module and name; `None` where its module's
 /// laws are not available to the run.
 pub type Laws<'a, 'p> = &'a dyn Fn(&str, &str) -> Option<Vec<&'p Proven>>;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const MAX_CANDIDATES: usize = 192;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const MAX_NORMALIZATION: u64 = 12_000;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const LEMMAS_PER_FIELD: usize = 64;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const CHECKED_PER_FIELD: usize = 8;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Clone, Copy)]
 struct CandidateBudget {
     remaining: usize,
@@ -45,13 +45,13 @@ struct CandidateBudget {
     exhausted: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 struct SelectedSearch {
     request: ProofSearchRequest,
     result: Option<ProofSearchResult>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn empty_search(request: &ProofSearchRequest) -> ProofSearchResult {
     ProofSearchResult::empty(if request.is_cancelled() {
         ProofSearchStatus::Cancelled
@@ -71,12 +71,12 @@ pub(super) fn check_bundle(
     laws: Laws<'_, '_>,
     program: &dyn logic::Program,
     lemmas: &[logic::Lemma],
-    #[cfg(not(target_arch = "wasm32"))] mut evidence: Option<(&mut ProofEvidence, &LemmaAliases)>,
-    #[cfg(not(target_arch = "wasm32"))] search: Option<&ProofSearchRequest>,
+    #[cfg(not(slim))] mut evidence: Option<(&mut ProofEvidence, &LemmaAliases)>,
+    #[cfg(not(slim))] search: Option<&ProofSearchRequest>,
 ) -> Vec<Diagnostic> {
     let Some(subject) = &lowered.subject else {
         let why = "its constraint resolved to no dictionary".into();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some((evidence, _)) = evidence {
             evidence.status = ProofStatus::Blocked;
             evidence.failure = Some(lowered.span);
@@ -86,7 +86,7 @@ pub(super) fn check_bundle(
         }
         return vec![invalid(lowered.span, why).diagnostic(&info.name)];
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let (obligations, aliases) = evidence
         .as_mut()
         .map_or((None, None), |(e, a)| (Some(&mut e.obligations), Some(*a)));
@@ -99,19 +99,19 @@ pub(super) fn check_bundle(
         program,
         lemmas,
         out: Vec::new(),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         obligations,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         aliases,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         params: &lowered.params,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         budget: CandidateBudget {
             remaining: MAX_CANDIDATES,
             normalization: MAX_NORMALIZATION,
             exhausted: false,
         },
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         search: search.cloned().map(|request| SelectedSearch {
             request,
             result: None,
@@ -121,7 +121,7 @@ pub(super) fn check_bundle(
     let Checking {
         used,
         mut out,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         search,
         ..
     } = checking;
@@ -130,7 +130,7 @@ pub(super) fn check_bundle(
         out.push(invalid(field.span, why));
     }
     let diagnostics: Vec<_> = out.iter().map(|f| f.diagnostic(&info.name)).collect();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some((evidence, _)) = evidence {
         evidence.status = out
             .first()
@@ -148,7 +148,7 @@ pub(super) fn check_bundle(
     diagnostics
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn observe_bundle(
     proof: &Proven,
     bundle: &Bundle,
@@ -181,15 +181,15 @@ struct Checking<'a, 'p> {
     program: &'a dyn logic::Program,
     lemmas: &'a [logic::Lemma],
     out: Vec<Failure>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     obligations: Option<&'a mut Vec<LawObligation>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     aliases: Option<&'a LemmaAliases>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     params: &'a [String],
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     budget: CandidateBudget,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     search: Option<SelectedSearch>,
 }
 
@@ -249,9 +249,9 @@ impl Checking<'_, '_> {
             self.used[i] = true;
             &self.fields[i]
         });
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let mut shown = None;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let mut verification_steps = None;
         let result = if let Some(field) = field {
             self.law(
@@ -259,11 +259,11 @@ impl Checking<'_, '_> {
                 bundle,
                 dict,
                 field,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 (&mut shown, &mut verification_steps),
             )
         } else {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             if self.obligations.is_some() {
                 shown = self
                     .law_statement(law, bundle, dict)
@@ -278,7 +278,7 @@ impl Checking<'_, '_> {
                 ),
             ))
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let suggestions = {
             let mut budget = self.budget;
             let suggestions = self.candidates(law, bundle, dict, &mut budget, None);
@@ -288,7 +288,7 @@ impl Checking<'_, '_> {
             }
             suggestions
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(obligations) = &mut self.obligations {
             obligations.push(LawObligation {
                 path: path.to_vec(),
@@ -353,10 +353,10 @@ impl Checking<'_, '_> {
         bundle: &Bundle,
         dict: &Dict,
         field: &Field,
-        #[cfg(not(target_arch = "wasm32"))] (shown, cost): (&mut Option<String>, &mut Option<u64>),
+        #[cfg(not(slim))] (shown, cost): (&mut Option<String>, &mut Option<u64>),
     ) -> Result<(), Failure> {
         let statement = self.law_statement(proved, bundle, dict)?;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.obligations.is_some() {
             *shown = Some(logic::show_goal(&statement.goal));
         }
@@ -374,7 +374,7 @@ impl Checking<'_, '_> {
         };
         let cert = law_certificate(proved, &statement, lemma, field.span, field.value.span)?;
         let data = self.law_data(proved);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.obligations.is_some() {
             return logic::prove_counted(&statement, &cert, &data, self.program, self.lemmas, cost);
         }
@@ -387,7 +387,7 @@ impl Checking<'_, '_> {
         data
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn candidates(
         &self,
         proved: &Proven,
@@ -464,7 +464,7 @@ impl Checking<'_, '_> {
         found
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn search_field(&mut self, proved: &Proven, bundle: &Bundle, dict: &Dict, field: &Field) {
         let Some(search) = &self.search else {
             return;
@@ -657,7 +657,7 @@ fn renames<'a>(ours: &'a Ty, theirs: &'a Ty, renaming: &mut Vec<(&'a str, &'a st
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;

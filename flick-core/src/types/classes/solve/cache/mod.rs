@@ -28,7 +28,7 @@ mod remap;
 mod template;
 mod walk;
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(any(test, not(slim)))]
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -70,7 +70,7 @@ pub(in crate::types) enum CacheMode {
 }
 
 /// Deterministic solver cache counters for native telemetry and tests.
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(any(test, not(slim)))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::types) struct CacheCounters {
     pub closure_hits: u64,
@@ -301,13 +301,13 @@ pub(in crate::types::classes) struct SolverCache {
     closure: RefCell<ClosureCache>,
     ground: GroundCache,
     scoped: ScopedCache,
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     closure_hits: Cell<u64>,
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     closure_evictions: Cell<u64>,
     #[cfg(test)]
     closure_env_clears: Cell<u64>,
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     counters: CacheCounters,
 }
 
@@ -352,11 +352,11 @@ impl SolverCache {
         if inserted {
             self.counters.ground_inserts = self.counters.ground_inserts.saturating_add(1);
         }
-        #[cfg(any(test, not(target_arch = "wasm32")))]
+        #[cfg(any(test, not(slim)))]
         if evicted {
             self.counters.evictions = self.counters.evictions.saturating_add(1);
         }
-        #[cfg(all(not(test), target_arch = "wasm32"))]
+        #[cfg(all(not(test), slim))]
         let _ = evicted;
         inserted
     }
@@ -365,19 +365,19 @@ impl SolverCache {
         self.scoped.get(key)
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     fn record_scoped_hit(&mut self) {
         self.counters.scoped_hits = self.counters.scoped_hits.saturating_add(1);
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     fn record_scoped_miss(&mut self) {
         self.counters.scoped_misses = self.counters.scoped_misses.saturating_add(1);
     }
 
     fn insert_scoped(&mut self, key: ScopedKey, entry: ScopedEntry) -> bool {
         let (inserted, evicted) = self.scoped.insert(key, entry);
-        #[cfg(any(test, not(target_arch = "wasm32")))]
+        #[cfg(any(test, not(slim)))]
         {
             if inserted {
                 self.counters.scoped_inserts = self.counters.scoped_inserts.saturating_add(1);
@@ -386,7 +386,7 @@ impl SolverCache {
                 self.counters.evictions = self.counters.evictions.saturating_add(1);
             }
         }
-        #[cfg(all(not(test), target_arch = "wasm32"))]
+        #[cfg(all(not(test), slim))]
         let _ = evicted;
         inserted
     }
@@ -405,7 +405,7 @@ impl SolverCache {
         {
             let cache = self.closure.borrow();
             if let Some(hit) = cache.get_last(env_generation, givens, local, equalities) {
-                #[cfg(any(test, not(target_arch = "wasm32")))]
+                #[cfg(any(test, not(slim)))]
                 self.closure_hits
                     .set(self.closure_hits.get().saturating_add(1));
                 return ClosureProbe::Hit(hit);
@@ -444,7 +444,7 @@ impl SolverCache {
         #[cfg(not(test))]
         let _ = cleared;
         if let Some(hit) = cache.get(&key) {
-            #[cfg(any(test, not(target_arch = "wasm32")))]
+            #[cfg(any(test, not(slim)))]
             self.closure_hits
                 .set(self.closure_hits.get().saturating_add(1));
             return ClosureProbe::Hit(hit);
@@ -472,16 +472,16 @@ impl SolverCache {
         #[cfg(not(test))]
         let _ = cleared;
         let evicted = cache.insert(key, value);
-        #[cfg(any(test, not(target_arch = "wasm32")))]
+        #[cfg(any(test, not(slim)))]
         if evicted {
             self.closure_evictions
                 .set(self.closure_evictions.get().saturating_add(1));
         }
-        #[cfg(all(not(test), target_arch = "wasm32"))]
+        #[cfg(all(not(test), slim))]
         let _ = evicted;
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(any(test, not(slim)))]
     pub(in crate::types) fn snapshot_counters(&self) -> CacheCounters {
         let mut out = self.counters;
         out.closure_hits = self.closure_hits.get();

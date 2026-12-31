@@ -7,17 +7,17 @@ use super::defs::{Admitted, Program, admit};
 use super::eval::{Env, Machine, Nf, STEPS, Stop, Value, distinct};
 use super::show::show;
 use super::term::{Pat, Refused, TUPLES, Term};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::trace::{ProofStep, Trace};
 use super::{Arg, Cert, Data, Equation, Failure, Goal, Lemma, Rule, Statement, Ty};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::{LemmaAliases, ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 use crate::source::Span;
 
 mod cases;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod search;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod suggest;
 
 struct Checker<'a> {
@@ -36,19 +36,19 @@ struct Checker<'a> {
     facts: Vec<(Rc<str>, Equation)>,
     steps: u64,
     fresh: u32,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     trace: Option<Trace<'a>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     observing: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     suggestions: Option<suggest::Candidates<'a>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     probing: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     capture: Option<search::Capture<'a>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Clone, Copy)]
 enum Site {
     Expected,
@@ -91,7 +91,7 @@ impl GoalOrigin {
 }
 
 #[derive(Default)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) struct Observation<'a> {
     pub trace: Option<&'a mut Vec<ProofStep>>,
     pub aliases: Option<&'a LemmaAliases>,
@@ -104,7 +104,7 @@ pub(super) fn prove(
     data: &Data,
     program: &dyn Program,
     lemmas: &[Lemma],
-    #[cfg(not(target_arch = "wasm32"))] observation: Observation<'_>,
+    #[cfg(not(slim))] observation: Observation<'_>,
 ) -> Result<(), Failure> {
     let defs = admit_certificate(statement, proof, program, lemmas)?;
     let mut checker = Checker {
@@ -117,20 +117,20 @@ pub(super) fn prove(
         facts: Vec::new(),
         steps: STEPS,
         fresh: 0,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         trace: observation.trace.map(Trace::new),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         observing: false,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         suggestions: observation
             .aliases
             .map(|aliases| suggest::Candidates::new(program, aliases)),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         probing: false,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         capture: None,
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some(cost) = observation.cost {
         let result = checker.statement(statement, proof);
         *cost = Some(STEPS - checker.steps);
@@ -139,7 +139,7 @@ pub(super) fn prove(
     checker.statement(statement, proof)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Probe {
     Accepted,
@@ -147,7 +147,7 @@ pub(crate) enum Probe {
     Exhausted,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn probe(
     statement: &Statement,
     proof: &Cert,
@@ -177,7 +177,7 @@ pub(super) fn probe(
         observing: false,
         suggestions: None,
         probing: true,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         capture: None,
     };
     let checked = kernel.statement(statement, proof);
@@ -257,7 +257,7 @@ impl Checker<'_> {
                 super::conversion::check(conversion, proof.span)
             }
             Goal::SameType(a, b) => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 self.record(proof.span, Err((a, b)), Site::Expected);
                 self.admit(a, statement.span)?;
                 self.admit(b, statement.span)?;
@@ -286,7 +286,7 @@ impl Checker<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn observe(
     statement: &Statement,
     proof: &Cert,
@@ -310,7 +310,7 @@ pub(super) fn observe(
         suggestions: suggestions
             .map(|(program, aliases)| suggest::Candidates::new(program, aliases)),
         probing: false,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         capture: None,
     };
     match &statement.goal {
@@ -324,7 +324,7 @@ pub(super) fn observe(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn search_proof(
     statement: &Statement,
     proof: Option<&Cert>,
@@ -527,7 +527,7 @@ impl Checker<'_> {
         if l == r {
             return Ok(());
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self.probing {
             return invalid(span, "the candidate does not close its goal");
         }
@@ -546,7 +546,7 @@ impl Checker<'_> {
 
     /// Checks that a supplied equation is the required one, in the same
     /// order and budget as normalization of its two sides.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(slim, inline(never))]
     fn match_equation(
         &mut self,
         provided: &Equation,
@@ -558,7 +558,7 @@ impl Checker<'_> {
             let supplied = self.nf(supplied, span)?;
             let expected = self.nf(expected, span)?;
             if supplied != expected {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.probing {
                     return invalid(span, "the candidate does not close its goal");
                 }
@@ -583,19 +583,19 @@ impl Checker<'_> {
         Ok(())
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     fn is_observing(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.observing
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         {
             false
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn record(
         &mut self,
         span: Span,
@@ -619,12 +619,12 @@ impl Checker<'_> {
         Some(i)
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     fn check(&mut self, goal: &Equation, cert: &Cert, origin: GoalOrigin) -> Result<(), Failure> {
         self.check_rule(goal, cert, origin)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn check(&mut self, goal: &Equation, cert: &Cert, origin: GoalOrigin) -> Result<(), Failure> {
         if self
             .capture
@@ -667,7 +667,7 @@ impl Checker<'_> {
     ) -> Result<(), Failure> {
         let span = cert.span;
         match &cert.kind {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Rule::Hole(why) => Err((**why).clone()),
             Rule::Refl => self.check_equality(&goal.left, &goal.right, span, origin),
             Rule::Symm(p) => self.check(&goal.swapped(), p, origin),
@@ -753,12 +753,12 @@ impl Checker<'_> {
     }
 
     /// The equation a proof proves, where it can be read off the proof.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     fn synth(&mut self, cert: &Cert) -> Result<Equation, Failure> {
         self.synth_rule(cert)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn synth(&mut self, cert: &Cert) -> Result<Equation, Failure> {
         let from = self.steps;
         let eq = self.synth_rule(cert)?;
@@ -773,7 +773,7 @@ impl Checker<'_> {
 
     fn synth_rule(&mut self, cert: &Cert) -> Result<Equation, Failure> {
         match &cert.kind {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Rule::Hole(why) => Err((**why).clone()),
             Rule::Fact(h) => self.fact(h, cert.span),
             Rule::Lemma(name, args) => self.lemma(name, args, cert.span).map(|(eq, _)| eq),

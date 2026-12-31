@@ -34,7 +34,7 @@ fn native_backend_tags() -> BackendTags {
         handled_services: Vec::new(),
         foreign_adapters: Vec::new(),
         type_form_attributes: Vec::new(),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         value_abi: None,
     }
 }
@@ -78,7 +78,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             )],
             foreign_adapters: js.adapters,
             type_form_attributes: js.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: js.value_abi,
         },
         BackendTags {
@@ -99,7 +99,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             )],
             foreign_adapters: go.adapters,
             type_form_attributes: go.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: go.value_abi,
         },
         BackendTags {
@@ -113,7 +113,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             handled_services: Vec::new(),
             foreign_adapters: Vec::new(),
             type_form_attributes: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: None,
         },
         native_backend_tags(),
@@ -126,7 +126,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             handled_services: Vec::new(),
             foreign_adapters: vm.adapters,
             type_form_attributes: vm.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: vm.value_abi,
         },
     ]
@@ -142,7 +142,7 @@ pub(super) fn select_foreign_backend(
     {
         return (found.foreign_spec(), true);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some(env) = target_override.and_then(|o| o.environment.as_ref())
         && let Some(found) = backends
             .iter()
@@ -160,7 +160,7 @@ pub(super) fn select_foreign_backend(
                     backend_id: pkg.id.clone(),
                     adapters: Vec::new(),
                     type_form_attributes: Vec::new(),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     value_abi: None,
                 },
                 false,

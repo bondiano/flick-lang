@@ -53,9 +53,9 @@ fn replay(module: &str, proof: &str, run: &Run) -> Result<(), String> {
         &program,
         &mut lemmas,
         None,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         None,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         None,
     );
     let laws = |m: &str, c: &str| class_laws(run, module, proofs, m, c);
@@ -65,9 +65,9 @@ fn replay(module: &str, proof: &str, run: &Run) -> Result<(), String> {
         &laws,
         &program,
         &lemmas,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         None,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         None,
     );
     failed.first().map_or(Ok(()), |d| Err(d.message.clone()))

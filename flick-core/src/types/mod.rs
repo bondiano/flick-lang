@@ -24,7 +24,7 @@ mod bindings;
 mod braced_branch;
 mod builtin_sources;
 mod builtins;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod c_forms;
 #[cfg(test)]
 mod cache_test_support;
@@ -67,11 +67,11 @@ mod infer;
 mod inline_hints;
 mod instances;
 mod interpolation;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_type_decl_helpers;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_type_decls;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_types;
 mod irrefutable;
 mod kind_query;
@@ -157,7 +157,7 @@ mod variance;
 mod watched;
 pub mod wire;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 use crate::plugin::expansion::Expansion;
 pub use crate::syntax::structure::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
@@ -166,7 +166,7 @@ pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use builtins::{Checked, check_after};
 pub use builtins::{
     STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
@@ -174,7 +174,7 @@ pub use builtins::{
     install_builtins, install_builtins_of_both, official_modules_named, sees_module, std_prelude,
     try_builtins,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use builtins::{check_builtins_interface_only, problem_of};
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
@@ -218,7 +218,7 @@ pub(crate) use lints::canonical::{
 };
 #[cfg(feature = "ide")]
 pub(crate) use local_storage::{field_payload, stored_record};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
 pub use own::{

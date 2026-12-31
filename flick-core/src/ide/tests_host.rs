@@ -1,18 +1,18 @@
 use std::collections::BTreeMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::sync::Arc;
 
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::plugin::Expander;
 use crate::project::Host;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::PackageSelection;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::test_ui;
 
 pub(super) struct Memory(pub(super) BTreeMap<PathBuf, String>);
@@ -27,7 +27,7 @@ impl Host for Memory {
     // UI fixtures load the real package as virtual sources without its
     // manifest. As in the playground, the selected std supplies its prelude.
     // Other IDE fixtures exercise the imports of their own project.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn package_selection(&self) -> Option<PackageSelection> {
         self.0
             .values()
@@ -39,7 +39,7 @@ impl Host for Memory {
         if let Some(t) = self.0.get(path) {
             return Ok(t.clone().into_bytes());
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if path.starts_with(test_ui::src_dir()) {
             return fs::read(path);
         }
@@ -53,7 +53,7 @@ impl Host for Memory {
             .to_string()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn plugin(
         &self,
         package: &str,
@@ -66,17 +66,17 @@ impl Host for Memory {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
         vec![("ui".to_owned(), None)]
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
         vec![("ui".to_owned(), test_ui::src_dir())]
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn virtual_package_trusted(&self, package: &str) -> bool {
         package == "ui"
     }

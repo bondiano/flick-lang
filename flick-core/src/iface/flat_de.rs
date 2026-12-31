@@ -22,7 +22,7 @@ struct RawExport {
     blocked: Option<String>,
     #[serde(default)]
     at: Option<[u32; 2]>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default)]
     via: Vec<String>,
 }
@@ -42,7 +42,7 @@ impl<'de> Deserialize<'de> for Export {
             definition: raw.definition,
             blocked: raw.blocked,
             at: raw.at,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             via: raw.via,
         })
     }

@@ -24,6 +24,8 @@ native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml
 # verification of function contracts in `PureTotalV2`, which `flick prove`
 # is the only caller of; off in browser builds
 contracts = []
+# types in the IR of a browser build, which has them left out for its size
+typed-ir = ["flick-backend-support/typed-ir"]
 # std in the binary, for a host with no packages: the playground
 embedded-std = []
 # first-party contributed commands (`std`'s `schema export`); off in browser builds

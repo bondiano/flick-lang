@@ -480,7 +480,7 @@ impl Encoder<'_> {
             blocked,
             // Presentation/re-export path metadata, excluded from semantic contract.
             at: _,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
                 via: _,
         } = export;
         Ok(CborValue::Array(vec![

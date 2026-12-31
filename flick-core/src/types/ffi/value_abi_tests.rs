@@ -299,7 +299,7 @@ foreign pure make_idle from "./owner.mjs" "make_idle"
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[test]
 fn value_abi_markdown_renderer_outputs_en_and_ru_tables_from_data() {
     use crate::types::ffi::{DocLocale, render_value_abi_markdown, replace_value_abi_block};
@@ -323,7 +323,7 @@ fn value_abi_markdown_renderer_outputs_en_and_ru_tables_from_data() {
     assert!(synced.contains("| `int` | `Int` | `number` | `none` | `both` |"));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[test]
 fn value_abi_markdown_renderer_preserves_non_js_backend_notes_and_footer() {
     use crate::types::ffi::{DocLocale, render_value_abi_markdown};

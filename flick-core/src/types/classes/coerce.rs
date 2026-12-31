@@ -26,9 +26,9 @@ pub struct CoercedMethod {
     pub lift: Option<DataLift>,
     pub source_ty: Type,
     pub target_ty: Type,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub source_ir: Option<flick_ir::TypeRef>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub target_ir: Option<flick_ir::TypeRef>,
 }
 
@@ -164,9 +164,9 @@ impl Checker<'_> {
                 lift,
                 source_ty: src_ty,
                 target_ty: dst_ty,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 source_ir: None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 target_ir: None,
             });
         }

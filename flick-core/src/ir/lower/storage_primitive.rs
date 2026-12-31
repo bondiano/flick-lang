@@ -255,9 +255,9 @@ impl Lower<'_> {
         let span = Span::new(self.file, key.0, key.1);
         let owner = self.argument(args[0]);
         let callback = self.argument(args[1]);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.record_borrow_evidence(&region, exclusive);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = exclusive;
         let borrow = Expr::with_ty(
             ExprKind::Storage(Box::new(StorageExpr {
@@ -272,7 +272,7 @@ impl Lower<'_> {
     }
 
     /// Records lowered `borrow_owned` / `borrow_read` evidence for backend consumers (`#1678`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) fn record_borrow_evidence(&mut self, region: &str, exclusive: bool) {
         if !self.current_item.is_empty() {
             let fact = if exclusive {

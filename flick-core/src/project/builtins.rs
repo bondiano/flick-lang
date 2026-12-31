@@ -3,25 +3,25 @@
 
 use std::sync::OnceLock;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::ir::builtins::bundle_loaded;
 pub use crate::ir::builtins::{
     BuiltinModules, BuiltinSource, LoadBuiltinEdges, LoweredBuiltin, builtin_bundle_of,
     builtin_declarations, builtin_edges_cached, builtin_laws, builtin_module_at, builtin_module_of,
     builtin_modules, builtin_modules_of,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use crate::ir::builtins::{LoadOneBuiltin, try_builtin_bundle};
 use crate::ir::builtins::{ModuleStore, keep_module_store};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::target_preflight::BuiltinPreflight;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::world::PerWorld;
 
 /// What environment preflight reads of the built-in modules. A loaded bundle
 /// is read as it is; otherwise the summary a host kept spares loading the
 /// whole lowered standard library, which an editor otherwise holds for good.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn builtin_preflight_of(stages_by_class: bool) -> &'static BuiltinPreflight {
     static KEPT: [PerWorld<BuiltinPreflight>; 2] = [PerWorld::new(), PerWorld::new()];
     KEPT[usize::from(stages_by_class)].get_or_init(|| {
@@ -45,12 +45,12 @@ pub fn builtin_preflight_of(stages_by_class: bool) -> &'static BuiltinPreflight 
 pub struct BuiltinStore {
     pub load: fn(bool) -> Option<BuiltinModules>,
     pub save: fn(bool, &BuiltinModules),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub load_one: Option<LoadOneBuiltin>,
     pub load_edges: Option<LoadBuiltinEdges>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub load_preflight: fn(bool) -> Option<BuiltinPreflight>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub save_preflight: fn(bool, &BuiltinPreflight),
 }
 
@@ -60,7 +60,7 @@ pub fn keep_builtin_modules(store: BuiltinStore) -> bool {
     let modules = ModuleStore {
         load: store.load,
         save: store.save,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         load_one: store.load_one,
         load_edges: store.load_edges,
     };

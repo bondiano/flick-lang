@@ -44,12 +44,12 @@ pub struct ProofEvidence {
     pub status: ProofStatus,
     pub failure: Option<Span>,
     /// Normalization spent by certificate verification for this declaration.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub verification_steps: Option<u64>,
     pub steps: Vec<logic::ProofStep>,
     /// Checked terms at the declaration goal, including when the body is empty.
     pub header_suggestions: Vec<String>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub search: Option<logic::ProofSearchResult>,
     /// Checked lemmas visible before this declaration, using source qualifiers.
     pub lemmas: Vec<String>,
@@ -66,7 +66,7 @@ pub enum ProofStatus {
     BudgetExhausted,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl ProofStatus {
     pub(crate) fn of_failure(failure: &logic::Failure) -> Self {
         match failure.cause() {
@@ -87,7 +87,7 @@ pub struct LawObligation {
     pub status: ProofStatus,
     pub statement: Option<String>,
     pub range: Option<Range>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub verification_steps: Option<u64>,
     /// Checked lemma names for this law of exactly the selected instance.
     pub suggestions: Vec<String>,

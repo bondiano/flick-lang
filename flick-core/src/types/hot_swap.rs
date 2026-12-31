@@ -172,7 +172,7 @@ pub(in crate::types) fn standalone_checker<'a>(
         derived: Vec::new(),
         env,
         static_witnesses: &[],
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         module_file: None,
         store,
         kinds,

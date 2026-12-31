@@ -1,6 +1,6 @@
 //! Recording typing facts on `Checker::typing` during type checking.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::Typing;
 use super::{Range, Ref, range};
 use crate::iface::Entity;
@@ -56,7 +56,7 @@ impl Checker<'_> {
     /// The type of a value code generation makes at `at` without a node of
     /// its own, when it is a type constructor on its own.
     pub fn note_value(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing.pending_ir_values.push((at, ty.clone()));
         }
@@ -66,70 +66,70 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn note_ir_value(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing.pending_ir_values.push((at, ty.clone()));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, ty);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn record_type_args(&mut self, at: Range, args: Vec<(Kind, Type)>) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types && !args.is_empty() {
             self.typing.pending_type_args.push((at, args));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, args);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn record_con_use(
         &mut self,
         at: Range,
         entity: Entity,
         args: Vec<(Kind, Type)>,
     ) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing.pending_con_uses.push((at, entity, args));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, entity, args);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn record_coercion_target(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing.pending_coercion_targets.push((at, ty.clone()));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, ty);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn record_data_lift_target(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing.pending_data_lift_targets.push((at, ty.clone()));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, ty);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     pub(in crate::types) fn record_ir_local_scheme(&mut self, at: Range, scheme: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.typing
                 .pending_ir_local_schemes
                 .push((at, scheme.clone()));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = (at, scheme);
     }
 
@@ -174,7 +174,7 @@ impl Checker<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl Typing {
     /// Drops all IR-lowering type tables once lowering has consumed them (so
     /// cached editor/analysis outputs do not retain them in memory).

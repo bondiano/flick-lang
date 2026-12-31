@@ -74,7 +74,7 @@ pub(super) use graph::levels;
 pub struct ModuleCache {
     /// The live imports of each synthetic phrase during a REPL check.
     pub(crate) repl_imports: BTreeMap<String, ReplSchemes>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
     entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
     /// One comparison key per package module, shared by its importers and
@@ -114,7 +114,7 @@ type ContractView = (
 
 impl ModuleCache {
     /// A private analysis cache for one explicitly requested proof search.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn for_proof_search(path: PathBuf, request: types::ProofSearchRequest) -> Self {
         Self {
             proof_search: Some((path, request)),
@@ -122,7 +122,7 @@ impl ModuleCache {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn proof_search(&self, path: &Path) -> Option<&types::ProofSearchRequest> {
         let (target, request) = self.proof_search.as_ref()?;
         (target == path
@@ -234,11 +234,11 @@ struct Key {
     /// role table the module is checked against, which a host serving
     /// projects of several worlds tells apart.
     world: Option<u64>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     foreign_backend: types::ForeignBackendSpec,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     validate_foreign_metadata: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     native_overrides: types::NativeOverrideEnv,
     lower: bool,
     stages_by_class: bool,
@@ -331,12 +331,12 @@ impl Loader<'_> {
             plugin_attributes: &self.plugin_attributes,
             stages_by_class: self.stages_by_class,
             env_ctx: self.env_ctx,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             package_when: self.package_when,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             own_package_when: self.own_package_when,
             lowered: self.lowered.as_deref().unwrap_or(&[]),
-            #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ide", not(slim)))]
             observe_proofs: self.mode == super::Mode::Analyze,
             proving: self.modules.iter().any(Loaded::has_proofs) || self.has_selected_contracts(),
             prove_contracts,

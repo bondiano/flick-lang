@@ -254,14 +254,14 @@ impl Checker<'_> {
 
     /// One call with exactly the arguments it takes.
     fn index_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let pushed = fuel.diag.is_some() && matches!(fun, Fun::Let { .. });
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if pushed {
             self.push_diag_call(fun, args, fuel);
         }
         let result = self.index_call_body(fun, args, fuel);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if fuel.diag.is_some() {
             self.finish_diag_call(fun, args, pushed, result.is_err(), fuel);
         }
@@ -354,7 +354,7 @@ impl Checker<'_> {
                 if fuel.trace.is_some() {
                     fuel.push_step(Step::Branch(taken));
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 self.record_branch(
                     term,
                     usize::from(!taken),
@@ -383,7 +383,7 @@ impl Checker<'_> {
                             if fuel.trace.is_some() {
                                 fuel.push_step(Step::Arm(i));
                             }
-                            #[cfg(not(target_arch = "wasm32"))]
+                            #[cfg(not(slim))]
                             self.record_branch(term, i, "selected this `match` arm", fuel);
                             return self.index_eval(body, &bound, fuel);
                         }

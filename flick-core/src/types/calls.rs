@@ -356,8 +356,8 @@ impl Checker<'_> {
         ty
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn apply_written_first(&mut self, head: &Node, args: &[&Node]) -> Option<Type> {
         (!args.is_empty() && applied_where_written(head)).then(|| {
             let argument = self.infer(args[0]);
@@ -366,8 +366,8 @@ impl Checker<'_> {
         })
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn apply_meta(
         &mut self,
         head: &Node,
@@ -393,8 +393,8 @@ impl Checker<'_> {
         Ok(result)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn finish_apply(
         &mut self,
         head: &Node,

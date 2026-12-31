@@ -1,26 +1,26 @@
 //! Lowered built-ins and the exact text whose offsets their spans use.
 
 use std::borrow::Cow;
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 use std::cell::RefCell;
 use std::sync::{Arc, LazyLock, OnceLock};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use tracing::debug;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::clock::{micros, timed};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::diagnostics::Diagnostic;
 use crate::iface::Interface;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::plugin::derive::builtin_expansion;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::resolve;
 use crate::source::FileId;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::source::SourceMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::syntax;
 use crate::world::PerWorld;
 use crate::{ir, types};
@@ -117,7 +117,7 @@ impl LoweredBuiltin {
 }
 
 fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
             let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
@@ -137,7 +137,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
         })
         .expect("built-in index checked")
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let sources_table = types::builtin_sources();
         let (name, text) = sources_table[idx];
@@ -199,7 +199,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn builtin_from_bundle(bundle: &BuiltinModules, idx: usize) -> LoweredBuiltin {
     let mut module = bundle.modules[idx].clone();
     module.each_span_mut(&mut |span| span.file = FileId::new(0));
@@ -227,7 +227,7 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
         return None;
     }
     let build_one = || build_builtin_module(idx, stages_by_class);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         thread_local! {
             static SLOTS: RefCell<[Vec<Option<&'static LoweredBuiltin>>; 2]> =
@@ -253,7 +253,7 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
         });
         Some(leaked)
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         static SLOTS: [PerWorld<Vec<OnceLock<LoweredBuiltin>>>; 2] =
             [PerWorld::new(), PerWorld::new()];
@@ -299,9 +299,9 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
         if let Some(kept) = store.and_then(|store| (store.load)(stages_by_class)) {
             return kept;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let modules = lower_builtins(stages_by_class);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let modules = lower_builtins(stages_by_class).unwrap_or_else(|problem| panic!("{problem}"));
         if let Some(store) = store {
             (store.save)(stages_by_class, &modules);
@@ -312,7 +312,7 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
 
 /// [`types::try_builtins`] for a run that goes on to read the bundle: one
 /// full check of each module both finds what is wrong with it and lowers it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface], String> {
     let interfaces = types::check_builtins_interface_only(stages_by_class);
     types::install_builtins(stages_by_class, interfaces);
@@ -327,7 +327,7 @@ pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface],
 }
 
 pub type BuiltinEdges = Vec<Vec<usize>>;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub type LoadOneBuiltin = fn(bool, usize) -> Option<LoweredBuiltin>;
 pub type LoadBuiltinEdges = fn(bool) -> Option<BuiltinEdges>;
 
@@ -343,7 +343,7 @@ pub fn builtin_edges_cached(stages_by_class: bool) -> Option<BuiltinEdges> {
 pub(crate) struct ModuleStore {
     pub(crate) load: fn(bool) -> Option<BuiltinModules>,
     pub(crate) save: fn(bool, &BuiltinModules),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(crate) load_one: Option<LoadOneBuiltin>,
     pub(crate) load_edges: Option<LoadBuiltinEdges>,
 }
@@ -357,7 +357,7 @@ pub(crate) fn keep_module_store(store: ModuleStore) -> bool {
 
 /// Whether this world has lowered or loaded the bundle of this checking
 /// mode already.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn bundle_loaded(stages_by_class: bool) -> bool {
     MODULES[usize::from(stages_by_class)].get().is_some()
 }
@@ -386,7 +386,7 @@ pub fn builtin_declarations() -> &'static [Arc<Interface>] {
     &builtin_bundle_of(false).declarations
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
     let (mut modules, mut sources, mut alternatives, mut declarations) =
         (vec![], vec![], vec![], vec![]);
@@ -413,7 +413,7 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
 
 /// What lowering one built-in module makes, before its spans name its place
 /// in the bundle.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 struct Lowered {
     file: FileId,
     source: BuiltinSource,
@@ -425,7 +425,7 @@ struct Lowered {
 /// Checks each built-in module against the interfaces before it, on the
 /// available cores, and lowers it; or what the first one that does not check
 /// says.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
     let (bundle, elapsed) = timed(|| {
         let interfaces = types::builtins_of(stages_by_class);

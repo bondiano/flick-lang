@@ -13,13 +13,13 @@ mod ownership;
 mod represented;
 mod retention;
 pub(super) mod spec;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod value_abi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod value_abi_c;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) mod value_abi_doc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) mod value_abi_spec;
 pub use imply::{
     AxisTagModel, BackendTagModel, HostTagModel, NativeOverrideEnv, OverrideSelection,
@@ -30,9 +30,9 @@ pub use spec::{
     AdapterArgKind, AdapterArgSpec, AdapterWordSpec, CORE_FOREIGN_META, CoreForeignMeta,
     ForeignBackendSpec, TypeFormAttrSpec, core_foreign_meta,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use value_abi_doc::{DocLocale, render_value_abi_markdown, replace_value_abi_block};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use value_abi_spec::{
     AbiConversion, AbiDirection, ValueAbiEntrySpec, ValueAbiId, ValueAbiRefusalSpec, ValueAbiSpec,
 };
@@ -185,7 +185,7 @@ impl Checker<'_> {
         if pending.native_override.is_some() {
             self.check_native_lends(scheme, &params, &info, span);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.check_pending_foreign_value_abi(
             decl,
             group.as_ref(),
@@ -426,7 +426,7 @@ impl Checker<'_> {
     fn infer_catch_mapping(&mut self, mapping: &Node, spec: &ForeignBackendSpec) -> Option<Type> {
         let span = self.span(mapping);
         let error = self.fresh();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let catch_lang = spec
             .value_abi
             .as_ref()
@@ -435,7 +435,7 @@ impl Checker<'_> {
             // a role this run's packages do not declare is no type to catch into
             .filter(|&role| lang::table().find(role).is_some())
             .unwrap_or(Lang::JsValue);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let catch_lang = {
             let _ = spec;
             Lang::JsValue
@@ -512,12 +512,12 @@ mod pending_tests;
 #[cfg(test)]
 #[path = "ffi/represented_tests.rs"]
 mod represented_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 #[path = "ffi/value_abi_go_tests.rs"]
 mod value_abi_go_tests;
 #[cfg(test)]
 #[path = "ffi/value_abi_tests.rs"]
 mod value_abi_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 #[path = "ffi/value_abi_vm_tests.rs"]
 mod value_abi_vm_tests;

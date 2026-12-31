@@ -206,7 +206,7 @@ fn bounded_depth_stress_direct_and_compose_t_stacks_report_metrics() {
             errs.is_empty(),
             "direct stack depth={depth} must check cleanly: {errs:?}"
         );
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             let expected_steps = (3 * depth + 3) as u64;
             assert_eq!(
@@ -250,7 +250,7 @@ fn bounded_depth_stress_direct_and_compose_t_stacks_report_metrics() {
                 errs.is_empty(),
                 "ComposeT {side} depth={depth} must check cleanly: {errs:?}"
             );
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             {
                 assert_eq!(res.report.steps, (2 * depth + 6) as u64);
                 assert_eq!(res.report.max_depth, depth as u64);
@@ -276,7 +276,7 @@ fn bounded_depth_stress_direct_and_compose_t_stacks_report_metrics() {
             "ComposeT Balanced depth={depth} must check cleanly: {errs:?}"
         );
         let log2_d = depth.trailing_zeros() as usize;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             assert_eq!(res.report.steps, (2 * depth + 6) as u64);
             assert_eq!(res.report.max_depth, (log2_d + 1) as u64);
@@ -360,7 +360,7 @@ fn solver_default_depth_and_balanced_step_budgets_emit_clean_c009() {
         errors_only(res256.diagnostics).is_empty(),
         "aliased linear ComposeT depth=256 must pass under default solver-depth=256"
     );
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     assert_eq!(res256.report.max_depth, 256);
 
     let linear257 = generate_aliased_linear_compose_module(257);
@@ -400,7 +400,7 @@ fn solver_default_depth_and_balanced_step_budgets_emit_clean_c009() {
         errors_only(res_bal10.diagnostics).is_empty(),
         "balanced ComposeT levels=10 (1024 leaves) must pass within 40 steps via canonical cache"
     );
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         assert_eq!(res_bal10.report.steps, 36);
         assert_eq!(res_bal10.report.max_depth, 11);

@@ -403,7 +403,7 @@ impl<'a> Checker<'a> {
         None
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_value))]
+    #[cfg_attr(slim, allow(clippy::needless_pass_by_value))]
     fn apply_pure_impl_dispatch(
         &mut self,
         item: &PendingPureImpl,
@@ -415,7 +415,7 @@ impl<'a> Checker<'a> {
             .pure_impl_dispatch
             .insert(item.ref_range, (item.module.clone(), helper));
         self.replace_pending_type(item.ref_range, &pure_ty);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.typing
                 .pending_type_args
@@ -424,7 +424,7 @@ impl<'a> Checker<'a> {
                 .pending_type_args
                 .push((item.ref_range, layout_args));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = layout_args;
         for (at, actual, _, _) in &mut self.typing.pending_lifts {
             if *at == item.ref_range {
@@ -457,11 +457,11 @@ impl<'a> Checker<'a> {
     }
 
     #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "ide")),
+        all(slim, not(feature = "ide")),
         allow(clippy::unused_self)
     )]
     fn replace_pending_type(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.typing.pending_ir_values.retain(|(r, _)| *r != at);
             self.typing.pending_ir_values.push((at, ty.clone()));
@@ -471,7 +471,7 @@ impl<'a> Checker<'a> {
             self.typing.pending_types.retain(|(r, _)| *r != at);
             self.typing.pending_types.push((at, ty.clone()));
         }
-        #[cfg(all(target_arch = "wasm32", not(feature = "ide")))]
+        #[cfg(all(slim, not(feature = "ide")))]
         let _ = (at, ty);
     }
 }

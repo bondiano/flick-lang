@@ -12,7 +12,7 @@ use super::{
 };
 use crate::source::{SourceMap, Span};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod search;
 
 /// A program without definitions.

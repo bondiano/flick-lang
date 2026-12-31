@@ -74,7 +74,7 @@ impl Ide<'_> {
         let start = super::complete::clamp_offset(text, start);
         let end = super::complete::clamp_offset(text, end).max(start);
         let mut out: Vec<Action> = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         out.extend(self.scaffold_laws(file, start));
         out.extend(self.add_signature(file, start));
         out.extend(self.infer_todo_signature(file, start));

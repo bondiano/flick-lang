@@ -349,7 +349,7 @@ impl Checker<'_> {
                 params,
                 term,
                 at: Some([decl_at.start, decl_at.end]),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 branches: cx.branches,
                 calls: cx.calls,
             };
@@ -484,7 +484,7 @@ mod declared;
 mod eval;
 mod evidence;
 mod exposed;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod hidden;
 mod index;
 mod kind_decl;
