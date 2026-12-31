@@ -26,6 +26,14 @@ held 2
 no number left 0
   coming 12
   may come again 312
+two requests of one number 0
+sent 1
+sent 1
+sent 11
+stale 1
+  may come again 1
+waits 1
+  may come again 1
 from a stranger 0
 sent 1
 forged 1
