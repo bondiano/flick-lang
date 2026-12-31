@@ -66,6 +66,7 @@ fn prints(name: &str, main: &str, host: &str, expected: &str) -> PathBuf {
                 .expect("node executes");
             let err = String::from_utf8_lossy(&run.stderr);
             assert!(run.status.success(), "{runtime} {profile}:\n{err}");
+            eprint!("{runtime} {profile}: {err}");
             assert_eq!(
                 String::from_utf8_lossy(&run.stdout),
                 expected,
@@ -137,6 +138,79 @@ fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
     );
 }
 
+/// What workers do to cells they all have, after what is adopted and refused.
+const SHARED: &str = "\
+SharedArrayBuffer=3 cells, (0, 2147483647, -2147483647)
+part=1 cells, (0, 2147483647, -2147483647)
+growable=1 cells, (0, 2147483647, -2147483647)
+WebAssembly.Memory=16384 cells, (0, 2147483647, -2147483647)
+ArrayBuffer=UNSHARED
+Int32Array=UNSHARED
+Uint8Array=UNSHARED
+odd=TypeError: 6 bytes are no whole number of cells
+text=UNSHARED
+two=2 cells, [false, true, true, false]
+none=RangeError: there cannot be -1 cells
+nobody=TypeError: port.postMessage is not a function
+meetings=true
+added=40000, each once true
+taken back=0
+exchanged=40000
+tokens=true
+unordered=0
+stale=0
+split=0
+";
+
+const UNSHARED: &str = "TypeError: only a `SharedArrayBuffer`, or an `Int32Array` over one, has cells that workers share";
+
+/// Four workers run the program itself on threads of their own, and hold them:
+/// a run on one thread would never get past the first meeting.
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn workers_have_the_same_cells() {
+    prints(
+        "js_shared",
+        include_str!("js_shared/Main.fl"),
+        include_str!("js_shared/host.mjs"),
+        &SHARED.replace("UNSHARED", UNSHARED),
+    );
+}
+
+/// A page that is not isolated from other origins has no `SharedArrayBuffer`.
+const ALONE: &str = "\
+module App.Main exposing (main)
+
+import Host
+import Js.Shared exposing (SharedError(..))
+import Platform
+
+isolated : Unit ->{IO} Bool
+foreign isolated from \"./host.mjs\" \"isolated\"
+  arity 0
+
+main : Unit ->{IO, Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (isolated ()))
+  try Platform.stdout_line (show (Js.Shared.size (Js.Shared.make 1))) with
+  | SharedError why -> Platform.stdout_line why
+";
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn a_host_without_shared_memory_refuses_the_cells() {
+    prints(
+        "js_unshared",
+        ALONE,
+        "delete globalThis.SharedArrayBuffer;
+export const isolated = () => \"SharedArrayBuffer\" in globalThis;",
+        "false
+Error: this host has no shared memory; a browser gives it to a page served with \
+         `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+",
+    );
+}
+
 /// Loans that no runtime takes: a wider row, a kept range, and memory used
 /// after it changed its owner.
 const REFUSED: &str = "\
@@ -170,17 +244,17 @@ main : Unit ->{IO} Unit
 let main () = ()
 ";
 
-#[test]
-fn both_runtimes_refuse_what_is_no_loan() {
+/// The codes of the errors in `main`, on each runtime.
+fn refuses(name: &str, main: &str, expected: &[&str]) {
     for runtime in ["rt", "effect"] {
         let root = project(
-            &format!("js_loans_refused_{runtime}"),
+            &format!("{name}_{runtime}"),
             &[
                 (
                     "flick.toml",
                     &format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n"),
                 ),
-                ("src/App/Main.fl", REFUSED),
+                ("src/App/Main.fl", main),
             ],
         );
         let checked = flick_in(&root, &["check", "--diagnostics", "json"]);
@@ -191,14 +265,50 @@ fn both_runtimes_refuse_what_is_no_loan() {
             .filter(|d| d["severity"] == "error")
             .map(|d| d["code"].as_str().expect("a code").to_owned())
             .collect();
-        let expected = [
-            "FLICK-F001",
-            "FLICK-F001",
-            "FLICK-F001",
-            // `kept` says nothing of its retention
-            "FLICK-F002",
-            "FLICK-T106",
-        ];
         assert_eq!(codes, expected, "{runtime}:\n{err}");
     }
+}
+
+#[test]
+fn both_runtimes_refuse_what_is_no_loan() {
+    let expected = [
+        "FLICK-F001",
+        "FLICK-F001",
+        "FLICK-F001",
+        // `kept` says nothing of its retention
+        "FLICK-F002",
+        "FLICK-T106",
+    ];
+    refuses("js_loans_refused", REFUSED, &expected);
+}
+
+/// Storage that belongs to the fibers of one worker. A message would copy it,
+/// and the two copies would go on apart.
+const OF_ONE_WORKER: &str = "\
+module App.Main exposing (..)
+
+import AtomicRef exposing (AtomicRef)
+import Js.Shared exposing (SharedError)
+
+type alias Hits = { atomic count : Int }
+
+snapshot : JsValue ->{IO, State; SharedError} Unit
+let snapshot worker = Js.Shared.post worker (AtomicRef.make [1])
+
+record : JsValue -> Hits ->{IO; SharedError} Unit
+let record worker hits =
+  Js.Shared.post worker hits
+  ignore hits
+
+past_the_module : Hits ->{IO} Unit
+foreign past_the_module from \"./host.mjs\" \"f\"
+
+main : Unit ->{IO} Unit
+let main () = ()
+";
+
+#[test]
+fn only_cells_go_to_a_worker() {
+    let expected = ["FLICK-T003", "FLICK-T003", "FLICK-F002"];
+    refuses("js_shared_refused", OF_ONE_WORKER, &expected);
 }

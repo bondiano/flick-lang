@@ -53,7 +53,8 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `core/` (`flick-vm-core`) — shared value representation (`Value`, `ObjectId`,
   `ObjectToken`), reference-counted heap (`heap/*`), `causes`, `dict_labels`,
   `record_shapes`, heap graph snapshots (`heap_snap/`), tier-neutral debugger
-  state/hooks (`debug/`), sandbox capabilities and resource limits (`sandbox/`),
+  state/hooks (`debug/`), the contents of `Bytes` (`shared_bytes.rs`: slices of
+  at least half share them), sandbox capabilities and resource limits (`sandbox/`),
   accounting (`accounting.rs`), CLI spec data (`cli_data.rs`), safe
   `NativeHandle`/`NativeFinalizer`, `plugins_abi`, `RegionInvalidator`, and
   `outcome`. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
