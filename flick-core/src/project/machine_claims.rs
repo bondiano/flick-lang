@@ -25,6 +25,8 @@ pub enum Stale {
     NoCondition,
     /// The machine does not come there by its steps.
     Lost,
+    /// Its states take more memory than a view has for a run.
+    TooLarge,
 }
 
 /// How a record that is not stale was made again.
@@ -44,6 +46,9 @@ impl fmt::Display for Stale {
             Stale::Lost => {
                 f.write_str("its steps do not lead to where the condition does not hold")
             }
+            Stale::TooLarge => f.write_str(
+                "its states are too large for a view, and `flick spec replay` checks it",
+            ),
         }
     }
 }
@@ -129,6 +134,21 @@ impl<'a> KnownSpec<'a> {
 
     /// Makes a record again by its steps, without a search.
     pub fn again(&self, record: &Record, reader: &mut Reader<'_>) -> Result<Again, Stale> {
+        self.replayed(record, reader, false)
+    }
+
+    /// The same for a file that a person opened: it may come from anywhere, and
+    /// a view has less room than a search.
+    pub fn again_in_view(&self, record: &Record, reader: &mut Reader<'_>) -> Result<Again, Stale> {
+        self.replayed(record, reader, true)
+    }
+
+    fn replayed(
+        &self,
+        record: &Record,
+        reader: &mut Reader<'_>,
+        in_view: bool,
+    ) -> Result<Again, Stale> {
         let of = &record.claim.property;
         let mut properties = self.spec.properties.iter().enumerate();
         let (i, property) = properties
@@ -138,6 +158,9 @@ impl<'a> KnownSpec<'a> {
             return Err(Stale::Changed(what));
         }
         let model = Explored::of(self.machine, &self.spec);
+        if in_view && record.evidence.is_large(model, reader) {
+            return Err(Stale::TooLarge);
+        }
         match (record.evidence).replays(model, reader, &self.spec, property) {
             Some(true) => Ok(Again::Led),
             Some(false) => Err(Stale::Lost),

@@ -67,15 +67,16 @@ pub struct Walk {
 
 /// The steps that the model makes of these inputs. None when it refuses one.
 pub fn walk(model: Explored<'_>, reader: &mut Reader<'_>, way: &[Occurrence]) -> Option<Walk> {
-    walk_while(model, reader, way, |_| true)
+    walk_while(model, reader, way, |_, _| true)
 }
 
-/// The same, and none as soon as `keeps` does not hold of a step.
+/// The same, and none as soon as `keeps` does not hold of a step and the state
+/// after it.
 pub fn walk_while(
     model: Explored<'_>,
     reader: &mut Reader<'_>,
     way: &[Occurrence],
-    keeps: impl Fn(&Step) -> bool,
+    mut keeps: impl FnMut(&Step, &Term) -> bool,
 ) -> Option<Walk> {
     let moment = |state: &Term, reader: &mut Reader<'_>| {
         Some(Moment {
@@ -112,7 +113,7 @@ pub fn walk_while(
             commands,
             inside: model.inside(given.channel, &state, &given.input),
         });
-        if !made.last().is_some_and(&keeps) {
+        if !made.last().is_some_and(|step| keeps(step, &next)) {
             return None;
         }
         states.push(state);

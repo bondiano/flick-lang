@@ -86,6 +86,8 @@ type alias Sim = {
   asked : Int
   waiting : Bool
   run : Option Course
+  /// The run is one of the text before an edit.
+  old : Bool
   /// What the file of the run says.
   review : Option Review
   /// Why there is no run.
@@ -113,6 +115,7 @@ let first = {
   asked = 0
   waiting = false
   run = None
+  old = false
   review = None
   problem = None
   unfit = None
@@ -218,6 +221,7 @@ let edited s = {
   asked = s.asked + 1
   waiting = false
   kept = None
+  old = true
 }
 
 steps : Sim -> List Step
@@ -238,12 +242,14 @@ let recorded s = s.review |> Option.bind (List.at s.at _.recorded)
 first_other : Sim -> Option Int
 let first_other s = Option.bind Review.first_difference s.review
 
-/// Takes back an input that led to no run.
+/// Takes back an input that led to no run. Without one to take back, or after
+/// an edit, the run that is there is of another line or text.
 taken_back : Sim -> Sim
 let taken_back s =
+  let (run, review) = if s.old || Option.is_none s.kept then (None, None) else (s.run, s.review)
   match s.kept with
-  | Some { lines; line; at } -> { ...s; lines; line; at; kept = None }
-  | None -> s
+  | Some { lines; line; at } -> { ...s; lines; line; at; run; review; kept = None }
+  | None -> { ...s; run; review }
 
 /// What the compiler answers to a question. A later one makes it worthless.
 answer : Int -> Result String Reply -> Sim -> Sim
@@ -253,13 +259,11 @@ let answer number reply s =
     s
   else
     match reply with
-    | Err why | Ok { refused = Some why } ->
-      // without an input to take back, the run is of another line or machine
-      let (run, review) = if Option.is_some s.kept then (s.run, s.review) else (None, None)
-      { ...taken_back done; run; review; problem = Some why }
+    | Err why | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
     | Ok { run = None; unsupported; review } -> {
       ...done
       run = None
+      old = false
       review
       kept = None
       problem = Some (Option.map .what unsupported |> Option.with_default "")
@@ -282,6 +286,7 @@ let ran run kept s =
     ...s
     lines
     run = Some run
+    old = false
     drafts
     kept = None
     at =

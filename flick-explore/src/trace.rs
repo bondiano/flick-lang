@@ -22,17 +22,19 @@ use crate::explored::Explored;
 use crate::form::Inputs;
 use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence};
-use crate::simulate::{LONGEST, PARTS, parts_of};
+use crate::simulate::{HELD, LONGEST, held};
 use crate::steps::{Step, walk};
 use crate::value::shown;
 
-use file::NO_END;
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
+use file::{NO_END, left_out};
 
 /// What a trace came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
     pub verdict: Verdict,
+    /// The last line that is as the machine has it.
+    pub agreed: usize,
     pub seen: Seen,
     /// The recorded inputs up to there, as the machine decides them.
     pub occurrences: Vec<Occurrence>,
@@ -97,7 +99,7 @@ struct Checker<'m> {
     machine: &'m Machine,
     /// What the texts of a difference may tell of the machine.
     inputs: Inputs<'m>,
-    /// How many inputs may be decided, and of how many parts their states.
+    /// How many inputs may be decided, and how much memory their states take.
     left: Option<(usize, usize)>,
     state: Term,
     view: Term,
@@ -129,7 +131,7 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
 /// The same for a view: it is not told what a type hides, and a run ends where
 /// [`crate::simulate::simulate`] ends it.
 pub fn check_in_view(inputs: Inputs<'_>, trace: &Trace) -> Checked {
-    decide_again(inputs, Some((LONGEST, PARTS)), trace)
+    decide_again(inputs, Some((LONGEST, HELD)), trace)
 }
 
 fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace) -> Checked {
@@ -161,9 +163,14 @@ fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace)
             why: format!("the start of the machine cannot be read: {}", why.what),
         }),
     };
-    let ended = started
-        .and_then(|()| trace.in_order())
-        .and_then(|()| (trace.lines.iter()).try_for_each(|(n, line)| checker.line(*n, line)));
+    let mut agreed = 0;
+    let ended = started.and_then(|()| trace.in_order()).and_then(|()| {
+        (trace.lines.iter()).try_for_each(|(n, line)| {
+            checker.line(*n, line)?;
+            agreed = *n;
+            Ok(())
+        })
+    });
     let last = trace.lines.last().map_or(1, |(number, _)| *number);
     let incomplete = |why: String| Verdict::Incomplete { line: last, why };
     let verdict = match (ended, trace.lines.last()) {
@@ -171,9 +178,7 @@ fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace)
         (Ok(()), Some((_, Line::End { .. }))) => match checker.seen {
             Seen { turns: 0, .. } => incomplete("the run has no turn, so it shows nothing".into()),
             Seen { redacted: 0, .. } => Verdict::Conforms,
-            Seen { redacted: n, .. } => {
-                incomplete(format!("the adapter left out {n} of the values"))
-            }
+            Seen { redacted: n, .. } => incomplete(left_out(n)),
         },
         _ => incomplete(NO_END.into()),
     };
@@ -186,6 +191,7 @@ fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace)
     checker.seen.open = open.map(|(name, _)| name.clone()).collect();
     Checked {
         verdict,
+        agreed,
         seen: checker.seen,
         occurrences: checker.occurrences,
     }
@@ -266,6 +272,7 @@ impl Checker<'_> {
                     return Err(self.differs(number, "an outcome", &recorded, expected));
                 }
                 self.seen.late += 1;
+                self.hold(&[]);
                 Ok(())
             }
             Line::Gap(_) | Line::End { .. } => Ok(()),
@@ -275,14 +282,21 @@ impl Checker<'_> {
     /// Why no input after those before is decided, if a view asks. This one
     /// counts from now on.
     fn too_large(&mut self) -> Option<String> {
-        let (inputs, parts) = self.left.as_mut()?;
-        if *inputs == 0 || *parts == 0 {
+        let (inputs, bytes) = self.left.as_mut()?;
+        if *inputs == 0 || *bytes == 0 {
             return Some(
                 "the run is too long or its states are too large for a view, and `flick spec trace` checks all of it".into(),
             );
         }
         *inputs -= 1;
         None
+    }
+
+    /// An input led to this state and asked for these.
+    fn hold(&mut self, commands: &[Term]) {
+        if let Some((_, bytes)) = &mut self.left {
+            *bytes = bytes.saturating_sub(held(&self.state, commands));
+        }
     }
 
     /// What an outcome says, once it can be one of the attempt.
@@ -399,9 +413,7 @@ impl Checker<'_> {
             Answer::Accepted(commands) => commands.as_slice(),
             _ => &[],
         };
-        if let Some((_, parts)) = &mut self.left {
-            *parts = parts.saturating_sub(parts_of(&self.state, commands));
-        }
+        self.hold(commands);
         if matches!(answer, Answer::Accepted(_)) {
             let own = of.map(|of| self.attempts[of]);
             let mut here = Here::new(self.machine, &self.state, &self.view);

@@ -72,7 +72,7 @@ test("a file is not taken for one about another machine", async ({ page }) => {
   await lead(page, program("upload"), "Writing");
   // the end of the file is lost, with the turn that differs
   await open(page, "cut.trace", made("upload.trace").split("\n").slice(0, 7).join("\n"));
-  await expect(said(page)).toContainText("Up to line 7 the record agrees with the machine, but that is not all of the run: the file has no end, so the run may have gone on");
+  await expect(said(page)).toContainText("Until line 7, where the check ends, the record agrees with the machine, but that is not all of the run: the file has no end, so the run may have gone on");
   await expect(button(page, "To the first difference")).toHaveCount(0);
   await open(page, "upload.trace", made("upload.trace"));
   await expect(said(page)).toContainText("The program did something else than the machine.");

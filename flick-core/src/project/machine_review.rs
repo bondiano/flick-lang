@@ -5,7 +5,7 @@ use std::ptr;
 
 use flick_explore::form::Inputs;
 use flick_explore::review::{Facts, File, Reviewed};
-use flick_explore::trace::{Verdict, check_in_view};
+use flick_explore::trace::{Checked, Verdict, check_in_view};
 use flick_explore::{Assumption, At, Evidence, Explored, Form, Record, Report};
 use flick_ir::TypeRef;
 use flick_spec::{Machine, Reader};
@@ -102,7 +102,7 @@ pub(super) struct Reading<'a> {
     pub found: &'a FoundMachine,
     pub spec: Option<KnownSpec<'a>>,
     /// What the check of a trace came to.
-    pub checked: Option<Verdict>,
+    pub checked: Option<Checked>,
 }
 
 /// The specs of a program with the machines that they are for.
@@ -178,9 +178,9 @@ impl<'a> Specs<'a> {
                     machine,
                     hides,
                 };
-                review.reviewed = Reviewed::of_trace(inputs, &trace);
                 let same = found.digest.as_ref() == Some(&trace.start.machine.digest);
                 let checked = same.then(|| check_in_view(inputs, &trace));
+                review.reviewed = Reviewed::of_trace(inputs, &trace, checked.as_ref());
                 // another machine says nothing of the file, but its lines tell
                 // whether all of them are there
                 let verdict = match &checked {
@@ -207,7 +207,7 @@ impl<'a> Specs<'a> {
                     review,
                     found,
                     spec: None,
-                    checked: checked.map(|_| verdict),
+                    checked,
                 })
             }
             File::Evidence(report) => self.record(reader, &report, opened.at, picked, hides),
@@ -301,12 +301,13 @@ impl<'a> Specs<'a> {
             // the steps are of a machine that this spec says nothing of
             Ok(known) if !ptr::eq(known.found, found) => (None, Standing::Changed("the machine")),
             Ok(known) => {
-                let standing = match known.again(record, reader) {
+                let standing = match known.again_in_view(record, reader) {
                     Ok(Again::Led) => Standing::Again,
                     Ok(Again::Search(_)) => Standing::Search,
                     Err(Stale::Changed(what)) => Standing::Changed(what),
                     Err(Stale::NoCondition) => Standing::NoCondition,
                     Err(Stale::Lost) => Standing::Lost,
+                    Err(why @ Stale::TooLarge) => Standing::Unknown(why.to_string()),
                 };
                 (Some(known), standing)
             }

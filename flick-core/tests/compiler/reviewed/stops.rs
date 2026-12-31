@@ -4,12 +4,13 @@
 use flick_core::project::Standing;
 use serde_json::{Value, json};
 
-use super::{asked, marked, of, opened, trace};
+use super::{asked, marked, of, opened, rules, trace, verified};
 use crate::specs::upload;
 use crate::traces::attempts::{WORKER, view, whole};
-use crate::traces::{end, event, hidden, late, outcome, refused, run, sent, text, turn};
+use crate::traces::{event, hidden, late, outcome, refused, sent, shown, text, turn};
 
-/// `Twice` makes a state of twice the size in the same 60 bytes of a file.
+/// `Twice` makes a state of twice the size in the same 60 bytes of a file, as
+/// many parts or as one long text.
 const GROWING: &str = "module App.Upload exposing (..)
 
 import Machine exposing (plugin machine)
@@ -27,25 +28,132 @@ machine Growing {
 }
 ";
 
+/// A machine that grows as `GROWING` does, and has a command whose outcomes
+/// come late.
+const VAULT: &str = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Vault {
+  data { text : String }
+  initial Idle { text = \"ab\" }
+  state Idle | Busy
+  event Twice | Same | Ask
+  command Work
+  completion Work = Worked
+  on Idle + Twice -> stay { text = data.text ++ data.text }
+  on Idle + Same -> stay
+  on Idle + Ask -> Busy emit Work
+  on Busy + Worked -> Idle
+  otherwise reject
+}
+";
+
+/// How many inputs the check decides, of a file that has too many for a view.
+fn decided(machine: &str, lines: &[Value]) -> usize {
+    let file = text(&of(machine, whole(lines)));
+    let found = opened(&[("Upload", machine)], asked(&file, 0, None));
+    let steps = found.run.as_ref().expect("a run").steps.len();
+    let facts = &found.review.as_ref().expect("a review").facts;
+    let why = facts.why.as_deref().unwrap_or("nothing");
+    assert!(why.contains("too large"), "{steps}: {why}");
+    let seen = facts.seen.as_ref().expect("a check");
+    // the texts of a run have a limit of their own
+    assert!(steps <= seen.turns + seen.late, "{steps}: {seen:?}");
+    seen.turns + seen.late
+}
+
 #[test]
 fn a_small_file_does_not_make_a_view_work_without_an_end() {
-    let took = json!({ "_tag": "Took", "_0": { "view": hidden(), "commands": [] } });
-    let mut lines = vec![run().remove(0)];
-    for n in 1..=414 {
-        let name = if n <= 14 { "Twice" } else { "Same" };
-        lines.push(turn(n, &event(name), &took));
-    }
-    lines.push(end(414, 414));
-    let found = opened(
-        &[("Upload", GROWING)],
-        asked(&text(&of(GROWING, lines)), 0, None),
-    );
-    let steps = found.run.as_ref().expect("a run").steps.len();
-    assert!((14..100).contains(&steps), "{steps}");
-    let facts = &found.review.as_ref().expect("a review").facts;
-    assert_eq!(facts.kind, "partial-trace");
-    let why = facts.why.as_deref().expect("a reason");
+    let took = |commands: &[&str]| {
+        let commands: Vec<_> = commands.iter().copied().map(shown).collect();
+        json!({ "_tag": "Took", "_0": { "view": hidden(), "commands": commands } })
+    };
+    let grown = |twice: usize, all: usize| -> Vec<Value> {
+        let name = |n: usize| if n <= twice { "Twice" } else { "Same" };
+        (1..=all)
+            .map(|n| turn(n, &event(name(n)), &took(&[])))
+            .collect()
+    };
+    let inputs = decided(GROWING, &grown(14, 414));
+    assert!((14..100).contains(&inputs), "{inputs}");
+    let inputs = decided(VAULT, &grown(20, 100));
+    assert!((20..60).contains(&inputs), "{inputs}");
+
+    // what comes late is held beside the state as well
+    let mut lines = grown(20, 20);
+    lines.push(turn(21, &event("Ask"), &took(&["Work"])));
+    lines.push(sent(21, 1, "a"));
+    lines.push(turn(22, &outcome("a", "Worked"), &took(&[])));
+    lines.extend((0..100).map(|_| late("a", "Worked")));
+    let inputs = decided(VAULT, &lines);
+    assert!((22..60).contains(&inputs), "{inputs}");
+}
+
+/// A system whose view tells nothing of its long list.
+const GROWER: &str = "module App.Client exposing (Action(..), View, World, growing)
+
+import App.Upload as Upload
+import Machine exposing (Decision(..))
+import Machine.System as System exposing (System)
+
+type Action = Grow
+
+type alias World = { client : Upload.State; list : List Int; count : Int }
+
+type alias View = { phase : Upload.Phase; count : Int }
+
+observe : World -> View
+let observe { client; count } = { phase = (Upload.observe client).phase; count }
+
+step : World -> Action -> Decision World Upload.Command Upload.Reason
+let step world Grow =
+  let list = if world.count < 13 then world.list ++ world.list else world.list
+  match Upload.step world.client Upload.Same with
+  | Accepted client _ -> Accepted { client; list; count = world.count + 1 } []
+  | Rejected why -> Rejected why
+
+done : World -> Bool
+let done _ = false
+
+growing : System World Action Upload.Command Upload.Reason View
+let growing =
+  let initial = { client = Upload.initial; list = [0]; count = 0 }
+  System.make { initial; step; observe; done }
+";
+
+/// A search may follow such a system for longer than a view does.
+#[test]
+fn evidence_with_large_states_is_left_to_the_command() {
+    let machine = VAULT.replace("  on Idle + Twice", "  reason Full\n  on Idle + Twice");
+    let standing = |most: usize| {
+        let rules = rules(&format!(
+            "spec Rules for Upload {{
+  adapter Client.growing
+  invariant \"few\" on state = state.count < {most}
+}}
+"
+        ))
+        .replace(
+            "import App.Upload",
+            "import App.Client as Client\nimport App.Upload",
+        );
+        let modules = [
+            ("Upload", &*machine),
+            ("Client", GROWER),
+            ("Rules", &*rules),
+        ];
+        let found = opened(&modules, asked(&verified(&modules), 0, None));
+        let steps = found.run.as_ref().expect("a run").steps.len();
+        (found.review.expect("a review").standing, steps)
+    };
+    assert_eq!(standing(12), (Standing::Again, 12));
+    let (standing, steps) = standing(80);
+    let Standing::Unknown(why) = standing else {
+        panic!("{standing:?}");
+    };
     assert!(why.contains("too large"), "{why}");
+    assert!((20..80).contains(&steps), "{steps}");
 }
 
 /// The rules do not say which of two attempts an outcome is of, so the check
@@ -73,6 +181,36 @@ fn a_difference_after_the_end_of_the_check_is_marked() {
     assert_eq!(marked(&tail(7)), [4]);
 }
 
+/// The line that the check ended at was not compared by it.
+#[test]
+fn the_line_that_the_check_ended_at_is_held_beside_the_machine() {
+    let both = ["Fetch 1", "Fetch 2"];
+    let lines = |last: Value| {
+        [
+            turn(1, &event("Load"), &view("Loading", 0)(&both)),
+            sent(1, 1, "a"),
+            sent(1, 2, "b"),
+            turn(2, &outcome("a", "Part"), &view("Loading", 0)(&[])),
+            last,
+        ]
+    };
+    let of_line = |last: Value| {
+        let file = text(&of(WORKER, whole(&lines(last))));
+        let found = opened(&[("Upload", WORKER)], asked(&file, 0, None));
+        let facts = &found.review.as_ref().expect("a review").facts;
+        assert_eq!((facts.kind, facts.line), ("partial-trace", Some(6)));
+        found
+    };
+    let part = |phase: &str, tries: i32| turn(3, &outcome("a", "Part"), &view(phase, tries)(&[]));
+    assert_eq!(marked(&of_line(part("Loading", 0))), [0; 0]);
+    assert_eq!(marked(&of_line(part("Idle", 7))), [3]);
+    // the program did not give this one to the machine, and nobody knows
+    // whether the machine would have had it
+    let kept_away = of_line(late("a", "Whole"));
+    assert_eq!(kept_away.run.as_ref().expect("a run").steps.len(), 2);
+    assert_eq!(marked(&kept_away), [0; 0]);
+}
+
 /// After turns that are not in the file nobody knows the state.
 #[test]
 fn a_file_without_some_turns_is_not_led_on_after_them() {
@@ -95,8 +233,11 @@ fn a_cut_record_of_another_machine_is_called_cut() {
         found.review.expect("a review").facts.why
     };
     assert_eq!(why(&lines), None);
+    let mut without = json!({ "_tag": "Took", "_0": { "view": hidden(), "commands": [shown("Audit"), hidden()] } });
+    without = turn(4, &event("Publish"), &without);
     for (at, line) in [
         (3, Some(json!({ "_tag": "Gap", "_0": "the disk was full" }))),
+        (4, Some(without)),
         (3, None),
         (15, None),
         (12, None),
