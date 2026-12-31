@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use flick_core::build::{self, BuiltinModules, LoweredBuiltin};
 use flick_core::types;
-use flick_core::world::PerWorld;
+use flick_core::world::{PerWorld, current_world, enter_world};
 use tracing::debug;
 
 use super::bundle_index::IndexedBundleReader;
@@ -24,12 +24,15 @@ pub(super) fn on_threads<T: Send>(
     parts: usize,
     make: impl Fn(usize) -> Option<T> + Sync,
 ) -> Option<Vec<T>> {
-    let make = &make;
+    let (make, world) = (&make, current_world());
     thread::scope(|scope| {
         let handles: Vec<_> = (0..parts)
             .map(|part| {
                 thread::Builder::new()
-                    .spawn_scoped(scope, move || make(part))
+                    .spawn_scoped(scope, move || {
+                        enter_world(world);
+                        make(part)
+                    })
                     .map_err(|_| part)
             })
             .collect();

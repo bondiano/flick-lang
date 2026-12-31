@@ -40,6 +40,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
+- A second `flick migrate explicit-std` in a workspace no longer panics when only
+  some of its members use `std`.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
