@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `Idle`: `Idle` is not in `Open`: `initial` names one of the states inside

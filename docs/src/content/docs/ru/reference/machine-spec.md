@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "715105bca6d862ad"
+source_hash: "f71c55534e9b0483"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -75,14 +75,18 @@ spec UploadRules for Upload {
 | - | - |
 | `send Append { count = 2 }` | автомат принимает событие |
 | `send Publish expect rejected` | он отвергает событие по любой причине |
-| `send Publish expect rejected Unhandled` | отвергает именно по этой: `Unhandled`, `GuardFailed`, `Terminal` или `(Denied reason)` |
+| `send Publish expect rejected Unhandled` | отвергает именно по этой: `Unhandled`, `GuardFailed`, `Terminal` или `(Denied reason)`. У автомата с [`try_step`](../machine/#события-которые-автомат-посылает-себе) — `(Denied (Machine.Because reason))` |
 | `complete first OutcomeUnknown` | принимает этот результат команды с именем `first`; `expect rejected` можно писать и здесь |
 | `expect commands [Audit, Commit 2 as first]` | последний вход потребовал ровно эти команды в этом порядке |
-| `expect phase Writing` | автомат в этом состоянии |
+| `expect phase Writing` | автомат в этом состоянии. [Вложенное](../machine/#вложенные-состояния) называют по пути, `Open.Dirty` |
 | `expect state.bytes == 2` | условие верно для того, что показывает `observe` |
 
 Отвергнутый вход не меняет состояние и не требует команд. Первая строка,
 которая не прошла, завершает сценарий.
+
+Если у модуля и состояния одно имя, первым идёт имя модуля: в `spec` для автомата
+из `App.Open`, импортированного как `Open`, состояние `Open.Dirty` пишется
+`Open.Open.Dirty`.
 
 `as first` даёт команде имя, а `complete first` сообщает, что с ней стало.
 Результат должен быть из тех, что `completion` объявляет для этой команды. Судьба
@@ -149,6 +153,39 @@ UploadRules in App.UploadRules
 `FAIL` может показать значение, которого не создаст никакой код. Назовите
 настоящие значения в `event_domain`. Он нужен и для [GADT](../gadts/), где не
 каждый конструктор подходит к каждому типу.
+
+### Внутренние события
+
+Автомат может [посылать события себе](../machine/#события-которые-автомат-посылает-себе).
+Тогда под входом шаг показывает каждое сработавшее правило:
+
+```text
+2. Close { force = false }: Open.Dirty -> Open.Dirty, emits [Saved, Notified]
+     Close { force = false }: Open.Dirty, waiting [Save, Notify]
+     Save: Open.Dirty, emits [Saved], waiting [Notify]
+     Notify: Open.Dirty, emits [Notified]
+```
+
+К спецификации такого автомата `verify` добавляет условие
+`internal events settle`: ни один испробованный вход не кончается в
+`Machine.Fault`. Здесь `Notify` посылает само себя:
+
+```text
+Rules in App.Rules
+  FAIL      internal events settle
+        src/App/Editor.fl:6:1: `Close { force = false }` in `Open.Dirty` runs the same rules for ever
+        then `Close { force = false }`:
+             Close { force = false }: Open.Dirty, waiting [Save, Notify]
+             Save: Open.Dirty, emits [Saved], waiting [Notify]
+             Notify: Open.Dirty, waiting [Notify]
+        and 3 again and again
+```
+
+Правила идут по кругу, когда повторяются и состояние, и события в очереди. Если
+входу просто не хватило `microsteps`, так и сказано: с большим числом он мог бы
+закончиться. В файле `--policy` это условие называют, как любое другое. С
+`adapter` оно не проверяется: `Fault` получает система и сама говорит, что тогда
+делать.
 
 ## Автомат среди других
 
@@ -399,6 +436,7 @@ UploadRules in App.UploadRules
 | `bounded-search` | то же, `max-depth`, если поиск остановила эта граница, и значения, которые получили поля из `sampled` |
 | `counterexample` | каждый шаг: номер, вход, переход, команды, состояние до и после |
 | `lasso` | шаги прогона, который нарушает условие `temporal`, номер первого из повторяющихся шагов в `again` и то, почему не нарушено каждое предложение `fairness` |
+| `unsettled` | шаги до состояния, вход, который там не доходит до ответа, каждое сработавшее правило и `Machine.Fault` или номер повторяющегося правила |
 | `vacuous` | размер поиска, который не нашёл состояния, где условие начинается |
 | `inconclusive`, `unsupported`, `error` | почему ничего не известно |
 | `trace`, `partial-trace`, `divergence` | что показывает [записанный прогон](#как-сверить-записанный-прогон) и кто его записал |
@@ -519,7 +557,9 @@ let publish turn attempt = Trace.line (Sent { turn; command = 2; attempt })
 | `Gap` | здесь чего-то не хватает, с причиной |
 | `End` | запись полна. В строке число ходов и число строк между первой и этой |
 
-Значения пишутся так, как их выводит `show`. `Redacted "причина"` вместо `Shown`
+Значения пишутся так, как их выводит `show`. Причина отказа — так, как её даёт
+`step` или `try_step`: `Denied Busy` или `GuardFailed`, а `Fault` — своим именем,
+`Refused (Shown "StepsExceeded")`. `Redacted "причина"` вместо `Shown`
 скрывает значение. Берите значения из того, что программа знает в момент
 решения. Если она вызывает `step`, чтобы заполнить запись, расхождений не будет
 никогда.

@@ -2,8 +2,9 @@
 //! as a part. Both decide an input in a state and show something of it.
 
 use flick_ir::{TypeDecl, TypeRef};
-use flick_spec::{Channel, Decision, Machine, Reader, System, Term, Unsupported};
+use flick_spec::{Channel, Decision, Machine, Place, Reader, System, Term, Unsupported};
 
+use crate::scenario::undecided;
 use crate::spec::Spec;
 
 /// The declarations of the types of the values, each with its module.
@@ -25,6 +26,18 @@ impl<'m> Explored<'m> {
         match self {
             Explored::Machine(machine) => &machine.initial,
             Explored::System(system) => &system.initial,
+        }
+    }
+
+    /// The commands that the model asks for when it starts.
+    pub fn asked(self) -> Result<Vec<Term>, Unsupported> {
+        let asked = match self {
+            Explored::Machine(machine) => &machine.asked,
+            Explored::System(system) => &system.asked,
+        };
+        match asked {
+            Term::List(commands) if asked.is_value() => Ok(commands.clone()),
+            other => Err(undecided(other, Place::default())),
         }
     }
 

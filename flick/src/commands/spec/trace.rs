@@ -97,12 +97,9 @@ impl Report<'_> {
             Verdict::Differs(it) => {
                 println!("  FAIL      {name}");
                 println!("        line {}, turn {}: {}", it.line, it.turn, it.what);
-                let rules = read.machine.rules.iter();
-                let mut rules = rules.map(|rule| (format!("{}+{}", rule.phase, rule.input), rule));
-                let decided = rules.find(|(id, _)| Some(id) == it.transition.as_ref());
-                if let Some((id, rule)) = decided {
-                    let at = rule.cases.first().map(|case| self.place(&case.at));
-                    println!("        rule:     {}{id}", at.unwrap_or_default());
+                let asked = it.transition.as_ref().and_then(|id| id.split_once('+'));
+                for rule in (asked.iter()).flat_map(|(at, by)| read.machine.outline.asked(at, by)) {
+                    println!("        rule:     {}{}", self.place(&rule.at), rule.id);
                 }
                 println!("        recorded: {}", it.recorded);
                 println!("        machine:  {}", it.expected);

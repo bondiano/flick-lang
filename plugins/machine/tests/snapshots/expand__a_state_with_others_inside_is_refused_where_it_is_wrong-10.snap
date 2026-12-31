@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `entry`: expected `emit` or `raise` after `entry`

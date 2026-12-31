@@ -1,0 +1,51 @@
+/// `Machine.Inspect` over a machine whose events may not settle: the steps up
+/// to the fault, and the state as it was.
+module Main exposing (main)
+
+import Host
+import List
+import Machine exposing (Decision(..), plugin machine)
+import Machine.Inspect as Inspect
+import Platform
+
+machine Loop {
+  data { turns : Int }
+  limits { queue = 2; microsteps = 3 }
+  initial On { turns = 0 }
+  state On {
+    initial Low
+    state Low | High
+    on Low + Up -> High { turns = data.turns + 1 } raise Tick
+  }
+  event Endless | Flood | Jam | Up
+  internal Tick | Block | Spin
+  on On + Endless -> stay raise Spin
+  on On + Spin -> stay { turns = data.turns + 1 } raise Spin
+  on On + Flood -> stay raise Tick raise Tick raise Tick
+  on On + Jam -> High raise Block raise Tick
+  on High + Tick -> stay { turns = data.turns + 10 }
+  otherwise reject
+}
+
+stepped : Inspect.Step Command -> String
+let stepped one =
+  let looked = List.map (fun one -> "\{one.state} \{show one.answer}") one.looked
+  let waiting = String.join ", " one.waiting
+  "  \{one.input}: \{String.join ", " looked} | in \{one.active}, waiting [\{waiting}]"
+
+told : Event ->{Host.Console} Unit
+let told event =
+  let state = initial
+  let why = Inspect.explain chart state event
+  let said = fun
+    | Ok (Accepted next _) -> "turns \{show (observe next).turns}"
+    | Ok (Rejected _) -> "rejected"
+    | Err fault -> show fault
+  let same =
+    if said why.decided == said (try_step state event) then "as try_step" else "not as try_step"
+  List.each_effect (fun one -> Platform.stdout_line (stepped one)) why.steps
+  Platform.stdout_line
+    "\{said why.decided}, \{same}; turns \{show why.before.turns} -> \{show why.after.turns}"
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each_effect told [Up, Endless, Flood, Jam]

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&editor(from, to))"
+---
+refused `Save`: a machine with `internal` events says how many may wait and how many rules one input may run: `limits { queue = 2; microsteps = 3 }`

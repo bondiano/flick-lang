@@ -12,8 +12,8 @@ use flick_core::ir::IrType;
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Evidence, Explored, Fair, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec,
-    Stop, Verdict, Wait, run, search, spec as read,
+    Evidence, Explored, Fair, Fault, Finding, How, Inner, Occurrence, Property, Rule, Run, Search,
+    Shown, Spec, Stop, Verdict, Wait, run, search, spec as read,
 };
 use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared, same_model};
 
@@ -181,7 +181,7 @@ impl<'a> Report<'a> {
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
         let machine = open(found)?;
-        let known = read(reader, &spec.value.code, &spec.value.name)?;
+        let known = read(reader, machine, &spec.value.code, &spec.value.name)?;
         match &spec.system {
             Some(system) if !system.uses.contains(&found.value.code) => {
                 let [name, of] = [&system.value.name, &found.value.module];
@@ -234,7 +234,7 @@ impl<'a> Report<'a> {
             .filter_map(|(part, term)| Some((part, term.unknown()?)))
             .map(|(part, why)| format!("{}, in `{part}`", self.say(why, &Place::default())))
             .collect();
-        for rule in &machine.rules {
+        for rule in machine.written() {
             for why in rule.cases.iter().filter_map(|case| case.unsupported()) {
                 let rule = format!("in `{} + {}`", rule.phase, rule.input);
                 let line = format!("{}, {rule}", self.say(why, &Place::default()));
@@ -353,6 +353,28 @@ impl<'a> Report<'a> {
                 let what = "a run never comes there";
                 ("FAIL", Some(format!("{}{what}", self.place(&property.at))))
             }
+            Finding::Unsettled(found) => {
+                let place = self.place(&property.at);
+                let (input, before) = (&found.input, Shown(&found.shown));
+                let why = match &found.fault {
+                    Fault::Cycle { .. } => "runs the same rules for ever".to_owned(),
+                    Fault::QueueFull { queue } => {
+                        format!("leaves more internal events waiting than `queue = {queue}`")
+                    }
+                    Fault::StepsExceeded { microsteps } => {
+                        format!("runs more rules than `microsteps = {microsteps}`")
+                    }
+                    Fault::EventRefused { event, reason } => {
+                        format!(
+                            "comes to the internal event `{event}`, which is refused: `{reason}`"
+                        )
+                    }
+                };
+                (
+                    "FAIL",
+                    Some(format!("{place}`{input}` in `{before}` {why}")),
+                )
+            }
             Finding::Counterexample(way) => {
                 let place = self.place(&property.at);
                 let last = way.last().map_or_else(
@@ -375,6 +397,14 @@ impl<'a> Report<'a> {
             Finding::Waits(wait) => {
                 steps(&wait.way);
                 goes_on(wait);
+            }
+            Finding::Unsettled(found) => {
+                steps(&found.way);
+                println!("        then `{}`:", found.input);
+                rules(&found.inside);
+                if let Fault::Cycle { again } = found.fault {
+                    again_and_again(again, found.inside.len());
+                }
             }
             _ => {}
         }
@@ -420,6 +450,22 @@ fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
 fn steps(way: &[Occurrence]) {
     for (i, step) in way.iter().enumerate() {
         println!("        {}. {step}", i + 1);
+        rules(&step.inside);
+    }
+}
+
+/// The rules that ran for one input, where there are several.
+fn rules(inside: &[Inner]) {
+    for rule in inside {
+        println!("             {rule}");
+    }
+}
+
+fn again_and_again(from: usize, last: usize) {
+    if from == last {
+        println!("        and {last} again and again");
+    } else {
+        println!("        and {from} to {last} again and again");
     }
 }
 
@@ -428,8 +474,7 @@ fn goes_on(wait: &Wait) {
     let last = wait.way.len();
     match wait.again + 1 {
         n if n > last => println!("        and nothing more happens"),
-        n if n == last => println!("        and {n} again and again"),
-        n => println!("        and {n} to {last} again and again"),
+        n => again_and_again(n, last),
     }
     for fair in &wait.fair {
         let action = &fair.action;

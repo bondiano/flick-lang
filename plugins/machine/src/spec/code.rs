@@ -17,7 +17,7 @@
 use flick_plugin::{Arena, Arm, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
 
 use super::temporal::{Formula, Side, Way};
-use super::{Clause, Limit, Reason, Refused, Spec, Step, Value};
+use super::{Clause, Limit, Phase, Reason, Refused, Spec, Step, Value};
 use crate::code::Code;
 
 const GIVEN: &str = "Spec$given";
@@ -106,10 +106,31 @@ impl Code<'_, Spec> {
         }
     }
 
-    /// A state of the machine.
-    fn phase(&mut self, value: &Value) -> NodeId {
-        let module = self.block.text_of(self.declared.machine);
-        self.made(value, |code, con| code.name(&format!("{module}.{con}")))
+    /// A state of the machine. One inside another is what that one holds.
+    fn phase(&mut self, phase: &Phase) -> NodeId {
+        let module = self.block.text_of(self.declared.machine).to_owned();
+        let parts = module.split('.').count();
+        let named = phase.path.iter().take(parts).map(|con| self.text(*con));
+        let own = if phase.path.len() > parts && named.eq(module.split('.')) {
+            &phase.path[parts..]
+        } else {
+            &phase.path[..]
+        };
+        let mut arguments: Vec<_> = phase.arguments.iter().map(|&a| self.hole(a)).collect();
+        for con in own.iter().rev() {
+            self.b.at(con.span);
+            let function = self.name(&format!("{module}.{}", self.text(*con)));
+            let made = if arguments.is_empty() {
+                function
+            } else {
+                self.b.expr(Expr::Apply {
+                    function,
+                    arguments,
+                })
+            };
+            arguments = vec![made];
+        }
+        arguments.remove(0)
     }
 
     fn value(&mut self, value: &Value) -> NodeId {

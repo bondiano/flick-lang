@@ -217,3 +217,58 @@ fn an_outcome_is_not_taken_for_a_command_that_was_not_sent() {
     );
     insta::assert_snapshot!(found);
 }
+
+/// The first state asks for work when it is entered, before any turn.
+#[test]
+fn a_command_of_the_start_is_of_turn_0() {
+    let page = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Page {
+  initial Open
+  event Close
+  command Load
+  completion Load = Loaded | Failed
+  state Open {
+    initial Loading
+    state Loading {
+      entry emit Load
+    }
+    state Ready
+    on Loading + Loaded -> Ready
+    on Loading + Failed -> reenter Loading
+  }
+  otherwise reject
+}
+";
+    let took = |phase: &str, commands: &[&str]| {
+        let commands: Vec<_> = commands.iter().copied().map(shown).collect();
+        let view = shown(&format!("{{ phase = Open {phase} }}"));
+        json!({ "_tag": "Took", "_0": { "view": view, "commands": commands } })
+    };
+    let failed = turn(1, &outcome("a", "Failed"), &took("Loading", &["Load"]));
+    let found = verdicts_of(
+        page,
+        &[
+            (
+                "its outcome",
+                file(&[
+                    sent(0, 1, "a"),
+                    turn(1, &outcome("a", "Loaded"), &took("Ready", &[])),
+                ]),
+            ),
+            (
+                "one that comes twice",
+                file(&[
+                    sent(0, 1, "a"),
+                    failed,
+                    sent(1, 1, "b"),
+                    turn(2, &outcome("a", "Loaded"), &took("Ready", &[])),
+                ]),
+            ),
+            ("one more than it asks for", file(&[sent(0, 2, "a")])),
+        ],
+    );
+    insta::assert_snapshot!(found);
+}

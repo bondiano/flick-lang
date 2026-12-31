@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `Low`: `Low` may be active already: write `reenter Low` to leave it and enter it again, or `stay` to keep the state

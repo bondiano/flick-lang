@@ -9,12 +9,14 @@ use flick_plugin::{HoleKind, Piece};
 use flick_pretty::docvec;
 
 use super::printer::{Calls, Doc, INDENT, Printer, statements};
+use super::program::{Lines, program};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, blocks_under, first_party, head_token};
 use crate::resolve;
 use crate::source::{FileId, Span};
 use crate::syntax::HeadCatalog;
+use crate::syntax::ast::Ast;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::implicit_package_of;
@@ -170,6 +172,67 @@ fn layout(
     }))
 }
 
+/// Whether code of the user follows other such code on a line of a layout:
+/// once the first goes on below, the second may end too early for the plugin.
+pub(super) fn may_tear(layouts: &Layouts) -> bool {
+    layouts.iter().any(|(_, layout)| {
+        (layout.pieces.split(|p| *p == Piece::Line))
+            .any(|line| line.iter().filter(|p| matches!(p, Piece::Hole(_))).count() > 1)
+    })
+}
+
+/// The blocks of a file that their plugins read otherwise once they are laid
+/// out. The parser does not see it: the body of a block is tokens to it.
+// shortcut: such a block stays as written, its long clauses too; upgrade by
+// indenting the code after a clause's broken piece deeper than that piece
+pub(super) fn torn(
+    before: (&Node, &str, &Layouts),
+    after: (&Node, &str, &Layouts),
+    lines: &Lines,
+) -> Vec<(u32, u32)> {
+    let blocks = |tree| {
+        let mut out = Vec::new();
+        blocks_under(tree, &mut out);
+        out
+    };
+    blocks(before.0)
+        .into_iter()
+        .zip(blocks(after.0))
+        .filter(|(old, new)| {
+            says(old, before.1, before.2, lines) != says(new, after.1, after.2, lines)
+        })
+        .map(|(old, _)| old.range())
+        .collect()
+}
+
+/// What `block` and the blocks in it say to their plugins: the words between
+/// the holes, and the program of each hole.
+fn says(block: &Node, text: &str, layouts: &Layouts, lines: &Lines) -> Vec<Said> {
+    let (start, end) = block.range();
+    let mut out = Vec::new();
+    for (_, layout) in (layouts.iter()).filter(|((s, e), _)| start <= *s && *e <= end) {
+        let mut holes = layout.holes.iter();
+        for piece in &layout.pieces {
+            match piece {
+                Piece::Hole(_) => {
+                    out.extend(holes.next().map(|h| Said::Code(program(h, text, lines))));
+                }
+                Piece::Text(words) => {
+                    out.extend(words.split_whitespace().map(|w| Said::Word(w.to_owned())));
+                }
+                Piece::Line | Piece::Indent | Piece::Dedent => {}
+            }
+        }
+    }
+    out
+}
+
+#[derive(PartialEq)]
+enum Said {
+    Word(String),
+    Code(Ast),
+}
+
 impl<'a> Printer<'a> {
     /// A plugin block: as its plugin lays it out, else as written.
     pub fn plugin_block(&mut self, n: &'a Node) -> Doc<'a> {
@@ -216,7 +279,8 @@ impl<'a> Printer<'a> {
             levels[0].push(a.text("{"));
         }
         let mut holes = layout.holes.iter();
-        for piece in &layout.pieces {
+        for (i, piece) in layout.pieces.iter().enumerate() {
+            let starts_line = i > 0 && layout.pieces[i - 1] == Piece::Line;
             match piece {
                 Piece::Text(t) => {
                     let doc = self.str(t);
@@ -234,7 +298,12 @@ impl<'a> Printer<'a> {
                     let Some(tree) = holes.next() else {
                         continue;
                     };
-                    let doc = self.node(tree).group(a);
+                    let mut doc = self.node(tree).group(a);
+                    // an `else` or an arm at the indent of the line that the
+                    // code starts on is no part of it
+                    if !starts_line && matches!(tree.kind, K::IfExpr | K::MatchExpr) {
+                        doc = doc.nest(a, INDENT);
+                    }
                     levels.last_mut().expect("a level").push(doc);
                 }
             }

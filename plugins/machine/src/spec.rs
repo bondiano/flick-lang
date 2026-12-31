@@ -66,7 +66,7 @@ pub enum Step {
     Complete(Token, Value, Option<Refused>),
     /// The commands, each with the name the scenario gives it.
     Commands(Vec<(Value, Option<Token>)>),
-    Phase(Value),
+    Phase(Phase),
     /// A condition on what the machine shows, with the first `state` in it.
     Holds(Span, Option<Span>),
 }
@@ -76,6 +76,13 @@ pub enum Step {
 pub struct Value {
     pub whole: Span,
     pub con: Option<Token>,
+    pub arguments: Vec<Span>,
+}
+
+/// A state of the machine, `Sealed`, or `Active.Sealed` when it is inside
+/// another one. The module of the machine may stand before it.
+pub struct Phase {
+    pub path: Vec<Token>,
     pub arguments: Vec<Span>,
 }
 
@@ -294,9 +301,9 @@ fn expected(line: Part<'_>, compiler: &mut dyn Compiler) -> Read<Step> {
         let message = "`expect rejected` stands on the line of its `send` or `complete`";
         return refuse(message, line.whole());
     }
-    if let Some(phase) = line.after("phase") {
-        return Ok(Step::Phase(value(
-            phase,
+    if let Some(place) = line.after("phase") {
+        return Ok(Step::Phase(phase(
+            place,
             "a state after `phase`",
             compiler,
         )?));
@@ -399,18 +406,33 @@ fn value(part: Part<'_>, what: &str, compiler: &mut dyn Compiler) -> Read<Value>
             arguments: Vec::new(),
         });
     }
+    Ok(Value {
+        whole,
+        con: Some(first),
+        arguments: arguments(rest, compiler)?,
+    })
+}
+
+fn arguments(mut rest: Part<'_>, compiler: &mut dyn Compiler) -> Read<Vec<Span>> {
     let mut arguments = Vec::new();
-    let mut rest = rest;
     while !rest.tokens.is_empty() {
         let (argument, more) = rest.atom();
         arguments.push(argument.expr("a value", compiler)?);
         rest = more;
     }
-    Ok(Value {
-        whole,
-        con: Some(first),
-        arguments,
-    })
+    Ok(arguments)
+}
+
+fn phase(part: Part<'_>, what: &str, compiler: &mut dyn Compiler) -> Read<Phase> {
+    let (first, mut rest) = part.con(what)?;
+    let mut path = vec![first];
+    while let Some(inner) = rest.after(".") {
+        let (next, more) = inner.con("a state after `.`")?;
+        path.push(next);
+        rest = more;
+    }
+    let arguments = arguments(rest, compiler)?;
+    Ok(Phase { path, arguments })
 }
 
 fn invariant(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {

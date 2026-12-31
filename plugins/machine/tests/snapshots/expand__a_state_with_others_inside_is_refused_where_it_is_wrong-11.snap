@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `Open`: `Open` may be active already: write `reenter Open` to leave it and enter it again, or `stay` to keep the state

@@ -1,7 +1,7 @@
 //! `flick inspect --emit machine`: what the compiler reads of the state
 //! machine of a module.
 
-use flick_core::project::{FoundMachine, machines, published_machine};
+use flick_core::project::{FoundMachine, MachineSource, machines, published_machine};
 use flick_spec::{SEMANTICS, Unsupported};
 use serde_json::{Value, json};
 
@@ -52,6 +52,7 @@ fn own(checked: &Checked, found: &FoundMachine) -> Value {
             "semantics": SEMANTICS,
             "digest": found.digest,
             "graph": machine.graph(&|_| true),
+            "source": MachineSource::new(machine, &checked.sources),
             "unsupported": machine.unsupported().map(place),
             "model": machine,
         }),

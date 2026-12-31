@@ -1,7 +1,7 @@
 //! Values that a program wrote with `show`, read back by their type.
 
 use flick_ir::{IrType, Lit, TypeRef};
-use flick_spec::{Machine, Term};
+use flick_spec::{Con, Machine, Place, Term};
 use fln::{Value, parse_text};
 
 use crate::inputs::made;
@@ -100,18 +100,60 @@ fn word(name: &str) -> Option<f64> {
     })
 }
 
-/// A refusal has a type of the library around the machine's own reason.
-pub fn refusal(machine: &Machine, text: &str) -> Option<(String, Option<Term>)> {
+/// A recorded refusal, as [`refused`] writes one. It has a type of the
+/// library around the machine's own reason, and a program has it from
+/// `try_step` or from `model`.
+pub fn refusal(machine: &Machine, text: &str) -> Option<String> {
     let value = parse(text)?;
     let why = value.as_constructor()?;
     match &why.args[..] {
-        [] => Some((why.name.clone(), None)),
-        [reason] => {
-            let reason = typed(machine, &machine.reason, reason)?;
-            Some((why.name.clone(), Some(reason)))
+        [] => Some(why.name.clone()),
+        [reason] if why.name == DENIED => {
+            let of = |ty: &TypeRef| typed(machine, ty, reason);
+            let reason = of(machine.own_reason()).or_else(|| of(&machine.reason))?;
+            Some(match stopped(&reason) {
+                Some(plain) => plain,
+                None => denied(&reason),
+            })
         }
         _ => None,
     }
+}
+
+/// A refusal as `try_step` gives it. In `model`, which any code may take, a
+/// reason of the machine is in a `Because` and a fault in an `Unsettled`.
+pub fn refused(why: &Term) -> String {
+    let Term::Con(_, held) = why else {
+        return why.to_string();
+    };
+    match &held[..] {
+        [reason] => stopped(reason).unwrap_or_else(|| denied(reason)),
+        _ => why.to_string(),
+    }
+}
+
+fn stopped(reason: &Term) -> Option<String> {
+    match reason {
+        Term::Con(con, held) if con.module == "Machine" && con.ty == "Stopped" => match &held[..] {
+            [fault] if con.name == "Unsettled" => Some(fault.to_string()),
+            [reason] => Some(denied(reason)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The refusal that holds a reason of the machine.
+const DENIED: &str = "Denied";
+
+fn denied(reason: &Term) -> String {
+    let con = Con {
+        module: String::new(),
+        ty: String::new(),
+        name: DENIED.to_owned(),
+        at: Place::default(),
+    };
+    Term::Con(con, vec![reason.clone()]).to_string()
 }
 
 fn typed(machine: &Machine, ty: &TypeRef, value: &Value) -> Option<Term> {

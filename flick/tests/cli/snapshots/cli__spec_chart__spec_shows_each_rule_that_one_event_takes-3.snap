@@ -1,0 +1,18 @@
+---
+source: flick/tests/cli/spec_chart.rs
+expression: "spec(&dir, &[\"verify\"], 1)[0]"
+---
+Rules in App.Rules
+  FAIL      never closed
+        src/App/Rules.fl:17:3: does not hold in `Closed`
+        1. Close { force = true }: Open.Dirty -> Closed, emits [Stop]
+  FAIL      internal events settle
+        src/App/Rules.fl:6:1: `Close { force = false }` in `Open.Dirty` runs the same rules for ever
+        then `Close { force = false }`:
+             Close { force = false }: Open.Dirty, waiting [Save, Notify]
+             Save: Open.Dirty, emits [Saved], waiting [Notify]
+             Notify: Open.Dirty, waiting [Notify]
+        and 3 again and again
+  2 states, 1 steps, the furthest state 1 from the start
+
+0 passed, 2 failed

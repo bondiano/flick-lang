@@ -1,8 +1,7 @@
-# Flat `machine` blocks (#2417, #924, #925)
+# `machine` blocks (#2417, #924, #925, #2419)
 
-Status: accepted for the flat form, with the machine as a value, its paths and
-its checked description. The hierarchical form (#2419) and `spec` (#926) stay
-proposals.
+Status: accepted, with the machine as a value, its paths, its checked
+description, `spec` blocks and states inside states.
 
 The package `machine` gives one head. `machine Name { … }` declares states,
 events and rules, and expands to ordinary types and a pure `step`.
@@ -31,7 +30,7 @@ user's view. This page records why it is so and what is missing.
 | Code without a description | `Unsupported`, with its place: recursion, functions of a class, foreign functions, a function as a part of a value. It stays in the rule even where the answer does not need it, because the program runs it and it may stop. The rule stays in the graph with both answers, and no tool may count it as proven. | #926 |
 | `@native` clauses | A description reads the body in Flick, which [defines the meaning](../src/content/docs/reference/ffi.md) of the function; that a clause does the same is the promise of who wrote it. In a compilation where a clause for the target replaces the body, the function is code of the host. | #926 |
 | Digest | A hash of the code the machine reaches and of the types of its values, with `semantics`, the version of what a description means. `publish model` changes it too. Absent when that code has a foreign function, which has no address of its own. | #925 |
-| Interface | The graph and the digest, with names the module does not export as `_1`. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
+| Interface | The graph and the digest, with names the module does not export as `_1`, the place in the block; events, completions and internal events are counted as one list, as an id of a transition names its input alone. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
 | Arithmetic | That of Flick's `Int`, which wraps. The block adds no checks. The fixture compares by subtraction and covers both limits. | [numeric policy](../backends/numeric-policy.md) |
 
 ## Expansion
@@ -55,6 +54,31 @@ The user's patterns and expressions keep their places, so the type checker
 reports a wrong payload or an effectful guard inside the block. What it could
 not explain is the plugin's own to refuse: a second rule for a pair, a rule
 out of a terminal state, an unknown state, event or field, a missing clause.
+
+## States inside states
+
+| Question | Decision | Basis |
+| - | - | - |
+| Semantics | The code of the block: `step` itself runs the internal events, through `Machine.settle`. Nothing else defines it, so the description that is read from that code cannot differ. | #2419 |
+| A nested state | A constructor that holds the type of the states inside, `Open Dirty`. A value of `Phase` is a whole path, so no state is active without the one inside it, and `match` covers all of them. | #2419 |
+| Names | Different at every depth. A rule names a state without its path; a `spec` and the graph write `Open.Dirty`. | #2417 §5 |
+| Priority | The innermost state with a rule whose condition holds. A false condition falls through to the state around, `reject` does not. One rule for a state and an event at each depth, so nothing is ambiguous. | #2419 |
+| Order | Exits from the inside out, on the data before the rule; the commands of the rule; entries from the outside in, on the data after it. What two paths have in common is neither left nor entered. | #2417 §5, SCXML |
+| Self-transition | `stay` leaves nothing, `reenter X` leaves `X`. `-> X` in a rule of `X` is refused when `X` holds states or has work on `entry` or `exit`, as readers of SCXML and of UML expect different things of it. A rule of a state around may lead to an active leaf: what the paths have in common stays, so no work runs. | #2417 §5, #2419 |
+| Internal events | A type of their own, which no caller can send. A queue, first in first out, taken to its end before the answer. The start works the same way and counts as one rule. | #2419 |
+| `limits` | Both numbers are required with `internal`, 1 to 100. They bound the program, not only a search. | #2419 |
+| An input that does not settle | `Fault`: no state and no commands. The three ways are told apart. | #2419 |
+| `step` or `try_step` | `step` when the plugin shows that every input settles, with any answer of the conditions; `try_step` otherwise. The check is over the rules by name and may refuse a machine whose conditions exclude the fault. | #2419 |
+| `try_start` | None. A start that may not settle is refused in the block: a program could do nothing with a machine that has no first state. | differs from the proposal in #2419 |
+| `internal events settle` | A condition that `flick spec verify` adds. It names the input, the single rules and, for a loop, the state and queue that come back. More rules than `microsteps` without such a repetition is no loop. | #2419 |
+| The graph | One transition for a stable state and an event, with the commands of the whole step: the projection to a flat machine. `rules` has the single ones as the block has them, with a target and no work of other states. Ids are the path and the event, `Open.Dirty+Close`. A flat machine keeps its ids, digest and code. | #2419, #2446 |
+| Where the graph has its rules from | `chart`, a value of the block marked `@label chart`: its states and rules by their names, and the functions of each depth that `step` calls. A name in it stands where the source has it, so its place is that of the rule. A machine made by hand has none, and its graph has states and transitions alone. | #2446 |
+| Version of the graph | `graph.version`, apart from `semantics`: that says what `model` means, this how the graph is written. | #2446 |
+| Source map | Beside the graph, never in it or in an interface: the graph says the same after a change of layout. It has the SHA-256 of its text, and in another text its places say nothing. | #2446 |
+| Why a decision | `Machine.Inspect.explain` asks the functions in `chart`, each once, and is no second reading of the rules. The parts of a `chart` are sealed: its rules answer with a state, and a module that has only the type `State` must not make one the rules never lead to. The JS of `chart` is marked pure, so a bundler drops it from a program that does not use it. | #2446 |
+| A long chain | The step as one term may be too large to read when its length depends on data. The rule is then `Unsupported` in the graph; a search still follows it by the single rules. | #2419 |
+| A path in the graph | Which states hold others is read from `chart`, not guessed from the types: `state Failed Failed` of a flat machine, where the module has a `type Failed`, holds a value. | #2446 |
+| Names that a block may not give to such a state | Those of the types of the block, and `Never`. | #2419 |
 
 ## Specs
 
@@ -105,9 +129,10 @@ covers a smaller fragment and says `Unsupported` for the rest.
 
 ## Not supported
 
-Nested states, `reenter`, entry and exit work, `raise` and internal events,
-timers, parallel regions and history. The plugin refuses their clauses by
-name: it knows no such clause.
+Timers, parallel regions, history, rules without an event, `invoke` and a last
+state inside another. The plugin refuses each by its name and says what to write
+instead. History would have to be a part of the state, or two states that differ
+only in it would be one to a search.
 
 ## Alternatives
 
@@ -145,6 +170,15 @@ name: it knows no such clause.
   state. A reversed path, a false end, a made-up state, a completion sent as an
   event and a call of `complete` are errors. An event may hold a value of a type
   that hides its constructors.
+- `tests/run/machine/nested_upload.fl`: `Upload` with four states inside `Active`
+  against the oracle of the flat one, all 468 pairs. `tests/run/machine/editor.fl`:
+  the table of #2419. Both on JS, Go, the VM, Flick's own runtime and the
+  reference model.
+- `flick-core/tests/compiler/charts.rs`: a machine with three depths, entry and
+  exit work and a queue against a flat one written by hand in Rust, state by
+  state and step by step. Seven wrong versions of it differ: a changed priority, a
+  negated condition, a missing entry or exit, a reversed queue and a wrong order. A
+  loop, a full queue, a refused event and too few `microsteps` are each shown.
 - `plugins/machine/tests/expand.rs`: the expansion, each refusal, the layout.
 - `flick-core/tests/compiler/machine_editor.rs`: what an editor shows and offers
   in a `machine` and a `spec` block and in a module that imports from one.
@@ -201,7 +235,7 @@ of 11):
 | JS of the module, release | 3.8 kB | 1.2 kB |
 | the program bundled by rolldown, without the runtime | 342 bytes | 303 bytes |
 
-The rest of the module's JS is `model`, `paths` and `State$machine`. Each is
+The rest of the module's JS is `model`, `paths`, `chart` and `State$machine`. Each is
 marked pure, so a bundler drops those that nothing uses. No tool that checks
 a machine is part of a build.
 

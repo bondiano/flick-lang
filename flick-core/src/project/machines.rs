@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
 use flick_spec::{
-    LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, SYSTEM_LABEL, Unsupported, declared, machine,
-    reached,
+    CHART_LABEL, LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, SYSTEM_LABEL, Unsupported,
+    declared, machine, reached,
 };
 use sha2::{Digest, Sha256};
 
@@ -118,10 +118,18 @@ impl<'a> Descriptions<'a> {
     pub fn machines(&self) -> Vec<FoundMachine> {
         let named: Vec<Marked> = marked(self.modules, LABEL).collect();
         let addresses = self.addresses(&named);
+        let charts: Vec<Marked> = marked(self.modules, CHART_LABEL).collect();
         let mut reader = self.reader();
+        let state = |reader: &Reader<'_>, value: &Marked| {
+            let (types, _) = declared(reader, &value.code, &value.name)?;
+            types.into_iter().next()
+        };
         (named.into_iter().zip(addresses))
             .map(|(value, code)| {
-                let machine = machine(&mut reader, &value.code, &value.name);
+                let of = state(&reader, &value);
+                let chart = charts.iter().find(|chart| state(&reader, chart) == of);
+                let chart = chart.map(|chart| (&*chart.code, &*chart.name));
+                let machine = machine(&mut reader, (&value.code, &value.name), chart);
                 let types = machine.as_ref().ok().map(|machine| &machine.types);
                 FoundMachine {
                     digest: types

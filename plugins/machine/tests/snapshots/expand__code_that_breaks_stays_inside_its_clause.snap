@@ -1,0 +1,23 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: once
+---
+module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Door {
+  data { opened : Int }
+  initial Closed { opened = 0 }
+  state Closed | Open
+  terminal Broken String
+  event Push | Hit Int
+  on Closed + Push -> Open { opened = if data.opened > 1 then
+      data.opened + 1000000 + data.opened + 1000000 + data.opened + 1000000
+    else
+      2 }
+  on Open + Push -> stay { opened = match data.opened with
+    | 1 -> data.opened + 1000000 + data.opened + 1000000 + data.opened + 1000000
+    | _ -> 2 }
+  otherwise reject
+}

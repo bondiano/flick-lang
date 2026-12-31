@@ -100,6 +100,7 @@ pub mod rt_stages;
 pub mod schema_export;
 pub mod schema_export_parity;
 pub mod source_packages;
+pub mod spec_chart;
 pub mod spec_command;
 pub mod spec_policy;
 pub mod spec_system;

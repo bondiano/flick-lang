@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `Low`: `Low` is inside `Open`: start in `Open`, whose own `initial` leads on

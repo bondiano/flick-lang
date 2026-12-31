@@ -1,0 +1,10 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"Open:on Dirty + ^Close _ -> stay\")"
+---
+```flick
+event Close { force : Bool }
+```
+
+- in `Open` → `Closed`
+- in `Dirty` → `Dirty`

@@ -1,0 +1,66 @@
+/// Work on entering and leaving a state, rules that fall through to the state
+/// around, and internal events, against a table written by hand.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
+import Platform
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save | Notify
+  command Stop | Flush | Start | Saved | Notified
+
+  state Open {
+    initial Dirty
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh -> reenter Dirty emit Flush
+  }
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay emit Saved
+  on Open + Notify -> stay emit Notified
+  otherwise reject
+}
+
+phase_name : Phase -> String
+let phase_name = fun
+  | Open Dirty -> "Open.Dirty"
+  | Closed -> "Closed"
+
+command_name : Command -> String
+let command_name = fun
+  | Stop -> "Stop"
+  | Flush -> "Flush"
+  | Start -> "Start"
+  | Saved -> "Saved"
+  | Notified -> "Notified"
+
+written : State -> List Command -> String
+let written state commands =
+  "\{phase_name (observe state).phase} [\{String.join ", " (List.map command_name commands)}]"
+
+decision : Decision State Command Reason -> String
+let decision = fun
+  | Accepted next commands -> written next commands
+  | Rejected Terminal -> "terminal"
+  | Rejected _ -> "refused"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (written start.state start.commands)
+  Platform.stdout_line (decision (step start.state (Close { force = false })))
+  Platform.stdout_line (decision (step start.state Refresh))
+  let closed = step start.state (Close { force = true })
+  Platform.stdout_line (decision closed)
+  let first = Machine.start model
+  Platform.stdout_line (written first.state first.commands)
+  match closed with
+  | Accepted state _ -> Platform.stdout_line (decision (step state Refresh))
+  | Rejected _ -> Platform.stdout_line "refused"

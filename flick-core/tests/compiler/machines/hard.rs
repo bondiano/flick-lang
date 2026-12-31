@@ -167,6 +167,11 @@ let machine = Machine.checked {{
         });
         assert_eq!(phases.collect::<Vec<_>>(), ["Busy", "Idle"]);
     }
+    // no block says what its rules are
+    let graph = machine.graph(&|_| true);
+    let states = graph.states.iter().map(|state| &*state.name);
+    assert_eq!(states.collect::<Vec<_>>(), ["Idle", "Busy"]);
+    assert_eq!((graph.rules.len(), graph.transitions.len()), (0, 2));
     let why = machine.unsupported().expect("unsupported code");
     assert!(why.what.contains("calls itself"), "{}", why.what);
     let refused = number.machine.as_ref().expect_err("no inputs to name");

@@ -4,7 +4,7 @@
 use flick_plugin::{Block, HoleKind, Piece, Span};
 
 use super::temporal::{Formula, Side, Way};
-use super::{Clause, Limit, Reason, Refused, Spec, Step, Value};
+use super::{Clause, Limit, Phase, Reason, Refused, Spec, Step, Value};
 use crate::layout::Layout;
 
 pub fn pieces(block: &Block, spec: &Spec) -> Vec<Piece> {
@@ -133,8 +133,8 @@ impl Layout<'_> {
             }
             match way {
                 Way::Phase(phase) => {
-                    self.text("phase");
-                    self.value(phase);
+                    self.text("phase ");
+                    self.phase(phase);
                 }
                 Way::Such(holds, _) => self.bare(HoleKind::Expr, *holds),
                 Way::Any(side) => {
@@ -175,8 +175,8 @@ impl Layout<'_> {
                 self.text("]");
             }
             Step::Phase(phase) => {
-                self.text("expect phase");
-                self.value(phase);
+                self.text("expect phase ");
+                self.phase(phase);
             }
             Step::Holds(holds, _) => {
                 self.text("expect");
@@ -201,6 +201,14 @@ impl Layout<'_> {
                 self.value(reason);
                 self.text(")");
             }
+        }
+    }
+
+    fn phase(&mut self, phase: &Phase) {
+        let path = phase.path.iter().map(|con| self.block.text_of(con.span));
+        self.text(&path.collect::<Vec<_>>().join("."));
+        for argument in &phase.arguments {
+            self.hole(HoleKind::Expr, *argument);
         }
     }
 

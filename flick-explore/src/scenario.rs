@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use flick_spec::{Channel, Decision, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Decision, Path, Place, Reader, Term, Unsupported};
 
 use crate::awaited::Awaited;
 use crate::explored::Explored;
+use crate::inside::Inner;
 use crate::spec::{Expected, Scenario, Step};
 use crate::text::Shown;
 
@@ -47,6 +48,8 @@ pub struct Occurrence {
     pub before: Term,
     pub after: Term,
     pub answer: Answer,
+    /// The rules that ran for it, one after another, when there are several.
+    pub inside: Vec<Inner>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +76,7 @@ struct Runner<'m, 'r, 'a> {
     state: Term,
     /// What the machine shows of the state.
     shown: Term,
-    /// The commands of the last input.
+    /// The commands of the last input, or of the start.
     commands: Vec<Term>,
     handles: BTreeMap<String, Handle>,
     occurrences: Vec<Occurrence>,
@@ -82,8 +85,9 @@ struct Runner<'m, 'r, 'a> {
 /// Runs `scenario` from the state `model` starts in. `reader` is the one that
 /// read the scenario.
 pub fn run(model: Explored<'_>, reader: &mut Reader<'_>, scenario: &Scenario) -> Run {
-    let shown = match model.show(reader, model.initial()) {
-        Ok(shown) => shown,
+    let started = model.show(reader, model.initial());
+    let (shown, commands) = match started.and_then(|shown| Ok((shown, model.asked()?))) {
+        Ok(started) => started,
         Err(why) => {
             return Run {
                 verdict: Verdict::Unsupported(why),
@@ -96,7 +100,7 @@ pub fn run(model: Explored<'_>, reader: &mut Reader<'_>, scenario: &Scenario) ->
         reader,
         state: model.initial().clone(),
         shown,
-        commands: Vec::new(),
+        commands,
         handles: BTreeMap::new(),
         occurrences: Vec::new(),
     };
@@ -124,6 +128,7 @@ impl Runner<'_, '_, '_> {
                 if phase == *expected {
                     return Ok(());
                 }
+                let [expected, phase] = [Path(expected), Path(&phase)];
                 let what = format!("expected the phase `{expected}`, but it is `{phase}`");
                 Err(Verdict::Failed { what, at })
             }
@@ -168,6 +173,7 @@ impl Runner<'_, '_, '_> {
             Answer::Accepted(commands) => commands.clone(),
             _ => Vec::new(),
         };
+        let inside = self.model.inside(channel, &self.state, input);
         self.state = state;
         let before = mem::replace(&mut self.shown, shown);
         if let (Explored::Machine(machine), Answer::Accepted(_)) = (self.model, &answer) {
@@ -177,7 +183,7 @@ impl Runner<'_, '_, '_> {
                 (handle.outcomes).after(machine, now, &self.commands, own);
             }
         }
-        self.keep(channel, input, command, before, &answer);
+        self.keep(channel, input, command, before, (&answer, inside));
         Ok(answer)
     }
 
@@ -187,7 +193,7 @@ impl Runner<'_, '_, '_> {
         input: &Term,
         command: Option<&str>,
         before: Term,
-        answer: &Answer,
+        (answer, inside): (&Answer, Vec<Inner>),
     ) {
         self.occurrences.push(Occurrence {
             channel,
@@ -196,6 +202,7 @@ impl Runner<'_, '_, '_> {
             before,
             after: self.shown.clone(),
             answer: answer.clone(),
+            inside,
         });
     }
 
@@ -232,7 +239,7 @@ impl Runner<'_, '_, '_> {
                 completion,
                 Some(name),
                 shown,
-                &Answer::Stale,
+                (&Answer::Stale, Vec::new()),
             );
             if *expected == Expected::Refused {
                 return Ok(());

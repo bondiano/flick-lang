@@ -73,14 +73,18 @@ after it is one step:
 | - | - |
 | `send Append { count = 2 }` | the machine accepts the event |
 | `send Publish expect rejected` | it refuses the event for any reason |
-| `send Publish expect rejected Unhandled` | it refuses it for this one: `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)` |
+| `send Publish expect rejected Unhandled` | it refuses it for this one: `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)`. A machine with [`try_step`](../machine/#events-the-machine-tells-itself) has `(Denied (Machine.Because reason))` |
 | `complete first OutcomeUnknown` | it accepts this result of the command named `first`; `expect rejected` works here too |
 | `expect commands [Audit, Commit 2 as first]` | the last input asked for exactly these commands, in this order |
-| `expect phase Writing` | the machine is in this state |
+| `expect phase Writing` | the machine is in this state. One [inside another](../machine/#states-inside-states) is named by its path, `Open.Dirty` |
 | `expect state.bytes == 2` | the condition holds of what `observe` shows |
 
 A refused input leaves the state as it was and asks for no command. The first
 line that does not pass ends the scenario.
+
+When a module and a state have one name, the name of the module comes first:
+in a spec for the machine of `App.Open`, imported as `Open`, the state
+`Open.Dirty` is `Open.Open.Dirty`.
 
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. The command is
@@ -146,6 +150,37 @@ The search also tries constructors that a type hides from other modules, so a
 `FAIL` may show a value that no code can make. Name the real ones in
 `event_domain`. It needs one too for a [GADT](../gadts/), whose constructors do
 not all fit each type.
+
+### Internal events
+
+A machine may [tell itself events](../machine/#events-the-machine-tells-itself).
+A step then shows each rule that it took under the input:
+
+```text
+2. Close { force = false }: Open.Dirty -> Open.Dirty, emits [Saved, Notified]
+     Close { force = false }: Open.Dirty, waiting [Save, Notify]
+     Save: Open.Dirty, emits [Saved], waiting [Notify]
+     Notify: Open.Dirty, emits [Notified]
+```
+
+`verify` adds the condition `internal events settle` to a spec of such a machine:
+no input that was tried ends in a `Machine.Fault`. Here `Notify` raises itself:
+
+```text
+Rules in App.Rules
+  FAIL      internal events settle
+        src/App/Editor.fl:6:1: `Close { force = false }` in `Open.Dirty` runs the same rules for ever
+        then `Close { force = false }`:
+             Close { force = false }: Open.Dirty, waiting [Save, Notify]
+             Save: Open.Dirty, emits [Saved], waiting [Notify]
+             Notify: Open.Dirty, waiting [Notify]
+        and 3 again and again
+```
+
+Rules go round in a circle when the state and the waiting events come back. An
+input that only ran out of `microsteps` says so, since more of them might do. A
+policy names the condition as any other. It is not asked with an `adapter`: a
+system gets the `Fault` and says what it does then.
 
 ## A machine among others
 
@@ -394,6 +429,7 @@ without `--json`. A record has two parts:
 | `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
 | `counterexample` | each step with its number, input, transition, commands and the state before and after |
 | `lasso` | the steps of a run that breaks a `temporal` condition, `again` with the number of the first one that repeats, and why each `fairness` clause is kept |
+| `unsettled` | the steps to a state, the input that comes to no answer there, each rule it takes and the `Machine.Fault`, or the number of the rule that repeats |
 | `vacuous` | the size of the search that found no state where the condition starts |
 | `inconclusive`, `unsupported`, `error` | why nothing is known |
 | `trace`, `partial-trace`, `divergence` | what a [recorded run](#comparing-a-recorded-run) shows, with who recorded it |
@@ -516,7 +552,9 @@ Each is one JSON object, which any other language can write too:
 | `Gap` | something is missing here, and why |
 | `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 
-Values are written as `show` writes them. `Redacted "why"` in place of
+Values are written as `show` writes them. A reason is written as `step` or
+`try_step` gives it, `Denied Busy` or `GuardFailed`, and a `Fault` by its name,
+`Refused (Shown "StepsExceeded")`. `Redacted "why"` in place of
 `Shown` leaves one out. Take them from what the program knows where it decides.
 A program that calls `step` to fill in the record always agrees with it.
 

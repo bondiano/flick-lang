@@ -3,6 +3,7 @@
 
 use crate::machine::{Channel, Machine, Outcome, Rule};
 use crate::term::{Given, Place, Term, Unsupported};
+use crate::text::phase_of;
 
 /// What the machine makes of one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,13 +27,7 @@ impl Machine {
 
     /// The rule for an input in the phase of a shown state.
     pub fn rule(&self, channel: Channel, shown: &Term, input: &Term) -> Option<&Rule> {
-        let (Term::Con(phase, _), Term::Con(input, _)) = (shown.clone().field("phase"), input)
-        else {
-            return None;
-        };
-        (self.rules.iter()).find(|rule| {
-            rule.channel == channel && rule.phase == phase.name && rule.input == input.name
-        })
+        found((&self.rules, &self.phases), channel, shown, input)
     }
 
     /// Decides an input as the program does.
@@ -42,39 +37,79 @@ impl Machine {
         state: &Term,
         input: &Term,
     ) -> Result<Decision, Unsupported> {
-        let nothing = || Unsupported {
-            what: "an input that no rule of the machine names".into(),
-            at: Place::default(),
-        };
         let shown = self.show(state)?;
-        let rule = (self.rule(channel, &shown, input)).ok_or_else(nothing)?;
-        let value = |term: &Term, at: Place| {
-            let term = term.clone().given(Given::State, state);
-            known(term.given(Given::Input, input), at)
-        };
-        'cases: for case in &rule.cases {
-            // a condition may ask only what those before it leave open
-            for condition in &case.when {
-                if value(condition, case.at)?.as_bool() != Some(true) {
-                    continue 'cases;
-                }
+        let decided = one_rule((&self.rules, &self.phases), channel, &shown, state, input);
+        match (decided, &self.chart) {
+            (Ok((decision, _)), _) => Ok(decision),
+            // a long chain of internal events is no one term
+            (Err(why), Some(chart)) => {
+                let inside = chart.inside(self, channel, state, input)?;
+                inside.accepted().ok_or(why)
             }
-            return match &case.outcome {
-                Outcome::Accepted {
-                    state, commands, ..
-                } => match value(commands, case.at)? {
-                    Term::List(commands) => Ok(Decision::Accepted {
-                        state: value(state, case.at)?,
-                        commands,
-                    }),
-                    _ => Err(nothing()),
-                },
-                Outcome::Rejected(reason) => Ok(Decision::Rejected(value(reason, case.at)?)),
-                Outcome::Unsupported(why) => Err(why.clone()),
-            };
+            (Err(why), None) => Err(why),
         }
-        Err(nothing())
     }
+}
+
+fn found<'a>(
+    (rules, phases): (&'a [Rule], &[String]),
+    channel: Channel,
+    shown: &Term,
+    input: &Term,
+) -> Option<&'a Rule> {
+    let Term::Con(input, _) = input else {
+        return None;
+    };
+    let phase = phase_of(phases, &shown.clone().field("phase"));
+    (rules.iter())
+        .find(|rule| rule.channel == channel && rule.phase == phase && rule.input == input.name)
+}
+
+/// What the one of `rules` for an input decides, with what it raises. The
+/// rules go with the names of the phases, and `shown` is what the machine
+/// shows of the state.
+pub fn one_rule(
+    rules: (&[Rule], &[String]),
+    channel: Channel,
+    shown: &Term,
+    state: &Term,
+    input: &Term,
+) -> Result<(Decision, Vec<Term>), Unsupported> {
+    let nothing = || Unsupported {
+        what: "an input that no rule of the machine names".into(),
+        at: Place::default(),
+    };
+    let value = |term: &Term, at: Place| {
+        let term = term.clone().given(Given::State, state);
+        known(term.given(Given::Input, input), at)
+    };
+    let all = |term: &Term, at: Place| match value(term, at)? {
+        Term::List(items) => Ok(items),
+        _ => Err(nothing()),
+    };
+    'cases: for case in &found(rules, channel, shown, input)
+        .ok_or_else(nothing)?
+        .cases
+    {
+        // a condition may ask only what those before it leave open
+        for condition in &case.when {
+            if value(condition, case.at)?.as_bool() != Some(true) {
+                continue 'cases;
+            }
+        }
+        let decision = match &case.outcome {
+            Outcome::Accepted {
+                state, commands, ..
+            } => Decision::Accepted {
+                commands: all(commands, case.at)?,
+                state: value(state, case.at)?,
+            },
+            Outcome::Rejected(reason) => Decision::Rejected(value(reason, case.at)?),
+            Outcome::Unsupported(why) => return Err(why.clone()),
+        };
+        return Ok((decision, all(&case.raised, case.at)?));
+    }
+    Err(nothing())
 }
 
 /// The term that the code at `at` gives, when it is a value. One of too many

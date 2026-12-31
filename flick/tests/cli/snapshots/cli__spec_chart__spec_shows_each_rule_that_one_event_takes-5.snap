@@ -1,0 +1,10 @@
+---
+source: flick/tests/cli/spec_chart.rs
+expression: other
+---
+FAIL  Rules: never closed
+      the machine is not the one that was checked
+FAIL  Rules: internal events settle
+      the machine is not the one that was checked
+
+0 the same, 2 not

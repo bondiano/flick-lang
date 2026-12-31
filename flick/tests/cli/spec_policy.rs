@@ -18,9 +18,12 @@ pub fn spec(dir: &Path, args: &[&str], code: i32) -> [String; 2] {
     texts
 }
 
-/// Every kind of evidence in version 1. A reader has to take it as long as it
-/// reads that version, so the file changes only when it gets another one.
-const ALL: &str = include_str!("evidence-v1.json");
+/// Every kind of evidence in version 1. A reader has to take them as long as it
+/// reads that version, so a file changes only when it gets another one.
+const ALL: [&str; 2] = [
+    include_str!("evidence-v1.json"),
+    include_str!("evidence-v1-charts.json"),
+];
 
 pub fn described(file: &str) {
     let schema = published("evidence-v1.json");
@@ -30,10 +33,15 @@ pub fn described(file: &str) {
 
 #[test]
 fn the_schema_of_evidence_describes_every_kind() {
-    described(ALL);
-    let file: Value = serde_json::from_str(ALL).expect("JSON");
-    let read = Report::read(ALL).expect("a file of this version");
-    assert_eq!(serde_json::to_value(read).expect("JSON"), file);
+    let mut kinds = BTreeSet::new();
+    for file in ALL {
+        described(file);
+        let read = Report::read(file).expect("a file of this version");
+        let file: Value = serde_json::from_str(file).expect("JSON");
+        assert_eq!(serde_json::to_value(read).expect("JSON"), file);
+        let records = file["records"].as_array().expect("records").iter();
+        kinds.extend(records.map(|r| r["evidence"]["kind"].to_string()));
+    }
 
     let schema = published("evidence-v1.json");
     let known = schema["$defs"]["evidence"]["oneOf"].as_array();
@@ -42,8 +50,6 @@ fn the_schema_of_evidence_describes_every_kind() {
         .map(|kind| &kind["properties"]["kind"]["const"])
         .map(Value::to_string)
         .collect();
-    let records = file["records"].as_array().expect("records").iter();
-    let kinds: BTreeSet<_> = records.map(|r| r["evidence"]["kind"].to_string()).collect();
     assert_eq!(kinds, known);
 }
 

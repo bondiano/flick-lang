@@ -1,10 +1,11 @@
 //! The steps of a run, each made again by the decisions of the machine.
 
-use flick_spec::{Channel, Decision, Reader, Term};
+use flick_spec::{Channel, Decision, Machine, Reader, Term, Unsupported};
 use serde::{Deserialize, Serialize};
 
 use crate::explored::Explored;
 use crate::inputs::fits;
+use crate::inside::Inner;
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence};
 
@@ -22,6 +23,9 @@ pub struct Step {
     pub before: Moment,
     pub after: Moment,
     pub commands: Vec<Term>,
+    /// The rules that ran for it, one after another, when there are several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inside: Vec<Inner>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +34,15 @@ pub struct Moment {
     /// Of the whole state, also of what the machine does not show.
     pub state: String,
     pub shown: Term,
+}
+
+impl Moment {
+    pub(crate) fn new(machine: &Machine, state: &Term) -> Result<Moment, Unsupported> {
+        Ok(Moment {
+            state: digest(state),
+            shown: machine.show(state)?,
+        })
+    }
 }
 
 impl Step {
@@ -41,6 +54,7 @@ impl Step {
             before: self.before.shown.clone(),
             after: self.after.shown.clone(),
             answer: Answer::Accepted(self.commands.clone()),
+            inside: self.inside.clone(),
         }
     }
 }
@@ -86,6 +100,7 @@ pub fn walk(model: Explored<'_>, reader: &mut Reader<'_>, way: &[Occurrence]) ->
             before,
             after: after.clone(),
             commands,
+            inside: model.inside(given.channel, &state, &given.input),
         });
         states.push(state);
         (state, before) = (next, after);

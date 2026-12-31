@@ -230,8 +230,8 @@ fn a_search_says_what_it_could_not_try() {
     // code no term says, in a property and in the machine
     let property = "  invariant \"any\" on state = List.any (== state.opened) [0, 1]\n";
     insta::assert_snapshot!(door(&format!("{property}{OPENED}")));
-    let recursive = DOOR.replace("  | Some Right -> true", "  | Some Right -> count 3 == 0")
-        + "\ncount : Int -> Int\nlet rec count n = if n <= 0 then 0 else count (n - 1)\n";
+    let recursive = DOOR.replace("  | Some Right -> true", "  | Some Right -> count 0 == 0")
+        + "\ncount : Int -> Int\nlet rec count n = if n >= 3 then 0 else count (n + 1)\n";
     let rules = format!("spec Rules for Upload {{\n{OPENED}\n}}");
     insta::assert_snapshot!(searched(&recursive, &rules));
 }

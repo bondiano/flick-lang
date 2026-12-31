@@ -1,0 +1,12 @@
+  Up: On.Low Taken, On NotAsked | in On.High, waiting [Tick]
+  Tick: On.High Taken, On NotAsked | in On.High, waiting []
+turns 11, as try_step; turns 0 -> 11
+  Endless: On.Low NoRule, On Taken | in On.Low, waiting [Spin]
+  Spin: On.Low NoRule, On Taken | in On.Low, waiting [Spin]
+  Spin: On.Low NoRule, On Taken | in On.Low, waiting [Spin]
+StepsExceeded, as try_step; turns 0 -> 0
+  Flood: On.Low NoRule, On Taken | in On.Low, waiting [Tick, Tick, Tick]
+QueueFull, as try_step; turns 0 -> 0
+  Jam: On.Low NoRule, On Taken | in On.High, waiting [Block, Tick]
+  Block: On.High NoRule, On NoRule | in On.High, waiting [Tick]
+EventRefused, as try_step; turns 0 -> 0

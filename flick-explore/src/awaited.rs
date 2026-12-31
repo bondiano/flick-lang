@@ -1,7 +1,7 @@
 //! What became of a command that a machine asked for, as far as its rules
 //! say. An outcome names the command it is of, and not which one of two.
 
-use flick_spec::{Channel, Given, Machine, Outcome, Term};
+use flick_spec::{Channel, Given, Machine, Outcome, Term, phase_of};
 
 pub struct Awaited {
     /// Its constructor: the rules know no more of it.
@@ -61,14 +61,14 @@ impl Awaited {
 
 /// Whether the machine may take an outcome of the command in this state.
 fn awaits(machine: &Machine, state: &Term, shown: &Term, command: &str) -> bool {
-    let phase = shown.clone().field("phase");
+    let phase = phase_of(&machine.phases, &shown.clone().field("phase"));
     let is_false = |condition: &Term| {
         let known = condition.clone().given(Given::State, state);
         known.as_bool() == Some(false)
     };
     (machine.rules.iter()).any(|rule| {
         rule.channel == Channel::Completion
-            && matches!(&phase, Term::Con(con, _) if con.name == rule.phase)
+            && phase == rule.phase
             && machine.settles.get(&rule.input).map(String::as_str) == Some(command)
             && (rule.cases.iter()).any(|case| {
                 !matches!(case.outcome, Outcome::Rejected(_)) && !case.when.iter().any(is_false)

@@ -10,6 +10,8 @@
 pub mod alias_kinds;
 pub mod bounded_buffer;
 pub mod builtin_provenance;
+#[cfg(feature = "native-project")]
+pub mod charts;
 pub mod consteval_node;
 pub mod counted_bigint_conversion;
 pub mod counted_int_string_adapters;

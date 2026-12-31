@@ -3,5 +3,5 @@ source: flick-core/tests/compiler/searches.rs
 expression: "searched(&recursive, &rules)"
 ---
 opened at most once: unsupported: `App.Upload.count`, a function that calls itself
-  at `let rec count n = if n <= 0 then 0 else count (n - 1)`
+  at `let rec count n = if n >= 3 then 0 else count (n + 1)`
 9 inputs, 3 states, 5 steps, 2 deep, Finished

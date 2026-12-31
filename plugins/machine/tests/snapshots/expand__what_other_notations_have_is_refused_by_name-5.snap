@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `invoke`: a state runs no work of its own: ask for it with `emit`, and name its results in `completion`

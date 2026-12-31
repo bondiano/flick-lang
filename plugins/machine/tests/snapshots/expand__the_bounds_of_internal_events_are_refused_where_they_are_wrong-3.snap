@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&editor(from, to))"
+---
+refused `0`: expected a whole number from 1 to 100

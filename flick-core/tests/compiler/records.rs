@@ -55,7 +55,7 @@ fn checked<T>(
     let machine = machines[0].machine.as_ref().expect("a description");
     let mut reader = code.reader();
     let value = &specs[0].value;
-    let spec = read_spec(&mut reader, &value.code, &value.name).expect("a spec");
+    let spec = read_spec(&mut reader, machine, &value.code, &value.name).expect("a spec");
     let found = search(Explored::Machine(machine), &mut reader, &spec);
     let records = (spec.properties.iter().enumerate())
         .map(|(i, property)| Record {

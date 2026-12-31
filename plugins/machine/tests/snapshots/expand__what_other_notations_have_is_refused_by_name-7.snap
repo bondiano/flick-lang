@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `Low`: a rule without an event is not supported: `raise` an internal event, and write the rule for it

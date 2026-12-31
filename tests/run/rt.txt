@@ -518,5 +518,10 @@ codegen/record_spread
 codegen/transient_sessions
 codegen/library_loops
 runtime/resource_report
+machine/editor
+machine/inspect
+machine/inspect_fault
+machine/inspect_flat
+machine/nested_upload
 machine/order
 machine/upload

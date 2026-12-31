@@ -58,6 +58,59 @@ impl fmt::Display for Term {
     }
 }
 
+/// A phase as a machine names it: one inside another is `Open.Dirty`.
+pub struct Path<'a>(pub &'a Term);
+
+impl fmt::Display for Path<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.0, inside(self.0)) {
+            (Term::Con(con, _), Some(held)) => write!(f, "{}.{}", con.name, Path(held)),
+            (Term::Con(con, _), None) => f.write_str(&con.name),
+            (other, _) => other.fmt(f),
+        }
+    }
+}
+
+/// The one of `phases` that a value is in, and the part of the value that says
+/// so. What the last state of a path holds is no part of its name.
+pub fn innermost<'t>(phases: &[String], value: &'t Term) -> (String, &'t Term) {
+    let mut name = String::new();
+    let mut at = value;
+    while let Term::Con(con, fields) = at {
+        name.push_str(&con.name);
+        match &fields[..] {
+            [held] if !phases.contains(&name) => at = held,
+            _ => break,
+        }
+        name.push('.');
+    }
+    (name, at)
+}
+
+pub fn phase_of(phases: &[String], value: &Term) -> String {
+    innermost(phases, value).0
+}
+
+/// The phase inside this one: what a constructor holds whose one field is of
+/// a type with its name.
+// shortcut: `Failed Failed` with a type `Failed` of the user shows as
+// `Failed.Lost`; ask the layout when a tool compares these names
+fn inside(phase: &Term) -> Option<&Term> {
+    let Term::Con(con, fields) = phase else {
+        return None;
+    };
+    let [held] = &fields[..] else {
+        return None;
+    };
+    let mut value = held;
+    while let Term::If(_, yes, _) = value {
+        value = yes;
+    }
+    let is_phase =
+        matches!(value, Term::Con(of, _) if of.module == con.module && of.ty == con.name);
+    is_phase.then_some(held)
+}
+
 /// A term inside another one.
 struct Atom<'a>(&'a Term);
 

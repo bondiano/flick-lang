@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&editor(from, to))"
+---
+refused `Open`: the start of the machine may never end: more than 2 internal events may wait, `Save` first

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `terminal`: a state inside another cannot be a last one: declare it with `terminal` of the machine

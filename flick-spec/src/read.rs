@@ -43,8 +43,8 @@ enum Code<'a> {
 pub struct Reader<'a> {
     modules: BTreeMap<&'a str, &'a Module>,
     functions: Vec<Function<'a>>,
-    /// The bodies being read, by their address.
-    running: Vec<*const Expr>,
+    /// The bodies being read, by their address, with the numbers each got.
+    running: Vec<(*const Expr, Vec<Option<i32>>)>,
     fuel: usize,
     depth: usize,
     /// Whether whole numbers have no size.
@@ -181,7 +181,10 @@ impl<'a> Reader<'a> {
                     Some(name) => format!("{name}, {why}"),
                     None => why.to_owned(),
                 };
-                if self.running.contains(&ptr::from_ref(body)) {
+                let numbers = numbers(&taken);
+                let mut running = self.running.iter().rev();
+                let before = running.find(|(of, _)| ptr::eq(*of, body));
+                if before.is_some_and(|(_, before)| !falls(before, &numbers)) {
                     return Term::unsupported(what("a function that calls itself"), at);
                 }
                 let mut bound = Vec::new();
@@ -190,7 +193,7 @@ impl<'a> Reader<'a> {
                         return Term::unsupported(what("a parameter taken apart"), at);
                     }
                 }
-                self.running.push(body);
+                self.running.push((ptr::from_ref(body), numbers));
                 let term = self.expr(body, &with(&env, bound));
                 self.running.pop();
                 let term = taken.iter().fold(term, Term::after);
@@ -449,6 +452,23 @@ fn tagged(e: &Expr) -> Option<&Expr> {
         ExprKind::Field(value, field) if field.label == "_tag" => Some(value),
         _ => None,
     }
+}
+
+fn numbers(given: &[Term]) -> Vec<Option<i32>> {
+    let number = |term: &Term| match term {
+        Term::Lit(Lit::Int(number)) => Some(*number),
+        _ => None,
+    };
+    given.iter().map(number).collect()
+}
+
+/// Whether a function that calls itself comes to an end: it counts down one of
+/// its arguments, which is known, and not past zero.
+fn falls(before: &[Option<i32>], now: &[Option<i32>]) -> bool {
+    (before.iter().zip(now)).any(|two| match two {
+        (Some(before), Some(now)) => 0 <= *now && now < before,
+        _ => false,
+    })
 }
 
 fn with(env: &Env, bound: Bound) -> Env {

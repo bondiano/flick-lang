@@ -159,7 +159,7 @@ import Machine.Spec exposing (plugin spec)
         panic!("one spec: {found:?}");
     };
     let mut reader = code.reader();
-    let spec = spec(&mut reader, &found.value.code, &found.value.name).expect("a spec");
+    let spec = spec(&mut reader, &machine, &found.value.code, &found.value.name).expect("a spec");
     ask(&machine, &mut reader, &spec, &sources)
 }
 
@@ -198,6 +198,9 @@ pub fn scenarios(
         writeln!(out, "{}: {text}", scenario.name).expect("text");
         for occurrence in &ran.occurrences {
             writeln!(out, "  {occurrence}").expect("text");
+            for rule in &occurrence.inside {
+                writeln!(out, "    {rule}").expect("text");
+            }
         }
     }
     out
