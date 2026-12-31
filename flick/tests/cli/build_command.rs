@@ -17,6 +17,8 @@ mod replay;
 mod schema_aot;
 #[path = "build_command/target_preflight.rs"]
 mod target_preflight;
+#[path = "build_command/warnings.rs"]
+mod warnings;
 
 #[path = "build_command/snapshot.rs"]
 mod snapshot;
