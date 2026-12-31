@@ -1,0 +1,196 @@
+/// What the reader does to the view and what the page around it is told.
+module Act exposing (
+  Handle,
+  Host,
+  close,
+  fit,
+  fold,
+  key,
+  key_of,
+  select,
+  serve,
+  set_near,
+  set_query,
+  set_machine,
+  zoom_by,
+)
+
+import Graph exposing (Place)
+import Model exposing (Model, Picked(..), Problem)
+import Site
+import Ui.Event exposing (Action)
+import Viewport exposing (Size, Viewport)
+
+/// The page that the view is in: the playground, or an editor.
+type Host
+
+type alias Handle = { host : Host; port : Site.Port Model }
+
+/// `about` is `text`, `answer`, `failed`, `cursor`, `problems` or `resized`.
+type alias Update = {
+  about : String
+  text : String
+  reply : String
+  at : Place
+  problems : List Problem
+}
+
+foreign from "./host.ts" {
+  /// The next thing that the page tells; it waits for one.
+  next : Host ->{Async} Update "next"
+    arity 1
+    cancel signal
+  /// Shows a place of a source, from its start to its end.
+  show_source : Host -> String -> Place -> Place ->{IO} Unit "showSource"
+    arity 4
+  pane : Host ->{IO} Size "pane"
+    arity 1
+  viewport : Host ->{IO} Viewport "viewport"
+    arity 1
+  look : Host -> Viewport ->{IO} Unit "look"
+    arity 2
+  /// Moves the focus to the element with this id.
+  focus : Host -> String ->{IO} Unit "focus"
+    arity 2
+}
+
+/// The id of the element of a state or a rule.
+key_of : Picked -> String
+let key_of = fun
+  | InState name -> "fc-s-\{name}"
+  | AtRule id -> "fc-r-\{id}"
+  | Nobody -> "fc-chart"
+
+update : Handle -> (Model -> Model) ->{IO} Unit
+let update handle = Site.dispatch handle.port
+
+/// Moves the chart so that the picked item is seen.
+uncover : Handle ->{IO} Unit
+let uncover handle =
+  let m = Site.snapshot handle.port
+  match Model.item_box m m.picked with
+  | Some box -> look handle.host (Viewport.reveal box (pane handle.host) (viewport handle.host))
+  | None -> ()
+
+fit_now : Handle ->{IO} Unit
+let fit_now handle =
+  let size = pane handle.host
+  match (Site.snapshot handle.port).chart with
+  | Some { width; height } when size.width > 0.0 ->
+    look handle.host (Viewport.fit { width; height } size)
+  | _ -> ()
+
+/// Applies a change that lays the chart out again, and keeps the picked
+/// state, else the one in the middle, where it was.
+relaid : Handle -> (Model -> Model) ->{IO} Unit
+let relaid handle change =
+  let before = Site.snapshot handle.port
+  update handle change
+  let after = Site.snapshot handle.port
+  let boxes m = Option.map .cards m.chart |> Option.with_default [] |> List.map .box
+  let size = pane handle.host
+  let view = viewport handle.host
+  let anchor =
+    match Model.item_box before before.picked with
+    | Some box -> Some box
+    | None -> Viewport.near_middle (boxes before) size view
+  let same = anchor |> Option.bind (fun one -> List.find (_.id == one.id) (boxes after))
+  match (anchor, same) with
+  | (Some old, Some new) when before.chosen == after.chosen ->
+    look handle.host (Viewport.follow old new view)
+  | _ -> fit_now handle
+
+act : (Unit ->{IO} Unit) -> Action
+let act run = Ui.Event.latest (fun () -> task { run () }) ()
+
+/// Picks an item and shows it in the source.
+select : Handle -> Picked -> Action
+let select handle picked =
+  act (fun () ->
+    relaid_when_near handle (Model.pick picked)
+    uncover handle
+    let m = Site.snapshot handle.port
+    match Model.place_of m picked with
+    | Some { start; end } -> show_source handle.host m.text start end
+    | None -> ()
+  )
+
+/// Only the neighbours of the picked item are laid out again with it.
+relaid_when_near : Handle -> (Model -> Model) ->{IO} Unit
+let relaid_when_near handle change =
+  if (Site.snapshot handle.port).near then relaid handle change else update handle change
+
+close : Handle -> Action
+let close handle = act (fun () -> relaid_when_near handle (Model.pick Nobody))
+
+/// Goes from an item to the nearest one in the direction of an arrow key.
+walk : Handle -> Picked -> String -> Action
+let walk handle here name =
+  act (fun () ->
+    match Model.step name here (Site.snapshot handle.port) with
+    | Some picked ->
+      relaid_when_near handle (Model.pick picked)
+      uncover handle
+      focus handle.host (key_of picked)
+    | None -> ()
+  )
+
+fold : Handle -> String -> Action
+let fold handle name =
+  act (fun () ->
+    relaid handle (Model.fold name)
+    focus handle.host (key_of (InState name))
+  )
+
+set_near : Handle -> Bool -> Action
+let set_near handle near = act (fun () -> relaid handle (Model.neighbours near))
+
+set_machine : Handle -> String -> Action
+let set_machine handle name =
+  act (fun () ->
+    update handle (Model.choose name)
+    fit_now handle
+  )
+
+set_query : Handle -> String -> Action
+let set_query handle query = act (fun () -> update handle (Model.search query))
+
+fit : Handle -> Action
+let fit handle = act (fun () -> fit_now handle)
+
+/// Larger or smaller around the middle of the pane.
+zoom_by : Handle -> Float -> Action
+let zoom_by handle factor =
+  act (fun () ->
+    let size = pane handle.host
+    let middle = { x = size.width / 2.0; y = size.height / 2.0 }
+    look handle.host (Viewport.zoom middle factor (viewport handle.host))
+  )
+
+/// What a key does on an item of the chart.
+key : Handle -> Picked -> String -> Option Action
+let key handle picked name =
+  match name with
+  | "Enter" | " " -> Some (select handle picked)
+  | "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" -> Some (walk handle picked name)
+  | "Escape" -> Some (close handle)
+  | "+" | "=" -> Some (zoom_by handle 1.25)
+  | "-" -> Some (zoom_by handle 0.8)
+  | "0" -> Some (fit handle)
+  | _ -> None
+
+/// Takes in what the page tells for as long as the view is there.
+serve : Handle ->{IO, Async} Unit
+let rec serve handle =
+  let one = next handle.host
+  match one.about with
+  | "text" -> update handle (Model.edited one.text)
+  | "answer" -> relaid handle (Model.answer one.text (Graph.read one.reply))
+  | "failed" -> update handle (Model.answer one.text (Err one.reply))
+  | "problems" -> update handle (Model.problems one.problems)
+  | "cursor" ->
+    let before = (Site.snapshot handle.port).picked
+    relaid_when_near handle (Model.at_cursor one.at)
+    if (Site.snapshot handle.port).picked != before then uncover handle
+  | _ -> fit_now handle
+  serve handle

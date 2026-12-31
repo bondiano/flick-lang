@@ -29,9 +29,10 @@ jobs:
               'backends/js/package/component.wasm',
               'backends/js/package/backend.json',
               'backends/native/package/backend.json',
-              'docs/scripts/bundle-ui-package.mjs',
+              'docs/scripts/bundle-packages.mjs',
               'docs/scripts/save-builtin-interfaces.mjs',
               'packages/ui/plugin/component.wasm',
+              'packages/machine/plugin/component.wasm',
               'flick-wasm/Cargo.toml',
               'flick-wasm/src/**',
               'vm/wasm/Cargo.toml',
@@ -72,6 +73,8 @@ jobs:
               'flick-plugin/macros/src/**',
               'flick-pretty/Cargo.toml',
               'flick-pretty/src/**',
+              'flick-spec/Cargo.toml',
+              'flick-spec/src/**',
               'flick-scalar/Cargo.toml',
               'flick-scalar/src/**',
               'flick-syntax/Cargo.toml',
@@ -150,7 +153,7 @@ jobs:
           FLICK_RELEASE_REPO: ${{ github.repository }}
         run: just docs-wasm-release
       - run: just e2e-docs-site
-      - run: tar -cf docs-site.tar docs/dist
+      - run: tar -cf docs-site.tar docs/dist editors/vscode/dist
       - uses: actions/upload-artifact@v7
         with:
           name: docs-site

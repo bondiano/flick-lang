@@ -1,0 +1,170 @@
+/// The order of the items in each layer, and the place of each across it.
+module Layers exposing (
+  Item,
+  Joint,
+  Layers,
+  Spot,
+  centres,
+  drop,
+  ends,
+  gap,
+  half,
+  ordered,
+  packed,
+  straight,
+)
+
+import HashMap
+import Index exposing (Index, find, indexed, second)
+
+/// Between two cards of a layer, and between a card and the border around it.
+gap : Float
+let gap = 32.0
+
+/// Between two layers.
+drop : Float
+let drop = 20.0
+
+/// A line from an item to one of the next layer. `here` and `there` name the
+/// ends of an arrow, which may be aside of the middle of a card. An arrow
+/// that only passes a layer has no end there.
+type alias Joint = { other : String; here : String; there : String }
+
+/// A card, or the place of an arrow in a layer that it passes.
+type alias Item = {
+  key : String
+  width : Float
+  height : Float
+  above : List Joint
+  below : List Joint
+}
+
+type alias Spot = { item : Item; x : Float }
+
+half : Float -> Float
+let half = (* 0.5)
+
+/// What stands between the middles of two neighbours.
+apart : Item -> Item -> Float
+let apart left right = half left.width + gap + half right.width
+
+/// Each item with how far its middle is from that of the first.
+spread : List Item -> List (Item, Float)
+let spread items =
+  second
+    (List.map_accum
+      (None, 0.0)
+      (fun (before, at) item ->
+        let at = at + (before |> Option.map (apart _ item) |> Option.with_default 0.0)
+        ((Some item, at), (item, at))
+      )
+      items)
+
+packed : List Item -> List Spot
+let packed items =
+  let all = spread items
+  let middle = List.last all |> Option.map second |> Option.with_default 0.0 |> half
+  List.map (fun (item, at) -> { item; x = at - middle }) all
+
+type alias Layers = List (List Spot)
+
+centres : Layers -> Index Float
+let centres layers =
+  List.flat_map (List.map (fun spot -> (spot.item.key, spot.x))) layers |> indexed
+
+type alias Wish = { item : Item; to : Float; weight : Float }
+
+/// Items that want to stand in one place stand beside each other around it.
+type alias Heap = { weight : Float; total : Float; count : Int }
+
+mean : Heap -> Float
+let mean heap = heap.total / heap.weight
+
+/// The places nearest to the wished ones that keep the order and the gaps.
+settled : List Wish -> List Spot
+let settled wishes =
+  let all = List.zip wishes (List.map second (spread (List.map .item wishes)))
+  let join heap = fun
+    | [top, ...rest] when mean top > mean heap ->
+      join
+        {
+          weight = top.weight + heap.weight
+          total = top.total + heap.total
+          count = top.count + heap.count
+        }
+        rest
+    | heaps -> List.append [heap] heaps
+  let heaps =
+    List.fold_left
+      (fun heaps (wish, at) ->
+        join { weight = wish.weight; total = wish.weight * (wish.to - at); count = 1 } heaps
+      )
+      []
+      all
+  let places = List.flat_map (fun heap -> List.repeat heap.count (mean heap)) (List.reverse heaps)
+  List.map (fun ((wish, at), place) -> { item = wish.item; x = place + at }) (List.zip all places)
+
+/// An arrow that passes several layers goes down them in a line.
+pull : Joint -> Float
+let pull joint = if joint.here == "" && joint.there == "" then 8.0 else 1.0
+
+/// Goes over the layers and moves each to where its lines come from.
+sweep : (List Wish -> List Spot)^c -> (Item -> List Joint)^d -> Index Float -> Layers -> Layers
+let sweep put lines asides layers =
+  let wish near spot =
+    let origin joint =
+      find 0.0 joint.other near + find 0.0 joint.there asides - find 0.0 joint.here asides
+    let joints = lines spot.item
+    let weight = Float.sum_all (List.map pull joints)
+    let total = Float.sum_all (List.map (fun joint -> pull joint * origin joint) joints)
+    if joints == [] then {
+      item = spot.item
+      to = spot.x
+      weight = 0.1
+    } else {
+      item = spot.item
+      to = total / weight
+      weight
+    }
+  let next near layer =
+    let spots = put (List.map (wish near) layer)
+    let near = HashMap.insert_many (List.map (fun spot -> (spot.item.key, spot.x)) spots) near
+    (near, spots)
+  second (List.map_accum (centres layers) next layers)
+
+upward : (Layers -> Layers)^c -> Layers -> Layers
+let upward over layers = List.reverse (over (List.reverse layers))
+
+/// The order of the items in each layer with few lines that cross.
+ordered : Index Float -> Layers -> Layers
+let ordered asides layers =
+  let put wishes = packed (List.map .item (List.sort_with .to wishes))
+  let round all _ = sweep put .above asides all |> upward (sweep put .below asides)
+  List.fold_left round layers (List.range 1 4) |> sweep put .above asides
+
+straight : Index Float -> Layers -> Layers
+let straight asides layers =
+  let round all _ = sweep settled .above asides all |> upward (sweep settled .below asides)
+  let both item = List.append item.above item.below
+  List.fold_left round layers (List.range 1 4)
+  |> sweep settled both asides
+  |> upward (sweep settled both asides)
+
+/// The ends of the arrows on each side of a card, in the order of where they
+/// go to. An arrow that goes on inside the card has its end already.
+ends : Index Float -> Layers -> Index Float
+let ends asides layers =
+  let near = centres layers
+  let side item joints =
+    let free =
+      List.filter (fun joint -> joint.here != "" && not (HashMap.has joint.here asides)) joints
+    let count = Int.to_float (List.length free + 1)
+    List.sort_with (find 0.0 _.other near) free
+    |> List.map_indexed (fun i joint -> (
+      joint.here,
+      item.width * (Int.to_float (i + 1) / count - 0.5),
+    ))
+  let all = List.flat_map (List.map .item) layers
+  HashMap.insert_many
+    (List.flat_map (fun item -> List.append (side item item.above) (side item item.below)) all)
+    asides

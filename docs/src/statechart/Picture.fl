@@ -1,0 +1,346 @@
+/// The chart as SVG. Every state, rule and label is a control: a pointer or
+/// Enter picks it, and the arrow keys go to the nearest one.
+module Picture exposing (picture)
+
+import Act exposing (Handle, key, key_of)
+import Chart exposing (Arrow, Card, Chart, Mark(..), Reading, Row)
+import Graph exposing (Rule)
+import Layout exposing (Point)
+import Model exposing (Model, Picked(..))
+import Ui exposing (Ui(..))
+import Ui.Event exposing (Action)
+import Ui.Node as Node
+import Words exposing (describe, tr)
+
+number : Float -> String
+let number value = Float.to_string (Float.round (value * 10.0) / 10.0)
+
+element : String -> List (String, String) -> List (Node.EventBinding Action) -> List Ui -> Ui
+let element tag attrs events children =
+  Tree
+    (Node.element
+      (Node.Html tag)
+      (List.map (fun (name, value) -> { name; value }) attrs)
+      events
+      (List.map Ui.to_node children))
+
+shape : String -> List (String, String) -> Ui
+let shape tag attrs = element tag attrs [] []
+
+words : String -> Float -> Float -> String -> Ui
+let words class_name x y value =
+  element "text" [("class", class_name), ("x", number x), ("y", number y)] [] [Ui.text value]
+
+rect : String -> Float -> { x : Float; y : Float; width : Float; height : Float } -> Ui
+let rect class_name round { x; y; width; height } =
+  shape "rect" [
+    ("class", class_name),
+    ("x", number x),
+    ("y", number y),
+    ("width", number width),
+    ("height", number height),
+    ("rx", number round),
+  ]
+
+/// What the picture needs of the model for each item.
+type alias Look = {
+  m : Model
+  reading : Reading
+  rules : List Rule
+  /// The item that the tab key comes to.
+  entry : Picked
+  troubled : List Picked
+}
+
+/// The class of an item with what holds of it.
+state_of : Look -> String -> Picked -> String -> String
+let state_of look base picked name =
+  let mark holds word = if holds then " \{word}" else ""
+  String.join "" [
+    base,
+    mark (look.m.picked == picked) "is-picked",
+    mark (look.m.query != "" && Model.matching look.m name) "is-found",
+    mark (List.contains picked look.troubled) "is-wrong",
+  ]
+
+type alias Control = {
+  /// Its class.
+  base : String
+  picked : Picked
+  /// What a search looks in.
+  name : String
+  label : String
+}
+
+control : Handle -> Look -> Control -> List Ui -> Ui
+let control handle look { base; picked; name; label } =
+  element
+    "g"
+    [
+      ("id", key_of picked),
+      ("class", state_of look base picked name),
+      ("role", "button"),
+      ("tabindex", if look.entry == picked then "0" else "-1"),
+      ("aria-pressed", if look.m.picked == picked then "true" else "false"),
+      ("aria-label", label),
+    ]
+    [Node.on_click (Act.select handle picked), Node.on_key (key handle picked)]
+    _
+
+rule_label : Look -> String -> String -> String
+let rule_label look id text =
+  List.find (_.id == id) look.rules
+  |> Option.map (describe look.m.ru look.reading)
+  |> Option.with_default text
+
+/// The card without its text. The arrows go over it.
+back : Handle -> Card -> Ui
+let back handle { state; box; holds; hidden } =
+  let base = if holds && hidden == 0 then "fc-group" else "fc-state"
+  Ui.keyed
+    state.name
+    (element
+      "g"
+      [("class", if state.terminal then "\{base} is-terminal" else base)]
+      [Node.on_click (Act.select handle (InState state.name))]
+      (List.append
+        [rect "fc-box" 8.0 { x = box.x; y = box.y; width = box.width; height = box.height }]
+        (
+          if state.terminal then
+            [
+              rect "fc-inner" 5.0 {
+                x = box.x + 3.0
+                y = box.y + 3.0
+                width = box.width - 6.0
+                height = box.height - 6.0
+              },
+            ]
+          else
+            []
+        )))
+
+/// Where a machine, or a state with others inside, starts.
+entrance : Card -> Ui
+let entrance { state; box } =
+  if state.initial then
+    let y = box.y + 17.0
+    element "g" [("class", "fc-start"), ("aria-hidden", "true")] [] [
+      shape "circle" [("cx", number (box.x - 21.0)), ("cy", number y), ("r", "4")],
+      shape "path" [("d", "M\{number (box.x - 17.0)} \{number y}H\{number (box.x - 6.0)}")],
+      shape "path" [
+        ("class", "fc-head"),
+        ("d", "M\{number box.x} \{number y}l-7 -4v8z"),
+      ],
+    ]
+  else
+    Ui.empty
+
+mark : Mark -> String
+let mark = fun
+  | Stays -> "↺"
+  | Reenters -> "⟳"
+  | Refuses -> "✕"
+  | Enters _ -> "↘"
+
+row : Handle -> Look -> Card -> (Int, Row) -> Ui
+let row handle look card (i, one) =
+  let box = card.box
+  let y = box.y + 34.0 + 18.0 * Int.to_float (i + List.length card.notes)
+  let goal =
+    match one.mark with
+    | Enters name -> " → \{Chart.short name}"
+    | _ -> ""
+  Ui.keyed
+    "\{Int.to_string i} \{one.rule}"
+    (control
+      handle
+      look
+      {
+        base = "fc-row is-\{one.channel}"
+        picked = AtRule one.rule
+        name = one.rule
+        label = rule_label look one.rule one.text
+      }
+      [
+        rect "fc-hit" 3.0 { x = box.x + 4.0; y; width = box.width - 8.0; height = 18.0 },
+        words "fc-mark" (box.x + 12.0) (y + 13.0) (mark one.mark),
+        words "fc-text" (box.x + 28.0) (y + 13.0) (one.text ++ goal),
+      ])
+
+folder : Handle -> Look -> Card -> Ui
+let folder handle look { state; box; hidden } =
+  let ru = look.m.ru
+  let label =
+    if hidden > 0 then
+      tr ru "Open \{state.name}" "Развернуть \{state.name}"
+    else
+      tr ru "Close \{state.name}" "Свернуть \{state.name}"
+  let act = Act.fold handle state.name
+  element
+    "g"
+    [
+      ("class", "fc-fold"),
+      ("role", "button"),
+      ("tabindex", if look.m.picked == InState state.name then "0" else "-1"),
+      ("aria-expanded", if hidden > 0 then "false" else "true"),
+      ("aria-label", label),
+    ]
+    [
+      Node.on_click act,
+      Node.on_key (fun name -> if name == "Enter" || name == " " then Some act else None),
+    ]
+    [
+      rect "fc-hit" 3.0 {
+        x = box.x + box.width - 26.0
+        y = box.y + 8.0
+        width = 18.0
+        height = 18.0
+      },
+      shape "path" [
+        (
+          "d",
+          "M\{number (box.x + box.width - 21.5)} \{number (box.y + 17.0)}h9"
+            ++ (if hidden > 0 then "m-4.5 -4.5v9" else ""),
+        ),
+      ],
+    ]
+
+/// The text of a card.
+front : Handle -> Look -> Card -> Ui
+let front handle look card =
+  let { state; box; title; notes; rows; hidden; holds } = card
+  let full = if hidden > 0 then "\{title} (\{Int.to_string hidden})" else title
+  let tags =
+    List.filter_map (fun (holds, word) -> if holds then Some word else None) [
+      (state.initial, tr look.m.ru "initial" "начальное"),
+      (state.terminal, tr look.m.ru "terminal" "конечное"),
+    ]
+  let label =
+    String.join
+      ", "
+      (List.append
+        [tr look.m.ru "state \{state.name}" "состояние \{state.name}"]
+        (List.append tags notes))
+  Ui.keyed
+    state.name
+    (element
+      "g"
+      [("class", "fc-card")]
+      []
+      (List.concat [
+        [
+          entrance card,
+          control
+            handle
+            look
+            { base = "fc-title"; picked = InState state.name; name = state.name; label }
+            [
+              rect "fc-hit" 5.0 {
+                x = box.x + 4.0
+                y = box.y + 4.0
+                width = box.width - 8.0
+                height = 26.0
+              },
+              words "fc-name" (box.x + 12.0) (box.y + 21.0) full,
+            ],
+          if holds then folder handle look card else Ui.empty,
+        ],
+        List.map_indexed
+          (fun i note -> words "fc-note" (box.x + 12.0) (box.y + 47.0 + 18.0 * Int.to_float i) note)
+          notes,
+        List.map_indexed (fun i one -> row handle look card (i, one)) rows,
+      ]))
+
+bend : Point -> Point -> String
+let bend before at =
+  let middle = number ((before.y + at.y) / 2.0)
+  if Float.abs (before.x - at.x) < 0.5 then
+    "L\{number at.x} \{number at.y}"
+  else
+    "C\{number before.x} \{middle} \{number at.x} \{middle} \{number at.x} \{number at.y}"
+
+/// A smooth line down or up through the points.
+way : List Point -> String
+let way points =
+  match points with
+  | [start, ...rest] ->
+    let (_, parts) = List.map_accum start (fun before at -> (at, bend before at)) rest
+    "M\{number start.x} \{number start.y}\{String.join "" parts}"
+  | [] -> ""
+
+line : Look -> Arrow -> Ui
+let line look arrow =
+  let rules = List.map .rule arrow.labels
+  let picked = List.any (fun rule -> look.m.picked == AtRule rule) rules
+  let ends = List.any (fun name -> look.m.picked == InState name) [arrow.source, arrow.target]
+  let base =
+    if picked then "fc-arrow is-picked" else if ends then "fc-arrow is-near" else "fc-arrow"
+  let head =
+    match List.reverse arrow.points with
+    | [last, before, ..._] ->
+      let back = if last.y >= before.y then "-7" else "7"
+      "M\{number last.x} \{number last.y}l-4 \{back}h8z"
+    | _ -> ""
+  Ui.keyed
+    arrow.id
+    (element "g" [("class", base), ("aria-hidden", "true")] [] [
+      shape "path" [("class", "fc-line"), ("d", way arrow.points)],
+      shape "path" [("class", "fc-head"), ("d", head)],
+    ])
+
+labels : Handle -> Look -> Arrow -> Ui
+let labels handle look arrow =
+  let left = arrow.at.x - arrow.width / 2.0
+  let top = arrow.at.y - arrow.height / 2.0
+  let one i label =
+    let y = top + 2.0 + 18.0 * Int.to_float i
+    // the kind of an input has a shape of its own beside its color
+    let round = if label.channel == "completion" then 9.0 else 3.0
+    Ui.keyed
+      "\{Int.to_string i} \{label.rule}"
+      (control
+        handle
+        look
+        {
+          base = "fc-label is-\{label.channel}"
+          picked = AtRule label.rule
+          name = label.rule
+          label = rule_label look label.rule label.text
+        }
+        [
+          rect "fc-box" round { x = left; y; width = arrow.width; height = 18.0 },
+          words "fc-text" (left + 10.0) (y + 13.0) label.text,
+        ])
+  Ui.keyed arrow.id (element "g" [("class", "fc-stack")] [] (List.map_indexed one arrow.labels))
+
+picture : Handle -> Model -> Reading -> Chart -> Ui
+let picture handle m reading chart =
+  let known = Option.is_some (Model.item_box m m.picked)
+  let first =
+    List.head chart.cards |> Option.map (InState _.state.name) |> Option.with_default Nobody
+  let look = {
+    m
+    reading
+    rules = Chart.rules_of reading.graph
+    entry = if known then m.picked else first
+    troubled = List.map (fun (picked, _) -> picked) (Model.problem_at m)
+  }
+  let layer name = element "g" [("class", name)] [] _
+  element
+    "svg"
+    [
+      ("id", "fc-chart"),
+      ("class", "fc-chart"),
+      ("role", "group"),
+      ("tabindex", "-1"),
+      ("aria-label", tr m.ru "Statechart" "Схема автомата"),
+    ]
+    [Node.on_click (Act.close handle)]
+    [
+      layer "fc-world" [
+        layer "fc-backs" (List.map (back handle) chart.cards),
+        layer "fc-lines" (List.map (line look) chart.arrows),
+        layer "fc-fronts" (List.map (front handle look) chart.cards),
+        layer "fc-labels" (List.map (labels handle look) chart.arrows),
+      ],
+    ]

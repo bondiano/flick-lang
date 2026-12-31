@@ -38,6 +38,7 @@ module State exposing (
   status,
   source_has_tests,
   has_tests,
+  has_machines,
   is_stale,
   initial_model,
   requested_tab,
@@ -61,8 +62,9 @@ type RunMode = Main | Tests
   deriving Eq
 
 /// What the result panel shows: the program's output, the read-only test list,
-/// the diagnostics, or what the compiler writes, as JavaScript and `.d.ts`.
-type Tab = Output | TestList | Problems | Js | Dts | Wasm
+/// the diagnostics, what the compiler writes, as JavaScript and `.d.ts`, or
+/// the statechart of its machines.
+type Tab = Output | TestList | Problems | Js | Dts | Wasm | Machines
   deriving Eq
 
 type alias Configuration = {
@@ -359,6 +361,12 @@ let source_has_tests src =
 has_tests : Model -> Bool
 let has_tests m = m.initial_run_mode != Main || m.run_mode != Main || source_has_tests m.source
 
+/// Whether the tab with the statechart belongs here. The released compiler
+/// has no reader of machines.
+has_machines : Model -> Bool
+let has_machines m =
+  m.compiler == MainCompiler && (m.tab == Machines || String.contains "machine" (program m))
+
 /// Whether the last execution no longer matches the current compiler, engine, source, profile, mode, or filter.
 is_stale : Model -> Bool
 let is_stale m =
@@ -411,6 +419,7 @@ let requested_tab name =
   | "dts" -> Dts
   | "wasm" -> Wasm
   | "problems" -> Problems
+  | "machine" -> Machines
   | _ -> Output
 
 with_lesson : Configuration -> Model -> Model

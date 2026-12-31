@@ -20,7 +20,7 @@ export const mountEditor = (text: string, label: string, writable: boolean): voi
   const parent = document.getElementById("fp-cm");
   if (parent === null || editor === undefined) throw new Error("The editor has not loaded");
   view?.destroy();
-  view = editor.create(parent, text, label, "fp-source-hint", () => notify("fp-edit"), !writable);
+  view = editor.create(parent, text, label, "fp-source-hint", () => notify("fp-edit"), !writable, (source, at) => moved?.(source, at));
 };
 
 export const editorText = (): string => view?.state.doc.toString() ?? "";
@@ -37,6 +37,11 @@ export const markDiagnostics = (source: string, diagnostics: ReadonlyArray<Diagn
   if (view !== undefined) editor?.mark(view, source, diagnostics);
 };
 
+/** Marks a range of `source`, when the editor still has it, and leaves the focus where it is. */
+export const showRange = (source: string, start: number, end: number): void => {
+  if (view !== undefined && view.state.doc.toString() === source) editor?.point(view, start, end);
+};
+
 /** The selected range belongs to the source used by the compiler. */
 export const selectRange = (source: string, start: number, end: number): void => {
   if (view !== undefined) {
@@ -49,6 +54,13 @@ export const selectRange = (source: string, start: number, end: number): void =>
     field.focus();
     field.setSelectionRange(start, end);
   }
+};
+
+let moved: ((source: string, at: number) => void) | undefined;
+
+/** Tells `listener` where the cursor of CodeMirror goes in the text. */
+export const onCursor = (listener: (source: string, at: number) => void): void => {
+  moved = listener;
 };
 
 /** Focuses the editor; false when it is not open. */

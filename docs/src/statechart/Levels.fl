@@ -1,0 +1,125 @@
+/// The levels of a chart: which arrows belong to which, what they pass through
+/// on the way into a state, and the layer of each state.
+module Levels exposing (Chain, Crossing, Edge, End(..), Level, Node, chains, crossing, level_of)
+
+import HashMap
+import HashSet
+import Index exposing (Index, find, grouped, indexed, second)
+
+/// A state and the size of its card, without the states inside it.
+type alias Node = { id : String; parent : Option String; width : Float; height : Float }
+
+/// An arrow between two states, neither of them inside the other, and the
+/// size of its label.
+type alias Edge = {
+  id : String
+  source : String
+  target : String
+  width : Float
+  height : Float
+}
+
+/// One end of an arrow at one level.
+type End = Card String | Border
+  deriving Eq
+
+/// The part of an arrow at one level, from its upper end to its lower one.
+type alias Chain = {
+  id : String
+  upper : End
+  lower : End
+  width : Float
+  height : Float
+}
+
+/// The states around `id` from the outermost, with itself.
+path : Index Node -> String -> List String
+let path nodes id =
+  match HashMap.lookup id nodes |> Option.bind .parent with
+  | Some around -> List.append (path nodes around) [id]
+  | None -> [id]
+
+/// An arrow at the level that both its ends are in, and what it passes
+/// through on each side of that level.
+type alias Crossing = {
+  edge : Edge
+  level : String
+  source : List String
+  target : List String
+}
+
+crossing : Index Node -> Edge -> Option Crossing
+let crossing nodes edge =
+  let divide level source target =
+    match (source, target) with
+    | ([a, ...source], [b, ...target]) when a == b -> divide a source target
+    | ([], _) | (_, []) -> None
+    | _ -> Some { edge; level; source; target }
+  divide "" (path nodes edge.source) (path nodes edge.target)
+
+first : List String -> String
+let first names = List.head names |> Option.with_default ""
+
+/// The states of a level so that only the arrows that close a cycle go back.
+sequence : List String -> Index (List Crossing) -> List String
+let sequence names leaving =
+  let visit (seen, after) name =
+    if HashSet.member name seen then
+      (seen, after)
+    else
+      let next = List.map (first _.target) (find [] name leaving)
+      let (seen, after) = List.fold_left visit (HashSet.insert name seen, after) next
+      (seen, List.append [name] after)
+  let (_, all) = List.fold_left visit (HashSet.empty, []) names
+  all
+
+/// A level: the layer of each state, and whether an arrow goes down.
+type alias Level = { depth : Index Int; last : Int; falls : Crossing -> Bool }
+
+level_of : List String -> List Crossing -> Level
+let level_of names crossings =
+  let order = sequence names (grouped (first _.source) crossings)
+  let turn = indexed (List.map_indexed (fun i name -> (name, i)) order)
+  let falls one = find 0 (first one.source) turn < find 0 (first one.target) turn
+  let over one =
+    if falls one then (first one.source, first one.target) else (first one.target, first one.source)
+  let above = grouped second (List.map over crossings)
+  let depth =
+    List.fold_left
+      (fun depth name ->
+        let after = List.map (fun (upper, _) -> 1 + find 0 upper depth) (find [] name above)
+        HashMap.insert name (List.fold_left Int.max 0 after) depth
+      )
+      HashMap.empty
+      order
+  { depth; last = List.fold_left Int.max 0 (HashMap.values depth); falls }
+
+/// The parts of an arrow at its own level and at those that its ends are in,
+/// each with the name of the level.
+chains : Index Level -> Crossing -> List (String, Chain)
+let chains levels one =
+  let falls = HashMap.lookup one.level levels |> Option.exists (_.falls one)
+  let id = one.edge.id
+  let inside below = fun
+    | [around, name, ..._] as names ->
+      let ends =
+        if below then {
+          upper = Card name
+          lower = Border
+        } else {
+          upper = Border
+          lower = Card name
+        }
+      List.append
+        [(around, { id; upper = ends.upper; lower = ends.lower; width = 0.0; height = 0.0 })]
+        (inside below (List.drop 1 names))
+    | _ -> []
+  let (upper, lower) = if falls then (one.source, one.target) else (one.target, one.source)
+  let own = {
+    id
+    upper = Card (first upper)
+    lower = Card (first lower)
+    width = one.edge.width
+    height = one.edge.height
+  }
+  List.concat [[(one.level, own)], inside true upper, inside false lower]

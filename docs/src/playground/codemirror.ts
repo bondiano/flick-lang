@@ -2,7 +2,7 @@
 import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { type Diagnostic as Mark, lintKeymap, setDiagnostics } from "@codemirror/lint";
-import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, type PluginValue, repositionTooltips, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 import { codeActions, complete, definition, hover } from "./compiler.ts";
@@ -48,6 +48,23 @@ class Colors {
 }
 
 const colors = ViewPlugin.fromClass(Colors, { decorations: (plugin) => plugin.decorations });
+
+/** A range that another pane shows; the browser paints no selection of an editor without the focus. */
+const pointAt = StateEffect.define<{ readonly from: number; readonly to: number }>();
+const pointed = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (before, transaction) => {
+    const range = transaction.effects.find((effect) => effect.is(pointAt))?.value;
+    if (range !== undefined && range.from < range.to) return Decoration.set([Decoration.mark({ class: "fp-pointed" }).range(range.from, range.to)]);
+    return transaction.docChanged || transaction.selection !== undefined ? Decoration.none : before;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** Marks a range and moves the cursor to it, without the focus. */
+export const point = (view: EditorView, from: number, to: number): void => {
+  view.dispatch({ selection: { anchor: from }, effects: pointAt.of({ from, to }), scrollIntoView: true });
+};
 
 interface HoverSession {
   generation: number;
@@ -250,7 +267,7 @@ const pressCheckOrRun = (): boolean => {
   return true;
 };
 
-export const create = (parent: HTMLElement, text: string, label: string, describedBy: string, changed: () => void, readOnly = false): EditorView =>
+export const create = (parent: HTMLElement, text: string, label: string, describedBy: string, changed: () => void, readOnly = false, moved?: (source: string, at: number) => void): EditorView =>
   new EditorView({
     parent,
     state: EditorState.create({
@@ -260,6 +277,7 @@ export const create = (parent: HTMLElement, text: string, label: string, describ
         lineNumbers(),
         history(),
         colors,
+        pointed,
         hoverLifecycle,
         types,
         ide(),
@@ -302,6 +320,7 @@ export const create = (parent: HTMLElement, text: string, label: string, describ
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((t) => t.annotation(external) === true)) changed();
+          if (update.selectionSet) moved?.(update.state.doc.toString(), update.state.selection.main.head);
         }),
       ],
     }),

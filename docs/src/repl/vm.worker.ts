@@ -3,6 +3,7 @@
 // sandbox defaults and cooperative interruptible stepping.
 
 import initCompiler, {
+  install_builtin_interfaces,
   ReplSession,
   compiler_version,
   format_repl_value,
@@ -160,7 +161,7 @@ const ensureInit = async (
   backend?: ReplBackend,
 ): Promise<void> => {
   if (!wasmLoaded) {
-    await Promise.all([loadCompiler(initCompiler), initVm()]);
+    await Promise.all([loadCompiler(initCompiler, install_builtin_interfaces), initVm()]);
     wasmLoaded = true;
   }
   if (interruptBuffer !== undefined) {

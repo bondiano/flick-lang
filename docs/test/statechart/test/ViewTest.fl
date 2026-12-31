@@ -1,0 +1,214 @@
+module ViewTest
+
+import Chart exposing (Chart)
+import Fixture
+import statechart.Graph as Graph
+import Layout exposing (Box)
+import Levels exposing (Edge, Node)
+import Model exposing (Model, Picked(..), Status(..))
+import Test exposing (expect, to)
+
+/// The model after the compiler has answered about the text of the editor.
+drawn : Model
+let drawn = told Fixture.text Fixture.answer (Model.first false)
+
+told : String -> String -> Model -> Model
+let told text reply m = Model.edited text m |> Model.answer text (Graph.read reply)
+
+place : Int -> Int -> Graph.Place
+let place line character = { line; character }
+
+cards : Model -> List String
+let cards m = Option.map .cards m.chart |> Option.with_default [] |> List.map .state.name
+
+wrong : String -> String
+let wrong text =
+  match Graph.read text with
+  | Ok _ -> "read"
+  | Err why -> why
+
+suite "reading an answer" {
+  test "what the view does not know is passed over" {
+    Test.check (Test.equal ["Open", "Open.Ajar", "Shut"] (cards drawn))
+  }
+
+  test "an answer that is cut or damaged is told and draws nothing" {
+    let half = String.slice 0 (String.length Fixture.answer / 2) Fixture.answer
+    expect (wrong half != "read") |> to.equal true
+    Test.check (Test.equal "errors: a missing key" (wrong "{}"))
+    let broken = told Fixture.text half drawn
+    expect (broken.status != Answered) |> to.equal true
+    Test.check (Test.equal ["Open", "Open.Ajar", "Shut"] (cards broken))
+  }
+
+  test "a graph of another version is refused by name" {
+    let later = String.replace_all "\"version\":1" "\"version\":2" Fixture.answer
+    expect (String.contains "another version than 1" (wrong later)) |> to.equal true
+  }
+}
+
+suite "the machine that is shown" {
+  test "the first one, until the reader chooses another" {
+    Test.check (Test.equal "Main.Door$machine" drawn.chosen)
+    let other = Model.choose "Store.Upload.State$machine" drawn
+    Test.check (Test.equal ["Writing", "Done"] (cards other))
+    // it is still there after an edit
+    let again = told "// edited" Fixture.renamed other
+    Test.check (Test.equal "Store.Upload.State$machine" again.chosen)
+  }
+
+  test "a machine of a dependency has no place in the file" {
+    let other = Model.choose "Store.Upload.State$machine" drawn |> Model.pick (AtRule "Writing+Seal")
+    Test.check (Test.equal (AtRule "Writing+Seal") other.picked)
+    Test.check (Test.equal None (Model.place_of other other.picked))
+  }
+
+  test "one that is gone gives way to the first" {
+    let lamp = Model.choose "Main.Lamp$machine" drawn
+    Test.check (Test.equal [] (cards lamp))
+    Test.check (Test.equal "Main.Door$machine" (told "// edited" Fixture.renamed lamp).chosen)
+  }
+
+  test "a file without machines has no chart" {
+    let empty = told "" "{\"errors\":false,\"machines\":[]}" drawn
+    expect (Option.is_none empty.chart) |> to.equal true
+    expect (Model.stale empty) |> to.equal false
+  }
+}
+
+suite "an edit" {
+  test "makes the picture old until the answer about that text" {
+    let edited = Model.edited "// edited" drawn
+    expect (Model.stale edited) |> to.equal true
+    // an answer that comes late is about another text
+    let late = Model.answer Fixture.text (Graph.read Fixture.renamed) edited
+    Test.check (Test.equal edited.text late.text)
+    expect (Model.stale late) |> to.equal true
+    expect (Model.stale (told "// edited" Fixture.renamed edited)) |> to.equal false
+  }
+
+  test "an old picture shows no place" {
+    let edited = Model.edited "// edited" drawn
+    Test.check (Test.equal None (Model.place_of edited (InState "Shut")))
+    Test.check (Test.equal Nobody (Model.at_cursor (place 4 10) edited).picked)
+  }
+
+  test "an error keeps the last chart and says so" {
+    let failing = told "// edited" "{\"errors\":true,\"machines\":[]}" drawn
+    expect (Model.stale failing) |> to.equal true
+    Test.check (Test.equal ["Open", "Open.Ajar", "Shut"] (cards failing))
+  }
+
+  test "a picked state that has another name now is not picked" {
+    let picked = Model.pick (InState "Shut") drawn
+    Test.check (Test.equal Nobody (told "// edited" Fixture.renamed picked).picked)
+    let rule = Model.pick (AtRule "Open.Ajar+Push") drawn
+    Test.check (Test.equal (AtRule "Open.Ajar+Push") (told "// edited" Fixture.renamed rule).picked)
+  }
+
+  test "a problem stays with its rule when lines are added above it" {
+    let below = String.join "\n" ["// one", "// two", String.replace_all "wind" "rain" Fixture.text]
+    let problem = { start = place 6 19; end = place 6 23; message = "no `rain`" }
+    let m = Model.edited below drawn |> Model.problems [problem]
+    Test.check (Test.equal ["no `rain`"] (Model.troubles m (AtRule "Open.Ajar+Push")))
+    Test.check (Test.equal [] (Model.troubles m (AtRule "Open+Knock")))
+  }
+}
+
+suite "picking" {
+  test "the cursor picks the rule it is in, else the innermost state" {
+    let picked line character = (Model.at_cursor (place line character) drawn).picked
+    Test.check (Test.equal (AtRule "Open.Ajar+Push") (picked 4 20))
+    Test.check (Test.equal (InState "Open.Ajar") (picked 3 5))
+    Test.check (Test.equal Nobody (picked 9 0))
+  }
+
+  test "a rule names its place and its condition" {
+    let range = Model.place_of drawn (AtRule "Open.Ajar+Push")
+    Test.check (Test.equal (Some { start = place 4 6; end = place 4 35 }) range)
+    let let_guard =
+      Model.reading drawn
+      |> Option.bind (fun reading ->
+        List.find (_.id == "Open.Ajar+Push") reading.graph.rules
+        |> Option.bind (Chart.guard_text reading)
+      )
+    Test.check (Test.equal (Some "wind > 1") let_guard)
+  }
+
+  test "a folded state hides what is in it, and picking that opens it" {
+    let folded = Model.fold "Open" drawn
+    Test.check (Test.equal ["Open", "Shut"] (cards folded))
+    Test.check
+      (Test.equal ["Open", "Open.Ajar", "Shut"] (cards (Model.pick (InState "Open.Ajar") folded)))
+  }
+
+  test "the keys go from one item to the next" {
+    let down = Model.step "ArrowDown" (InState "Open.Ajar") drawn
+    expect (Option.is_some down) |> to.equal true
+    Test.check (Test.equal None (Model.step "ArrowUp" (InState "Open") drawn))
+  }
+}
+
+holds : Box -> Box -> Bool
+let holds outer inner =
+  inner.x >= outer.x
+    && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
+
+apart : Box -> Box -> Bool
+let apart a b =
+  a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
+
+parent : Int -> Option String
+let parent n = if n < 6 then None else Some "S\{(n - 6) / 5}"
+
+suite "the layout" {
+  test "every state is in the one around it and beside the others" {
+    let count = 60
+    let name n = "S\{n}"
+    let nodes : List Node =
+      List.map
+        (fun n -> { id = name n; parent = parent n; width = 80.0; height = 34.0 })
+        (List.range 0 count)
+    let edges : List Edge =
+      List.map
+        (fun n -> {
+          id = "\{n}"
+          source = name n
+          target = name ((n * 7 + 3) % count)
+          width = 60.0
+          height = 22.0
+        })
+        (List.range 0 count)
+    let placed = Layout.place nodes edges
+    Test.check (Test.equal count (List.length placed.boxes))
+    let boxes =
+      List.zip nodes (List.filter_map (fun node -> List.find (_.id == node.id) placed.boxes) nodes)
+    let torn =
+      List.flat_map
+        (fun (node, box) ->
+          List.filter_map
+            (fun (other, there) ->
+              let inner = node.parent == Some other.id
+              let beside = node.parent == other.parent && node.id != other.id
+              if inner && not (holds there box) || beside && not (apart there box) then
+                Some (node.id, other.id)
+              else
+                None
+            )
+            boxes
+        )
+        boxes
+    Test.check (Test.equal [] torn)
+  }
+
+  test "arrows both ways, to itself and in a ring come to an end" {
+    let node id = { id; parent = None; width = 80.0; height = 34.0 }
+    let edge id source target = { id; source; target; width = 60.0; height = 22.0 }
+    let ring = [edge "1" "A" "B", edge "2" "B" "C", edge "3" "C" "A", edge "4" "B" "A"]
+    let placed = Layout.place (List.map node ["A", "B", "C"]) ring
+    Test.check (Test.equal ["1", "2", "3", "4"] (List.sort (List.map .id placed.arrows)))
+    Test.check (Test.equal 0 (List.length (List.filter (List.length _.points < 2) placed.arrows)))
+  }
+}

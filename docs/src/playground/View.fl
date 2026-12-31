@@ -13,13 +13,26 @@ import Dom exposing (notify)
 import Editor exposing (declarations_pane, generated_pane, source_pane)
 import Lesson
 import Results exposing (current_problems, diagnostic_label, output_pane)
-import State exposing (Engine(..), Model, Tab(..), has_tests, list_key, tr)
+import State exposing (Engine(..), Model, Tab(..), has_machines, has_tests, list_key, tr)
 import TestsView
 import Toolbar exposing (choice)
 import WasmExport exposing (wasm_pane)
 import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
+
+/// What the open tab shows.
+tab_body : Site.Port Model -> Model -> Ui
+let tab_body model m =
+  match m.tab with
+  | Output -> output_pane model m
+  | TestList -> TestsView.view model m
+  | Problems -> ui { div { class_name = "fp-problems-panel" } (current_problems model m) }
+  | Js -> generated_pane m
+  | Dts -> declarations_pane m
+  | Wasm -> wasm_pane model m
+  // the statechart has a pane of its own, which stays while another tab is open
+  | Machines -> Ui.empty
 
 /// The result panel: what a run printed, the read-only test list, the
 /// diagnostics, and what the compiler writes for the current profile.
@@ -29,7 +42,7 @@ let result_pane model m =
   let tab name label =
     choice label (m.tab == name) false (fun () ->
       update model ({ ..._; tab = name })
-      if name == Js || name == Dts then
+      if name == Js || name == Dts || name == Machines then
         notify "fp-compile"
       else if name == TestList then
         let cur = Site.snapshot model
@@ -37,14 +50,6 @@ let result_pane model m =
       else
         rerun model
     )
-  let body =
-    match m.tab with
-    | Output -> output_pane model m
-    | TestList -> TestsView.view model m
-    | Problems -> ui { div { class_name = "fp-problems-panel" } (current_problems model m) }
-    | Js -> generated_pane m
-    | Dts -> declarations_pane m
-    | Wasm -> wasm_pane model m
   ui {
     div { class_name = "fp-result" }
       Ui.with_host
@@ -56,6 +61,7 @@ let result_pane model m =
           tab Js "JavaScript"
           tab Dts ".d.ts"
           tab Wasm "Wasm"
+          if has_machines m then tab Machines (tr m.locale "Machine" "Автомат") else empty
       // `compiler.ts` opens a preview here; a tab other than the output hides it, and it keeps running
       Ui.with_host
         {
@@ -73,7 +79,13 @@ let result_pane model m =
             else
               "fp-frame"
         }
-      body
+      // `machines.ts` opens the statechart here
+      Ui.with_host
+        { ...Ui.host; id = Some "fp-machines"; data = [("flick-preserve", "")] }
+        div {
+          class_name = if m.tab == Machines then "fp-machines fp-machines-open" else "fp-machines"
+        }
+      tab_body model m
   }
 
 notice : String -> String -> Ui

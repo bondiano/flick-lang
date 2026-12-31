@@ -383,6 +383,8 @@ e2e-docs-site: e2e-js-prepare
     FLICK_BIN={{flick}} pnpm -r lint
     FLICK_BIN={{flick}} pnpm -r --filter ./docs --workspace-concurrency=1 test
     FLICK_BIN={{flick}} pnpm -C docs build
+    node --test editors/vscode/scripts/statechart.test.mjs
+    FLICK_BIN={{flick}} node editors/vscode/scripts/bundle.mjs --page
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs
 
@@ -853,7 +855,7 @@ ui-plugin: (package-plugin "ui")
 # and the standalone `ui` package sources + Wasm plugin loaded by compiler.worker.ts
 docs-wasm: wasm
     cp backends/js/package/component.wasm backends/js/package/backend.json docs/src/playground/wasm/
-    node docs/scripts/bundle-ui-package.mjs
+    node docs/scripts/bundle-packages.mjs
     just docs-wasm-release
 
 # Serve the documentation site; its playground is a Flick program

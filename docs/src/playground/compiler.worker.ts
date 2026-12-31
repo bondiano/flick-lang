@@ -2,13 +2,14 @@
 // Code generation runs in a separate isolated worker hosting the pinned official
 // `flick/js` WebAssembly component (`backend.worker.ts`), spawned lazily on the
 // main thread on first emit and connected directly via a transferred MessagePort.
-import init, { Session, compiler_version, offered_packages } from "./wasm/flick_wasm.js";
+import init, { Session, compiler_version, install_builtin_interfaces, offered_packages } from "./wasm/flick_wasm.js";
 import { loadCompiler } from "./builtin-interfaces.ts";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
-import { diagnostics, PROJECT, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
+import { diagnostics, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
 import { PluginComponent } from "./plugin-component.ts";
+import { Surroundings } from "./session.ts";
 
 export type { Diagnostic, Edit, Fix } from "./diagnostics.ts";
 
@@ -128,6 +129,7 @@ export type Operation =
   | { readonly action: "signature"; readonly source: string; readonly at: number }
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
   | { readonly action: "format"; readonly source: string }
+  | { readonly action: "machines"; readonly source: string }
   | {
       readonly action: "register_plugin";
       readonly package: string;
@@ -166,7 +168,7 @@ export type Reply = { readonly id: number; readonly result: Result } | { readonl
 
 let ready: Promise<string> | undefined;
 // one analysis of each edit serves its check, the emits of either profile and a run
-let session: Session | undefined;
+const around = new Surroundings(() => new Session());
 
 interface BackendWorkerResponse {
   readonly payload: BackendWorkerPayload;
@@ -275,69 +277,12 @@ const invokeBackend = async (
   return promise;
 };
 
-// the selection the session has, as the requests name it
-let selected = "std";
-// and the modules around the analysed one
-let around = "{}";
-
-interface BundledPluginAssets {
-  readonly sourcesJson: string;
-  readonly plugin: PluginComponent;
-}
-
-const uiSourcesUrl = new URL("./wasm/ui-sources.json", import.meta.url);
-const uiManifestUrl = new URL("./wasm/ui-manifest.json", import.meta.url);
-const uiPluginUrl = new URL("./wasm/ui-plugin.wasm", import.meta.url);
-let uiAssetsPromise: Promise<BundledPluginAssets> | undefined;
-let uiRegisteredOn: Session | undefined;
-
-const loadUiAssets = async (): Promise<BundledPluginAssets> => {
-  const [sourcesRes, manifestRes, wasmRes] = await Promise.all([
-    fetch(uiSourcesUrl),
-    fetch(uiManifestUrl),
-    fetch(uiPluginUrl),
-  ]);
-  if (!sourcesRes.ok) throw new Error(`Failed to fetch ui package sources (HTTP ${sourcesRes.status})`);
-  if (!manifestRes.ok) throw new Error(`Failed to fetch ui plugin manifest (HTTP ${manifestRes.status})`);
-  if (!wasmRes.ok) throw new Error(`Failed to fetch ui plugin component (HTTP ${wasmRes.status})`);
-  const sourcesJson = await sourcesRes.text();
-  const manifest = (await manifestRes.json()) as { readonly package: string; readonly sha256: string };
-  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
-  const plugin = await PluginComponent.load(manifest.package || "ui", wasmBytes, manifest.sha256);
-  return { sourcesJson, plugin };
-};
-
-const ensureUiRegistered = async (current: Session): Promise<void> => {
-  if (uiRegisteredOn === current) return;
-  const assets = await (uiAssetsPromise ??= loadUiAssets().catch((error) => {
-    uiAssetsPromise = undefined;
-    throw error;
-  }));
-  current.register_package("ui", assets.sourcesJson);
-  current.register_plugin("ui", assets.plugin);
-  uiRegisteredOn = current;
-};
-
-/** The session, seeing the official packages `packages`: one selection serves its check, queries and emit. */
-const select = async (packages: ReadonlyArray<string> = ["std"]): Promise<Session> => {
-  session ??= new Session();
-  if (packages.includes("ui")) {
-    await ensureUiRegistered(session);
-  }
-  const key = packages.join(",");
-  if (key !== selected) {
-    session.select_packages([...packages]);
-    selected = key;
-  }
-  return session;
-};
-
 const analysed = async (source: string, packages?: ReadonlyArray<string>): Promise<Array<DiagnosticEvent>> =>
-  JSON.parse((await select(packages)).update(source)) as Array<DiagnosticEvent>;
+  JSON.parse((await around.select(packages)).update(source)) as Array<DiagnosticEvent>;
 
 const emitted = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Emitted> => {
   await analysed(source, packages);
-  const current = session as Session;
+  const current = around.session;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
   if (prepared.status === "done") return prepared.emitted;
   const preparedBlob = current.take_prepared_blob();
@@ -367,14 +312,6 @@ const generated = async (source: string, packages: ReadonlyArray<string> | undef
     : generated;
 };
 
-/** Gives the session the modules a project's module can import: they are a package of their own to it. */
-const surround = (modules: Readonly<Record<string, string>> = {}): void => {
-  const next = JSON.stringify(modules);
-  if (next === around) return;
-  (session ??= new Session()).register_package(PROJECT, next);
-  around = next;
-};
-
 onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
   const data = event.data;
   if ("backendPortReady" in data) {
@@ -387,8 +324,8 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
   }
   const request = data;
   try {
-    const version = await (ready ??= loadCompiler(init).then(() => compiler_version()));
-    surround(request.modules);
+    const version = await (ready ??= loadCompiler(init, install_builtin_interfaces).then(() => compiler_version()));
+    around.surround(request.modules);
     let result: Result;
     switch (request.action) {
       case "load":
@@ -410,7 +347,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
       }
       case "build_vm": {
         await analysed(request.source, request.packages);
-        const current = session as Session;
+        const current = around.session;
         const raw = JSON.parse(current.build_vm(request.profile, request.mode)) as RawVmBuild;
         const diags = diagnostics(request.source, raw.diagnostics);
         if (raw.ok) {
@@ -447,7 +384,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
       }
       case "hover": {
         await analysed(request.source, request.packages);
-        const current = session as Session;
+        const current = around.session;
         const raw =
           request.maxSteps !== undefined
             ? current.hover_with_budget(request.at, request.maxSteps)
@@ -457,36 +394,38 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
       }
       case "definition":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).definition(request.at)) as DefinitionTarget | null;
+        result = JSON.parse(around.session.definition(request.at)) as DefinitionTarget | null;
         break;
       case "complete":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).complete(request.at, request.dotted)) as Array<Completion>;
+        result = JSON.parse(around.session.complete(request.at, request.dotted)) as Array<Completion>;
         break;
       case "tokens":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).semantic_tokens()) as Tokens;
+        result = JSON.parse(around.session.semantic_tokens()) as Tokens;
         break;
       case "inlay_hints":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).inlay_hints()) as Array<InlayHint>;
+        result = JSON.parse(around.session.inlay_hints()) as Array<InlayHint>;
         break;
       case "signature":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).signature_help(request.at)) as Signature | null;
+        result = JSON.parse(around.session.signature_help(request.at)) as Signature | null;
         break;
       case "actions":
         await analysed(request.source, request.packages);
-        result = JSON.parse((session as Session).code_actions(request.from, request.to)) as ReadonlyArray<Action>;
+        result = JSON.parse(around.session.code_actions(request.from, request.to)) as ReadonlyArray<Action>;
         break;
       case "format": {
         // the canonical function forms the session verifies, then the layout
-        const current = await select(request.packages);
+        const current = await around.select(request.packages);
         result = JSON.parse(current.format(request.source)) as { readonly text?: string };
         break;
       }
+      case "machines":
+        throw new Error("Another worker reads the machines of a module");
       case "register_plugin": {
-        session ??= new Session();
+        const { session } = around;
         if (request.sources !== undefined) {
           session.register_package(request.package, JSON.stringify(request.sources));
         }
