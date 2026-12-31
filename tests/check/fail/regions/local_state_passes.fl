@@ -46,3 +46,26 @@ foreign effect listen from "flick:rt" "listen"
   retention call
   passes q
 //~ FLICK-F001 @47:3-47:11
+
+// a third region is given to neither the function nor its blocks
+service Count =
+  incr : Int -> Unit
+
+other_region : Local s Counter -> Local t Counter -> List Int ->{mut s, Probe} Unit
+let other_region s t xs = mut {
+  let c = counter 0
+  List.each (bump c) xs
+  List.each (bump s) xs
+  List.each (bump t) xs
+}
+//~ FLICK-T008 @59:3-59:24
+
+served_region : Local s Counter -> Local t Counter ->{mut s} Unit
+let served_region s t = mut {
+  let c = counter 0
+  let impl = { incr = bump t }
+  provide Count impl { Count.incr 1 }
+  bump c 1
+  bump s 1
+}
+//~ FLICK-T008 @67:3-67:10

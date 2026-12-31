@@ -25,11 +25,16 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
+- A function with a parameter marked `~` takes a task also where another module
+  passes it on: a call through that module no longer ends in `FLICK-E003`.
 - An edit in a large project checks less. A module is checked again only when
   something its check read has changed, so a new module or an edit of
   `flick.toml` that no check reads leaves the rest alone, and an undone edit
   takes its earlier result. In a project of 22k lines `flick check` after an
-  edit in a function body takes about 70 ms, not 160.
+  edit in a function body takes about 70 ms, not 160. A module that imports
+  another is checked again for the values its text names, and for types, classes
+  and instances: a function added to a module that much of the project imports
+  takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
@@ -130,7 +135,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
   too, show where the machine does something else, and
   [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
-  that tells its lines with `Machine.Live` while it runs.
+  that tells its lines with `Machine.Live` while it runs. A check reads code
+  that [calls a service](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service)
+  or fails where a `try` in it answers, and the library's functions of lists.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
@@ -208,6 +215,18 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - A type-level call over the index of a GADT reduces in each arm of a
   `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
   written.
+- A function of a `mut` block that writes the block's state and fails now says
+  so: its caller has to handle the error, or it is `FLICK-E002`. The same holds
+  for an error that a `try`, `catch`, `scope` or `provide` in the function
+  leaves. Before, the error was lost, and a pure function could fail while the
+  program ran.
+- A function with `mut s` in its type may now `provide` a service by a record,
+  as in `provide Count impl { … }`, whose operations write that state.
+- In a runtime function, a `mut` block inside another may pass the state of
+  either block to a callback. Before, a callback that wrote the state of the
+  inner block was `FLICK-T008`.
+- `FLICK-T097` no longer asks for a section around an assignment, as in
+  `fun n -> total = total + n`: no section can hold one.
 - Some programs that were accepted wrongly are now rejected. When a record
   spread, an index or `await` stood in an arm of a `match` on a GADT, what
   that arm learned also decided constraints from outside it. This needs

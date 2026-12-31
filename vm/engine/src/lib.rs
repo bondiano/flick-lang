@@ -168,6 +168,7 @@ mod stepper_debug;
 mod stepper_loop;
 mod stepper_pins;
 mod stepper_state;
+mod storage_bytes;
 mod test_runner;
 pub mod verify_bytecode;
 mod verify_bytecode_ctrl;

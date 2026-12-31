@@ -9,21 +9,23 @@ use crate::parallel::parallel;
 
 /// The modules of an example, by the paths they have in the project.
 fn example(name: &str) -> BTreeMap<PathBuf, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples")
-        .join(name)
-        .join("src");
+    modules(&format!("examples/{name}/src"), "/p/src")
+}
+
+/// The modules under `dir` of the repository, as files under `at`.
+pub(super) fn modules(dir: &str, at: &str) -> BTreeMap<PathBuf, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(dir);
     let mut files = BTreeMap::new();
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir).expect("an example") {
+        for entry in fs::read_dir(&dir).expect("a directory of modules") {
             let path = entry.expect("an entry").path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|extension| extension == "fl") {
                 let text = fs::read_to_string(&path).expect("a module");
-                let path = path.strip_prefix(&root).expect("a path in the example");
-                files.insert(Path::new("/p/src").join(path), text);
+                let path = path.strip_prefix(&root).expect("a path in it");
+                files.insert(Path::new(at).join(path), text);
             }
         }
     }
@@ -139,7 +141,7 @@ fn edit(
 }
 
 /// Where two values are printed otherwise, with what is around it.
-fn other(kept: &impl fmt::Debug, clean: &impl fmt::Debug) -> String {
+pub(super) fn other(kept: &impl fmt::Debug, clean: &impl fmt::Debug) -> String {
     let [kept, clean] = [format!("{kept:?}"), format!("{clean:?}")];
     let at = (kept.bytes().zip(clean.bytes()))
         .take_while(|(a, b)| a == b)
@@ -180,6 +182,14 @@ fn each_edit_is_a_clean_run(name: &str, seed: u64, steps: usize) {
             }
             assert_eq!(kept.1.len(), clean.1.len(), "{at}");
         };
+        // an analysis that a next edit made useless, at any module
+        if !roots.is_empty() && dice.below(3) == 0 {
+            editor.stop_by(Some(Arc::default()));
+            editor.stops_at = Some(roots[dice.below(roots.len())].clone());
+            found(Mode::Analyze, Some(&mut editor), 0);
+            editor.stop_by(None);
+            editor.stops_at = None;
+        }
         same(
             "an editor",
             found(Mode::Analyze, Some(&mut editor), 0),
@@ -234,4 +244,23 @@ fn long_histories_of_line_edits_are_said_as_clean_runs_say_them() {
     let same = parallel(&runs, |n| same(&n));
     let other: Vec<usize> = (runs.into_iter()).filter(|n| !same[*n]).collect();
     assert!(other.is_empty(), "histories {other:?} differ");
+}
+
+/// A header written twice applies a module that is made only after the import
+/// of it found none, so the module that imports it is checked before it.
+#[test]
+fn an_import_of_a_module_that_is_made_later_finds_none() {
+    let first = example("hom-repository");
+    let path = Path::new("/p/src/App/WithLogging.fl");
+    let mut twice = first.clone();
+    let text = &first[path];
+    let header = text.lines().next().expect("a header");
+    twice.insert(path.into(), format!("{header}\n{text}"));
+    let mut cache = ModuleCache::default();
+    for files in [&twice, &first, &twice] {
+        let host = Memory(files.clone());
+        let roots: Vec<PathBuf> = files.keys().cloned().collect();
+        let said = |cache| said_for(&host, &roots, Mode::Analyze, cache, 0, |_| {}).0;
+        assert_eq!(said(Some(&mut cache)), said(None));
+    }
 }

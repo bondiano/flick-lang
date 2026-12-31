@@ -218,7 +218,8 @@ impl Checker<'_> {
                     }
                     (None, None) => Site::Inferred,
                 };
-                let mut services = without_state(&effects.services);
+                // with `mut s`, which a call may name once its row is known
+                let mut services = effects.services.clone();
                 if let Some(region) = effects.local_region() {
                     let atoms = self.live_atoms(region, &[]);
                     services = super::regions::add_live(&services, atoms);
@@ -246,10 +247,10 @@ impl Checker<'_> {
     }
 
     /// The rows an inferred stage ended up with, if it ran a runtime call.
-    pub fn stage_effects(stage: &Stage) -> Option<Box<Effects>> {
+    pub fn stage_effects(&self, stage: &Stage) -> Option<Box<Effects>> {
         if let Some(region) = &stage.storage.required {
             let local = Effects::local((**region).clone());
-            if !stage.storage.raises {
+            if !self.may_fail(&stage.errors) {
                 return Some(Box::new(local));
             }
             return Some(Box::new(Effects::new(local.services, stage.errors.clone())));
@@ -391,6 +392,17 @@ impl Checker<'_> {
         self.record_call(effects, call_range);
     }
 
+    /// Whether `errors`, the row of a stage, takes an error, known or not
+    /// yet: of a call, a raise, or what a construct inside the stage leaves.
+    fn may_fail(&self, errors: &Type) -> bool {
+        let row = self.store.normalize(errors);
+        !row.entries.is_empty()
+            || row.tails.iter().any(|tail| {
+                (self.cx.subrows.iter().filter(|c| c.errors))
+                    .any(|c| self.store.normalize(&c.declared).tails.contains(tail))
+            })
+    }
+
     /// The errors a local step may fail with join the stage's, which a
     /// `try` or the stage's own row must take. Failing runs on the runtime.
     pub(super) fn local_errors(&mut self, errors: &Type, span: Span) {
@@ -399,7 +411,6 @@ impl Checker<'_> {
             return;
         }
         self.cx.stage.storage.at_once = true;
-        self.cx.stage.storage.raises = true;
         let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
         let bound = self.cx.stage.errors.clone();
         self.sub_row(errors, &bound, site, span, true);

@@ -435,6 +435,7 @@ fn index_dependencies(each: impl FnOnce(&mut Visit<'_>), names: &mut BTreeSet<En
 }
 
 /// Nominal support needed to interpret a value's scheme in an importer.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn scheme_dependencies(scheme: &Type) -> BTreeSet<Entity> {
     collect(vec![Part::Type(scheme)])
 }

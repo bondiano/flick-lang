@@ -198,19 +198,28 @@ fn timings_say_why_each_module_was_checked_again() {
         ["App.Base: source", "App.Main: taken from the store"]
     );
     let exported = BASE.replace("exposing (x,", "exposing (x, y,");
-    fs::write(&base, format!("{exported}\ny : Float\nlet y = 2.0\n")).expect("write");
+    let more = format!("{exported}\ny : Float\nlet y = 2.0\n");
+    fs::write(&base, &more).expect("write");
     assert_eq!(
         reasons(&root),
-        ["App.Base: source", "App.Main: import App.Base ← source"]
+        ["App.Base: source", "App.Main: taken from the store"],
+        "`App.Main` has no name `y`"
+    );
+    let typed = more.replace("exposing (x, y,", "exposing (x, y, Z,");
+    fs::write(&base, format!("{typed}\ntype Z =\n  | Z\n")).expect("write");
+    assert_eq!(
+        reasons(&root),
+        ["App.Base: source", "App.Main: import App.Base ← source"],
+        "a type may matter to who does not name it"
     );
 }
+
+/// What a damage leaves of the files, given in their order.
+type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
 
 /// A saved value whose text changed but still parses, values and graphs cut
 /// short and ones saved under other names: the modules that need them are
 /// checked again, the build writes what the first build wrote, and the next
-/// What a damage leaves of the files, given in their order.
-type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
-
 /// one takes all from the store.
 #[test]
 fn a_damaged_saved_module_is_checked_again() {

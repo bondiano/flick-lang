@@ -185,11 +185,12 @@ impl Checker<'_> {
             {
                 continue;
             }
-            match declared.get(label) {
-                Some(bound) => {
+            match self.allowing(&declared, label, ty) {
+                Some((bound, true)) => {
                     let bound = bound.clone();
                     let _ = self.unify(ty, &bound);
                 }
+                Some((_, false)) => {}
                 None => {
                     if let Some(variable) = open.as_ref().filter(|_| !gone_excludes(&never, label))
                     {
@@ -335,9 +336,8 @@ impl Checker<'_> {
                 {
                     return true;
                 }
-                declared
-                    .get(label)
-                    .is_some_and(|bound| self.store.zonk(ty) == self.store.zonk(bound))
+                self.allowing(declared, label, ty)
+                    .is_some_and(|(bound, _)| self.store.zonk(ty) == self.store.zonk(bound))
             }
             _ => false,
         });

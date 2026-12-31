@@ -42,6 +42,7 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
 codegen/local_access
 codegen/local_loops
@@ -179,6 +180,7 @@ runtime/ref_equality
 runtime/ref_legacy
 runtime/ref_migration
 effect/result_blocks
+effect/handled_pure
 schema/prove
 schema/prove_imported
 codegen/bounded_eval
