@@ -1231,8 +1231,10 @@ type must declare explicit ownership and retention behavior:
   `FLICK-T107` there. An argument of type `Once` is consumed all the same.
 - A host that consumes the value, keeps it or returns it takes it with
   `owned <index>`. A Go function that takes the `Lease` of a slot of bytes this
-  way [returns the slot itself](../ffi/#bytes-in-place). A `@native` override takes every `linear` parameter that
-  way: the function it replaces has consumed them (`FLICK-F002`).
+  way [returns the slot itself](../ffi/#bytes-in-place), and a JavaScript
+  function that takes a [`Js.Buffer`](../ffi/#bytes-on-javascript) keeps its
+  memory. A `@native` override takes every `linear` parameter that way: the
+  function it replaces has consumed them (`FLICK-F002`).
 - `retention owner` on a non-duplicable parameter requires `owned <index>`
   (`FLICK-F002`).
 - Direct external non-`effect` bindings reject suspending `Async` callbacks

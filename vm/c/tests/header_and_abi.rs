@@ -12,7 +12,7 @@ use std::process::{self, Command};
 use flick_core::diagnostics::Severity;
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name;
-use flick_core::project;
+use flick_core::project::{self, TargetOverride};
 use flick_core::repl::lower_compilation;
 use flick_core::source::SourceMap;
 use flick_vm::image::build_static_image;
@@ -228,7 +228,19 @@ let send_area () = scope {
     files.insert(root_path.clone(), src.to_owned());
     let host = MemHost(files);
     let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(&host, &mut sources, None, &[root_path]);
+    let target = TargetOverride {
+        target: Some("vm".to_owned()),
+        ..TargetOverride::default()
+    };
+    let (diags, comp, _) = project::compile_for(
+        &host,
+        &mut sources,
+        None,
+        &[root_path],
+        None,
+        Some(&target),
+        None,
+    );
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"

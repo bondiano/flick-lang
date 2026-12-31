@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: "ecab2ed140c3d4ed"
+source_hash: "ebe1477de74386e7"
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -278,6 +278,9 @@ The value ABI table is published by the `flick/js` backend descriptor and checke
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -286,7 +289,7 @@ Records and user-defined ADTs have no stable layout and are not in this table. O
 
 Opaque nominal handles (`type Handle`) and opaque aliases pass unchanged through the backend's opaque fallback (`unknown` in JS). Methods preserve `this`, arity, evaluation order, and listener identity. For nullable and optional values, `nullable` reads a `null` or `undefined` result as `None`, and `optional i` passes `None` as `undefined`.
 
-The FFI supports fixed uncurried calls, `this`, optional arguments and a variadic tail taken from a `List`. Flick's currying is preserved. The constructor id includes the package, module, type and constructor and is recorded in `.iface` next to the tag; `_tag` carries the constructor name and the hash of this id, so identity is not reduced to a single name. Immutable data is copied at the boundary: every binding outside `@flick-lang/effect-ts` and `@flick-lang/runtime` gets and gives lists, tuples, records and constructed values as copies, its callbacks included. Primitives, `JsValue`, opaque types and functions pass as they are.
+The FFI supports fixed uncurried calls, `this`, optional arguments and a variadic tail taken from a `List`. Flick's currying is preserved. The constructor id includes the package, module, type and constructor and is recorded in `.iface` next to the tag; `_tag` carries the constructor name and the hash of this id, so identity is not reduced to a single name. Immutable data is copied at the boundary: every binding outside `@flick-lang/effect-ts` and `@flick-lang/runtime` gets and gives lists, tuples, records and constructed values as copies, its callbacks included. `Bytes` are copied to a `Uint8Array` and from one. Primitives, `JsValue`, other opaque types and functions pass as they are.
 
 The representation of a variant type is declared explicitly, because it is an ABI, not an optimizer decision:
 
