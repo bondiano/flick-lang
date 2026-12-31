@@ -1,5 +1,5 @@
 //! The functions of the host that the rest of the library is written over:
-//! how a computation fails, and what a list has.
+//! how a computation fails, what a list has, and exact numbers of another type.
 
 use flick_ir::{Lit, Span};
 
@@ -14,14 +14,21 @@ pub(super) enum Host {
     Length,
     At,
     Initialize,
+    /// The number of an `Int` as a `Float`, which holds each of them.
+    ToFloat,
+    /// The number of a `Float` without a size, or `None` for one that is not
+    /// whole.
+    FromNumber,
 }
 
 /// Each of them with its module, its name and how many arguments it takes.
-const HOST: [(Host, &str, &str, usize); 4] = [
+const HOST: [(Host, &str, &str, usize); 6] = [
     (Host::FromResult, "Prelude", "from_result", 1),
     (Host::Length, "List.Core", "length", 1),
     (Host::At, "List.Core", "at", 2),
     (Host::Initialize, "List.Core", "initialize", 2),
+    (Host::ToFloat, "Int", "to_float", 1),
+    (Host::FromNumber, "BigInt", "from_number", 1),
 ];
 
 /// The functions of the host whose meaning is a part of
@@ -80,13 +87,7 @@ impl Reader<'_> {
             {
                 let index = number(index).and_then(|i| usize::try_from(i).ok());
                 let item = index.and_then(|i| items.get(i));
-                let con = Con {
-                    module: "Prelude".into(),
-                    ty: "Option".into(),
-                    name: if item.is_some() { "Some" } else { "None" }.into(),
-                    at: Place(Some(at)),
-                };
-                Term::Con(con, item.cloned().into_iter().collect()).after(list)
+                option(item.cloned(), at).after(list)
             }
             (Host::Initialize, [count, item]) if number(count).is_some() => {
                 let count = number(count).map_or(0, |n| usize::try_from(n).unwrap_or(0));
@@ -98,7 +99,22 @@ impl Reader<'_> {
                     Term::List((0..count).map(item).collect())
                 })
             }
+            // a condition computes with numbers that no `Int` holds
+            (Host::ToFloat, [term])
+                if let Some(whole) = number(term).and_then(|n| i32::try_from(n).ok()) =>
+            {
+                Term::Lit(Lit::Float(whole.into()))
+            }
+            (Host::FromNumber, [Term::Lit(Lit::Float(x))]) => {
+                let whole = x.is_finite() && x.fract() == 0.0;
+                // `-0.0` is written `-0`, and no `BigInt` is
+                let digits = || format!("{:.0}", *x + 0.0);
+                option(whole.then(|| Term::Lit(Lit::BigInt(digits()))), at)
+            }
             (Host::FromResult, _) => Term::unsupported("a result that is not known yet", at),
+            (Host::ToFloat | Host::FromNumber, _) => {
+                Term::unsupported("a number that is not known yet", at)
+            }
             _ => Term::unsupported("a list that is not known yet", at),
         }
     }
@@ -109,4 +125,14 @@ impl Reader<'_> {
             |n| self.literal(&Lit::Int(n)),
         )
     }
+}
+
+fn option(value: Option<Term>, at: Span) -> Term {
+    let con = Con {
+        module: "Prelude".into(),
+        ty: "Option".into(),
+        name: if value.is_some() { "Some" } else { "None" }.into(),
+        at: Place(Some(at)),
+    };
+    Term::Con(con, value.into_iter().collect())
 }

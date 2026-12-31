@@ -14,6 +14,7 @@ pub mod builtin_provenance;
 pub mod channels;
 #[cfg(feature = "native-project")]
 pub mod charts;
+pub mod clocks;
 pub mod consteval_node;
 pub mod counted_bigint_conversion;
 pub mod counted_int_string_adapters;

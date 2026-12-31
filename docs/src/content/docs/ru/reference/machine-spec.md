@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "94115be5f3def1d2"
+source_hash: "4efe76f7f717ebf5"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -640,6 +640,128 @@ spec SenderRules for Upload {
 Модель говорит, что может случиться, а не что делает настоящая сеть. Здесь
 `Publish` сразу передаёт запрос другой стороне: опоздавший или потерянный запрос —
 это ответ, который опоздал или не появился.
+
+### Время
+
+`Machine.Clock` — модель часов и таймеров, которые ставит клиент. Чтение времени
+то же, что у `Host.Clock`. Сервиса для таймеров в библиотеке нет, поэтому клиент
+объявляет свой, с нужными ему операциями:
+
+```flick
+module App.Timed exposing (Seen, Way, limit, timed, wake)
+
+import Host
+import Machine.Clock exposing (Clock, NoTimer(..), Time)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+/// A timer with the time at which it was read.
+type alias Seen = { number : Int; at : BigInt }
+
+/// The program waits a tenth of a second for an answer.
+limit : Unit ->{Host.Clock, Timer; NoTimer} Seen
+let limit () = { number = Timer.set 100; at = Host.Clock.monotonic_time_nanos () }
+
+/// The program looks which timer went off, and when that is.
+wake : Unit ->{Host.Clock, Timer} Seen
+let wake () = { number = Timer.fired (); at = Host.Clock.monotonic_time_nanos () }
+
+type alias Way = Clock String
+
+/// A step of the program, whose calls the clock answers.
+timed : Way -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} a) -> Ran Time String (Option a)
+let timed (Model { operations }) session program =
+  Service.run
+    session
+    (fun calls ->
+      let clock = {
+        current_time_millis = Service.ask calls operations.current_time_millis
+        current_time_nanos = Service.ask calls operations.current_time_nanos
+        monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+      }
+      let timer = {
+        set = Service.ask calls operations.set
+        cancel = Service.ask calls operations.cancel
+        fired = Service.ask calls operations.fired
+      }
+      try provide Host.Clock clock, Timer timer { Some (program ()) } with
+      | NoTimer -> None)
+```
+
+Система получает часы так же, как канал, и поле называется `clock`. Срабатывание
+таймера и то, что клиент это заметил, — два действия, здесь `Clock (Fire First)` и
+`Wake`: между ними может прийти ответ.
+
+```flick
+module App.TimedRules exposing (TimedRules)
+
+import App.TimedSender as Sender
+import App.Upload as Upload
+import Machine.Channel as Channel
+import Machine.Clock as Clock exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec TimedRules for Upload {
+  adapter Sender.timed
+  model Wire = Channel.bounded { capacity = 2; attempts = 2; duplicates = false }
+  model Host.Clock = Clock.virtual {
+    epoch = 0
+    moments = []
+    horizon = 1000
+    timers = 2
+    late = false
+  }
+
+  scenario "nobody answers" {
+    start
+    send Publish
+    send Clock Advance
+    send Clock (Fire First)
+    send Wake
+    expect phase Uncertain
+  }
+
+  temporal "it does not wait for ever" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+
+  fairness weak Host.Clock.advance
+  fairness weak Host.Clock.fire
+  fairness weak Wake
+}
+```
+
+| Настройка | Что она говорит |
+| - | - |
+| `epoch` | когда часы начинают идти, в секундах с 1970-01-01 UTC |
+| `moments` | где часы могут остановиться, в миллисекундах от начала; ещё они останавливаются, когда подошёл срок таймера |
+| `horizon` | дальше этого часы не идут |
+| `timers` | сколько таймеров можно поставить всего; потом `set` завершается ошибкой `NoTimer` |
+| `late` | могут ли часы идти дальше, когда срок таймера подошёл |
+
+- Пока клиент работает, время стоит. Чтение его не двигает, а `Advance` переводит
+  часы на следующий момент.
+- `Fire place` запускает таймер, срок которого подошёл; `First` — тот, чей срок
+  раньше. Из двух с одним сроком первым срабатывает любой. Так же с ответом и
+  сроком в один момент: проверка пробует оба порядка.
+- Номер таймера не повторяется. `cancel` даёт `false`, если таймер уже сработал, а
+  `fired` всё равно вернёт его номер. Клиент, который примет его за таймер следующей
+  попытки, сразу от неё откажется.
+- Истёкший срок не означает, что ничего не сохранено. Ответ ещё может прийти.
+- Время измеряется целыми миллисекундами, и каждое чтение точное. Другие
+  преобразования чисел, например `Float.to_string`, проверка не читает.
+- Обещаний три, и условия тоже три: время идёт, таймер с подошедшим сроком
+  срабатывает, клиент это замечает. Без любого из них клиент может ждать вечно.
+- Таймер со сроком после `horizon` не сработает никогда, а клиент, который читает
+  время, видит только моменты из `moments` и сроки таймеров. Вывод `verified` верен
+  для таких прогонов. Для всех прогонов он верен, если срок таймера не бывает позже
+  `horizon` и клиент ничего не решает по прочитанному времени.
+
+При проверке ничего не спит и не читает часы компьютера. Моменты записаны в
+действиях, поэтому `flick spec replay` проходит те же самые.
 
 ## Что должно случиться в конце концов
 

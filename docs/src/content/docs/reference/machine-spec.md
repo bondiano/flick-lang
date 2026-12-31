@@ -638,6 +638,128 @@ The model says what may happen, not what a real network does. Here `Publish` als
 hands the request to the one asked: a request that is late or lost is an answer
 that is late or never made.
 
+### Time
+
+`Machine.Clock` is the model of a clock and of the timers that a client sets. The
+reads are those of `Host.Clock`. The library has no service for timers, so the
+client declares one with the operations that it needs:
+
+```flick
+module App.Timed exposing (Seen, Way, limit, timed, wake)
+
+import Host
+import Machine.Clock exposing (Clock, NoTimer(..), Time)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+/// A timer with the time at which it was read.
+type alias Seen = { number : Int; at : BigInt }
+
+/// The program waits a tenth of a second for an answer.
+limit : Unit ->{Host.Clock, Timer; NoTimer} Seen
+let limit () = { number = Timer.set 100; at = Host.Clock.monotonic_time_nanos () }
+
+/// The program looks which timer went off, and when that is.
+wake : Unit ->{Host.Clock, Timer} Seen
+let wake () = { number = Timer.fired (); at = Host.Clock.monotonic_time_nanos () }
+
+type alias Way = Clock String
+
+/// A step of the program, whose calls the clock answers.
+timed : Way -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} a) -> Ran Time String (Option a)
+let timed (Model { operations }) session program =
+  Service.run
+    session
+    (fun calls ->
+      let clock = {
+        current_time_millis = Service.ask calls operations.current_time_millis
+        current_time_nanos = Service.ask calls operations.current_time_nanos
+        monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+      }
+      let timer = {
+        set = Service.ask calls operations.set
+        cancel = Service.ask calls operations.cancel
+        fired = Service.ask calls operations.fired
+      }
+      try provide Host.Clock clock, Timer timer { Some (program ()) } with
+      | NoTimer -> None)
+```
+
+The system takes the clock as it takes a channel, and its field is `clock`. That a
+timer went off and that the client looks are two actions, here `Clock (Fire First)`
+and `Wake`: between them the answer may come.
+
+```flick
+module App.TimedRules exposing (TimedRules)
+
+import App.TimedSender as Sender
+import App.Upload as Upload
+import Machine.Channel as Channel
+import Machine.Clock as Clock exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec TimedRules for Upload {
+  adapter Sender.timed
+  model Wire = Channel.bounded { capacity = 2; attempts = 2; duplicates = false }
+  model Host.Clock = Clock.virtual {
+    epoch = 0
+    moments = []
+    horizon = 1000
+    timers = 2
+    late = false
+  }
+
+  scenario "nobody answers" {
+    start
+    send Publish
+    send Clock Advance
+    send Clock (Fire First)
+    send Wake
+    expect phase Uncertain
+  }
+
+  temporal "it does not wait for ever" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+
+  fairness weak Host.Clock.advance
+  fairness weak Host.Clock.fire
+  fairness weak Wake
+}
+```
+
+| Setting | What it says |
+| - | - |
+| `epoch` | when the clock starts, in seconds since 1970-01-01 UTC |
+| `moments` | where the clock may stop, in milliseconds from the start; it also stops when a timer is due |
+| `horizon` | the clock does not go past this |
+| `timers` | so many can be set in all; then `set` fails with `NoTimer` |
+| `late` | whether the clock may go on while a timer is due |
+
+- Time stands still while the client works. A read never moves it, and `Advance`
+  goes on to the next moment.
+- `Fire place` makes a timer go off that is due, `First` being the one that was due
+  first. Of two that are due at once either comes first, and so does an answer or a
+  deadline at the same moment: a check tries both.
+- No number of a timer comes twice. `cancel` gives `false` for one that went off
+  already, and `fired` still gives its number: a client that takes it for the timer
+  of the next attempt gives that one up at once.
+- That time is up does not say that nothing was stored. The answer may still come.
+- Times are whole milliseconds, and each read gives them exactly. A check does not
+  read other conversions of numbers, such as `Float.to_string`.
+- Three promises are three clauses: time goes on, a timer that is due goes off, and
+  the client looks. Without one of them the client may wait for ever.
+- A timer that is due after `horizon` never goes off, and a client that reads the
+  time sees only the `moments` and the times at which a timer is due. What was
+  `verified` is so for these runs. It is so for all runs when no timer can be due
+  after `horizon` and the client decides nothing by the time that it reads.
+
+Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
+are in the actions, so `flick spec replay` goes through the same ones.
+
 ## What must happen in the end
 
 An invariant says that nothing bad happens. That something good happens at last
