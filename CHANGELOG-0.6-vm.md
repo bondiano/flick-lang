@@ -4,6 +4,10 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `flick build --target vm --prepared` also writes each program as an `.fvb`
+  image with the bytecode of the Engine. `flick-vm run app.fvb` checks it and
+  starts without preparing anything: a server of 380 KB loads in 3 ms instead of
+  84 ms from a file of 112 KB, and does the same.
 - `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
   memory, part by part and as the peak of the allocator, and
   `flick build --memory-report` shows it beside the file that ran. Executables
