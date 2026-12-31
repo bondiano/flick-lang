@@ -1,7 +1,12 @@
 //! What a check finds of other modules without a name of it in the text.
 
-use super::names::Checkout;
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::slice;
+
+use super::names::{Checkout, repository};
 use super::*;
+use crate::parallel::parallel;
 use crate::source::Span;
 
 /// The compiler asks for some values by names that the text does not have.
@@ -80,4 +85,54 @@ fn the_modules_that_unnamed_values_mention_are_read() {
     }
     assert!(clean[1].0.is_empty(), "{:?}", clean[1].0);
     assert!(clean[0].0.is_empty(), "{:?}", clean[0].0);
+}
+
+/// The Flick programs under `dir`.
+fn programs(dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir).expect("a directory of tests");
+    (entries.map(|entry| entry.expect("an entry").path()))
+        .flat_map(|path| {
+            if path.is_dir() {
+                programs(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .filter(|path| path.extension().is_some_and(|extension| extension == "fl"))
+        .collect()
+}
+
+/// Each program of the test suites, right or wrong, says and lowers the same
+/// when it is shown only the values of `std` it names.
+#[test]
+#[ignore = "takes minutes; run it after a change to what a check reads"]
+fn no_test_program_needs_a_value_it_does_not_name() {
+    let mut files = programs(&repository().join("tests"));
+    files.extend(programs(&repository().join("flick-core/tests")));
+    assert!(files.len() > 1000, "{} programs", files.len());
+    let same = parallel(&(0..files.len()).collect::<Vec<_>>(), |n| {
+        let text = fs::read_to_string(&files[n]).unwrap_or_default();
+        let name = (text.lines().find_map(|line| line.strip_prefix("module ")))
+            .and_then(|rest| rest.split_whitespace().next());
+        let path = name.unwrap_or("Main").replace('.', "/");
+        let root = PathBuf::from(format!("/p/src/{path}.fl"));
+        let host = Memory(BTreeMap::from([(root.clone(), text)]));
+        let found = |cache: Option<&mut ModuleCache>| {
+            said_for(
+                &host,
+                slice::from_ref(&root),
+                Mode::Compile,
+                cache,
+                0,
+                |_| {},
+            )
+        };
+        let mut cache = ModuleCache::default();
+        cache.shown = Shown::Named;
+        catch_unwind(AssertUnwindSafe(|| found(Some(&mut cache)) == found(None))).unwrap_or(false)
+    });
+    let other: Vec<&PathBuf> = (files.iter().zip(same))
+        .filter_map(|(file, same)| (!same).then_some(file))
+        .collect();
+    assert!(other.is_empty(), "{other:?} differ");
 }

@@ -5,13 +5,12 @@
 use std::num::NonZero;
 use std::thread;
 
-use super::lazy::check_builtin_step;
+use super::lazy::{Known, check_builtin_step};
 use super::{ALLOWED, builtin_sources};
 use crate::diagnostics::Diagnostic;
 use crate::iface::Interface;
 use crate::parallel::parallel;
 use crate::resolve::Module;
-use crate::types::env::Builtins;
 use crate::types::{BuiltinCheckMode, NativeOverrideEnv, Typing};
 
 /// Chunks of modules per core: a thread learns the interfaces before the
@@ -34,10 +33,12 @@ pub struct Checked<R> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Checks each built-in module in full against `interfaces`, those of the
-/// modules before it, and gives the checks in the order of the modules.
+/// Checks each built-in module at `places`, which go up, in full against
+/// `interfaces`, those of the modules before it, and gives the checks in the
+/// same order.
 pub fn check_after<R: Send>(
     interfaces: &'static [Interface],
+    places: &[usize],
     stages_by_class: bool,
     skip_ir_types: bool,
     each: &(dyn Fn(&Module, &Typing, &[Diagnostic]) -> R + Sync),
@@ -48,12 +49,14 @@ pub fn check_after<R: Send>(
         interfaces.len(),
         "an interface for each built-in module"
     );
-    let chunk = modules.len().div_ceil(cores() * CHUNKS_PER_CORE).max(1);
-    let starts: Vec<usize> = (0..modules.len()).step_by(chunk).collect();
-    let chunks = parallel(&starts, |start| {
-        let mut known = Builtins::borrowing(&interfaces[..start]);
-        (start..modules.len().min(start + chunk))
-            .map(|i| {
+    let chunk = places.len().div_ceil(cores() * CHUNKS_PER_CORE).max(1);
+    let chunks: Vec<&[usize]> = places.chunks(chunk).collect();
+    let all: Vec<usize> = (0..chunks.len()).collect();
+    let chunks = parallel(&all, |n| {
+        let mut learned = None;
+        (chunks[n].iter())
+            .map(|&i| {
+                let known = Known::of(interfaces, i, learned.take());
                 let (name, text) = modules[i];
                 let mut made = None;
                 let interface = check_builtin_step(
@@ -61,7 +64,7 @@ pub fn check_after<R: Send>(
                     text,
                     modules,
                     &interfaces[..i],
-                    &known,
+                    &known.builtins,
                     stages_by_class,
                     skip_ir_types,
                     true,
@@ -72,7 +75,7 @@ pub fn check_after<R: Send>(
                         made = Some((each(module, typing, &diagnostics), diagnostics));
                     },
                 );
-                known.add_borrowed(&interfaces[i]);
+                learned = Some(known);
                 let (value, diagnostics) = made.expect("a built-in check finishes");
                 Checked {
                     value,

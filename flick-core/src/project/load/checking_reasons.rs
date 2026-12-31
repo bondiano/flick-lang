@@ -62,6 +62,7 @@ fn changed(module: &Loaded, query: &str, key: &str, stores: bool) -> Reason {
         "untold" if stores => return Reason::NotStorable,
         "untold" | "proof item" | "lemmas" => "proof inputs".to_owned(),
         "setting" => key.to_owned(),
+        "world" => facts::WORLD.to_owned(),
         "foreign" => facts::CONFIG.to_owned(),
         "shape" if module.virtual_of.is_some() => "module arguments".to_owned(),
         "shape" if module.expansion.is_none() => "REPL imports".to_owned(),
