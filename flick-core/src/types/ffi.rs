@@ -8,6 +8,7 @@
 mod bridge_shape;
 mod group;
 pub(super) mod imply;
+mod loan;
 mod native;
 mod ownership;
 mod represented;
@@ -15,6 +16,8 @@ mod retention;
 pub(super) mod spec;
 #[cfg(not(slim))]
 mod value_abi;
+#[cfg(not(slim))]
+mod value_abi_bytes;
 #[cfg(not(slim))]
 mod value_abi_c;
 #[cfg(not(slim))]
@@ -109,14 +112,13 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        if stages.contains(&Stage::Sync)
-            && !self.options.stages_by_class
-            && !self.storage_primitive(source_owner)
-        {
-            self.bad_meta(
-                decl,
-                "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
-            );
+        let refusal = if self.options.stages_by_class || self.storage_primitive(source_owner) {
+            None
+        } else {
+            self.sync_refusal(&pending, &binders, &params, &stages, &body)
+        };
+        if let Some(refusal) = refusal {
+            self.bad_meta(decl, refusal);
         }
         let alternate = pending.native_override.is_none() && range(pending.span) != decl.range();
         let mode = if pending.native_override.is_some()
@@ -186,15 +188,17 @@ impl Checker<'_> {
             self.check_native_lends(scheme, &params, &info, span);
         }
         #[cfg(not(slim))]
-        self.check_pending_foreign_value_abi(
-            decl,
-            group.as_ref(),
-            pending.native_override.as_ref().map(|(r, _, _)| *r),
-            &info,
-            &params,
-            &body,
-            span,
-        );
+        if refusal.is_none() {
+            self.check_pending_foreign_value_abi(
+                decl,
+                group.as_ref(),
+                pending.native_override.as_ref().map(|(r, _, _)| *r),
+                &info,
+                &params,
+                &body,
+                span,
+            );
+        }
         if let Some((override_range, backend_id, enabled)) = pending.native_override {
             self.typing.native_overrides.push((
                 decl.range(),
