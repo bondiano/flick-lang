@@ -21,8 +21,7 @@ pub struct SharedBytes {
 
 impl SharedBytes {
     /// Whether a slice of `len` bytes is a view and not a copy.
-    #[must_use]
-    pub fn shares(&self, len: usize) -> bool {
+    fn shares(&self, len: usize) -> bool {
         len >= self.backing.len().div_ceil(2)
     }
 

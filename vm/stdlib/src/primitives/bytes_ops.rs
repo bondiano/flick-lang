@@ -132,7 +132,8 @@ fn bytes_slice(
     heap.construct("Prelude.Option.Some", vec![val])
 }
 
-/// The bytes from `start` up to `end`, for as much fuel as it copies bytes.
+/// The bytes from `start` up to `end`. Whether it copies them or not, it costs a
+/// unit of fuel for each, so a limit stops a program at the same slice.
 pub fn slice_bytes(
     bytes: &SharedBytes,
     start: i32,
@@ -142,9 +143,8 @@ pub fn slice_bytes(
     let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
         return Ok(None);
     };
-    let len = end.saturating_sub(start);
-    if end <= bytes.len() && !bytes.shares(len) {
-        charge(fuel, len)?;
+    if start <= end && end <= bytes.len() {
+        charge(fuel, end - start)?;
     }
     Ok(bytes.slice(start..end))
 }

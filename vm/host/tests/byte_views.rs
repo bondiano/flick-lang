@@ -133,16 +133,20 @@ let k4 =
   let half = Buffer.double (Buffer.double (Buffer.double eight))
   Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double half)))))
 
-type Loan = Part | Copy
+type Loan = One | Most | Copy
+
+first : Result e (Range u Int) ->{mut u} Int
+let first part =
+  match part with
+  | Ok range -> Option.with_default 0 (Range.get range 0)
+  | Err _ -> -1
 
 read_part : Loan -> Int -> Range u Int ->{mut u} Int
 let read_part loan size range =
   match loan with
+  | One -> first (Range.slice 17 1 range)
+  | Most -> first (Range.slice 17 (size - 20) range)
   | Copy -> List.length (Range.to_list range) - size + 49
-  | Part ->
-    match Range.slice 17 (size - 20) range |> Result.bind (Range.slice 3 1) with
-    | Ok part -> Option.with_default 0 (Range.get part 0)
-    | Err _ -> -1
 
 lends : LocalBuffer.Mutable s Buffer.Managed 4096 Int -> Loan -> Int -> Int -> Int ->{mut s} Int
 let lends buffer loan size n total =
@@ -160,25 +164,28 @@ let borrowed loan size n = mut {
   | Some buffer -> lends buffer loan size n 0
 }
 
-lent : Int -> Int -> Int
-let lent size n = borrowed Part size n
+lent_one : Int -> Int -> Int
+let lent_one size n = borrowed One size n
+
+lent_most : Int -> Int -> Int
+let lent_most size n = borrowed Most size n
 
 copied : Int -> Int -> Int
 let copied size n = borrowed Copy size n
 "#;
 
-type Run<'p> = Box<dyn Fn(&mut Heap, Vec<Value>) -> ProgramOutcome + 'p>;
+type Run<'p> = Box<dyn Fn(&mut Heap, Vec<Value>, u64) -> ProgramOutcome + 'p>;
 
 /// Reference and the Engine.
 fn tiers<'p>(program: &'p Program, entry: &'p Name) -> [Run<'p>; 2] {
     let bytecode = prepare(program, entry).expect("prepared");
     [
-        Box::new(move |heap, arguments| {
-            execute_program_outcome(heap, program, entry, arguments, FUEL).outcome
+        Box::new(move |heap, arguments, fuel| {
+            execute_program_outcome(heap, program, entry, arguments, fuel).outcome
         }),
-        Box::new(move |heap, arguments| {
+        Box::new(move |heap, arguments, fuel| {
             let mode = HostMode::Deterministic;
-            execute_prepared_outcome(heap, &bytecode, arguments, FUEL, mode).outcome
+            execute_prepared_outcome(heap, &bytecode, arguments, fuel, mode).outcome
         }),
     ]
 }
@@ -189,7 +196,7 @@ fn run(run: &Run<'_>, size: i32, turns: i32, expected: i32) -> (usize, usize) {
     let arguments = vec![Value::Int(size), Value::Int(turns)];
     let (requested, live) = (REQUESTED.with(Cell::get), LIVE.with(Cell::get));
     PEAK.with(|peak| peak.set(live));
-    let outcome = run(&mut heap, arguments);
+    let outcome = run(&mut heap, arguments, FUEL);
     let peak = PEAK.with(Cell::get) - live;
     let requested = REQUESTED.with(Cell::get) - requested;
     let ProgramOutcome::Returned(found) = outcome else {
@@ -208,15 +215,17 @@ fn turn(tier: &Run<'_>, size: i32) -> usize {
 
 /// What one turn asks for on the Engine, in bytes. A slice of at least half is
 /// a view, which asks for nothing once the heap has grown; a shorter one is the
-/// bytes and the count of who holds them.
-const ENGINE: [(&str, usize); 7] = [
+/// bytes and the count of who holds them. A part of a loan is a view even when
+/// it is short: one item asks for what nearly the whole does.
+const ENGINE: [(&str, usize); 8] = [
     ("idle", 0),
     ("one", 41),
     ("most", 0),
     ("all", 0),
     ("none", 40),
     ("nested", 0),
-    ("lent", 1642),
+    ("lent_one", 1264),
+    ("lent_most", 1264),
 ];
 
 #[test]
@@ -286,12 +295,44 @@ fn views_reach_the_limit_of_the_heap() {
     for tier in tiers(&program, &names[0]) {
         let mut heap = Heap::new();
         heap.set_byte_limit(Some(1 << 20));
-        let outcome = tier(&mut heap, vec![Value::Int(1 << 16), Value::Int(64)]);
+        let outcome = tier(&mut heap, vec![Value::Int(1 << 16), Value::Int(64)], FUEL);
         let limit = Error::LimitExceeded(LimitKind::HeapMemory);
         assert!(
             matches!(&outcome, ProgramOutcome::Fault(fault) if *fault == limit),
             "{outcome:?}"
         );
         heap.finish().expect("nothing is left");
+    }
+}
+
+/// The least fuel that lets a run finish.
+fn fuel(tier: &Run<'_>, size: i32, turns: i32) -> u64 {
+    let (mut short, mut enough) = (0, 1 << 24);
+    while enough - short > 1 {
+        let middle = u64::midpoint(short, enough);
+        let mut heap = Heap::new();
+        let arguments = vec![Value::Int(size), Value::Int(turns)];
+        match tier(&mut heap, arguments, middle) {
+            ProgramOutcome::Returned(_) => enough = middle,
+            ProgramOutcome::Fault(Error::OutOfFuel) => short = middle,
+            other => panic!("{other:?}"),
+        }
+    }
+    enough
+}
+
+/// A slice costs a unit for each of its bytes whether it copies them or not, so
+/// a limit on fuel stops a program where it would if every slice were a copy.
+#[test]
+fn a_slice_costs_its_length_in_fuel() {
+    let compilation = support::compiled("Views", VIEWS);
+    let entries = [("one", 0), ("most", 3072), ("all", 3072), ("nested", 7680)];
+    let names = entries.map(|(entry, _)| Name::new("Views", entry));
+    let program = support::lowered(&compilation, &names, true).expect("lowered");
+    for (name, (entry, grows)) in names.iter().zip(entries) {
+        for tier in tiers(&program, name) {
+            let turn = |size| (fuel(&tier, size, 12) - fuel(&tier, size, 2)) / 10;
+            assert_eq!(turn(4096) - turn(1024), grows, "{entry}");
+        }
     }
 }
