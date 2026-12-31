@@ -197,7 +197,7 @@ fn a_run_of_the_built_file_shows_in_its_report() {
         assert!(peaks["heap"].as_u64() > Some(0), "{alone}");
         assert!(alone["allocator"].as_u64() > peaks["bytecode"].as_u64());
         assert!(alone["engine"].as_str().expect("named").contains(tier));
-        assert_eq!(alone["unmeasured"]["task-stack"].is_string(), true);
+        assert!(alone["unmeasured"]["task-stack"].is_string());
         assert_eq!(peaks["registers"].is_u64(), tier == "engine", "{alone}");
         assert_eq!(
             alone["unmeasured"]["registers"].is_string(),
