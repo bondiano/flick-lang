@@ -4,7 +4,6 @@
 //! Bytes the program made enter the plugin's memory the first time they
 //! cross, copied once, and the value keeps a view of them from then on.
 
-use std::mem;
 use std::sync::Arc;
 
 use super::cold::ColdObject;
@@ -152,25 +151,9 @@ impl FlatHeap {
             return Ok(PluginValue::Bytes(buffer));
         }
         // the program's bytes, or a buffer of another plugin or taken out
-        let own = match mem::replace(bytes, ByteBuf::Owned(Vec::new())) {
-            ByteBuf::Owned(own) => own,
-            ByteBuf::View(mut view) => match view.take_bytes() {
-                Ok(read) => read,
-                Err(err) => {
-                    *bytes = ByteBuf::View(view);
-                    return Err(err);
-                }
-            },
-        };
-        let buffer = match host.adopt(&own) {
-            Ok(buffer) => buffer,
-            Err(err) => {
-                *bytes = ByteBuf::Owned(own);
-                return Err(err);
-            }
-        };
+        let own = bytes.bytes()?.clone();
+        let buffer = host.adopt(&own)?;
         if moves {
-            *bytes = ByteBuf::Owned(own);
             Ok(PluginValue::OwnedBytes(buffer))
         } else {
             let view = BufferView::adopted(Arc::clone(host), buffer, own);
@@ -316,5 +299,50 @@ mod tests {
                 assert_eq!(now.as_ptr(), lent, "the lent buffer moved");
             }
         }
+    }
+
+    /// A plugin that has no room for more bytes.
+    struct Full;
+
+    impl BufferHost for Full {
+        fn adopt(&self, _: &[u8]) -> Result<Buffer, Error> {
+            Err(Error::Plugin("no memory".to_owned()))
+        }
+
+        fn take(&self, _: Buffer) -> Result<Vec<u8>, Error> {
+            Err(Error::Plugin("nothing here".to_owned()))
+        }
+
+        fn discard(&self, _handle: u32) {}
+    }
+
+    #[test]
+    fn a_slice_that_a_plugin_refuses_or_takes_leaves_the_others_alone() {
+        let mut flat = FlatHeap::new();
+        let whole = flat.alloc_bytes(b"abcdef".to_vec());
+        let part = flat.shared_bytes(whole).expect("bytes").slice(1..6);
+        let part = flat.alloc_bytes(part.expect("inside"));
+        let read = |flat: &FlatHeap, val| flat.bytes_slice(val).expect("bytes").as_ptr();
+        let (first, second) = (read(&flat, whole), read(&flat, part));
+        assert_eq!(first.wrapping_add(1), second, "one backing");
+
+        let full: Arc<dyn BufferHost> = Arc::new(Full);
+        let arg = flat.dup(part).expect("dup");
+        assert!(flat.to_plugin_value(arg, &full).is_err());
+        flat.drop_val(arg).expect("the argument");
+        assert_eq!(flat.bytes_slice(part), Ok(&b"bcdef"[..]));
+
+        // nothing else holds the slice, so the plugin owns its copy of it
+        let host: Arc<dyn BufferHost> = Arc::new(Plugin::default());
+        let taken = flat.to_plugin_value(part, &host).expect("crosses");
+        assert!(matches!(
+            taken,
+            PluginValue::OwnedBytes(Buffer { len: 5, .. })
+        ));
+        flat.drop_val(part).expect("the argument");
+        assert_eq!(flat.bytes_slice(whole), Ok(&b"abcdef"[..]));
+        assert_eq!(read(&flat, whole), first);
+        flat.drop_val(whole).expect("the last holder");
+        flat.finish().expect("nothing is left");
     }
 }

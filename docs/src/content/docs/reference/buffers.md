@@ -119,11 +119,12 @@ let send lease =
   sent
 ```
 
-`Range.slice`, `get` and `to_list` read. `Range.set`, `fill` and `write_from`
-write through a `Writer`, and `Range.view` reads it. `Range.split` lends the
-two parts of a writer to one callback. `Range.read_into` copies between parts
-of one loan. When they share elements, it copies nothing and returns
-`RangesOverlap`.
+`Range.slice`, `get` and `to_list` read. `Range.slice` gives a part of the same
+loan. It never copies elements, however short the part is. `Range.set`, `fill`
+and `write_from` write through a `Writer`, and `Range.view` reads it.
+`Range.split` lends the two parts of a writer to one callback.
+`Range.read_into` copies between parts of one loan. When they share elements,
+it copies nothing and returns `RangesOverlap`.
 
 A range ends with its callback, and the compiler rejects the rest:
 
