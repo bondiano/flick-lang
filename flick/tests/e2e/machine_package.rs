@@ -133,7 +133,7 @@ fn a_machine_of_a_package_runs_after_its_sources_are_gone() {
         serde_json::from_slice::<serde_json::Value>(&told).expect("JSON")
     };
     let told = runs("fresh");
-    assert_eq!(told["graph"]["phases"][2]["name"], "Published");
+    assert_eq!(told["graph"]["states"][2]["name"], "Published");
     // the author did not say `publish model`
     assert!(told.get("model").is_none(), "{told}");
 
