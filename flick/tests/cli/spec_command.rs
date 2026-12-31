@@ -8,7 +8,7 @@ use crate::common::{flick_in, project};
 
 const DOOR: &str = "module Shop.Door exposing (Event(..), Phase(..), State, model)
 
-import List
+import Int
 import Machine exposing (plugin machine)
 
 machine Door {
@@ -19,7 +19,7 @@ machine Door {
 
   on Closed + Push when data.visits < 1 -> Open { visits = data.visits + 1 }
   on Open + Push -> Closed
-  on Open + Knock when List.any (== data.visits) [1] -> stay
+  on Open + Knock when Int.bit_and data.visits 1 == 1 -> stay
   otherwise reject
 }
 ";
@@ -93,7 +93,7 @@ fn publish(shop: &Path) -> PathBuf {
     let door = shop.join("src/Shop/Door.fl");
     let known = DOOR
         .replace("otherwise reject", "otherwise reject\n  publish model")
-        .replace("List.any (== data.visits) [1]", "data.visits == 1");
+        .replace("Int.bit_and data.visits 1 == 1", "data.visits == 1");
     fs::write(&door, known).expect("write");
     door
 }
@@ -145,7 +145,7 @@ fn spec_checks_a_machine_of_a_package() {
         &app,
         &["spec", "check", "Once"],
         1,
-        &["Door.fl:", "cannot check `List.", "in `Open + Knock`"],
+        &["Door.fl:", "cannot check `Int.", "in `Open + Knock`"],
     );
     run(
         &app,
@@ -157,7 +157,7 @@ fn spec_checks_a_machine_of_a_package() {
 
     // a rule that cannot be checked keeps a search from an answer
     let verify = ["spec", "verify", "Once"];
-    let unknown = ["unknown   one visit", "Door.fl:", "cannot check `List."];
+    let unknown = ["unknown   one visit", "Door.fl:", "cannot check `Int."];
     run(&app, &verify, 1, &unknown);
 }
 
@@ -226,7 +226,7 @@ const WORK: &str = "
 import Machine exposing (plugin machine)
 
 count : Int -> Int
-let rec count n = if n >= 3 then 0 else count (n + 1)
+let rec count n = if n >= 3 then 0 else count n
 
 machine Job {
   data { tries : Int }

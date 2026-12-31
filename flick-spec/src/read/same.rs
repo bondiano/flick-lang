@@ -49,6 +49,10 @@ impl Reader<'_> {
                         name == of && self.agree(value, other, seen)
                     })
             }
+            (Code::Perform(effect, op, _), Code::Perform(of, other, _)) => {
+                (effect, op) == (of, other)
+            }
+            (Code::Host(left, _), Code::Host(right, _)) => left == right,
             _ => false,
         };
         of_code

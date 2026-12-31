@@ -194,6 +194,7 @@ include!("tests/effects_patterns.rs");
 include!("tests/bounds_provenance.rs");
 include!("tests/func_ref.rs");
 
+mod block_regions;
 mod field_loans;
 mod owned_code;
 mod storage;

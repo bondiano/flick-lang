@@ -1,0 +1,13 @@
+module App.Assignments exposing (..)
+
+import List
+
+type alias Counter = { mut value : Int }
+
+// an assignment is a statement: no section can hold it
+sum : List Int -> Int
+let sum items = mut {
+  let held : Local s Counter = { value = 0 }
+  List.each (fun n -> held.value = held.value + n) items
+  held.value
+}

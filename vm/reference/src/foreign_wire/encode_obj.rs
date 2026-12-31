@@ -164,7 +164,7 @@ fn encode_leaf_object(data: &Data, execution: usize) -> Result<Option<Json>, Err
     let node = match data {
         Data::String(s) | Data::Label(s) => json!(["s", s]),
         Data::Utf16(units) => json!(["s16", units]),
-        Data::Bytes(bytes) => json!(["bytes", BASE64.encode(bytes)]),
+        Data::Bytes(bytes) => json!(["bytes", BASE64.encode(&**bytes)]),
         Data::JsonNull => json!(["null"]),
         Data::BigInt(s) => json!(["n", s]),
         Data::BigDecimal { value, scale } => {

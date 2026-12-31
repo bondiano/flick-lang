@@ -45,8 +45,6 @@ pub(super) struct Permissions {
     /// Calls performed in a pure/local stage whose `at_once` requirement is
     /// deferred until `@pure_impl` and widened-from-pure rows settle.
     pub pending_at_once: Vec<super::typing::AtOnceSite>,
-    /// A local call or a raise here may fail.
-    pub raises: bool,
     /// The loan whose callback this stage is the body of.
     pub loan: Option<Loan>,
     /// The regions of the exclusive loans around a shared loan's callback:

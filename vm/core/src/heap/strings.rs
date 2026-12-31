@@ -109,6 +109,22 @@ fn utf16_unit_to_data(unit: u16) -> (Data, AsciiState) {
 }
 
 impl Heap {
+    pub fn bytes(&self, value: &Value) -> Result<&[u8], Error> {
+        self.shared_bytes(value).map(|bytes| &**bytes)
+    }
+
+    /// The contents of a `Bytes` value, to slice or keep without a copy.
+    pub fn shared_bytes(&self, value: &Value) -> Result<&SharedBytes, Error> {
+        self.admit_ordinary(value)?;
+        let Value::Object(id) = value else {
+            return Err(Error::PatternKind("bytes"));
+        };
+        match &self.object(id.id)?.data {
+            Data::Bytes(buf) => Ok(buf),
+            _ => Err(Error::PatternKind("bytes")),
+        }
+    }
+
     /// Returns a read-only view of `value` as UTF-8 (`Data::String`) or UTF-16 (`Data::Utf16`).
     pub fn string_ref(&self, value: &Value) -> Result<StringRef<'_>, Error> {
         self.admit_ordinary(value)?;
