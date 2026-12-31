@@ -178,9 +178,7 @@ pub fn generate(
         surface.declarations,
         surface.provenance()
     );
-    if items.iter().any(|i| i.contains("JsError.from_js")) {
-        text.push_str("\nimport JsError exposing (JsError)\n");
-    }
+    text.push_str(&imports(&items));
     for handle in &handles {
         let _ = write!(
             text,
@@ -197,6 +195,23 @@ pub fn generate(
         text,
         entries,
         missing,
+    }
+}
+
+/// The imports of what `items` name, after a blank line.
+fn imports(items: &[String]) -> String {
+    let lines: String = [
+        ("Bytes.Bytes", "import Bytes\n"),
+        ("JsError.from_js", "import JsError exposing (JsError)\n"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| items.iter().any(|item| item.contains(name)))
+    .map(|(_, import)| import)
+    .collect();
+    if lines.is_empty() {
+        lines
+    } else {
+        format!("\n{lines}")
     }
 }
 

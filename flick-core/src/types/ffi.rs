@@ -48,6 +48,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::slice;
 
+use bridge_shape::Walk;
+
 use super::Checker;
 use super::env::Form;
 use super::kinds::Kind;
@@ -112,7 +114,7 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        let refusal = if self.options.stages_by_class || self.storage_primitive(source_owner) {
+        let refusal = if self.storage_primitive(source_owner) {
             None
         } else {
             self.sync_refusal(&pending, &binders, &params, &stages, &body)
@@ -164,13 +166,14 @@ impl Checker<'_> {
         info.adapter.callbacks = self.foreign_callbacks(&params, arity);
         info.adapter.retention = retention;
         info.adapter.copies = self.copies(&params, &body, arity, &info.adapter.callbacks);
-        info.adapter.shapes = self.param_shapes(&params, arity);
+        let walk = Walk::new(self.is_trusted_foreign_source(source_owner));
+        info.adapter.shapes = self.param_shapes(&params, arity, walk);
         info.adapter.result_shape = self
             .call_result(&body, arity)
             .or_else(|| {
                 (arity == 0 && mode == ForeignMode::Pure).then(|| self.whnf_captured(&body).0)
             })
-            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, 0));
+            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, walk));
         self.check_foreign_regions(
             decl, scheme, &body, &binders, &params, &stages, retention, span,
         );
