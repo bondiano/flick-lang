@@ -81,8 +81,12 @@ fn an_exported_spec_follows_its_code() {
 fn a_spec_without_a_module_does_not_pass() {
     let dir = example("verified-upload", "examples/verified-upload-large");
     let small = "adapter Client.faulty\n  explore bounded { max_states 2 }";
+    let export = ["export", "FaultyClient", "--out", "out"];
+    let [said, _] = spec(&dir, &export, 0);
+    assert!(said.contains("23 states, 22 steps"), "{said}");
     change(&dir, "Rules.fl", "adapter Client.faulty", small);
-    let [said, _] = spec(&dir, &["export", "FaultyClient", "--out", "out"], 1);
+    let [said, _] = spec(&dir, &export, 1);
     assert!(said.contains("more states than `max_states`"), "{said}");
-    assert!(!dir.join("out/FaultyClient.tla").exists());
+    // nobody checks the files of the spec that it was
+    assert_eq!(fs::read_dir(dir.join("out")).expect("read dir").count(), 0);
 }

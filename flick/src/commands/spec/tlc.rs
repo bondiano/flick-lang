@@ -13,7 +13,7 @@ use std::{env, process, thread};
 use flick_core::project::KnownSpec;
 use flick_explore::tla::{Exported, Exposed, Witness};
 use flick_explore::{Checker, Explored, Finding, Search};
-use flick_spec::Reader;
+use flick_spec::{Place, Reader};
 use sha2::{Digest, Sha256};
 
 use super::Report;
@@ -186,8 +186,10 @@ impl Report<'_> {
         reader: &mut Reader<'_>,
     ) -> Result<Search, String> {
         let exported = known.exported(reader, self.sources);
-        let (system, exported) =
-            exported.map_err(|why| format!("no module of TLA+ has a word for {why}"))?;
+        let (system, exported) = exported.map_err(|why| {
+            let why = self.say(&why, &Place::default());
+            format!("TLC cannot be asked: {why}")
+        })?;
         write(&tlc.dir.path, &system, &exported)?;
         let (map, spec) = (&exported.map, &known.spec);
         let model = Explored::of(known.machine, spec);
@@ -199,7 +201,11 @@ impl Report<'_> {
             let Some(exposed) = map.properties.iter().find(|one| one.name == name) else {
                 let left = map.left.iter().find(|left| left.property == property.name);
                 let why = left.map_or("no reason", |left| &left.why);
-                findings.push(Finding::Inconclusive(format!("TLC was not asked: {why}")));
+                findings.push(match own {
+                    // what Flick says of the condition itself
+                    Finding::Vacuous | Finding::Error(_) | Finding::Unsupported(_) => own.clone(),
+                    _ => Finding::Inconclusive(format!("TLC was not asked: {why}")),
+                });
                 continue;
             };
             findings.push(match tlc.ask(&exported, exposed)? {

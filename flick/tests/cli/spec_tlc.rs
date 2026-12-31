@@ -1,10 +1,11 @@
 //! `flick spec verify --backend tlc`: what Flick makes of the answers of TLC.
-//! All but the last test run a script in the place of Java.
+//! The tests that need the real one are ignored and run every night; the others
+//! run a script in the place of Java.
 
-use std::fs;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output};
-use std::thread;
+use std::{env, fs, thread};
 
 use flick_explore::Report;
 use serde_json::Value;
@@ -179,4 +180,122 @@ fn tlc_answers_as_flick_does() {
     fs::write(dir.join("found.json"), &asked).expect("write");
     let [again, _] = spec(&dir, &["replay", "found.json"], 1);
     assert!(again.contains("9 the same, 0 not; 3 not enough"), "{again}");
+}
+
+/// How often there is each step: from which state, by which action, to which
+/// state.
+type Graph = BTreeMap<[String; 3], usize>;
+
+/// The graph that TLC makes of a module, with `state` for the text of each
+/// state.
+fn graph(dir: &Path, module: &str, state: fn(&str) -> String) -> Graph {
+    let java = env::var("JAVA_HOME").map_or_else(|_| "java".into(), |home| home + "/bin/java");
+    let jar = env::var("FLICK_TLC").expect("`FLICK_TLC` names the jar");
+    let out = Command::new(java)
+        .args([
+            "-cp", &jar, "tlc2.TLC", "-workers", "1", "-metadir", "states",
+        ])
+        .args(["-dump", "dot,actionlabels", "graph.dot", module])
+        .current_dir(dir)
+        .output()
+        .expect("Java runs");
+    assert!(dir.join("graph.dot").exists(), "{}", said(&out));
+    let text = fs::read_to_string(dir.join("graph.dot")).expect("read");
+    let text = text.replace("\\\"", "'").replace("\\n", " ");
+    let label = |line: &str| {
+        Some(
+            line.split("[label=\"")
+                .nth(1)?
+                .split('"')
+                .next()?
+                .to_owned(),
+        )
+    };
+    let (mut states, mut steps) = (BTreeMap::new(), Vec::new());
+    for line in text.lines() {
+        let (Some(id), Some(label)) = (line.split(' ').next(), label(line)) else {
+            continue;
+        };
+        if let Some((from, to)) = line.split_once(" -> ") {
+            let to = to.split(' ').next().expect("a state");
+            let action = label.trim_start_matches("Do_").split('(').next();
+            steps.push((from, action.expect("a name").to_owned(), to));
+        } else {
+            states.insert(id, state(&label));
+        }
+    }
+    let mut graph = Graph::new();
+    for (from, action, to) in steps {
+        let step = [states[from].clone(), action, states[to].clone()];
+        *graph.entry(step).or_default() += 1;
+    }
+    graph
+}
+
+/// The word that follows `key`.
+fn after<'t>(text: &'t str, key: &str) -> &'t str {
+    let rest = text
+        .split_once(key)
+        .unwrap_or_else(|| panic!("{key} in {text}"))
+        .1;
+    rest.split(|c: char| !c.is_alphanumeric())
+        .next()
+        .expect("a word")
+}
+
+fn by_hand(state: &str) -> String {
+    let pending = state.split_once("pending = {").expect("a set").1;
+    let pending = pending.split('}').next().expect("a set").replace(", ", " ");
+    let parts = ["phase = '", "issued = ", "duplicate = ", "ready = "];
+    format!(
+        "{} [{pending}]",
+        parts.map(|key| after(state, key)).join(" ")
+    )
+}
+
+fn exported(state: &str) -> String {
+    let state = state.split("shown = ").next().expect("the state");
+    let pending = ["first", "second", "third"].into_iter().zip(1..);
+    let pending = pending.filter(|(name, _)| after(state, &format!("{name} |-> ")) == "TRUE");
+    let pending: Vec<_> = pending.map(|(_, attempt)| attempt.to_string()).collect();
+    let parts = ["Make', <<'", "issued |-> ", "repeated |-> ", "answer |-> "];
+    format!(
+        "{} [{}]",
+        parts.map(|key| after(state, key)).join(" "),
+        pending.join(" ")
+    )
+}
+
+/// Somebody who does not know how Flick makes a module wrote the same client.
+#[test]
+#[ignore = "needs Java and TLC"]
+fn a_module_has_the_graph_of_one_written_by_hand() {
+    let dir = example("verified-upload", "examples/verified-upload-graph");
+    let out = dir.join("out");
+    spec(
+        &dir,
+        &["export", "UploadSafety", "FaultyClient", "--out", "out"],
+        0,
+    );
+    fs::write(out.join("Upload.tla"), include_str!("spec_tlc/Upload.tla")).expect("write");
+    for (name, correlates, count) in [("UploadSafety", "TRUE", 26), ("FaultyClient", "FALSE", 22)] {
+        let plain = "CHECK_DEADLOCK FALSE\n";
+        let config = format!("SPECIFICATION Base\nCONSTANT Correlate = {correlates}\n{plain}");
+        fs::write(out.join("Upload.cfg"), config).expect("write");
+        fs::write(
+            out.join(format!("{name}.cfg")),
+            "SPECIFICATION Spec\n".to_owned() + plain,
+        )
+        .expect("write");
+        let own = graph(&out, "Upload", by_hand);
+        assert_eq!(own.values().sum::<usize>(), count);
+        assert_eq!(graph(&out, name, exported), own);
+
+        // a step to another state does not stay unseen
+        let file = out.join(format!("{name}.tla"));
+        let text = fs::read_to_string(&file).expect("read");
+        assert_eq!(text.matches("<<<<1, 2, ").count(), 1);
+        fs::write(&file, text.replace("<<<<1, 2, ", "<<<<1, 3, ")).expect("write");
+        assert_ne!(graph(&out, name, exported), own);
+    }
 }

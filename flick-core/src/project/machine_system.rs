@@ -153,7 +153,7 @@ impl KnownSpec<'_> {
         let mut all: Vec<Input> = Vec::new();
         for (channel, input) in &given.all {
             let (id, of) = name(&models, input);
-            match all.iter_mut().find(|one| one.id == id) {
+            match (all.iter_mut()).find(|one| one.id == id && one.channel == *channel) {
                 Some(one) => one.values += 1,
                 None => all.push(Input {
                     id,
@@ -176,8 +176,10 @@ impl KnownSpec<'_> {
         called.sort();
         called.dedup();
         let [state, view, command] = model.values().map(TypeRef::clone);
+        let spec = of.value.subject(of.digest.as_ref());
         let system = Described {
-            spec: of.value.subject(of.digest.as_ref()),
+            fairness: Fairness::all(&spec, &self.spec, reader),
+            spec,
             machine: self.found.value.subject(self.found.digest.as_ref()),
             system: (of.system.as_ref()).map(|one| one.value.subject(one.digest.as_ref())),
             semantics: SEMANTICS,
@@ -195,11 +197,6 @@ impl KnownSpec<'_> {
             calls: called,
             max_depth: self.spec.depth,
             max_states: self.spec.states,
-            // the same clauses are of each property of runs
-            fairness: (claims.iter().map(|claim| &claim.fairness))
-                .max_by_key(|all| all.len())
-                .cloned()
-                .unwrap_or_default(),
             properties: claims.into_iter().map(|claim| claim.property).collect(),
             unsupported: (self.machine.unsupported())
                 .filter(|_| self.system().is_none())
@@ -233,8 +230,8 @@ impl KnownSpec<'_> {
         &self,
         reader: &mut Reader<'_>,
         sources: &SourceMap,
-    ) -> Result<(SystemDescription, Exported), String> {
-        let described = self.described(reader, sources).map_err(|why| why.what)?;
+    ) -> Result<(SystemDescription, Exported), Unsupported> {
+        let described = self.described(reader, sources)?;
         let model = Explored::of(self.machine, &self.spec);
         let of = (self.of.value.named(), &self.spec);
         let names = |input: &Term| name(&described.system.models, input).0;

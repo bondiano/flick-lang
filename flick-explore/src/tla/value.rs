@@ -75,6 +75,39 @@ pub fn written(term: &Term) -> Option<Value> {
     })
 }
 
+/// Why a formula that TLA+ has words for is not one that TLC computes.
+pub const BEYOND: &str = "a number beyond 32 bits or an order of texts, which TLC does not compute";
+
+/// The parts of a formula that TLC may be unable to compute: what is put in
+/// order, and the numbers.
+pub fn measured(formula: &Term) -> Vec<Term> {
+    let mut parts = Vec::new();
+    let _ = formula.clone().rebuilt(&mut |term| {
+        match term {
+            Term::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, left, right) => {
+                parts.extend([(**left).clone(), (**right).clone()]);
+            }
+            Term::Binary(BinOp::Arith(..), ..) | Term::Neg(..) => parts.push(term.clone()),
+            _ => {}
+        }
+        None
+    });
+    parts
+}
+
+/// Whether TLC computes these parts in `state`. One without a value there is
+/// behind a condition that does not hold.
+pub fn is_computed(parts: &[Term], state: &Term) -> bool {
+    // the conditions of a spec compute with numbers of any size
+    let value = |part: &Term| part.clone().given(Given::State, state).unbounded();
+    let mut values = parts.iter().map(value);
+    values.all(|value| match value {
+        Term::Lit(Lit::String(_)) => false,
+        Term::Lit(lit) => literal(&lit).is_ok(),
+        _ => true,
+    })
+}
+
 const fn operator(op: BinOp) -> Option<&'static str> {
     Some(match op {
         BinOp::Or => "\\/",

@@ -3,7 +3,7 @@
 
 use flick_core::project::{Descriptions, KnownSpec};
 use flick_core::source::SourceMap;
-use flick_explore::tla::{Exported, Map};
+use flick_explore::tla::{BEYOND, Exported, Map};
 
 use crate::charts::changed;
 use crate::machines::compiled;
@@ -57,7 +57,9 @@ fn exported(machine: &str, rules: &str) -> Result<Exported, String> {
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
     let known = KnownSpec::new(&machines, &mut reader, &specs[0]).map_err(|why| why.what)?;
-    let (described, exported) = known.exported(&mut reader, &sources)?;
+    let (described, exported) = known
+        .exported(&mut reader, &sources)
+        .map_err(|why| why.what)?;
     assert_eq!(exported.map.system, described.digest);
     Ok(exported)
 }
@@ -109,4 +111,96 @@ fn a_part_of_the_graph_says_so_or_is_refused() {
     let few = changed(RULES, "max_depth 9", "max_states 2");
     let why = exported(BELL, &few).map(|_| ()).expect_err("a part");
     assert!(why.contains("max_states"), "{why}");
+}
+
+/// A machine whose number and text a condition can ask of.
+const COUNT: &str = "module App.Upload exposing (..)
+
+import Machine exposing (Decision(..))
+
+type Phase = Only
+type State = Make Phase Int String
+type Event = Low | High | Put { text : String }
+type Command = Told
+
+step : State -> Event -> Decision State Command Never
+let step state event = match (state, event) with
+  | (Make p n _, Low) -> Accepted (Make p (-n) \"a\") []
+  | (Make p _ s, High) -> Accepted (Make p 2000000000 s) []
+  | (Make p n _, Put { text }) -> Accepted (Make p n text) []
+
+let model = Machine.make { initial = Make Only 1 \"a\"; step; observe = fun (Make phase n s) -> { phase; n; s } }
+let machine = Machine.checked { model; publish = true }
+";
+
+fn count(clauses: &str) -> String {
+    format!(
+        "module App.Rules exposing (..)
+
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec Rules for Upload {{
+{clauses}
+}}
+"
+    )
+}
+
+/// TLC stops at a number beyond 32 bits and at an order of texts, and then no
+/// other condition of the module has an answer.
+#[test]
+fn what_tlc_cannot_compute_is_a_list_of_states() {
+    let rules = "  invariant \"twice\" on state = state.n * 2 > 0
+  invariant \"order\" on state = state.s < \"b\"
+  invariant \"a step\" on before, event, after = after.n - before.n < 2147483647
+  invariant \"small\" on state = state.n < 2000000001
+  explore bounded { event_domain Put.text = [\"a\"] }";
+    let of = exported(COUNT, &count(rules)).expect("a module");
+    let listed: Vec<_> = (of.map.properties.iter())
+        .map(|one| (&*one.property, one.listed.as_deref() == Some(BEYOND)))
+        .collect();
+    let all = [
+        ("twice", true),
+        ("order", true),
+        ("a step", true),
+        ("small", false),
+    ];
+    assert_eq!(listed[..4], all);
+}
+
+/// "No error" is not said of a condition that says nothing, and what no state
+/// was given is in the head of the module.
+#[test]
+fn a_module_does_not_say_more_than_the_check() {
+    let rules = "  temporal \"never begins\" = state.n == 9 leads_to state.n == 1
+  invariant \"small\" on state = state.n < 2000000001
+  fairness weak Low";
+    let of = exported(COUNT, &count(rules)).expect("a module");
+    assert_eq!(left(&of.map)[0], "never begins");
+    assert!(of.map.left[0].why.contains("vacuous"));
+    assert_eq!(of.map.untried, ["Put.text"]);
+    let head = "\\* `Put.text` was never given.\nEXTENDS";
+    assert!(of.module.contains(head), "{}", of.module);
+}
+
+/// A machine whose only event has a text that nobody gave does nothing.
+#[test]
+fn a_module_without_a_step_is_one() {
+    let machine = changed(COUNT, "Low | High | Put", "Put");
+    let machine = changed(
+        &machine,
+        "  | (Make p n _, Low) -> Accepted (Make p (-n) \"a\") []\n",
+        "",
+    );
+    let machine = changed(
+        &machine,
+        "  | (Make p _ s, High) -> Accepted (Make p 2000000000 s) []\n",
+        "",
+    );
+    let rules = "  invariant \"small\" on state = state.n < 2";
+    let of = exported(&machine, &count(rules)).expect("a module");
+    assert_eq!((of.map.states, of.map.steps), (1, 0));
+    let next = "Next == FALSE /\\ UNCHANGED <<at, state, shown>>\n";
+    assert!(of.module.contains(next), "{}", of.module);
 }

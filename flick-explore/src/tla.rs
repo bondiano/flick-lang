@@ -3,22 +3,23 @@
 //! how it was made. The conditions are formulas for TLC to compute, as far as
 //! TLA+ has a word for each of their parts.
 
-use std::fmt::Write as _;
-
-use flick_spec::{Channel, Given, Reader, Term};
+use flick_spec::{Channel, Place, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
 use crate::explored::Explored;
 use crate::inputs::inputs;
 use crate::record::Sample;
 use crate::search::{Move, Reached, Search, Stop, search_whole};
-use crate::spec::{Fair, Property, Rule, Spec, Where, given, is_like};
+use crate::spec::{Rule, Spec};
 
+mod asked;
 mod map;
 mod value;
 mod witness;
 
+use asked::{Part, Writer, set};
 pub use map::{Action, Exported, Exposed, Left, Map};
+pub use value::BEYOND;
 use value::expression;
 pub use witness::Witness;
 
@@ -28,17 +29,6 @@ pub const VERSION: u32 = 1;
 /// More steps than these make a module that TLC reads for minutes.
 const MOST: usize = 100_000;
 
-/// A module as it is written, with what its names mean.
-struct Writer<'f, 'r, 'a> {
-    found: &'f Search,
-    reader: &'r mut Reader<'a>,
-    /// The definitions of the properties.
-    body: String,
-    config: String,
-    properties: Vec<Exposed>,
-    left: Vec<Left>,
-}
-
 /// The module of `spec`. `names` calls each input as the description does,
 /// and `system` is the digest of that. An error says why there is no module.
 pub fn export(
@@ -47,11 +37,24 @@ pub fn export(
     (of, spec): (&str, &Spec),
     system: &str,
     names: &dyn Fn(&Term) -> String,
-) -> Result<Exported, String> {
+) -> Result<Exported, Unsupported> {
     let found = search_whole(model, reader, spec);
     if let Some(gap) = &found.gap {
-        return Err(gap.what.clone());
+        return Err(gap.clone());
     }
+    let at = Place::default();
+    let written = write_module(model, reader, (of, spec), system, names, found);
+    written.map_err(|what| Unsupported { what, at })
+}
+
+fn write_module(
+    model: Explored<'_>,
+    reader: &mut Reader<'_>,
+    (of, spec): (&str, &Spec),
+    system: &str,
+    names: &dyn Fn(&Term) -> String,
+    found: Search,
+) -> Result<Exported, String> {
     match found.stop {
         Stop::Finished | Stop::Depth => {}
         Stop::States => return Err("more states than `max_states`".into()),
@@ -81,14 +84,18 @@ pub fn export(
         left: Vec::new(),
     };
     for (i, property) in spec.properties.iter().enumerate() {
-        writer.property(model, spec, &part, i + 1, property)?;
+        if let Err(why) = writer.property(model, spec, &part, i + 1, property) {
+            let property = property.name.clone();
+            writer.left.push(Left { property, why });
+        }
     }
     let fairness = writer.fairness(&spec.fairness)?;
     writer.config.push_str("CHECK_DEADLOCK FALSE\n");
     let actions = actions(&reached.inputs, names);
     let name = module_name(of);
     let last = (spec.properties.iter()).any(|one| matches!(one.rule, Rule::Each(_)));
-    let head = head(reached, (&name, of), &actions, &fairness, last)?;
+    let about = about(of, &found, &part.untried);
+    let head = head(reached, (&name, &about), &actions, &fairness, last)?;
     let module = format!("{head}{}====\n", writer.body);
     let text = |of: &str| format!("{:x}", Sha256::digest(of.as_bytes()));
     Ok(Exported {
@@ -123,26 +130,55 @@ pub fn export(
     })
 }
 
-/// What a search does not give of all that there is.
-struct Part {
-    sampled: bool,
-    untried: Vec<String>,
-}
-
-/// A name that no module of the standard library has.
-fn module_name(of: &str) -> String {
-    match of {
-        "Integers" | "Naturals" | "Sequences" | "TLC" => format!("{of}_"),
-        _ => of.to_owned(),
+/// The module of the spec `of`: its name, unless that is a word of TLA+ or a
+/// module of its library.
+pub fn module_name(of: &str) -> String {
+    let word = !of.contains(|c: char| c.is_ascii_lowercase());
+    let known = ["Bags", "Integers", "Json", "Naturals", "Reals", "Sequences"].contains(&of)
+        || ["WF_", "SF_", "FiniteSets", "TLC"]
+            .iter()
+            .any(|start| of.starts_with(start));
+    if word || known {
+        format!("Spec_{of}")
+    } else {
+        of.to_owned()
     }
 }
 
-/// An action for the inputs that the description calls alike.
+/// What the module says of itself: which part of the runs it has, as TLC says
+/// "no error" of these alone.
+fn about(of: &str, found: &Search, untried: &[String]) -> String {
+    let mut lines = vec![
+        format!("The spec {of}, written by flick. The map beside this file says what the"),
+        "names and the numbers are in the program.".to_owned(),
+    ];
+    if found.stop == Stop::Depth {
+        let depth = found.reached.depth;
+        lines.push(format!(
+            "Only runs of up to {depth} steps are here: `max_depth`."
+        ));
+    }
+    let sampled = found.given.iter().filter(|given| !given.complete);
+    lines.extend(sampled.map(|given| {
+        let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
+        format!(
+            "`{}` has only the values [{}].",
+            given.field,
+            values.join(", ")
+        )
+    }));
+    lines.extend((untried.iter()).map(|input| format!("`{input}` was never given.")));
+    let line = |line: String| format!("\\* {}\n", line.replace(char::is_control, " "));
+    lines.into_iter().map(line).collect()
+}
+
+/// An action for the inputs of one channel that the description calls alike.
 fn actions(inputs: &[(Channel, Term)], names: &dyn Fn(&Term) -> String) -> Vec<Action> {
     let mut all: Vec<Action> = Vec::new();
-    for (i, (_, input)) in inputs.iter().enumerate() {
+    for (i, (channel, input)) in inputs.iter().enumerate() {
         let id = names(input);
-        if let Some(action) = all.iter_mut().find(|action| action.id == id) {
+        let same = |of: &Action| of.id == id && inputs[of.inputs[0] - 1].0 == *channel;
+        if let Some(action) = all.iter_mut().find(|action| same(action)) {
             action.inputs.push(i + 1);
             continue;
         }
@@ -163,7 +199,7 @@ fn actions(inputs: &[(Channel, Term)], names: &dyn Fn(&Term) -> String) -> Vec<A
 /// for a condition that asks of it, as it makes one state several.
 fn head(
     reached: &Reached,
-    (name, of): (&str, &str),
+    (name, about): (&str, &str),
     actions: &[Action],
     fairness: &str,
     last: bool,
@@ -195,11 +231,11 @@ fn head(
         let turn = "IF at' = at /\\ Out[at][n][3] # <<>> THEN 1 - turn ELSE turn";
         kept.push(("turn", "0", turn));
     }
-    let changes = kept
-        .iter()
-        .map(|(name, ..)| *name)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let names = |kept: &[(&str, &str, &str)]| -> String {
+        let names: Vec<&str> = kept.iter().map(|(name, ..)| *name).collect();
+        names.join(", ")
+    };
+    let changes = names(&kept);
     if last {
         kept.push(("last", "<<>>", "<<at, n>>"));
     }
@@ -214,12 +250,13 @@ fn head(
             format!("\n  \\/ \\E i \\in {} : {name}(i)", set(inputs)),
         )
     });
-    let (each, next): (String, String) = each.unzip();
+    let (each, mut next): (String, String) = each.unzip();
+    if next.is_empty() {
+        next = format!(" FALSE /\\ UNCHANGED <<{}>>", names(&kept));
+    }
     Ok(format!(
         "---- MODULE {name} ----
-\\* The spec {of}, written by flick. The map beside this file says what the
-\\* names and the numbers are in the program.
-EXTENDS Integers, Sequences
+{about}EXTENDS Integers, Sequences
 
 VARIABLES {}
 
@@ -250,10 +287,7 @@ changes == <<{changes}>>
 Spec == Init /\\ [][Next]_{}{fairness}
 
 ",
-        kept.iter()
-            .map(|(name, ..)| *name)
-            .collect::<Vec<_>>()
-            .join(", "),
+        names(&kept),
         out.collect::<Vec<_>>().join(",\n  "),
         values(&reached.whole)?,
         values(&reached.states)?,
@@ -263,197 +297,6 @@ Spec == Init /\\ [][Next]_{}{fairness}
     ))
 }
 
-fn set(all: &[usize]) -> String {
-    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
-    format!("{{{}}}", all.join(", "))
-}
-
-impl Writer<'_, '_, '_> {
-    /// Writes what a property asks, or says why it stays with the machine.
-    fn property(
-        &mut self,
-        model: Explored<'_>,
-        spec: &Spec,
-        part: &Part,
-        n: usize,
-        property: &Property,
-    ) -> Result<(), String> {
-        let is_part = part.sampled || !part.untried.is_empty();
-        let why = match &property.rule {
-            Rule::Settles => Some("the module has no rules inside a step"),
-            Rule::GoesOn if is_part => Some("an input that was not tried may lead on"),
-            Rule::Eventually(_) | Rule::LeadsTo(..) if self.found.stop == Stop::Depth => {
-                Some("a run may go on after `max_depth`")
-            }
-            Rule::Eventually(_) | Rule::LeadsTo(..) if is_part && !spec.fairness.is_empty() => {
-                Some("an input that was not tried may be one that is fair")
-            }
-            _ => None,
-        };
-        if let Some(why) = why {
-            self.left.push(Left {
-                property: property.name.clone(),
-                why: why.to_owned(),
-            });
-            return Ok(());
-        }
-        let mut listed = None;
-        let (kind, formula) = match &property.rule {
-            Rule::Always(ways) => ("INVARIANT", self.like(ways, &mut listed)?),
-            Rule::Eventually(ways) => ("PROPERTY", format!("<>{}", self.like(ways, &mut listed)?)),
-            Rule::LeadsTo(from, to) => {
-                let from = self.like(from, &mut listed)?;
-                (
-                    "PROPERTY",
-                    format!("{from} ~> {}", self.like(to, &mut listed)?),
-                )
-            }
-            Rule::Each(holds) => ("INVARIANT", self.each(property, holds, n, &mut listed)?),
-            Rule::GoesOn => {
-                listed = Some("`done` is of the whole state".to_owned());
-                ("INVARIANT", self.goes_on(model)?)
-            }
-            Rule::Settles => return Ok(()),
-        };
-        let name = format!("Asked_{n}");
-        // a name of the user may end a comment line and nothing else
-        let said = property.name.replace(char::is_control, " ");
-        write!(self.body, "\\* {said}\n{name} == {formula}\n\n").expect("a string");
-        writeln!(self.config, "{kind} {name}").expect("a string");
-        self.properties.push(Exposed {
-            name,
-            property: property.name.clone(),
-            form: property.rule.form(),
-            listed,
-        });
-        Ok(())
-    }
-
-    /// That a state is like one of `ways`: a formula of what it shows, or the
-    /// list of these states.
-    fn like(&mut self, ways: &[Where], listed: &mut Option<String>) -> Result<String, String> {
-        let formula = ways.iter().map(|way| match way {
-            Where::Phase(phase) => Ok(format!("(shown.phase = {})", expression(phase, "")?)),
-            Where::Such(holds) => {
-                let holds = self.reader.holds(holds, vec![Term::Given(Given::State)]);
-                expression(&holds, "shown")
-            }
-        });
-        let why = match formula.collect::<Result<Vec<_>, _>>() {
-            Ok(formula) => return Ok(format!("({})", formula.join(" \\/ "))),
-            Err(why) => why,
-        };
-        let states = (self.found.reached.states.iter().zip(1..)).filter_map(|(shown, n)| {
-            match is_like(self.reader, ways, shown).as_bool() {
-                Some(true) => Some(Ok(n)),
-                Some(false) => None,
-                None => Some(Err(why.clone())),
-            }
-        });
-        let states = states.collect::<Result<Vec<usize>, _>>()?;
-        listed.get_or_insert(why);
-        Ok(format!("(at \\in {})", set(&states)))
-    }
-
-    /// That a condition holds of the step before, the same way.
-    fn each(
-        &mut self,
-        property: &Property,
-        holds: &Term,
-        n: usize,
-        listed: &mut Option<String>,
-    ) -> Result<String, String> {
-        let part = |name: &str| Term::Given(Given::State).field(name);
-        let parts = ["before", "event", "after", "commands"].map(part);
-        let formula = self.reader.holds(holds, parts.into());
-        let reached = &self.found.reached;
-        let event =
-            |(channel, input): &(Channel, Term)| given(&property.module, *channel, input.clone());
-        let events = reached
-            .inputs
-            .iter()
-            .map(|input| expression(&event(input), ""));
-        let written = expression(&formula, "step").and_then(|formula| {
-            let events: Vec<String> = events.collect::<Result<_, _>>()?;
-            Ok((formula, events.join(", ")))
-        });
-        let why = match written {
-            Ok((formula, events)) => {
-                let given =
-                    format!("Event_{n} == <<{events}>>\nStep_{n}(step) ==\n  {formula}\n\n");
-                self.body.push_str(&given);
-                return Ok(format!(
-                    "last = <<>> \\/\n  LET taken == Out[last[1]][last[2]] IN Step_{n}([before |-> Shown[last[1]],\n    event |-> Event_{n}[taken[1]], after |-> Shown[taken[2]], commands |-> taken[3]])"
-                ));
-            }
-            Err(why) => why,
-        };
-        let mut place = vec![0; reached.states.len()];
-        let mut steps = vec!["<<>>".to_owned()];
-        for step in &reached.steps {
-            place[step.from] += 1;
-            let given = vec![
-                reached.states[step.from].clone(),
-                event(&reached.inputs[step.input]),
-                reached.states[step.to].clone(),
-                Term::List(step.commands.clone()),
-            ];
-            match self.reader.holds(holds, given).as_bool() {
-                Some(true) => steps.push(format!("<<{}, {}>>", step.from + 1, place[step.from])),
-                Some(false) => {}
-                None => return Err(why),
-            }
-        }
-        *listed = Some(why);
-        Ok(format!("last \\in {{{}}}", steps.join(", ")))
-    }
-
-    /// That a step leads on from each state where something has to happen.
-    fn goes_on(&mut self, model: Explored<'_>) -> Result<String, String> {
-        let reached = &self.found.reached;
-        let mut ends = Vec::new();
-        for (i, state) in reached.whole.iter().enumerate() {
-            let done = match model {
-                Explored::System(system) => system.done(self.reader, state),
-                Explored::Machine(_) => Term::bool(true),
-            };
-            // nothing was tried in a state at `max_depth`
-            match done.as_bool() {
-                Some(true) => ends.push(i + 1),
-                _ if i >= reached.tried => ends.push(i + 1),
-                Some(false) => {}
-                None => {
-                    let why = done.unknown().map(|why| why.what.clone());
-                    return Err(why.unwrap_or_else(|| format!("`done`, which is {done}")));
-                }
-            }
-        }
-        let ends = set(&ends);
-        Ok(format!(
-            "at \\in {ends} \\/ \\E n \\in 1..Len(Out[at]) : Out[at][n][2] # at"
-        ))
-    }
-
-    /// What no run puts off for ever: the inputs of each clause.
-    fn fairness(&mut self, all: &[Fair]) -> Result<String, String> {
-        let mut text = String::new();
-        for fair in all {
-            let mut takes = Vec::new();
-            for (i, (channel, input)) in self.found.reached.inputs.iter().enumerate() {
-                let is = fair.is(self.reader, *channel, input.clone());
-                match is.as_bool() {
-                    Some(true) => takes.push(i + 1),
-                    Some(false) => {}
-                    None => return Err(format!("`{}`, which nothing decides", fair.name)),
-                }
-            }
-            let kind = if fair.strong { "SF" } else { "WF" };
-            write!(text, "\n  /\\ {kind}_changes(Take({}))", set(&takes)).expect("a string");
-        }
-        Ok(text)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use flick_ir::Lit;
@@ -461,8 +304,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_word_of_tla_is_no_name_of_a_module() {
+        let names = ["Upload", "THEOREM", "WF_Upload", "TLC", "Sequences", "A"];
+        let all = names.map(module_name);
+        assert_eq!(all[0], "Upload");
+        assert!(
+            all[1..]
+                .iter()
+                .zip(&names[1..])
+                .all(|(to, of)| *to == format!("Spec_{of}"))
+        );
+    }
+
+    #[test]
     fn names_that_look_alike_in_a_module_stay_apart() {
-        let inputs = [1, 2, 3].map(|n| (Channel::Event, Term::Lit(Lit::Int(n))));
+        let mut inputs = [1, 2, 3, 4].map(|n| (Channel::Event, Term::Lit(Lit::Int(n))));
+        inputs[3].0 = Channel::Completion;
         let names = |input: &Term| match input {
             Term::Lit(Lit::Int(1)) => "Wire.Sent".to_owned(),
             _ => "Wire_Sent".to_owned(),
@@ -475,6 +332,7 @@ mod tests {
             [
                 action("Do_Wire_Sent", "Wire.Sent", vec![1]),
                 action("Do_Wire_Sent_", "Wire_Sent", vec![2, 3]),
+                action("Do_Wire_Sent__", "Wire_Sent", vec![4]),
             ]
         );
     }

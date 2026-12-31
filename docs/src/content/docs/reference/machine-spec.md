@@ -1181,20 +1181,27 @@ the states were made: it gets them ready.
   step for `fairness` too.
 - A condition is a formula that TLC computes. Where TLA+ has no word for a part
   of it, as for a remainder or a fraction, the module lists the states that Flick
-  found it to hold for, and the map says why under `listed`.
-- What a module cannot ask is under `left` in the map, and the command prints it.
-- A search that stopped at `max_depth`, or gave only some values of a field, makes
-  a module of a part of the runs. `max_depth` and `sampled` in the map say which
-  part. TLC knows nothing of the rest, so "no error" is not said of it.
+  found it to hold for, and the map says why under `listed`. So it does for an
+  order of texts and for a sum beyond 32 bits, at which TLC stops.
+- What a module cannot ask is under `left` in the map, and the command prints it: a
+  condition that Flick cannot decide, one that is `vacuous`, and one that needs the
+  runs after `max_depth`.
+- A search that stopped at `max_depth`, gave only some values of a field, or gave an
+  event none, makes a module of a part of the runs. `max_depth`, `sampled` and
+  `untried` in the map say which part, and so do the head of the module and the
+  command. TLC knows nothing of the rest, so its "no error" is not of these runs.
 - A spec has no module when the search stops at `max_states`, when code of the
-  machine cannot be checked, when a value has a fraction or a letter outside
-  ASCII, and when there are more than 100,000 steps. The command says so and its
-  exit code is 1.
+  machine cannot be checked, when a value has a fraction, a letter outside ASCII or
+  a number beyond 32 bits, when a label begins with `_`, and when there are more
+  than 100,000 steps. The command says so, removes the files of an earlier export
+  and has the exit code 1.
+- The module has the name of the spec. One that is a word of TLA+ or a module of its
+  library gets `Spec_` before it.
 
-`flick inspect App.Rules --emit system` prints the description of each spec of a
-module. Its digest changes with the machine, the client, the models and the
-conditions, and stays when the source is only laid out anew. JSON Schemas
-describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
+`flick inspect App.Rules --emit system` prints a list with the description of each
+spec of a module, or its name and what is `unsupported`. The digest changes with the
+machine, the client, the models and the conditions, and stays when the source is
+only laid out anew. JSON Schemas describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
 [the description](https://flick-lang.dev/schemas/system-v1.json).
 
 ### Asking TLC in one command
