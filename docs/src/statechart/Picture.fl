@@ -51,7 +51,8 @@ type alias Look = {
   /// The item that the tab key comes to.
   entry : Picked
   troubled : List Picked
-  /// The states that are active in the simulator, and the rules that decided.
+  /// The states that are active in the simulator or in the program that is
+  /// stopped, and the rules that decided.
   active : List String
   decided : List String
 }
@@ -333,7 +334,7 @@ let picture handle m reading chart =
   let known = Option.is_some (Model.item_box m m.picked)
   let first =
     List.head chart.cards |> Option.map (InState _.state.name) |> Option.with_default Nobody
-  let (active, decided) = Sim.running m.sim
+  let (active, decided) = if m.control.on then Model.halted m else Sim.running m.sim
   let look = {
     m
     active

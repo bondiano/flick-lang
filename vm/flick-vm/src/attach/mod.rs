@@ -43,11 +43,11 @@ pub use wire::{
     AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachDescribeResult, AttachEvalKind,
     AttachEvalOutcomeWire, AttachEvalRequest, AttachEvalResponse, AttachGlobalInfo,
     AttachHotSwapRequest, AttachHotSwapResponse, AttachListGlobalsParams, AttachListGlobalsResult,
-    AttachMigrationBatchPayload, AttachModuleInfo, AttachRunState, AttachSaveImageRequest,
-    AttachSaveImageResponse, AttachShowValueRequest, AttachShowValueResponse,
-    AttachSkippedResource, AttachStateMigrationPayload, AttachSwapPayload, PROTOCOL_VERSION,
-    decode_bytes_b64, decode_cbor_b64, encode_bytes_b64, encode_cbor_b64, hash_to_hex,
-    prepare_client_bytecode,
+    AttachMachine, AttachMachineSource, AttachMigrationBatchPayload, AttachModuleInfo,
+    AttachRunState, AttachSaveImageRequest, AttachSaveImageResponse, AttachShowValueRequest,
+    AttachShowValueResponse, AttachSkippedResource, AttachStateMigrationPayload, AttachSwapPayload,
+    PROTOCOL_VERSION, decode_bytes_b64, decode_cbor_b64, encode_bytes_b64, encode_cbor_b64,
+    hash_to_hex, prepare_client_bytecode,
 };
 
 /// Errors raised while configuring, binding, authenticating, or servicing REPL attach.

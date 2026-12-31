@@ -18,8 +18,11 @@ use serde_json::Value;
 use super::config::{AttachDiagnosticEvent, AttachSource};
 use super::handler::{ERR_EXECUTION, ERR_INVALID_PARAMS};
 use super::server::AttachServer;
-use super::wire::{AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachRunState};
-use crate::debug::{BreakpointSpec, DebugSnapshot, StepMode, StopReason, machines};
+use super::wire::{
+    AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachMachine, AttachMachineSource,
+    AttachRunState,
+};
+use crate::debug::{BreakpointSpec, DebugSnapshot, MachineStep, StepMode, StopReason, machines};
 use crate::repl_host::{DebugSourceInfo, ReplHostDebugger, resolve_qualified_break_target};
 use crate::session::VmSession;
 
@@ -31,6 +34,7 @@ struct Pause {
     /// The last request of the controller, or the stop when none came since.
     since: Instant,
     report: String,
+    step: Option<Box<MachineStep>>,
 }
 
 /// The control of one run of `main`.
@@ -108,6 +112,7 @@ impl<'a> Control<'a> {
         let state = match &self.pause {
             Some(pause) => AttachRunState::Paused {
                 report: pause.report.clone(),
+                step: pause.step.clone(),
                 location: (self.debugger.as_ref())
                     .and_then(|debugger| debugger.location().map(str::to_owned)),
             },
@@ -134,7 +139,13 @@ impl<'a> Control<'a> {
         Ok(AttachClaimResult {
             pause_seconds: self.server.config().pause_limit().as_secs(),
             lines: !sources.is_empty(),
-            machines: machines(session.program.program()),
+            machines: (machines(session.program.program()).into_iter())
+                .map(|module| AttachMachine {
+                    source: (sources.iter().find(|source| source.module == module))
+                        .map(AttachSource::text_of),
+                    module,
+                })
+                .collect(),
         })
     }
 
@@ -291,6 +302,7 @@ impl<'a> Control<'a> {
         self.pause = Some(Pause {
             since: Instant::now(),
             report,
+            step: stop.step,
         });
         self.report(&AttachDiagnosticEvent::Paused {
             location: stop.location,
@@ -330,6 +342,13 @@ fn resolve(
 }
 
 impl AttachSource {
+    fn text_of(&self) -> AttachMachineSource {
+        AttachMachineSource {
+            path: self.path.clone(),
+            digest: self.digest.clone(),
+        }
+    }
+
     fn info(&self) -> DebugSourceInfo {
         DebugSourceInfo {
             file: self.file,

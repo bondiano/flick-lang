@@ -164,7 +164,9 @@ impl AttachReplEngine {
                 *control = Control::default();
                 None
             }
-            AttachRunState::Paused { report, location } => {
+            AttachRunState::Paused {
+                report, location, ..
+            } => {
                 control.location = location;
                 let known = mem::replace(&mut control.shown, true);
                 (!known || reply.output.is_none()).then_some(report)

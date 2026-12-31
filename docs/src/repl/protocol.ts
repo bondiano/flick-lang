@@ -434,6 +434,8 @@ export interface SubmitResult {
   readonly taintedLost?: boolean | undefined;
   /** Where a paused phrase stopped, `Module.fn:42`; `null` once none is. */
   readonly debugLocation?: string | null | undefined;
+  /** The step of a machine that the phrase stopped at, as the VM tells it. */
+  readonly machineStep?: unknown;
 }
 
 export interface VmInitResult {
@@ -559,6 +561,7 @@ export type VmWorkerOperation =
       readonly limits?: PrintLimits | undefined;
     }
   | { readonly action: "save_source"; readonly text: string }
+  | { readonly action: "save_program"; readonly text: string }
   | { readonly action: "reload_source"; readonly text: string }
   | {
       readonly action: "run_watches";

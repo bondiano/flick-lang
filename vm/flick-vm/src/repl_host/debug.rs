@@ -13,7 +13,7 @@ use flick_core::types::Type;
 
 use crate::debug::repl::{ReplBreakpoints, arm};
 use crate::debug::report::{self, Place};
-use crate::debug::{BreakpointSpec, DebugFrame, DebugSnapshot, StepMode, StopReason};
+use crate::debug::{BreakpointSpec, DebugFrame, DebugSnapshot, MachineStep, StepMode, StopReason};
 use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
 
 use super::ReplHost;
@@ -51,6 +51,8 @@ pub struct StopReport {
     pub report: String,
     /// Prompt location (`Module.fn:42`) for the stopped top frame.
     pub location: Option<String>,
+    /// The step of a machine that the stop is at.
+    pub step: Option<Box<MachineStep>>,
     /// Incremental stdout emitted by the phrase since the previous stop.
     pub stdout: String,
 }
@@ -162,6 +164,10 @@ impl ReplHostDebugger {
         StopReport {
             report: text,
             location: self.location.clone(),
+            step: match stop {
+                StopReason::Machine { step, .. } => Some(step.clone()),
+                _ => None,
+            },
             stdout: shown,
         }
     }

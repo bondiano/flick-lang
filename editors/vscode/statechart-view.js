@@ -1,3 +1,5 @@
+const { createAttachControl } = require("./attach-control.js");
+
 const REFRESH_DELAY_MS = 75;
 const ANSWER_LIMIT_MS = 10_000;
 const ANSWER_LIMIT = 20_000_000;
@@ -43,6 +45,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
   let pending;
   let running;
   let listeners = [];
+  const control = createAttachControl();
 
   const post = (message) => {
     if (ready) void panel?.webview.postMessage(message);
@@ -143,6 +146,16 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     }
   }
 
+  /** Controls a program for the page, which may open no socket. */
+  async function drive({ number, asked }) {
+    try {
+      const reply = await control.drive(asked);
+      if (reply) post({ about: "halted", number, reply: JSON.stringify(reply) });
+    } catch (error) {
+      post({ about: "lost", number, why: reason(error) });
+    }
+  }
+
   function problems() {
     if (!document) return;
     const found = vscode.languages.getDiagnostics(document.uri).map(({ range, message }) => ({
@@ -212,11 +225,14 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       void simulate(message);
     } else if (message?.about === "ask") {
       void ask(message);
+    } else if (message?.about === "drive") {
+      void drive(message);
     }
   }
 
   function closed() {
     cancel();
+    control.leave();
     for (const listener of listeners) listener.dispose();
     listeners = [];
     panel = undefined;

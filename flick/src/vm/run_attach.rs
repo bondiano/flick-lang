@@ -20,6 +20,7 @@ use flick_vm::runtime::{Service, requirements::requirements};
 use flick_vm::sandbox::CapabilitySet;
 use flick_vm::session::{ExecutionTier, StateCellSpec, VmSession};
 use flick_vm::stdlib::HostBridge;
+use sha2::{Digest as _, Sha256};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::{flag, low_level};
 
@@ -218,6 +219,7 @@ fn execute_with_attach(
             file: compiled.file.index(),
             path: file.path.clone(),
             starts: file.line_starts().to_vec(),
+            digest: format!("{:x}", Sha256::digest(&file.text)),
         }
     });
     let server = match bind_attach_server(attach_raw, token_file, read.collect(), sources, global) {

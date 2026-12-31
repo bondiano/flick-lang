@@ -1,0 +1,242 @@
+/// The program that the reader controls: how it is started, what it stopped
+/// at, where it goes on to, and the steps that it has decided.
+module Debugger exposing (debugger)
+
+import Act exposing (Handle)
+import Bits exposing (box, given, idle)
+import Chart exposing (Reading, rules_of)
+import Control exposing (Control, Decision, Goal(..), Held, Phase(..), Step)
+import List
+import Model exposing (Model, Picked(..))
+import Running exposing (entry)
+import Told exposing (coded, head, line)
+import Ui exposing (InputType(..), Ui(..))
+import Words exposing (channel_word, describe, tr)
+
+held : Held -> String
+let held { phase; data } =
+  match data with
+  | Some data -> "`\{phase} \{data}`"
+  | None -> "`\{phase}`"
+
+decided : Bool -> Decision -> String
+let decided ru one =
+  match (one.is, one.state) with
+  | ("accepted", Some state) -> tr ru "accepted: \{held state}" "принято: \{held state}"
+  | ("refused", _) ->
+    let why = Option.with_default "" one.reason
+    tr ru "refused: `\{why}`" "отказ: `\{why}`"
+  | _ -> tr ru "the decision cannot be read here" "решение здесь прочитать нельзя"
+
+/// The commands that the machine asked for or the events that it raised.
+several : String -> List String -> Ui
+let several label = fun
+  | [] -> Ui.empty
+  | all -> line "\{label}: \{String.join ", " (List.map ("`\{_}`") all)}"
+
+/// The step that the program stopped at.
+stop : Model -> Reading -> Step -> Ui
+let stop m reading step =
+  let ru = m.ru
+  let input = "\{channel_word ru step.channel} `\{step.input}`"
+  let before =
+    step.state
+    |> Option.map (fun one -> line (tr ru "in \{held one}" "в состоянии \{held one}"))
+    |> Option.with_default Ui.empty
+  let rule =
+    Model.step_rule m m.control.same step
+    |> Option.bind (fun id -> List.find (_.id == id) (rules_of reading.graph))
+    |> Option.map (fun rule ->
+      line "\{tr ru "By the rule" "По правилу"} `\{rule.id}`: \{describe ru reading rule}"
+    )
+    |> Option.with_default Ui.empty
+  let result =
+    match step.decision with
+    | None -> [line (tr ru "It is not decided yet." "Решения ещё нет.")]
+    | Some one -> [
+      line "\{decided ru one}",
+      several (tr ru "commands" "команды") one.commands,
+      several (tr ru "raised" "порождено") one.raised,
+      rule,
+    ]
+  let title =
+    if Option.is_some step.decision then
+      tr ru "After a step" "После шага"
+    else
+      tr ru "Before a step" "Перед шагом"
+  box "fc-result" (List.append [head title, line input, before] result)
+
+/// Where the program is, in a sentence.
+standing : Bool -> Control -> String
+let standing ru c =
+  let because text = if c.why == "" then "\{text}." else "\{text}: \{c.why}"
+  match c.phase with
+  | Idle -> ""
+  | Going -> tr ru "The program runs…" "Программа выполняется…"
+  | Stopped -> because (tr ru "The program is paused" "Программа на паузе")
+  | Ended -> because (tr ru "The program has ended" "Программа завершилась")
+  | Lost -> because (tr ru "Nothing controls the program" "Программой никто не управляет")
+
+status : Model -> Ui
+let status m =
+  let c = m.control
+  let bad = c.why != "" && (c.phase == Lost || c.phase == Ended)
+  let text = standing m.ru c
+  let attributes = [("class", if bad then "fc-wrong" else "fc-standing"), ("role", "status")]
+  given (text != "") (Ui.tag "p" attributes (coded text))
+
+/// Starts a program, or connects to one.
+form : Handle -> Model -> List Ui
+let form handle m =
+  let ru = m.ru
+  let c = m.control
+  let press = idle (Model.stale m) [] (Act.start handle) _
+  if c.here then
+    let again = c.phase != Idle
+    let label =
+      if again then
+        tr ru "Start again" "Запустить заново"
+      else
+        tr ru "Start the program" "Запустить программу"
+    [
+      line
+        (tr
+          ru
+          "The program runs on Flick's VM in this page and stops at each step of the machine."
+          "Программа выполняется на VM Flick в этой странице и останавливается на каждом шаге автомата."),
+      box "fc-moves" [press label],
+    ]
+  else
+    let address = {
+      id = "fc-c-address"
+      label = tr ru "Address" "Адрес"
+      value = c.address
+      of = TextInput
+    }
+    let key = {
+      id = "fc-c-key"
+      label = tr ru "Token file (TCP only)" "Файл ключа (только для TCP)"
+      value = c.key
+      of = TextInput
+    }
+    let write change = fun text -> Act.set_control handle (change text)
+    [
+      line
+        (tr
+          ru
+          "Start the program with `flick run --target vm --attach` and copy the address that it prints. Programs built for JavaScript and Go cannot be stopped, only followed."
+          "Запустите программу командой `flick run --target vm --attach` и скопируйте адрес, который она напечатает. Программы для JavaScript и Go остановить нельзя, за ними можно только следить."),
+      entry address (write Control.at),
+      entry key (write Control.reach),
+      box "fc-moves" [press (tr ru "Connect" "Подключиться")],
+    ]
+
+/// Where the program goes on to.
+moves : Handle -> Model -> Ui
+let moves handle m =
+  let ru = m.ru
+  let c = m.control
+  let waits = c.phase != Stopped
+  let on label goal off = idle (waits || off) [] (Act.go_on handle goal) label
+  let rule =
+    match m.picked with
+    | AtRule id -> Some id
+    | InState _ | Nobody -> None
+  let pause =
+    if c.here then
+      let why =
+        tr
+          ru
+          "A program of this page stops only at a step of the machine."
+          "Программа этой страницы останавливается только на шаге автомата."
+      idle true [("title", why)] (Act.pause handle) (tr ru "Pause" "Пауза")
+    else
+      idle (c.phase != Going) [] (Act.pause handle) (tr ru "Pause" "Пауза")
+  Ui.fragment [
+    box "fc-moves" [
+      on (tr ru "Next stop" "Дальше") Next false,
+      on (tr ru "Next input" "До следующего входа") Turn false,
+      pause,
+    ],
+    box "fc-moves" [
+      Ui.span { class_name = "" } [Ui.text (tr ru "On to the next" "Дальше до")],
+      on (tr ru "refusal" "отказа") Refusal false,
+      on
+        (tr ru "picked rule" "выбранного правила")
+        (Rule (Option.with_default "" rule))
+        (Option.is_none rule),
+      given c.here (on (tr ru "end" "конца") End false),
+    ],
+    box "fc-moves" [
+      idle
+        false
+        []
+        (Act.leave handle)
+        (
+          if c.here then
+            tr ru "End the program" "Завершить программу"
+          else
+            tr ru "Let it run on" "Отпустить программу"
+        ),
+    ],
+  ]
+
+/// The steps that were decided, the last one first.
+history : Model -> Ui
+let history m =
+  let ru = m.ru
+  let c = m.control
+  let one i { step; decision } =
+    let wrong = decision.is != "accepted"
+    let text = "\{c.count - i}. `\{step.input}`: \{decided ru decision}"
+    Ui.item [Ui.span { class_name = if wrong then "fc-wrong" else "" } (coded text)]
+  given
+    (c.count > 0)
+    (Ui.fragment [
+      head (tr ru "Decided steps: \{c.count}" "Принятых решений: \{c.count}"),
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fc-history" }
+        (Ui.list (List.map_indexed one c.taken)),
+      given
+        (c.count > Control.log_length)
+        (line
+          (tr
+            ru
+            "Only the last \{Control.log_length} are listed."
+            "Показаны только последние \{Control.log_length}.")),
+    ])
+
+/// Why a stop is not shown at its rule.
+other_text : Model -> Ui
+let other_text m =
+  let c = m.control
+  let runs = c.phase == Going || c.phase == Stopped
+  given
+    (runs && (not c.same || c.text != m.current))
+    (line
+      (tr
+        m.ru
+        "The program was built from another text of this file, so its rules are not marked. Start it again to run this one."
+        "Программа собрана из другого текста этого файла, поэтому правила не отмечаются. Запустите её заново."))
+
+debugger : Handle -> Model -> Reading -> Ui
+let debugger handle m reading =
+  let ru = m.ru
+  let c = m.control
+  let runs = c.phase == Going || c.phase == Stopped
+  let step = c.step |> Option.map (stop m reading) |> Option.with_default Ui.empty
+  let printed =
+    given
+      (c.output != "")
+      (Ui.fragment [
+        head (tr ru "The program printed" "Программа напечатала"),
+        Ui.tag "pre" [("tabindex", "0")] [Ui.text c.output],
+      ])
+  Ui.with_host
+    { ...Ui.host; aria_label = Some (tr ru "Debugger" "Отладчик"); role = Some "region" }
+    (box
+      "fc-sim"
+      (List.concat [
+        if runs then [moves handle m] else form handle m,
+        [status m, other_text m, step, history m, printed],
+      ]))

@@ -1,0 +1,130 @@
+/// A program that the reader stops at the steps of a machine, played by hand:
+/// what its answers say, where it stays, and what the picture marks.
+module ControlTest
+
+import Control exposing (Control, Goal(..), Phase(..), Reply)
+import Fixture
+import statechart.Graph as Graph
+import List
+import Model exposing (Model)
+import Result
+import Test
+
+/// A stop at an input in the state `Open.Ajar`.
+step : String -> String -> String -> String
+let step channel decision rule =
+  "{\"module\":\"Main\",\"kind\":\"\{channel}\",\"input\":\"Push 2\",\"state\":{\"phase\":\"Open Ajar\",\"path\":\"Open.Ajar\",\"data\":\"{ n = 1 }\"}\{decision}\{rule}}"
+
+accepted : String
+let accepted =
+  ",\"decision\":{\"is\":\"accepted\",\"state\":{\"phase\":\"Shut\",\"path\":\"Shut\"},\"commands\":[\"Creak\"],\"raised\":[]}"
+
+refused : String
+let refused = ",\"decision\":{\"is\":\"refused\",\"reason\":\"GuardFailed\"}"
+
+/// The place of the rule for `Push` in the text of the fixture, in bytes.
+push : String
+let push = ",\"rule\":{\"start\":62,\"end\":91}"
+
+stopped : String -> String
+let stopped step = "{\"at\":\"stopped\",\"step\":\{step},\"output\":\"x\"}"
+
+empty : Reply
+let empty = { at = "unread"; step = None; why = ""; output = ""; same = true }
+
+reply : String -> Reply
+let reply text = Control.read text |> Result.with_default empty
+
+before : Reply
+let before = reply (stopped (step "event" "" ""))
+
+after : Reply
+let after = reply (stopped (step "event" accepted push))
+
+running : Control
+let running = Control.first true |> Control.began "Main" Fixture.text
+
+/// The view of the fixture with a program of the text `text` that stopped.
+view : String -> Reply -> Model
+let view text one =
+  let m = Model.edited "Main.fl" Fixture.text (Model.first false)
+  let m = Model.answer Fixture.text (Graph.read Fixture.answer) m
+  let m = Model.debug true m
+  let began = Model.control (Control.began "Main" text) m
+  let rule = Option.bind (Model.step_rule began one.same) one.step
+  Model.control (Control.told one rule) began
+
+suite "a program that is stopped" {
+  test "tells its step, and what the view does not know is passed over" {
+    let seen = after.step |> Option.map (fun one -> (one.channel, one.input, Option.map .path one.state))
+    Test.check (Test.equal (Some ("event", "Push 2", Some "Open.Ajar")) seen)
+    Test.check (Test.equal ("stopped", "x", true) (after.at, after.output, after.same))
+    Test.check (Test.equal "unread" (reply "{\"step\":1}").at)
+  }
+
+  test "lists what it decided, the last first, and all that it printed" {
+    let c = running |> Control.told before None |> Control.told after (Some "Open.Ajar+Push")
+    Test.check (Test.equal (Stopped, 1, "xx") (c.phase, c.count, c.output))
+    Test.check (Test.equal [Some "Open.Ajar+Push"] (List.map .rule c.taken))
+    let on = Control.going Next c
+    Test.check (Test.equal (Going, true, 1) (on.phase, Option.is_none on.step, on.count))
+    let many = List.fold_left (fun c _ -> Control.told after None c) running (List.range 0 (Control.log_length + 5))
+    Test.check (Test.equal (Control.log_length, Control.log_length + 5) (List.length many.taken, many.count))
+  }
+
+  test "stays only where the reader wants it" {
+    let denied = reply (stopped (step "event" refused push))
+    let inside = reply (stopped (step "internal" "" ""))
+    let stays goal = List.map (Control.meets _ (Some "a") goal) [before, inside, after, denied]
+    Test.check (Test.equal [true, true, true, true] (stays Next))
+    Test.check (Test.equal [true, false, false, false] (stays Turn))
+    Test.check (Test.equal [false, false, false, true] (stays Refusal))
+    Test.check (Test.equal [false, false, true, true] (stays (Rule "a")))
+    Test.check (Test.equal [false, false, false, false] (stays (Rule "b")))
+    Test.check (Test.equal [false, false, false, false] (stays End))
+    // it is at no step: the reader paused it, or it failed
+    Test.check (Test.equal true (Control.meets (reply "{\"at\":\"stopped\",\"why\":\"paused\"}") None (Rule "b")))
+  }
+
+  test "is another run once it is started again, and an answer to the old one is late" {
+    let c = Control.told after None running
+    let again = Control.began "Main" "other" c
+    Test.check (Test.equal (0, [], "") (again.count, List.map .rule again.taken, again.output))
+    Test.check (Test.equal true (again.asked > c.asked && (Control.left again).asked > again.asked))
+    Test.check (Test.equal Ended (Control.left c).phase)
+    // a program outside the page goes on without the reader
+    Test.check (Test.equal Lost (Control.left (Control.began "Main" "" (Control.first false))).phase)
+    Test.check (Test.equal (Lost, "gone") ((Control.failed "gone" c).phase, (Control.failed "gone" c).why))
+  }
+}
+
+suite "the picture of a stop" {
+  test "marks the state before a decision, and after it the next one and the rule" {
+    Test.check (Test.equal (["Open", "Open.Ajar"], []) (Model.halted (view Fixture.text before)))
+    Test.check (Test.equal (["Shut"], ["Open.Ajar+Push"]) (Model.halted (view Fixture.text after)))
+  }
+
+  test "marks no rule of another text" {
+    let other = Model.halted (view "machine Door {}" after)
+    Test.check (Test.equal (["Shut"], []) other)
+    let elsewhere = Model.halted (view Fixture.text { ...after; same = false })
+    Test.check (Test.equal (["Shut"], []) elsewhere)
+    // the editor has gone on
+    let edited = Model.edited "Main.fl" "// edited" (view Fixture.text after)
+    Test.check (Test.equal (["Shut"], []) (Model.halted edited))
+  }
+
+  test "reads the places of a program in bytes" {
+    let place = Control.place_at "// дверь 🚪\non" _
+    Test.check (Test.equal { line = 0; character = 11 } (place 18))
+    Test.check (Test.equal { line = 1; character = 0 } (place 19))
+  }
+
+  test "and the simulator have one place" {
+    let m = Model.debug true (Model.first false)
+    let sim = Model.simulate true m
+    Test.check (Test.equal ((true, false), (false, true)) ((m.control.on, m.sim.on), (sim.control.on, sim.sim.on)))
+    let back = Model.debug true sim
+    Test.check (Test.equal (true, false) (back.control.on, back.sim.on))
+  }
+}
