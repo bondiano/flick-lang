@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use flick_ir::memory::{
-    Block, CodeId, Exit, HandlerEffect, Instruction, Intrinsic, Local, Operation, Program,
-};
+use flick_ir::memory::{CodeId, HandlerEffect, Instruction, Intrinsic, Operation, Program};
 
 use crate::fast_hash::FastSet;
 
@@ -82,7 +80,6 @@ impl HandlerEnv {
 
 pub(crate) fn propagate_handler_envs(
     program: &Program,
-    closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
     sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     cleanup_fns: &FastSet<CodeId>,
@@ -92,7 +89,7 @@ pub(crate) fn propagate_handler_envs(
     let mut worklist: VecDeque<CodeId> = VecDeque::new();
     let mut in_worklist: FastSet<CodeId> = FastSet::default();
 
-    for root in collect_root_codes(program, closures_by_fn) {
+    for root in collect_root_codes(program, sites_by_fn) {
         envs.insert(root, HandlerEnv::empty_root());
         if in_worklist.insert(root) {
             worklist.push_back(root);
@@ -107,7 +104,6 @@ pub(crate) fn propagate_handler_envs(
         let Some(sites) = sites_by_fn.get(&code) else {
             continue;
         };
-        let closures = &closures_by_fn[&code];
         let fn_has_cleanup = cleanup_fns.contains(&code);
 
         for site in sites {
@@ -119,7 +115,6 @@ pub(crate) fn propagate_handler_envs(
                 code,
                 site,
                 value,
-                closures,
                 perform_wrappers,
                 &cur_env,
                 fn_has_cleanup,
@@ -139,7 +134,6 @@ fn propagate_site_env(
     code: CodeId,
     site: &PreorderSite<'_>,
     value: &Operation,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     cur_env: &HandlerEnv,
     fn_has_cleanup: bool,
@@ -155,15 +149,14 @@ fn propagate_site_env(
             ret,
             errors,
         } => {
-            if let Some(&(body_code, _)) = closures.get(body) {
+            if let Some((body_code, _)) = site.closure(*body) {
                 let child_env = build_handle_child_env(
                     program,
                     code,
-                    site.index,
+                    site,
                     effects,
                     ret.is_some(),
                     errors.is_some(),
-                    closures,
                     cur_env,
                     config,
                 );
@@ -188,7 +181,7 @@ fn propagate_site_env(
             join_env(envs, worklist, in_worklist, *callee, cur_env, true);
         }
         Operation::Apply { function, .. } => {
-            if let Some(&(callee, ref caps)) = closures.get(function)
+            if let Some((callee, caps)) = site.closure(*function)
                 && !(perform_wrappers.contains_key(&callee) && caps.is_empty())
             {
                 join_env(
@@ -209,11 +202,10 @@ fn propagate_site_env(
 fn build_handle_child_env(
     program: &Program,
     handle_code: CodeId,
-    handle_site: usize,
+    site: &PreorderSite<'_>,
     effects: &[HandlerEffect],
     has_ret: bool,
     has_errors: bool,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
     cur_env: &HandlerEnv,
     config: &SuspensionConfig,
 ) -> HandlerEnv {
@@ -231,12 +223,12 @@ fn build_handle_child_env(
                 ActiveArm::Ineligible(DecisionReason::HandlerHasReturnClause)
             } else if has_errors {
                 ActiveArm::Ineligible(DecisionReason::HandlerHasErrorClause)
-            } else if let Some(&(outer_code, ref caps)) = closures.get(&op.function) {
+            } else if let Some((outer_code, caps)) = site.closure(op.function) {
                 match recognize_pure_scalar_arm(program, &eff.effect, op, outer_code, caps, config)
                 {
                     Ok(arm) => ActiveArm::Eligible {
                         handle_code,
-                        handle_site,
+                        handle_site: site.index,
                         arm: Rc::new(arm),
                     },
                     Err(reason) => {
@@ -284,15 +276,14 @@ fn join_env(
 }
 
 pub(crate) fn init_summaries(
-    program: &Program,
-    closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
+    sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     handler_envs: &BTreeMap<CodeId, HandlerEnv>,
     cleanup_fns: &FastSet<CodeId>,
     hashes: Option<&BTreeMap<CodeId, u64>>,
 ) -> BTreeMap<CodeId, FunctionSummary> {
     let mut summaries = BTreeMap::new();
-    for (&code, func) in &program.functions {
+    for (&code, sites) in sites_by_fn {
         let mut summary = FunctionSummary {
             code,
             may_suspend: false,
@@ -302,9 +293,8 @@ pub(crate) fn init_summaries(
             direct_callees: BTreeSet::new(),
             content_hash: hashes.and_then(|h| h.get(&code).copied()).unwrap_or(0),
         };
-        let closures = &closures_by_fn[&code];
         let env = handler_envs.get(&code);
-        scan_block_initial(&func.body, closures, perform_wrappers, env, &mut summary);
+        scan_sites(sites, perform_wrappers, env, &mut summary);
         summaries.insert(code, summary);
     }
     summaries
@@ -318,15 +308,14 @@ pub(crate) fn collect_cleanup_fns(program: &Program) -> FastSet<CodeId> {
         .collect()
 }
 
-fn scan_block_initial(
-    block: &Block,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
+fn scan_sites(
+    sites: &[PreorderSite<'_>],
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     env: Option<&HandlerEnv>,
     summary: &mut FunctionSummary,
 ) {
-    for instr in &block.instructions {
-        let Instruction::Let { value, .. } = instr else {
+    for site in sites {
+        let Instruction::Let { value, .. } = site.instr else {
             continue;
         };
         match value {
@@ -356,20 +345,15 @@ fn scan_block_initial(
             | Operation::GenerateStrict { code, .. } => {
                 summary.direct_callees.insert(*code);
             }
-            Operation::Handle { body, effects, .. } => {
-                if let Some(&(body_code, _)) = closures.get(body) {
-                    summary.direct_callees.insert(body_code);
-                }
-                for eff in effects {
-                    for op in &eff.operations {
-                        if let Some(&(arm_code, _)) = closures.get(&op.function) {
-                            summary.direct_callees.insert(arm_code);
-                        }
-                    }
+            Operation::Handle { .. } => {
+                summary.direct_callees.extend(site.callees());
+                if !site.knows(value) {
+                    summary.has_unknown_call = true;
+                    summary.may_suspend = true;
                 }
             }
             Operation::Apply { function, .. } => {
-                if let Some(&(callee, ref caps)) = closures.get(function) {
+                if let Some((callee, caps)) = site.closure(*function) {
                     if let Some(wrapper) = perform_wrappers.get(&callee)
                         && caps.is_empty()
                     {
@@ -402,10 +386,6 @@ fn scan_block_initial(
             _ => {}
         }
     }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        scan_block_initial(then_, closures, perform_wrappers, env, summary);
-        scan_block_initial(else_, closures, perform_wrappers, env, summary);
-    }
 }
 
 fn is_closed_pure_in_env(
@@ -427,20 +407,14 @@ fn is_closed_pure_in_env(
 
 pub(crate) fn iterate_summaries_fixed_point(
     program: &Program,
-    closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
+    sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     summaries: &mut BTreeMap<CodeId, FunctionSummary>,
 ) {
     let mut callers_of: BTreeMap<CodeId, Vec<CodeId>> = BTreeMap::new();
     let mut edges_by_fn: BTreeMap<CodeId, SummaryEdges> = BTreeMap::new();
-    for (&caller, func) in &program.functions {
-        let mut edges = SummaryEdges::default();
-        collect_summary_edges(
-            &func.body,
-            &closures_by_fn[&caller],
-            perform_wrappers,
-            &mut edges,
-        );
+    for (&caller, sites) in sites_by_fn {
+        let edges = summary_edges(sites, perform_wrappers);
         for &callee in &edges.direct {
             if callee != caller {
                 callers_of.entry(callee).or_default().push(caller);
@@ -518,19 +492,19 @@ struct SummaryEdges {
     handled: Vec<(CodeId, BTreeSet<(String, String)>)>,
 }
 
-fn collect_summary_edges(
-    block: &Block,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
+fn summary_edges(
+    sites: &[PreorderSite<'_>],
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
-    edges: &mut SummaryEdges,
-) {
-    for instr in &block.instructions {
-        let Instruction::Let { value, .. } = instr else {
+) -> SummaryEdges {
+    let mut edges = SummaryEdges::default();
+    for site in sites {
+        let Instruction::Let { value, .. } = site.instr else {
             continue;
         };
         match value {
             Operation::Handle { body, effects, .. } => {
-                if let Some(&(body_code, _)) = closures.get(body) {
+                edges.direct.extend(site.clauses(*body));
+                if let Some((body_code, _)) = site.closure(*body) {
                     let mut handled_ops = BTreeSet::new();
                     for eff in effects {
                         for op in &eff.operations {
@@ -549,7 +523,7 @@ fn collect_summary_edges(
                 edges.direct.insert(*code);
             }
             Operation::Apply { function, .. } => {
-                if let Some(&(callee, ref caps)) = closures.get(function)
+                if let Some((callee, caps)) = site.closure(*function)
                     && !(perform_wrappers.contains_key(&callee) && caps.is_empty())
                 {
                     edges.direct.insert(callee);
@@ -558,8 +532,5 @@ fn collect_summary_edges(
             _ => {}
         }
     }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_summary_edges(then_, closures, perform_wrappers, edges);
-        collect_summary_edges(else_, closures, perform_wrappers, edges);
-    }
+    edges
 }
