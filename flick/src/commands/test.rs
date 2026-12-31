@@ -22,6 +22,7 @@ use super::watch::Watcher;
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options::{self, ResolvedOptions};
 use crate::backends::{self, Selected};
+use crate::cache::Said;
 use crate::package_cache;
 use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
@@ -225,8 +226,22 @@ fn prepare(
         );
     }
     progress.stage("Checking test cache");
-    if let Some(runner) = cached_prepare(&project, &key, &out, &progress, &backend) {
-        return Ok(runner);
+    let refused = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                || (global.warnings_as_errors && d.severity == Severity::Warning)
+        })
+    };
+    if let Some((runner, said)) =
+        cached_prepare(&mut sources, &project, &key, &out, &progress, &backend)
+    {
+        drop(progress);
+        report::render(global, &sources, &said);
+        return if refused(&said) {
+            Err(report::code(&said).max(1))
+        } else {
+            Ok(runner)
+        };
     }
     progress.stage("Preparing compiler");
     if let Err(diagnostic) = builtins::prepare_to_lower(stages_by_class) {
@@ -254,16 +269,12 @@ fn prepare(
         modules,
     );
     super::build::hooks::ir(Some(&project), &mut compilation, &mut diagnostics);
-    let errors = diagnostics.iter().any(|d| {
-        d.severity == Severity::Error
-            || (global.warnings_as_errors && d.severity == Severity::Warning)
-    });
     let progress = if diagnostics.is_empty() {
         progress
     } else {
         drop(progress);
         report::render(global, &sources, &diagnostics);
-        if errors {
+        if refused(&diagnostics) {
             return Err(report::code(&diagnostics).max(1));
         }
         Progress::new(mode(options, global))
@@ -306,10 +317,7 @@ fn prepare(
     } else {
         drop(progress);
         report::render(global, &sources, &emitted.diagnostics);
-        if emitted.diagnostics.iter().any(|d| {
-            d.severity == Severity::Error
-                || (global.warnings_as_errors && d.severity == Severity::Warning)
-        }) {
+        if refused(&emitted.diagnostics) {
             return Err(report::code(&emitted.diagnostics).max(1));
         }
         Progress::new(mode(options, global))
@@ -323,16 +331,17 @@ fn prepare(
             options.target.as_deref(),
             &resolved,
         );
-        diagnostics.is_empty()
-            && emitted.diagnostics.is_empty()
-            && cache::store_built(
+        let said = Said::new(&sources, diagnostics.iter().chain(&emitted.diagnostics));
+        said.is_some_and(|said| {
+            cache::store_built(
                 &project,
                 read,
                 options.target.as_deref(),
                 &key,
                 &now,
-                artifacts,
+                (artifacts, &said),
             )
+        })
     };
     store(&emitted.artifacts);
     drop(progress);

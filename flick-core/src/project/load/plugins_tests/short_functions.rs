@@ -450,7 +450,7 @@ fn a_forwarding_rewrite_names_its_rule_and_why_it_keeps_the_function() {
             panic!("{body}: {reports:?}")
         };
         let rewrite = fix.rewrite.as_ref().expect("a rewrite");
-        assert_eq!((rewrite.rule, rewrite.safety), (rule, safety), "{body}");
+        assert_eq!((&*rewrite.rule, rewrite.safety), (rule, safety), "{body}");
         assert!(fix.safe, "{body}");
     }
 }
