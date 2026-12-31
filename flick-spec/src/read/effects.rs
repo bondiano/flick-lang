@@ -125,12 +125,9 @@ impl<'a> Reader<'a> {
             let mut bound = Vec::new();
             let test = self.pattern(&arm.pat, error, &mut bound);
             let env = with(env, bound);
-            let test = match (test, &arm.guard) {
-                (Ok(test), Some(guard)) if test.as_bool() != Some(false) => {
-                    Term::and(test, self.expr(guard, &env))
-                }
-                (Ok(test), _) => test,
-                (Err(condition), _) => condition,
+            let test = match test {
+                Ok(test) => self.guarded(test, arm.guard.as_ref(), &env, at),
+                Err(condition) => condition,
             };
             match test.as_bool() {
                 Some(true) => return Some(self.expr(&arm.body, &env)),

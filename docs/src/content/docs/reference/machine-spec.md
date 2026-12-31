@@ -326,14 +326,16 @@ let taken issued packet =
 ```
 
 `step` of the system decides by `taken world.issued (Packet 1 CommitRejected)`.
-The program gives `Wire` a handler that reads the network, and a check never
-runs that one.
+The operation does not wait: with `Async` in its type `taken` would not be pure,
+and a check reads no code that waits. So a program waits for a packet first and
+then calls `taken` with it, or gives `Wire` a handler of its own that has the
+packet already. A check never runs that one.
 
 A call is read when a `try` or a `provide` around it answers, in this function or
 in one that called it. An arm may call the service of a handler further out. An
 error goes to the arm that takes it, as in the program. A check says
-`cannot check` where an arm uses `resume`, and where an error comes in one branch
-of a condition that is not known.
+`cannot check` at a call of a `control` operation, and where an error comes in one
+branch of a condition that is not known.
 
 ### A model of a service
 

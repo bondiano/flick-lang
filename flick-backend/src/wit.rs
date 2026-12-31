@@ -180,6 +180,7 @@ macro_rules! wit_conversions {
             pub fn input_error(error: $crate::InputError) -> w::InputError { error.to_wire() }
             pub fn diagnostics(diagnostics: Vec<w::Diagnostic>) -> Vec<$crate::Diagnostic> { diagnostics.into_native() }
             pub fn result(result: w::BuildResult) -> $crate::BuildResult { result.into_native() }
+            pub fn artifacts(artifacts: Vec<w::Artifact>) -> Vec<$crate::Artifact> { artifacts.into_native() }
             pub fn support(support: w::TargetSupport) -> $crate::TargetSupport { support.into_native() }
             pub fn files(files: &[$crate::ProjectFile]) -> Vec<w::ProjectFile> { files.iter().map(ToWire::to_wire).collect() }
             pub fn options(options: &[$crate::OptionValue]) -> Vec<w::OptionValue> { options.iter().map(ToWire::to_wire).collect() }

@@ -1,5 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod calls;
+#[cfg(not(target_arch = "wasm32"))]
+mod units;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -26,6 +28,8 @@ use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use calls::{CallTimings, CheckCall, Checked, GenerateCall};
+#[cfg(not(target_arch = "wasm32"))]
+pub use units::{UnitCounts, UnitStore, emits_units, generate_units};
 
 #[derive(Debug)]
 pub enum Failure {

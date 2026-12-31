@@ -53,7 +53,7 @@ pub(crate) fn artifacts(
     let interfaces: Vec<Interface> = compilation
         .modules
         .iter()
-        .map(|m| m.interface.clone())
+        .map(|m| m.interface.as_ref().clone())
         .collect();
 
     if let Some(binary) = &output.options.vm_binary {

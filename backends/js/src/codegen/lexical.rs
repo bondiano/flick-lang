@@ -8,6 +8,8 @@ use crate::ir::{Item, ItemKind, Module};
 use flick_backend_support::reach;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
+#[cfg(feature = "component")]
+use std::iter;
 
 #[derive(Default)]
 pub struct RuntimeLayout {
@@ -92,6 +94,19 @@ impl RuntimeLayout {
             }
         }
     }
+    /// The layout of rows [`lexical_rows`] gave, each with its module.
+    #[cfg(feature = "component")]
+    pub fn from_rows(rows: &[(reach::Key, String)]) -> Self {
+        let mut symbols: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for ((owner, symbol), location) in rows {
+            let row = (symbol.clone(), location.clone());
+            match symbols.iter_mut().find(|(o, _)| o == owner) {
+                Some((_, rows)) => rows.push(row),
+                None => symbols.push((owner.clone(), vec![row])),
+            }
+        }
+        Self { symbols }
+    }
     fn location(&self, module: &str, symbol: &str) -> Option<String> {
         self.symbols
             .iter()
@@ -101,6 +116,16 @@ impl RuntimeLayout {
             .find(|(name, _)| name == symbol)
             .map(|(_, location)| location.clone())
     }
+}
+
+/// The names `module` exports from the physical file of a lexical prefix,
+/// each with that file.
+#[cfg(feature = "component")]
+pub fn lexical_rows(module: &Module) -> Vec<(String, String)> {
+    let layout = RuntimeLayout::new(iter::once(module));
+    (layout.symbols.into_iter())
+        .flat_map(|(_, rows)| rows)
+        .collect()
 }
 
 pub fn js_parts(

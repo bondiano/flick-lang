@@ -3,6 +3,7 @@ use std::path::Path;
 use super::{APP, MAIN, flick_in, project};
 
 const FIRST: &str = " ms  backend generate #1: guest call\n";
+const UNITS: &str = " ms  backend units: generate\n";
 const REPLAY: &str = " ms  backend determinism replay generate #2: guest call\n";
 
 /// What `flick <args> --timings` reports on stderr in `dir`.
@@ -21,18 +22,21 @@ fn only_a_build_that_may_be_cached_replays_its_generation() {
         "build_replay",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
     );
-    let stored = timed(&dir, &["build"]);
+    let stored = timed(&dir, &["build", "--profile", "release"]);
     assert!(
         stored.contains(FIRST) && stored.contains(REPLAY),
         "{stored}"
     );
+    // a debug build does so for each of its units
+    let units = timed(&dir, &["build"]);
+    assert!(units.contains(UNITS) && !units.contains(FIRST), "{units}");
     for args in [
         &["build", "--emit-ir"][..],
         &["inspect", "App.Main", "--emit", "output"],
     ] {
         let once = timed(&dir, args);
         assert!(
-            once.contains(FIRST) && !once.contains(REPLAY),
+            once.contains(FIRST) && !once.contains(REPLAY) && !once.contains(UNITS),
             "{args:?}: {once}"
         );
     }

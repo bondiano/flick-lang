@@ -42,8 +42,14 @@ struct Function<'a> {
     code: Code<'a>,
     /// The name of a definition of a module.
     name: Option<String>,
+    /// Which function it is, whatever it has taken. A definition of a module
+    /// is the same one each time, and one in a body is another each time.
+    made: Option<usize>,
     taken: Vec<Term>,
 }
+
+/// A function by the address of its body and by which one it is.
+type This = (*const Expr, Option<usize>);
 
 #[derive(Clone)]
 enum Code<'a> {
@@ -62,8 +68,8 @@ type Modules<'a> = dyn Fn(&str) -> Option<&'a Module> + 'a;
 pub struct Reader<'a> {
     modules: Box<Modules<'a>>,
     functions: Vec<Function<'a>>,
-    /// The bodies being read, by their address, with the numbers each got.
-    running: Vec<(*const Expr, Vec<Option<i64>>)>,
+    /// The functions being read, each with the numbers it got.
+    running: Vec<(This, Vec<Option<i64>>)>,
     /// The operations of the handlers around the code being read.
     handlers: Vec<Operations<'a>>,
     /// Why the code being read does not go on, up to the handler that takes it.
@@ -131,6 +137,7 @@ impl<'a> Reader<'a> {
                 if let Term::Function(id) = term {
                     let function = &mut self.functions[id];
                     function.name.get_or_insert_with(shown);
+                    function.made = None;
                 }
                 term
             }
@@ -199,7 +206,8 @@ impl<'a> Reader<'a> {
             Term::Function(id) => {
                 let mut function = self.functions[id].clone();
                 function.taken.push(argument);
-                self.run(function, at)
+                let given = self.run(function, at);
+                self.noted(given)
             }
             Term::If(test, yes, no) => {
                 let yes = self.branch(at, |reader| reader.apply(*yes, argument.clone(), at));
@@ -212,28 +220,39 @@ impl<'a> Reader<'a> {
     }
 
     fn run(&mut self, function: Function<'a>, at: Span) -> Term {
-        let Function { code, name, taken } = function;
+        let Function {
+            code,
+            name,
+            made,
+            taken,
+        } = function;
         match code {
             Code::Con(mut con, arity) if taken.len() == arity => {
                 con.at = Place(Some(at));
                 Term::Con(con, taken)
             }
             Code::Lambda(params, body, env) if taken.len() == params.len() => {
-                let term = self.enter(name.as_deref(), (params, body, &env), &taken, at);
+                let of = (name.as_deref(), made);
+                let term = self.enter(of, (params, body, &env), &taken, at);
                 placed(term, name.as_deref(), at)
             }
             Code::Perform(effect, op, arity) if taken.len() == arity => {
                 self.perform((effect, op), taken, at)
             }
             Code::Host(host, arity) if taken.len() == arity => self.host(host, taken, at),
-            code => self.function(Function { code, name, taken }),
+            code => self.function(Function {
+                code,
+                name,
+                made,
+                taken,
+            }),
         }
     }
 
     /// What the body gives for the values of the parameters.
     fn enter(
         &mut self,
-        name: Option<&str>,
+        (name, made): (Option<&str>, Option<usize>),
         (params, body, env): (&'a [Param], &'a Expr, &Env),
         taken: &[Term],
         at: Span,
@@ -243,8 +262,9 @@ impl<'a> Reader<'a> {
             None => why.to_owned(),
         };
         let numbers = numbers(taken);
+        let this = (ptr::from_ref(body), made);
         let mut running = self.running.iter().rev();
-        let before = running.find(|(of, _)| ptr::eq(*of, body));
+        let before = running.find(|(of, _)| *of == this);
         if before.is_some_and(|(_, before)| !moves(before, &numbers)) {
             return Term::unsupported(what("a function that calls itself"), at);
         }
@@ -254,7 +274,7 @@ impl<'a> Reader<'a> {
                 return Term::unsupported(what("a parameter taken apart"), at);
             }
         }
-        self.running.push((ptr::from_ref(body), numbers));
+        self.running.push((this, numbers));
         let term = self.expr(body, &with(env, bound));
         self.running.pop();
         taken.iter().fold(term, Term::after)
@@ -269,6 +289,7 @@ impl<'a> Reader<'a> {
         self.function(Function {
             code,
             name,
+            made: Some(self.functions.len()),
             taken: Vec::new(),
         })
     }
@@ -429,11 +450,24 @@ impl<'a> Reader<'a> {
 
     /// A call, or its function when more arguments follow.
     fn call(&mut self, e: &'a Expr, env: &Env) -> Term {
-        let ExprKind::App { func, arg, .. } = &e.kind else {
+        let ExprKind::App {
+            func,
+            arg,
+            arg_first,
+            ..
+        } = &e.kind
+        else {
             return self.expr(e, env);
         };
-        let function = self.within(1, func.span, |reader| reader.call(func, env));
-        let argument = self.expr(arg, env);
+        let function =
+            |reader: &mut Self| reader.within(1, func.span, |reader| reader.call(func, env));
+        // `a |> f` computes `a` first
+        let (function, argument) = if *arg_first {
+            let argument = self.expr(arg, env);
+            (function(self), argument)
+        } else {
+            (function(self), self.expr(arg, env))
+        };
         self.apply(function, argument, e.span)
     }
 }

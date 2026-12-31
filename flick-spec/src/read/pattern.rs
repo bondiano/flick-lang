@@ -1,6 +1,6 @@
 //! Reads a `match`: which arm a value takes and what its pattern binds.
 
-use flick_ir::{Arm, BinOp, Lit, Pat, Span};
+use flick_ir::{Arm, BinOp, Expr, Lit, Pat, Span};
 
 use super::{Bound, Env, Reader, with};
 use crate::term::{Con, Place, Term, Unsupported};
@@ -31,10 +31,9 @@ impl<'a> Reader<'a> {
             let env_of_arm = with(env, bound);
             let rest = &arms[i + 1..];
             let test = match &arm.guard {
-                Some(guard) => Term::and(test, self.expr(guard, &env_of_arm)),
                 // the arms of a `match` cover its values
                 None if rest.is_empty() => Term::bool(true),
-                None => test,
+                guard => self.guarded(test, guard.as_ref(), &env_of_arm, at),
             };
             match test.as_bool() {
                 Some(true) => return self.expr(&arm.body, &env_of_arm),
@@ -48,6 +47,25 @@ impl<'a> Reader<'a> {
             }
         }
         Term::unsupported("a `match` without an arm for the value", at)
+    }
+
+    /// Whether an arm is taken whose pattern matches when `test` holds. Its
+    /// guard runs only then.
+    pub(super) fn guarded(
+        &mut self,
+        test: Term,
+        guard: Option<&'a Expr>,
+        env: &Env,
+        at: Span,
+    ) -> Term {
+        match (guard, test.as_bool()) {
+            (None, _) | (_, Some(false)) => test,
+            (Some(guard), Some(true)) => self.expr(guard, env),
+            (Some(guard), None) => {
+                let holds = self.branch(at, |reader| reader.expr(guard, env));
+                Term::and(test, holds)
+            }
+        }
     }
 
     /// Whether `value` has the form of `pat`, with what the pattern binds. A
@@ -87,11 +105,13 @@ impl<'a> Reader<'a> {
                     name: con.name.clone(),
                     at: Place::default(),
                 };
-                // an error may be of another type than the pattern
-                let other = matches!(value, Term::Con(is, _) if (&is.module, &is.ty) != (&of.module, &of.ty));
-                let sole = !other
-                    && (self.declaration(&con.module, &con.ty))
-                        .is_some_and(|ty| ty.constructors.len() == 1);
+                let sole = match (value, self.declaration(&con.module, &con.ty)) {
+                    // an error may be of another type than the pattern
+                    (Term::Con(is, _), _) if (&is.module, &is.ty) != (&of.module, &of.ty) => false,
+                    (Term::Con(..), Some(ty)) => ty.constructors.len() == 1,
+                    (_, Some(ty)) => !ty.error && ty.constructors.len() == 1,
+                    (_, None) => false,
+                };
                 let is = if sole { holds } else { value.clone().is(&of) };
                 let fields = fields.iter().enumerate();
                 self.each(

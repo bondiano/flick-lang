@@ -157,6 +157,81 @@ pub(super) fn plain_foreigns(
         .collect()
 }
 
+/// A function whose full call at a Sync stage may give its value at once, with
+/// its dictionaries and arity. One of the runtime names the binding by its
+/// specifier and export, and the bridge of the program decides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncCandidate {
+    pub name: String,
+    pub dicts: usize,
+    pub arity: usize,
+    pub binding: Option<(String, String)>,
+}
+
+impl SyncCandidate {
+    /// Whether the call gives a plain value under `bridge`.
+    pub fn holds(&self, bridge: EffectBridge) -> bool {
+        self.binding.as_ref().is_none_or(|(spec, name)| {
+            (bridge.available() || !requires_adapter(spec, name, false))
+                && selected_on_kernel(spec, name, bridge)
+        })
+    }
+}
+
+/// The candidates of `module` on `rt`: the functions of Flick, which run what
+/// they call themselves, and the runtime's own `ForeignMode::Sync` bindings.
+pub fn sync_candidates(module: &Module, resolved: &[Resolved]) -> Vec<SyncCandidate> {
+    let candidate = |item: &Item| match &item.kind {
+        ItemKind::Value {
+            name, dicts, body, ..
+        } => {
+            if let ExprKind::Lambda { params, .. } = &body.kind
+                && let Some((last, before)) = params.split_last()
+                && last.stage == Stage::Sync
+                && before.iter().all(|p| p.stage == Stage::Pure)
+            {
+                return Some(SyncCandidate {
+                    name: name.clone(),
+                    dicts: dicts.len(),
+                    arity: params.len(),
+                    binding: None,
+                });
+            }
+            None
+        }
+        ItemKind::Foreign(f)
+            if f.mode == ForeignMode::Sync
+                && f.taken() == f.stages.len()
+                && f.stages.iter().rev().skip(1).all(|&r| !r) =>
+        {
+            let binding = match &f.binding {
+                Binding::Global { .. } => None,
+                Binding::Module { from, name } => {
+                    let spec = resolved
+                        .iter()
+                        .find(|r| r.module == module.name && r.spec == *from)
+                        .map_or_else(|| runtime_specifier(true, from), |r| r.specifier.clone());
+                    if !belongs_to(&spec, bindings::OWNED_PREFIX)
+                        || belongs_to(&spec, bindings::ADAPTER_PREFIX)
+                    {
+                        return None;
+                    }
+                    Some((spec, name.clone()))
+                }
+                Binding::Inline(_) => return None,
+            };
+            Some(SyncCandidate {
+                name: f.name.clone(),
+                dicts: f.dicts,
+                arity: f.stages.len(),
+                binding,
+            })
+        }
+        _ => None,
+    };
+    module.items.iter().filter_map(candidate).collect()
+}
+
 /// The functions of `modules` whose full call at a Sync stage, without an
 /// explicit `Within` owner, returns a plain JS value on `rt` and never a `Run`
 /// or an `Instruction`: those of Flick, which run what they call themselves,
@@ -168,56 +243,13 @@ pub fn collect_sync_calls(
     rt: bool,
     bridge: EffectBridge,
 ) -> SyncCalls {
-    let mut out = HashMap::new();
     if !rt {
-        return out;
+        return HashMap::new();
     }
-    for module in modules {
-        for item in &module.items {
-            let f = match &item.kind {
-                ItemKind::Foreign(f) => f,
-                ItemKind::Value {
-                    name, dicts, body, ..
-                } => {
-                    if let ExprKind::Lambda { params, .. } = &body.kind
-                        && let Some((last, before)) = params.split_last()
-                        && last.stage == Stage::Sync
-                        && before.iter().all(|p| p.stage == Stage::Pure)
-                    {
-                        let key = (module.name.clone(), name.clone());
-                        out.insert(key, (dicts.len(), params.len()));
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            if f.mode != ForeignMode::Sync
-                || f.taken() != f.stages.len()
-                || !f.stages.iter().rev().skip(1).all(|&r| !r)
-            {
-                continue;
-            }
-            let ok = match &f.binding {
-                Binding::Global { .. } => true,
-                Binding::Module { from, name } => {
-                    let spec = resolved
-                        .iter()
-                        .find(|r| r.module == module.name && r.spec == *from)
-                        .map_or_else(|| runtime_specifier(rt, from), |r| r.specifier.clone());
-                    belongs_to(&spec, bindings::OWNED_PREFIX)
-                        && !belongs_to(&spec, bindings::ADAPTER_PREFIX)
-                        && (bridge.available() || !requires_adapter(&spec, name, false))
-                        && selected_on_kernel(&spec, name, bridge)
-                }
-                Binding::Inline(_) => false,
-            };
-            if ok {
-                out.insert(
-                    (module.name.clone(), f.name.clone()),
-                    (f.dicts, f.stages.len()),
-                );
-            }
-        }
-    }
-    out
+    let calls = modules.iter().flat_map(|module| {
+        (sync_candidates(module, resolved).into_iter())
+            .filter(|candidate| candidate.holds(bridge))
+            .map(|c| ((module.name.clone(), c.name), (c.dicts, c.arity)))
+    });
+    calls.collect()
 }

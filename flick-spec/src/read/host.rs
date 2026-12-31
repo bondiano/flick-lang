@@ -40,7 +40,14 @@ impl Host {
 }
 
 impl Reader<'_> {
-    pub(super) fn host(&mut self, host: Host, mut taken: Vec<Term>, at: Span) -> Term {
+    /// What a function of the host gives. An argument that a condition chooses
+    /// is written out for each way, and so are the others with it.
+    pub(super) fn host(&mut self, host: Host, taken: Vec<Term>, at: Span) -> Term {
+        let cost = taken.iter().map(Term::size).sum();
+        self.within(cost, at, |reader| reader.answer(host, taken, at))
+    }
+
+    fn answer(&mut self, host: Host, mut taken: Vec<Term>, at: Span) -> Term {
         if let Some(i) = (taken.iter()).position(|term| matches!(term, Term::If(..))) {
             let Term::If(test, yes, no) = taken[i].clone() else {
                 return taken.swap_remove(i);
@@ -64,8 +71,13 @@ impl Reader<'_> {
                     value
                 }
             }
-            (Host::Length, [Term::List(items)]) => self.count(items.len()),
-            (Host::At, [index, Term::List(items)]) if number(index).is_some() => {
+            (Host::Length, [list]) if let Term::List(items) = &*list => {
+                self.count(items.len(), at).after(list)
+            }
+            (Host::At, [index, list])
+                if number(index).is_some()
+                    && let Term::List(items) = &*list =>
+            {
                 let index = number(index).and_then(|i| usize::try_from(i).ok());
                 let item = index.and_then(|i| items.get(i));
                 let con = Con {
@@ -74,13 +86,13 @@ impl Reader<'_> {
                     name: if item.is_some() { "Some" } else { "None" }.into(),
                     at: Place(Some(at)),
                 };
-                Term::Con(con, item.cloned().into_iter().collect())
+                Term::Con(con, item.cloned().into_iter().collect()).after(list)
             }
             (Host::Initialize, [count, item]) if number(count).is_some() => {
                 let count = number(count).map_or(0, |n| usize::try_from(n).unwrap_or(0));
                 self.within(count, at, |reader| {
                     let item = |i| {
-                        let i = reader.count(i);
+                        let i = reader.count(i, at);
                         reader.apply(item.clone(), i, at)
                     };
                     Term::List((0..count).map(item).collect())
@@ -91,7 +103,10 @@ impl Reader<'_> {
         }
     }
 
-    fn count(&self, n: usize) -> Term {
-        i32::try_from(n).map_or_else(|_| Term::bool(false), |n| self.literal(&Lit::Int(n)))
+    fn count(&self, n: usize, at: Span) -> Term {
+        i32::try_from(n).map_or_else(
+            |_| Term::unsupported("a list longer than an `Int` counts", at),
+            |n| self.literal(&Lit::Int(n)),
+        )
     }
 }

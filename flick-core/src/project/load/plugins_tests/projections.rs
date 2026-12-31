@@ -4,18 +4,19 @@
 //! - Rejecting invalid schema names, reserved schemas, undeclared schemas,
 //!   invalid `SemVer` versions, duplicate schemas, cross-plugin collisions, and panics
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use flick_plugin::{
     Arena, Block, Builder, Compiler, Diagnostic as PluginDiagnostic, Expr, HeadSpec, ModuleFacts,
     Plugin, PluginMetadata, ProjectionFact,
 };
 
-use super::super::{ModuleCache, ModuleStore, SavedModule, compile_with};
+use super::super::checking::Saved;
+use super::super::{ModuleCache, compile_with};
 use crate::diagnostics::{Severity, codes};
 use crate::plugin::{Expander, Native};
 use crate::project::{self, Host};
@@ -26,8 +27,6 @@ const LIB_TOML: &str = "schema-version = 1\n[package]\nname = \"proj\"\nversion 
 const PROJ_MOD: &str = "module Proj exposing (mark)\n\nmark : Int -> Int\nlet mark n = n\n";
 
 type EmitFn = Box<dyn Fn(&ModuleFacts) -> Vec<ProjectionFact> + Send + Sync>;
-type SavedModulesMap = Arc<Mutex<HashMap<String, Vec<u8>>>>;
-type SavedInputsMap = Arc<Mutex<HashMap<String, Vec<(String, String)>>>>;
 
 struct ProjPlugin {
     declared: Vec<String>,
@@ -54,32 +53,6 @@ impl Plugin for RefPlugin {
     }
     fn project_facts(&self, facts: &ModuleFacts) -> Vec<ProjectionFact> {
         self.0.project_facts(facts)
-    }
-}
-
-fn memory_store(saved_modules: &SavedModulesMap, saved_inputs: &SavedInputsMap) -> ModuleStore {
-    let mods_load = Arc::clone(saved_modules);
-    let mods_save = Arc::clone(saved_modules);
-    let in_load = Arc::clone(saved_inputs);
-    let in_save = Arc::clone(saved_inputs);
-    ModuleStore {
-        salt: "test-salt".into(),
-        load: Box::new(move |k| {
-            let bytes = mods_load.lock().expect("lock").get(k).cloned()?;
-            ciborium::from_reader(&bytes[..]).ok()
-        }),
-        save: Box::new(move |k, m: &SavedModule| {
-            let mut buf = Vec::new();
-            ciborium::into_writer(m, &mut buf).expect("serialize");
-            mods_save.lock().expect("lock").insert(k.to_owned(), buf);
-        }),
-        inputs: Box::new(move |k| in_load.lock().expect("lock").get(k).cloned()),
-        keep_inputs: Box::new(move |k, v| {
-            in_save
-                .lock()
-                .expect("lock")
-                .insert(k.to_owned(), v.to_vec());
-        }),
     }
 }
 
@@ -267,9 +240,8 @@ fn assert_module_store_persists_projections(
     roots: &[PathBuf],
     plugin: &ProjPlugin,
 ) {
-    let saved_modules: SavedModulesMap = Arc::default();
-    let saved_inputs: SavedInputsMap = Arc::default();
-    let mut disk_cache1 = ModuleCache::stored(memory_store(&saved_modules, &saved_inputs));
+    let saved = Saved::default();
+    let mut disk_cache1 = ModuleCache::of_process("test-salt", &saved);
     let (diags3, stored1, _) = compile_with(
         host,
         sources,
@@ -281,7 +253,7 @@ fn assert_module_store_persists_projections(
     );
     assert!(diags3.is_empty(), "{diags3:?}");
     assert_eq!(plugin.calls.load(Ordering::Relaxed), 2);
-    let mut disk_cache2 = ModuleCache::stored(memory_store(&saved_modules, &saved_inputs));
+    let mut disk_cache2 = ModuleCache::of_process("test-salt", &saved);
     let (diags4, stored2, _) = compile_with(
         host,
         sources,

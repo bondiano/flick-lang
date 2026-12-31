@@ -76,7 +76,7 @@ pub use storage::{
     StorageLayout, StorageOp, StorageOrder, StorageOwner, VM_FRAME_CAPABILITY,
 };
 pub use ty::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
-pub use validate::{validate, validate_view};
+pub use validate::{ModuleChecker, validate, validate_view};
 
 pub(crate) mod sort {
     use std::cmp::Ordering;
