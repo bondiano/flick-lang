@@ -359,6 +359,9 @@ Rendered directly from the `flick/js` backend descriptor:
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -471,7 +474,8 @@ later write on either side does not reach the other. The same holds inside
 lists, options, records and results, for the value of a `Promise`, and for what
 a callback takes and gives. A view whose buffer was detached or cut off fails
 the call, and `catch` gets the error. Nothing is converted inside a `JsValue`,
-an opaque type or a type variable.
+an opaque type, a type variable or a data type of your own: there the host has
+an object it cannot look into.
 
 To let a host work on bytes in place, keep them in a `Js.Buffer`: one
 `ArrayBuffer` with one owner. Its bytes are lent as a slot of
