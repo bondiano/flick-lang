@@ -114,7 +114,7 @@ test("a module that a project imports gives its machine without a place", async 
   assert.deepEqual(answer("module Main exposing (one)\n\none : Int\nlet one = 1\n"), { errors: false, elsewhere: false, machines: [] });
 });
 
-interface Record { readonly evidence: { readonly kind: string; readonly steps?: ReadonlyArray<unknown>; readonly seen?: unknown; readonly difference?: unknown } }
+interface Claimed { readonly evidence: { readonly kind: string; readonly steps?: ReadonlyArray<unknown>; readonly seen?: unknown; readonly difference?: unknown } }
 interface Reviewed {
   readonly review: {
     readonly standing: { readonly is: string };
@@ -137,7 +137,7 @@ test("a file is judged in the browser as the command judges it", async (t) => {
   const found = spec("verify");
   assert.equal(made("found.json"), found, `write the new one with \`flick spec verify --json\` in ${dir}`);
   writeFileSync(path.join(dir, "upload.trace"), made("upload.trace"));
-  const { records: [traced] } = JSON.parse(spec("trace", "upload.trace")) as { records: [Record] };
+  const { records: [traced] } = JSON.parse(spec("trace", "upload.trace")) as { records: [Claimed] };
 
   const reader = await open(t);
   if (reader === undefined) return;
@@ -150,7 +150,7 @@ test("a file is judged in the browser as the command judges it", async (t) => {
   assert.deepEqual(trace.facts.seen, traced.evidence.seen);
   assert.deepEqual(trace.facts.difference, traced.evidence.difference);
   assert.equal(trace.recorded.find((one) => one.differs)?.line, (trace.facts.difference as { line: number }).line);
-  const { records } = JSON.parse(found) as { records: ReadonlyArray<Record> };
+  const { records } = JSON.parse(found) as { records: ReadonlyArray<Claimed> };
   for (const [at, { evidence }] of records.entries()) {
     const { facts, choices } = read(found, at);
     assert.equal(facts.kind, evidence.kind);
