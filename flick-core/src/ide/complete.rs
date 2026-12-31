@@ -367,7 +367,7 @@ impl Ide<'_> {
                     owner,
                     self.completion_interface(&self.unalias(m, module.to_owned()), m),
                 ),
-                None => (qualifier, Some(&m.interface)),
+                None => (qualifier, Some(&*m.interface)),
             };
             let companions = interface.map_or_default(|i| companions(i, owner));
             if !companions.is_empty() {

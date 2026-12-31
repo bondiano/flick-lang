@@ -129,8 +129,7 @@ fn a_changed_private_declaration_rechecks_the_companion_and_no_other_importer() 
 fn a_saved_companion_is_rechecked_when_a_private_declaration_changes() {
     let saved: Saved = Arc::default();
     let errors = |host: &Memory| {
-        let taken = Arc::default();
-        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let mut cache = ModuleCache::of_process("one", &saved);
         let mut sources = SourceMap::default();
         let project = library(&mut sources);
         let roots = companion_roots(true);

@@ -70,7 +70,11 @@ pub fn compile_library_image(files: &[(&str, &str)]) -> VmImage {
         }
     }
     let lowered = lower_compilation(&comp, &lowered_roots, false).expect("lower compilation");
-    let interfaces: Vec<Interface> = comp.modules.iter().map(|m| m.interface.clone()).collect();
+    let interfaces: Vec<Interface> = comp
+        .modules
+        .iter()
+        .map(|m| m.interface.as_ref().clone())
+        .collect();
     let declarations: Vec<&Interface> = comp
         .modules
         .iter()

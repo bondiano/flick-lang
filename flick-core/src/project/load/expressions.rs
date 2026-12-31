@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{CalleeOrigin, Loaded, Loader, StaticArgument, StaticCapture, StaticMember, Virtual};
+use super::{
+    CalleeOrigin, Loaded, Loader, StaticArgument, StaticCapture, StaticMember, Tree, Virtual,
+};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::{self, Import, Item, ItemKind, ModuleApplication};
 use crate::source::Span;
@@ -248,7 +250,7 @@ impl Loader<'_> {
         let scope = lexical_at.and_then(|at| self.capture_scope(parent, at));
         let file = self.sources.add(format!("<module {name}>"), generated);
         let text = &self.sources.get(file).text;
-        let parse = Arc::new(syntax::parse(text, file));
+        let parse = Arc::new(Tree::from(syntax::parse(text, file)));
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, text, file));
         let syntax = self.with_ids(&self.modules[parent].root, syntax);
         self.by_name.insert(name.clone(), self.modules.len());

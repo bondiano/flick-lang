@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use flick_backend_support::suites::companion_of;
 
 use super::scope::Scope;
-use super::syntax::{Import, Item, ItemKind};
 use super::uses::{Reference, Unused};
+use super::{Import, Item, ItemKind};
 use super::{Interface, Module};
 use crate::diagnostics::{Code, Diagnostic, Edit, Severity, codes};
 use crate::plugin::first_party;
