@@ -52,6 +52,11 @@ impl Loader<'_> {
         let store = (self.cache.as_deref()).and_then(|cache| cache.store.as_ref());
         #[cfg(feature = "native-project")]
         let name = store.and_then(|store| checking.graph_name(store));
+        // no later run could take the answers about modules without a project
+        #[cfg(feature = "native-project")]
+        if store.is_some() && name.is_none() {
+            graph = None;
+        }
         #[cfg(feature = "native-project")]
         let mut first = None;
         #[cfg(feature = "native-project")]

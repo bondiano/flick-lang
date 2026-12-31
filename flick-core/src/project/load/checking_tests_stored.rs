@@ -47,6 +47,20 @@ fn three_modules() -> Memory {
     ]))
 }
 
+/// No later run could find what a run of files without a project saved.
+#[test]
+fn modules_without_a_project_are_not_saved() {
+    let host = three_modules();
+    let saved = Saved::default();
+    let roots: Vec<PathBuf> = host.0.keys().cloned().collect();
+    let mut cache = ModuleCache::of_process("one", &saved);
+    let mut sources = SourceMap::default();
+    let mode = Mode::Compile;
+    let output = run(&host, &mut sources, None, &roots, mode, Some(&mut cache), None);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    assert!(saved.lock().expect("the store").is_empty());
+}
+
 /// A module saved under one `[lint]` serves no run under another: there it
 /// says what a run without a store says.
 #[test]
