@@ -308,7 +308,7 @@ impl Interfaces<'_, '_> {
             }
             None => Plain(self.checking).exported(name),
         };
-        Some(self.checking.placed_export(read(name)?, &read))
+        Some(self.checking.placed_export(name, read(name)?, &read))
     }
 
     /// What each module that is `wanted` exports. The checks left the answers
