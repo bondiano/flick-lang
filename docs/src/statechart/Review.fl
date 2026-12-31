@@ -13,6 +13,7 @@ module Review exposing (
   Review,
   Seen,
   Standing,
+  Undone,
   Wrong,
   first_difference,
   question,
@@ -69,6 +70,10 @@ type alias Recorded = {
   wrong : Wrong
 } deriving Schema
 
+/// What the program decided in the state after a step, and did not keep.
+type alias Undone = { step : Int; why : String; said : Recorded }
+  deriving Schema
+
 /// `is` tells whether what the file says is so of this program.
 type alias Standing = { is : String; why : Option String }
   deriving Schema
@@ -85,6 +90,7 @@ type alias Seen = {
   commands : Int
   sent : Int
   late : Int
+  undone : Int
   redacted : Int
   open : List String
 } deriving Schema
@@ -125,6 +131,7 @@ type alias Review = {
   fairness : List String
   choices : List Choice
   recorded : List Recorded
+  undone : List Undone
   again : Option Again
 } deriving Schema
 
@@ -172,6 +179,13 @@ let recorded_json = codec Recorded.schema {
   wrong = field "wrong" wrong_json
 }
 
+undone_json : PureCodec Json Undone
+let undone_json = codec Undone.schema {
+  step = field "step" Int.json
+  why = field "why" String.json
+  said = field "said" recorded_json
+}
+
 standing_json : PureCodec Json Standing
 let standing_json = codec Standing.schema {
   is = field "is" String.json
@@ -202,6 +216,7 @@ let seen_json = codec Seen.schema {
   commands = field "commands" Int.json
   sent = field "sent" Int.json
   late = field "late" Int.json
+  undone = field "undone" Int.json |> on_missing (fun () -> 0)
   redacted = field "redacted" Int.json
   open = field "open" texts
 }
@@ -251,6 +266,7 @@ let review_json =
     fairness = field "fairness" texts
     choices = field "choices" (Codec.list choice_json)
     recorded = field "recorded" (Codec.list recorded_json)
+    undone = field "undone" (Codec.list undone_json) |> on_missing empty
     again = optional_field "again" again_json
   }
   |> ignore_extra_fields

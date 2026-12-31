@@ -4,7 +4,7 @@
 use flick_vm_core::flat::{
     FlatVal, HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_CELL, OBJ_FLAG_ORDINARY_TAG,
     OBJ_FLAG_REORDERED_RECORD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, TAG_TUPLE,
-    pack_word0, pack_word1,
+    pack_word0,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -227,8 +227,9 @@ fn write_headers(f: &mut Body, list: u32, object: u32, word: u32, fields: u32) {
             I::LocalGet(list),
             I::LocalGet(object),
             I::I64Load(mem0(AUX, 3)),
-            // the size of the block is that of an object without room for more
-            I::I64Const(!pack_word1(0, 0xffff, 0).cast_signed()),
+            // the size of the block is that of an object without room for more; that
+            // of `object` can be larger, so each of its bits has to go
+            I::I64Const(!(0xffff << 32)),
             I::I64And,
             I::LocalGet(fields),
             I::I32Const(HEADER_WORDS as i32),

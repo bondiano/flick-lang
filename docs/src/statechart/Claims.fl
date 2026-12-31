@@ -166,17 +166,22 @@ let of_run ru facts =
 /// How much of a run is recorded. A command that was asked for is not one that
 /// was sent, and one that was sent is not one that succeeded.
 counted : Bool -> Seen -> String
-let counted ru { turns; rejected; commands; sent; late; redacted; open } =
+let counted ru { turns; rejected; commands; sent; late; undone; redacted; open } =
   let waiting =
     if open == [] then
       ""
     else
       let names = String.join ", " open
       tr ru " No recorded outcome settles \{names}." " Исхода нет в записи: \{names}."
+  let lost =
+    if undone == 0 then
+      ""
+    else
+      tr ru " Decisions that were not kept: \{undone}." " Решений, которые не сохранены: \{undone}."
   tr
     ru
-    "Turns \{turns}, refused \{rejected}; commands \{commands}, sent \{sent}; late outcomes \{late}; values left out \{redacted}.\{waiting}"
-    "Ходов \{turns}, отказов \{rejected}; команд \{commands}, отправлено \{sent}; опоздавших исходов \{late}; опущено значений \{redacted}.\{waiting}"
+    "Turns \{turns}, refused \{rejected}; commands \{commands}, sent \{sent}; late outcomes \{late}; values left out \{redacted}.\{lost}\{waiting}"
+    "Ходов \{turns}, отказов \{rejected}; команд \{commands}, отправлено \{sent}; опоздавших исходов \{late}; опущено значений \{redacted}.\{lost}\{waiting}"
 
 assumed : Bool -> String -> String
 let assumed ru one =
@@ -232,14 +237,18 @@ let goes_on ru review =
       "После последнего шага ничего больше не происходит. Это ожидание — не шаг."
   | None -> ""
 
-/// What of a step a check has compared.
+/// What of a step a check has compared. A decision that the program did not
+/// keep has its parts as well.
 part : Bool -> String -> String
 let part ru what =
-  match what with
-  | "the new state" -> tr ru what "новое состояние"
-  | "the decision" -> tr ru what "решение"
-  | "the reason" -> tr ru what "причина отказа"
-  | "the number of commands" -> tr ru what "число команд"
-  | "an outcome" -> tr ru what "исход"
-  | "a command" -> tr ru what "команда"
-  | other -> other
+  let of = String.replace_all ", not kept" "" what
+  let name =
+    match of with
+    | "the new state" -> "новое состояние"
+    | "the decision" -> "решение"
+    | "the reason" -> "причина отказа"
+    | "the number of commands" -> "число команд"
+    | "an outcome" -> "исход"
+    | "a command" -> "команда"
+    | other -> other
+  tr ru what (if of == what then name else "\{name} (решение не сохранено)")
