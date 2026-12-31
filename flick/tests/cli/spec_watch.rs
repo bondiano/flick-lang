@@ -90,12 +90,15 @@ impl Program {
                 }
                 after = line["at"].clone();
             }
-            let first = |name: &str| machines.iter().find(|one| one["name"] == name);
-            let (cat, dog) = (
-                first("cat-1").expect("a cat"),
-                first("dog-1").expect("a dog"),
-            );
-            if [cat, dog].iter().all(|one| one["ended"] == true) && after == page["last"] {
+            // the program says its address before the first uploads start
+            let ended = |name: &str| {
+                machines
+                    .iter()
+                    .find(|one| one["name"] == name && one["ended"] == true)
+            };
+            if let (Some(cat), Some(dog)) = (ended("cat-1"), ended("dog-1"))
+                && after == page["last"]
+            {
                 return [("cat", cat), ("dog", dog)]
                     .map(|(name, one)| {
                         let id = one["id"].as_u64().expect("a number");

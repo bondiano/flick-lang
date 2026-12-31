@@ -6,6 +6,7 @@ use flick_core::ir::memory::{CellLayout, CodeId};
 use serde::{Deserialize, Serialize};
 
 use super::HeapSnapError;
+use crate::shared_bytes::SharedBytes;
 
 /// Dense index into [`HeapSnapshot::objects`].
 pub type SnapId = u32;
@@ -215,7 +216,7 @@ pub struct SnapCliSpec {
 pub enum SnapObject {
     String(String),
     Utf16(Vec<u16>),
-    Bytes(Vec<u8>),
+    Bytes(SharedBytes),
     JsonNull,
     BigDecimal {
         value: String,
