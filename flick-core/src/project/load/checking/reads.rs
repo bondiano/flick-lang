@@ -45,7 +45,7 @@ impl Words {
     }
 
     pub(super) fn fingerprint(&self) -> Fingerprint {
-        let mut words: Vec<&str> = self.0.iter().map(|word| &**word).collect();
+        let mut words: Vec<&str> = self.iter().collect();
         words.sort_unstable();
         Fingerprint::of_parts(words.into_iter().map(str::as_bytes))
     }
@@ -53,13 +53,17 @@ impl Words {
     pub(super) fn has(&self, name: &str) -> bool {
         self.0.contains(name)
     }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|word| &**word)
+    }
 }
 
 /// The fingerprints of what an interface says: of each value, and of all the
 /// rest at once.
 pub(super) struct Parts {
-    rest: Fingerprint,
-    values: Vec<(String, Fingerprint)>,
+    pub(super) rest: Fingerprint,
+    pub(super) values: Vec<(String, Fingerprint)>,
 }
 
 impl Parts {

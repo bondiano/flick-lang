@@ -16,6 +16,7 @@ use super::order::{Before, imports};
 use super::reads::{Parts, Words};
 #[cfg(feature = "native-project")]
 use super::stored;
+use super::world::World;
 use super::{Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view};
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 
@@ -29,7 +30,7 @@ pub(super) const LOWERED: &str = <Lowering as Query<Checking<'static>>>::NAME;
 pub(super) fn by_path(query: &str) -> bool {
     matches!(
         query,
-        "source" | "file" | "shape" | "words" | "module" | "said" | "lowered"
+        "source" | "file" | "shape" | "words" | "world" | "module" | "said" | "lowered"
     )
 }
 
@@ -53,7 +54,7 @@ pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
     .with::<Private>()
     .with::<Lowering>();
     if BY_NAME {
-        all.with::<Names>().with::<Values>().with::<Named>()
+        (all.with::<Names>().with::<Values>().with::<Named>()).with::<World>()
     } else {
         all
     }
@@ -91,8 +92,14 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
     if !checking.stores() {
         reads.fingerprint::<File>(path)?;
     }
-    for label in [CONFIG, WORLD, MODE, PLUGINS] {
+    for label in [CONFIG, MODE, PLUGINS] {
         reads.fingerprint::<Setting>(label)?;
+    }
+    let by_name = BY_NAME && checking.takes_by_name(loaded);
+    if by_name {
+        reads.fingerprint::<World>(path)?;
+    } else {
+        reads.fingerprint::<Setting>(WORLD)?;
     }
     reads.fingerprint::<Foreign>(&checking.condition(loaded))?;
     reads.fingerprint::<Shape>(path)?;
@@ -103,7 +110,7 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
         reads,
         path,
         loaded,
-        by_name: BY_NAME && checking.takes_by_name(loaded),
+        by_name,
         named: RefCell::default(),
         stopped: Cell::new(None),
     };
@@ -115,6 +122,9 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
     if (output.diagnostics.iter()).any(|d| d.severity == Severity::Error) {
         for name in look.named.take() {
             reads.fingerprint::<Exported>(&name)?;
+        }
+        if by_name {
+            reads.fingerprint::<Setting>(WORLD)?;
         }
     }
     Ok(output)
@@ -200,7 +210,8 @@ impl Look for Tracked<'_, '_> {
             .context
             .cache
             .is_some_and(|cache| cache.shown == Shown::Named)
-            && self.named.borrow().iter().any(|named| named == name)
+            && (self.named.borrow().iter().any(|named| named == name)
+                || (self.by_name && matches!(placed, Shared::BuiltIn(_))))
         {
             let words = self.or_stop(self.reads.peek::<Names>(self.path))?;
             return Some(super::reads::pruned(&placed, &words).into());
