@@ -17,8 +17,11 @@ module Graph exposing (
   Transition,
   Unread,
   ask_name,
+  first_issue,
+  invalid,
   read,
   title,
+  unread_json,
 )
 
 import Codec

@@ -5,17 +5,20 @@
 mod awaited;
 mod claim;
 mod explored;
+pub mod form;
 mod inputs;
 mod inside;
 mod record;
 mod runs;
 mod scenario;
 mod search;
+pub mod simulate;
 mod spec;
 mod steps;
 mod text;
 pub mod trace;
 mod value;
+mod written;
 
 pub use claim::{Assumption, Claim, Fairness, Form, Statement, Subject};
 pub use explored::Explored;

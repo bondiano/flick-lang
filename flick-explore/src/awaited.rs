@@ -3,6 +3,7 @@
 
 use flick_spec::{Channel, Given, Machine, Outcome, Term, phase_of};
 
+#[derive(Debug, Clone)]
 pub struct Awaited {
     /// Its constructor: the rules know no more of it.
     pub command: String,

@@ -386,6 +386,10 @@ export const formatSource = async (source: string): Promise<string> =>
 export const machines = (source: string, signal: AbortSignal): Promise<string> =>
   requestOn<string>("machines", { action: "machines", source }, signal);
 
+/** What one of these machines makes of the choices in `run`. */
+export const simulate = (source: string, run: string, signal: AbortSignal): Promise<string> =>
+  requestOn<string>("machines", { action: "simulate", source, run }, signal);
+
 const EXPLAIN_SPELLING: Readonly<Record<string, string>> = {
   "E-AWAITABLE-MISSING": "E021",
 };

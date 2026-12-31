@@ -1,7 +1,8 @@
 //! The state machines of the module, as the statechart view of the
-//! playground draws them.
+//! playground draws them, and the runs that a person leads there.
 
-use flick_core::project;
+use flick_core::project::{self, Analysis};
+use flick_core::source::FileId;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
@@ -16,8 +17,7 @@ impl Session {
     /// machines, and `errors` tells it from one that declares none.
     pub fn machines(&self) -> String {
         let emitted = self.emitted_mut();
-        let mut modules = emitted.analysis.modules.iter();
-        let viewed = modules.find(|m| m.path == path()).map(|m| m.file);
+        let viewed = viewed(&emitted.analysis);
         json!(project::drawings(
             &emitted.analysis,
             &emitted.sources,
@@ -25,6 +25,21 @@ impl Session {
         ))
         .to_string()
     }
+
+    /// Runs one of these machines with the choices of a person. Nothing that
+    /// the program does is done.
+    pub fn simulate(&self, led: &str) -> Result<String, JsError> {
+        let led = serde_json::from_str(led)?;
+        let emitted = self.emitted_mut();
+        let viewed = viewed(&emitted.analysis);
+        let replayed = project::replayed(&emitted.analysis, &emitted.sources, viewed, &led);
+        Ok(json!(replayed).to_string())
+    }
+}
+
+fn viewed(analysis: &Analysis) -> Option<FileId> {
+    let mut modules = analysis.modules.iter();
+    modules.find(|m| m.path == path()).map(|m| m.file)
 }
 
 #[cfg(test)]

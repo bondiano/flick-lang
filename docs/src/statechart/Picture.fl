@@ -7,6 +7,7 @@ import Chart exposing (Arrow, Card, Chart, Mark(..), Reading, Row)
 import Graph exposing (Rule)
 import Layout exposing (Point)
 import Model exposing (Model, Picked(..))
+import Sim
 import Ui exposing (Ui(..))
 import Ui.Event exposing (Action)
 import Ui.Node as Node
@@ -50,6 +51,9 @@ type alias Look = {
   /// The item that the tab key comes to.
   entry : Picked
   troubled : List Picked
+  /// The states that are active in the simulator, and the rules that decided.
+  active : List String
+  decided : List String
 }
 
 /// The class of an item with what holds of it.
@@ -61,7 +65,15 @@ let state_of look base picked name =
     mark (look.m.picked == picked) "is-picked",
     mark (look.m.query != "" && Model.matching look.m name) "is-found",
     mark (List.contains picked look.troubled) "is-wrong",
+    mark (runs look picked) "is-running",
   ]
+
+/// Whether the simulator has the state active, or the rule decided its step.
+runs : Look -> Picked -> Bool
+let runs look = fun
+  | InState name -> List.contains name look.active
+  | AtRule id -> List.contains id look.decided
+  | Nobody -> false
 
 type alias Control = {
   /// Its class.
@@ -82,6 +94,7 @@ let control handle look { base; picked; name; label } =
       ("role", "button"),
       ("tabindex", if look.entry == picked then "0" else "-1"),
       ("aria-pressed", if look.m.picked == picked then "true" else "false"),
+      ("aria-current", if runs look picked then "true" else "false"),
       ("aria-label", label),
     ]
     [Node.on_click (Act.select handle picked), Node.on_key (key handle picked)]
@@ -94,9 +107,10 @@ let rule_label look id text =
   |> Option.with_default text
 
 /// The card without its text. The arrows go over it.
-back : Handle -> Card -> Ui
-let back handle { state; box; holds; hidden } =
-  let base = if holds && hidden == 0 then "fc-group" else "fc-state"
+back : Handle -> Look -> Card -> Ui
+let back handle look { state; box; holds; hidden } =
+  let shape = if holds && hidden == 0 then "fc-group" else "fc-state"
+  let base = if List.contains state.name look.active then "\{shape} is-running" else shape
   Ui.keyed
     state.name
     (element
@@ -273,8 +287,9 @@ let line look arrow =
   let rules = List.map .rule arrow.labels
   let picked = List.any (fun rule -> look.m.picked == AtRule rule) rules
   let ends = List.any (fun name -> look.m.picked == InState name) [arrow.source, arrow.target]
-  let base =
-    if picked then "fc-arrow is-picked" else if ends then "fc-arrow is-near" else "fc-arrow"
+  let near = if picked then "is-picked" else if ends then "is-near" else ""
+  let ran = if List.any (List.contains _ look.decided) rules then "is-running" else ""
+  let base = "fc-arrow \{near} \{ran}"
   let head =
     match List.reverse arrow.points with
     | [last, before, ..._] ->
@@ -318,8 +333,11 @@ let picture handle m reading chart =
   let known = Option.is_some (Model.item_box m m.picked)
   let first =
     List.head chart.cards |> Option.map (InState _.state.name) |> Option.with_default Nobody
+  let (active, decided) = Sim.running m.sim
   let look = {
     m
+    active
+    decided
     reading
     rules = Chart.rules_of reading.graph
     entry = if known then m.picked else first
@@ -338,7 +356,7 @@ let picture handle m reading chart =
     [Node.on_click (Act.close handle)]
     [
       layer "fc-world" [
-        layer "fc-backs" (List.map (back handle) chart.cards),
+        layer "fc-backs" (List.map (back handle look) chart.cards),
         layer "fc-lines" (List.map (line look) chart.arrows),
         layer "fc-fronts" (List.map (front handle look) chart.cards),
         layer "fc-labels" (List.map (labels handle look) chart.arrows),
