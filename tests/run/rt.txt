@@ -126,6 +126,7 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
 codegen/local_access
 codegen/local_loops
