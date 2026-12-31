@@ -3,6 +3,7 @@
 
 use num_bigint::{BigInt, Sign};
 
+use super::{data, prelude};
 use crate::syntax::{Lit, Term};
 
 pub(super) fn int_parse(args: &[Term], _: &mut String) -> Result<Term, String> {
@@ -128,6 +129,14 @@ pub(super) fn number(args: &[Term], _: &mut String) -> Result<Term, String> {
         _ => return Err(format!("Number of {args:?}")),
     };
     Ok(Term::Lit(Lit::Float(value)))
+}
+
+/// The integer that a `Float` is, if it is one.
+pub(super) fn bigint_from_number(args: &[Term], out: &mut String) -> Result<Term, String> {
+    Ok(match bigint(args, out)? {
+        Term::Die(_) => data(prelude("Option", "None", 0), Vec::new()),
+        n => data(prelude("Option", "Some", 1), vec![n]),
+    })
 }
 
 pub(super) fn bigint(args: &[Term], _: &mut String) -> Result<Term, String> {
