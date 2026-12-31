@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use flick_core::project::Descriptions;
 use flick_core::source::SourceMap;
+use flick_explore::Explored;
 use flick_explore::form::Inputs;
 use flick_explore::simulate::{
     Answer, Choice, Command, Held, LONGEST, Moment, Simulated, Stopped, simulate,
@@ -32,6 +33,7 @@ fn led(machine: &str, choices: &[Value]) -> Simulated {
         .map(|choice| serde_json::from_value(choice.clone()).expect("a choice"))
         .collect();
     let inputs = Inputs {
+        model: Explored::Machine(&machine),
         machine: &machine,
         hides: &|_, ty| ty == "Token",
     };

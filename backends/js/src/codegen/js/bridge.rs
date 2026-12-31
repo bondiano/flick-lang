@@ -64,16 +64,22 @@ impl<'d> Gen<'_, 'd> {
             (ForeignMode::Effect, true) => {
                 let from = self.bridge("fromEffect");
                 let ran = call(a, from, &[called]);
-                let ran = match catch {
-                    Some(c) => {
-                        let foreign = self.rt("foreignEffect");
-                        call(a, foreign, &[self.thunk(ran), c])
-                    }
-                    None => ran,
-                };
                 let value = self.foreign_result(f, copy_result, self.leaf("$v"));
                 let value = self.crossed(Toward::Flick, shape, value);
-                self.mapped(ran, "$v", value)
+                match catch {
+                    Some(c) => {
+                        let foreign = self.rt("foreignEffect");
+                        let ran = self.thunk(ran);
+                        if shape.has_bytes() {
+                            let read = self.lambda_of("$v", value);
+                            call(a, foreign, &[ran, c, read])
+                        } else {
+                            let ran = call(a, foreign, &[ran, c]);
+                            self.mapped(ran, "$v", value)
+                        }
+                    }
+                    None => self.mapped(ran, "$v", value),
+                }
             }
             (ForeignMode::Sync, true) => {
                 let context = self.bridge("inSyncContext");
@@ -162,6 +168,7 @@ impl<'d> Gen<'_, 'd> {
                 )
             }
             Shape::Record(fields) => self.crossed_record(toward, fields, value),
+            Shape::Bytes | Shape::Lent { .. } => self.host_bytes(toward, shape, value),
             _ => self.crossed_opaque(toward, shape, value),
         }
     }

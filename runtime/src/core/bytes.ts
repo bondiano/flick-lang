@@ -6,6 +6,14 @@ const emptyData = /*#__PURE__*/ new Uint8Array(0);
 const utf8Encoder = /*#__PURE__*/ new TextEncoder();
 const utf8Decoder = /*#__PURE__*/ new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+const hostView = (value: unknown): Uint8Array | DataView => {
+  // by name and not by `instanceof`: an array of another realm is one too
+  const name = ArrayBuffer.isView(value) ? Object.prototype.toString.call(value) : "";
+  if (name !== "[object Uint8Array]" && name !== "[object DataView]") throw new TypeError("`Bytes` come from a `Uint8Array` or a `DataView`");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- its name says which it is
+  return value as Uint8Array | DataView;
+};
+
 /** Packed storage owned by the runtime. A slice may share that storage. */
 class PackedBytes {
   #data = emptyData;
@@ -90,6 +98,26 @@ class PackedBytes {
     } catch { return none; }
   }
 
+  /** The bytes in an array of the host's own, over no other byte. */
+  static toHost(this: void, value: PackedBytes): Uint8Array<ArrayBuffer> {
+    usage.copies += 1;
+    return value.#data.slice();
+  }
+
+  /** The visible bytes of what a host gave, which may write to its own later. */
+  static fromHost(this: void, value: unknown): PackedBytes {
+    const view = hostView(value);
+    let data: Uint8Array<ArrayBuffer>;
+    try {
+      // both throw for a view whose buffer is detached or no longer reaches
+      // its end, where a length of 0 would pass for no bytes
+      data = new Uint8Array("getUint8" in view ? new Uint8Array(view.buffer, view.byteOffset, view.byteLength) : view);
+    } catch {
+      throw new TypeError("the bytes of the host are gone: their buffer was detached or cut off");
+    }
+    return PackedBytes.#copied(data);
+  }
+
   static equalConstantTime(this: void, left: PackedBytes, right: PackedBytes): boolean {
     const a = left.#data;
     const b = right.#data;
@@ -121,3 +149,5 @@ export const bytesDecodeUtf8 = PackedBytes.decodeUtf8;
 export const bytesEncodeBase64Url = PackedBytes.encodeBase64Url;
 export const bytesDecodeBase64Url = PackedBytes.decodeBase64Url;
 export const bytesEqualConstantTime = PackedBytes.equalConstantTime;
+export const bytesToHost = PackedBytes.toHost;
+export const bytesFromHost = PackedBytes.fromHost;

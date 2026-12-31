@@ -7,6 +7,9 @@ version = "0.1.0"
 [project]
 kind = "lib"
 
+[build]
+target = "vm"
+
 [dependencies]
 std = "0.5.0"
 device = { path = "../../../packages/device" }

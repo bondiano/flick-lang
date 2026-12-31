@@ -8,14 +8,15 @@ mod trace;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ir::IrType;
-use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
+use flick_core::project::{
+    Compilation, Descriptions, FoundMachine, FoundSpec, KnownSpec, TargetOverride,
+};
 use flick_core::source::SourceMap;
 use flick_explore::{
     Evidence, Explored, Fair, Fault, Finding, How, Inner, Occurrence, Property, Rule, Run, Search,
-    Shown, Spec, Stop, Verdict, Wait, run, search, spec as read,
+    Shown, Spec, Stop, Verdict, Wait, run, search,
 };
-use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared, same_model};
+use flick_spec::{Channel, Machine, Place, Reader, Unsupported};
 
 use self::policy::Policy;
 use super::inspect::compile_on;
@@ -91,45 +92,13 @@ struct Report<'a> {
     all: Vec<String>,
 }
 
-/// The name in the source of the value a block gives.
-fn named(name: &str) -> &str {
-    name.split('$').next().unwrap_or(name)
-}
-
 /// The module and the name of a spec.
 fn whole(spec: &FoundSpec) -> [&str; 2] {
-    [&spec.value.module, named(&spec.value.name)]
+    [&spec.value.module, spec.value.named()]
 }
 
 fn title(spec: &FoundSpec) -> String {
-    format!("{} in {}", named(&spec.value.name), spec.value.module)
-}
-
-/// The rules of a block say nothing of a machine that shows or does
-/// something else, or takes other completions.
-fn of_block(
-    reader: &mut Reader<'_>,
-    spec: &FoundSpec,
-    found: &FoundMachine,
-    machine: &Machine,
-) -> Result<(), String> {
-    let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
-    if !same_model(reader, own, of_block) {
-        return Err(format!(
-            "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
-            found.value.module
-        ));
-    }
-    let types = declared(reader, own.0, own.1);
-    match types.as_ref().and_then(|(types, _)| types.get(3)) {
-        Some(of) if matches!(**of, IrType::Named { .. }) && *of != machine.completion => {
-            Err(format!(
-                "completions of the type `{of}`: those of the machine have the type `{}`",
-                machine.completion
-            ))
-        }
-        _ => Ok(()),
-    }
+    format!("{} in {}", spec.value.named(), spec.value.module)
 }
 
 impl<'a> Report<'a> {
@@ -138,11 +107,10 @@ impl<'a> Report<'a> {
         let mut specs = code.specs();
         // the specs of a package are its own to check
         specs.retain(|spec| spec.value.package.is_none());
-        let all = (specs.iter()).map(|spec| named(&spec.value.name).to_owned());
+        let all = (specs.iter()).map(|spec| spec.value.named().to_owned());
         let all = all.collect();
-        specs.retain(|spec| {
-            names.is_empty() || names.iter().any(|name| name == named(&spec.value.name))
-        });
+        specs
+            .retain(|spec| names.is_empty() || names.iter().any(|name| name == spec.value.named()));
         Self {
             sources,
             machines: code.machines(),
@@ -163,42 +131,12 @@ impl<'a> Report<'a> {
         })
     }
 
-    /// The machine of a spec, the spec itself, or what keeps them from being
-    /// checked.
-    fn read(
-        &self,
+    fn read<'r>(
+        &'r self,
         reader: &mut Reader<'_>,
-        spec: &FoundSpec,
-    ) -> Result<(&FoundMachine, &Machine, Spec), Unsupported> {
-        let refused = |what: String| Unsupported {
-            what,
-            at: Place::default(),
-        };
-        let found = (self.machines.iter())
-            .find(|found| {
-                let types = declared(reader, &found.value.code, &found.value.name);
-                types.is_some_and(|(types, _)| types.first() == Some(&spec.state))
-            })
-            .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
-        let machine = open(found)?;
-        let known = read(reader, machine, &spec.value.code, &spec.value.name)?;
-        match &spec.system {
-            Some(system) if !system.uses.contains(&found.value.code) => {
-                let [name, of] = [&system.value.name, &found.value.module];
-                return Err(refused(format!(
-                    "the machine of {of} in `{name}`, which never calls it"
-                )));
-            }
-            // its digest would be of nothing
-            None if known.system.is_some() => {
-                return Err(refused(
-                    "a system that is no value of a module with the type `System`: give it a name and a signature".into(),
-                ));
-            }
-            Some(_) => {}
-            None => of_block(reader, spec, found, machine).map_err(refused)?,
-        }
-        Ok((found, machine, known))
+        spec: &'r FoundSpec,
+    ) -> Result<KnownSpec<'r>, Unsupported> {
+        KnownSpec::new(&self.machines, reader, spec)
     }
 
     /// Whether every rule of the machines can be checked.
@@ -208,7 +146,7 @@ impl<'a> Report<'a> {
         for spec in &self.specs {
             println!("{}", title(spec));
             let unsupported = match self.read(&mut reader, spec) {
-                Ok((_, machine, spec)) => {
+                Ok(KnownSpec { machine, spec, .. }) => {
                     println!(
                         "  {}, {}, {}",
                         count(machine.rules.len(), "decision"),
@@ -251,7 +189,7 @@ impl<'a> Report<'a> {
         let [mut passed, mut failed] = [0, 0];
         for spec in &self.specs {
             println!("{}", title(spec));
-            let (_, machine, spec) = match self.read(&mut reader, spec) {
+            let KnownSpec { machine, spec, .. } = match self.read(&mut reader, spec) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -298,7 +236,7 @@ impl<'a> Report<'a> {
         let [mut passed, mut failed] = [0, 0];
         for of in &self.specs {
             println!("{}", title(of));
-            let (_, machine, spec) = match self.read(&mut reader, of) {
+            let KnownSpec { machine, spec, .. } = match self.read(&mut reader, of) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -430,20 +368,6 @@ fn count(n: usize, what: &str) -> String {
     match n {
         1 => format!("1 {what}"),
         n => format!("{n} {what}s"),
-    }
-}
-
-/// The rules of a machine, when this project may read them.
-fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
-    let machine = found.machine.as_ref().map_err(Clone::clone)?;
-    match &found.value.package {
-        Some(package) if !machine.publish => Err(Unsupported {
-            what: format!(
-                "a machine whose rules `{package}` keeps to itself: its block does not say `publish model`"
-            ),
-            at: Place::default(),
-        }),
-        _ => Ok(machine),
     }
 }
 

@@ -23,7 +23,7 @@ separation between binary build outputs / tool DAGs and the text plugin ABI.
   `check-target` or `generate`; a backend refuses a projection version it does
   not decode in `check-target` (`unsupported projection`).
 - **0.x compatibility rule.** Before `1.0.0`, any IR change that an older reader
-  could misread bumps `flick-ir` minor (`0.35.0` -> `0.36.0`), and descriptors
+  could misread bumps `flick-ir` minor (`0.36.0` -> `0.37.0`), and descriptors
   declare explicit half-open `[minimum, maximum_exclusive)` semver ranges
   (never implicitly accepting prereleases). Any breaking WIT change bumps
   `flick:backend` minor (`0.1.0` -> `0.2.0`).
@@ -50,7 +50,7 @@ components are never silently broken:
    - Because `BuildRequest.program` carries CBOR bytes whose header names
      `ir_version` (validated equal to `TargetRequest.ir_version`), adding
      ownership/unboxed-aggregate nodes or required semantic fields to `Program`
-     bumps `flick-ir` minor (`0.35.0` -> `0.36.0`, etc.).
+     bumps `flick-ir` minor (`0.36.0` -> `0.37.0`, etc.).
    - `flick:backend@0.1.0` does **not** need a WIT bump when `Program` evolves:
      the handshake checks `Descriptor.ir` against `TargetRequest.ir_version`
      before `check-target` or `generate` runs, cleanly refusing components built
