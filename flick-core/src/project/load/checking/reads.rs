@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 
 use flick_plugin::snake;
 
-use crate::iface::Export;
+use crate::iface::{self, Export};
 use crate::query::Fingerprint;
 
 use super::{Checking, Decl, Interface, K, Loaded, Node, comparable_copy};
@@ -66,8 +66,15 @@ impl Parts {
         }
         let (rest, values) = split(interface);
         let told = |part: &Interface| Some(Fingerprint::of(&serde_json::to_vec(part).ok()?));
+        // a check goes on to the modules that any of the types mention
+        let mut mentioned: Vec<String> = (iface::support::dependencies(interface).into_iter())
+            .map(|entity| entity.module)
+            .collect();
+        mentioned.dedup();
+        let rest = told(&rest)?;
+        let rest = [&rest.0[..]].into_iter();
         Some(Self {
-            rest: told(&rest)?,
+            rest: Fingerprint::of_parts(rest.chain(mentioned.iter().map(String::as_bytes))),
             values: (values.into_iter())
                 .map(|(name, value)| Some((name, told(&value)?)))
                 .collect::<Option<_>>()?,

@@ -183,6 +183,30 @@ fn a_value_that_the_compiler_looks_for_has_a_module_checked_again() {
     }
 }
 
+/// The type of a value decides which modules a check knows, and those say how
+/// a value they declare is called wherever it is passed on.
+#[test]
+fn the_modules_that_unnamed_values_mention_are_read() {
+    const FAR: &str = "module A.Far exposing (T, make, twice)\n\ntype T = T Int\n\nmake : Int -> T\nlet make n = T n\n\ntwice : ~(Eff r e Int)^c ->{r; e} Int\nlet twice job = await job + await job\n";
+    const USE: &str = "module A.Use exposing (use)\n\nimport A.Mid exposing (twice)\n\nask : Int ->{IO} Int\nlet ask n = n\n\nuse : Int ->{IO} Int\nlet use n = twice (ask n)\n";
+    let hosts = ["Int\nlet spare = 1", "A.Far.T\nlet spare = A.Far.make 1"].map(|spare| {
+        let mid = format!(
+            "module A.Mid exposing (spare, twice)\n\nimport A.Far exposing (twice)\n\nspare : {spare}\n"
+        );
+        let files = [("Far", FAR), ("Mid", &mid), ("Use", USE)];
+        let files = files.map(|(name, text)| (format!("/p/src/A/{name}.fl").into(), text.into()));
+        Memory(BTreeMap::from(files))
+    });
+    let clean = hosts.each_ref().map(|host| said(host, Mode::Compile, None));
+    let mut cache = ModuleCache::default();
+    for n in [0, 1, 0, 1] {
+        let kept = said(&hosts[n], Mode::Compile, Some(&mut cache));
+        assert!(kept == clean[n], "{n}: {:?}, not {:?}", kept.0, clean[n].0);
+    }
+    assert!(clean[1].0.is_empty(), "{:?}", clean[1].0);
+    assert!(clean[0].0.is_empty(), "{:?}", clean[0].0);
+}
+
 /// A name that is wrong is told with those that are near it, which may be
 /// any others.
 #[test]
