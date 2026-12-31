@@ -13,6 +13,9 @@ use flick_core::build::Artifact as TextArtifact;
 use serde::{Deserialize, Serialize};
 use serde_bytes as byte_string;
 
+/// The file of a build that pins its backend, its runtime and its tools.
+pub const MANIFEST: &str = ".flick-backend.cbor";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     pub path: String,

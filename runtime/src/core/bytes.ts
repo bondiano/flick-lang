@@ -1,5 +1,6 @@
 import { item } from "../internal.ts";
 import { err, none, ok, some, type Option, type Result } from "./data.ts";
+import { usage } from "../usage.ts";
 
 const emptyData = /*#__PURE__*/ new Uint8Array(0);
 const utf8Encoder = /*#__PURE__*/ new TextEncoder();
@@ -10,6 +11,13 @@ class PackedBytes {
   #data = emptyData;
 
   static readonly empty = /*#__PURE__*/ new PackedBytes();
+
+  /** Storage made here from a list or a text. */
+  static #copied(data: Uint8Array<ArrayBuffer>): PackedBytes {
+    if (data.length > 0) usage.blocks += 1;
+    usage.copies += 1;
+    return PackedBytes.#owned(data);
+  }
 
   /** Takes ownership of storage allocated by this module. */
   static #owned(data: Uint8Array<ArrayBuffer>): PackedBytes {
@@ -33,6 +41,7 @@ class PackedBytes {
       return none;
     }
     if (start === end) return some(PackedBytes.empty);
+    usage.views += 1;
     return some(PackedBytes.#owned(value.#data.subarray(start, end)));
   }
 
@@ -43,24 +52,27 @@ class PackedBytes {
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return err([index, byte]);
       data[index] = byte;
     }
-    return ok(PackedBytes.#owned(data));
+    return ok(PackedBytes.#copied(data));
   }
 
   static toList(this: void, value: PackedBytes): Array<number> {
+    usage.copies += 1;
     return Array.from(value.#data);
   }
 
   static encodeUtf8(this: void, text: string): PackedBytes {
-    return PackedBytes.#owned(utf8Encoder.encode(text));
+    return PackedBytes.#copied(utf8Encoder.encode(text));
   }
 
   static decodeUtf8(this: void, value: PackedBytes): Option<string> {
+    usage.copies += 1;
     try { return some(utf8Decoder.decode(value.#data)); }
     catch { return none; }
   }
 
   static encodeBase64Url(this: void, value: PackedBytes): string {
     const data = value.#data;
+    usage.copies += 1;
     // Bound the number of arguments to fromCharCode for large byte strings.
     const chunkSize = 8192;
     let binary = "";
@@ -74,7 +86,7 @@ class PackedBytes {
     if (!/^[\w-]*={0,2}$/.test(text) || text.length % 4 === 1) return none;
     try {
       const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-      return some(PackedBytes.#owned(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+      return some(PackedBytes.#copied(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
     } catch { return none; }
   }
 

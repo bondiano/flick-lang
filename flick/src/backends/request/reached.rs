@@ -29,14 +29,13 @@ impl Prepared {
     }
 
     /// The static areas each entry reaches: a program that is linked holds no
-    /// other one. JavaScript loads whole modules, with the areas nothing uses.
+    /// other one. JavaScript loads whole modules, with the areas nothing uses,
+    /// so its entries have all of them.
     pub(in crate::backends) fn static_areas(&self, compiled: &[Compiled]) -> StaticAreas {
-        if self.request.backend.identity.id.as_str() == OFFICIAL_JS {
-            return StaticAreas::new();
-        }
+        let loads = self.request.backend.identity.id.as_str() == OFFICIAL_JS;
         let declared: Vec<_> = static_areas::declared(compiled).collect();
         let modules: Vec<&Module> = self.program.modules().map(|(module, _)| module).collect();
-        let index = if declared.is_empty() {
+        let index = if declared.is_empty() || loads {
             HashMap::new()
         } else {
             reach::index(&modules)
@@ -45,7 +44,7 @@ impl Prepared {
             let main = (entry.symbol.module.clone(), entry.symbol.name.clone());
             let kept = reach::reachable(&modules, &index, &[main]).0;
             let areas = (declared.iter())
-                .filter(|(name, _)| index.get(name).is_some_and(|at| kept.contains(at)))
+                .filter(|(name, _)| loads || index.get(name).is_some_and(|at| kept.contains(at)))
                 .map(|((module, name), bytes)| (format!("{module}.{name}"), *bytes));
             (entry.name.clone(), areas.collect())
         });
