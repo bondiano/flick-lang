@@ -6,7 +6,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -20,9 +20,9 @@ use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path};
 #[cfg(unix)]
 use super::auth::{allocate_auto_unix_path, bind_owner_only_unix};
 use super::config::{AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink};
-use super::server_conn::spawn_tcp_accept_loop;
 #[cfg(unix)]
 use super::server_conn::spawn_unix_accept_loop;
+use super::server_conn::{Connections, ProcessInterrupt, spawn_tcp_accept_loop};
 
 /// Concrete bound endpoint of a running [`AttachServer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +111,7 @@ pub struct AttachServer {
     config: AttachConfig,
     work_rx: Receiver<QueuedAttachWork>,
     eval_interrupt: Arc<AtomicBool>,
+    process_interrupt: ProcessInterrupt,
     control: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     listener_thread: Option<JoinHandle<()>>,
@@ -136,8 +137,17 @@ impl AttachServer {
         crate::ensure_host_installed();
         let (work_tx, work_rx) = mpsc::channel();
         let eval_interrupt = Arc::new(AtomicBool::new(false));
+        let process_interrupt = ProcessInterrupt::default();
         let shutdown = Arc::new(AtomicBool::new(false));
         let control = Arc::new(AtomicBool::new(config.control));
+        let connections = Connections {
+            work_tx,
+            eval_interrupt: Arc::clone(&eval_interrupt),
+            process_interrupt: Arc::clone(&process_interrupt),
+            shutdown: Arc::clone(&shutdown),
+            diagnostics: Arc::clone(&config.diagnostics),
+            active: Arc::default(),
+        };
 
         match &config.address {
             #[cfg(unix)]
@@ -158,16 +168,14 @@ impl AttachServer {
                     listener,
                     #[cfg(any(target_os = "linux", target_os = "android"))]
                     config.allowed_uid.unwrap_or_else(current_euid),
-                    work_tx,
-                    Arc::clone(&eval_interrupt),
-                    Arc::clone(&shutdown),
-                    Arc::clone(&config.diagnostics),
+                    connections,
                 )?;
                 Ok(Self {
                     endpoint,
                     config,
                     work_rx,
                     eval_interrupt,
+                    process_interrupt,
                     control,
                     shutdown,
                     listener_thread: Some(handle),
@@ -205,19 +213,13 @@ impl AttachServer {
                     addr: local_addr,
                     token_file: token_path,
                 };
-                let handle = spawn_tcp_accept_loop(
-                    listener,
-                    token,
-                    work_tx,
-                    Arc::clone(&eval_interrupt),
-                    Arc::clone(&shutdown),
-                    Arc::clone(&config.diagnostics),
-                )?;
+                let handle = spawn_tcp_accept_loop(listener, token, connections)?;
                 Ok(Self {
                     endpoint,
                     config,
                     work_rx,
                     eval_interrupt,
+                    process_interrupt,
                     control,
                     shutdown,
                     listener_thread: Some(handle),
@@ -248,6 +250,11 @@ impl AttachServer {
 
     pub(super) fn control_allowed(&self) -> bool {
         self.control.load(Ordering::Acquire)
+    }
+
+    /// The process that runs `main` tells with `flag` that it is asked to end.
+    pub(super) fn heed_process_interrupt(&self, flag: Option<Arc<AtomicBool>>) {
+        *(self.process_interrupt.lock()).unwrap_or_else(PoisonError::into_inner) = flag;
     }
 
     pub(super) fn eval_interrupt(&self) -> &Arc<AtomicBool> {

@@ -7,6 +7,7 @@
 //! withdraws control or a pause gets no command for too long, the breakpoints
 //! go away and the program runs on from where it stopped.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -27,7 +28,7 @@ pub const ERR_NO_CONTROL: i64 = -32011;
 
 /// A stop of `main`.
 struct Pause {
-    /// The last command of the controller, or the stop when none came since.
+    /// The last request of the controller, or the stop when none came since.
     since: Instant,
     report: String,
 }
@@ -41,6 +42,9 @@ pub(super) struct Control<'a> {
     debugger: Option<ReplHostDebugger>,
     pause: Option<Pause>,
     mode: StepMode,
+    /// The controller asked for a pause: `main` stops before the next line
+    /// that it runs, or where it waits.
+    pausing: bool,
     /// What `main` stops on differs from what its task was given.
     unarmed: bool,
     /// Why the client lost control, until it asks.
@@ -58,6 +62,7 @@ impl<'a> Control<'a> {
             debugger: None,
             pause: None,
             mode: StepMode::Continue,
+            pausing: false,
             unarmed: false,
             lost: None,
         }
@@ -80,9 +85,6 @@ impl<'a> Control<'a> {
             _ => {
                 let request: AttachDebugRequest = serde_json::from_value(params.clone())
                     .map_err(|e| (ERR_INVALID_PARAMS, e.to_string()))?;
-                if let Some(pause) = &mut self.pause {
-                    pause.since = Instant::now();
-                }
                 let output = self.command(session, request.command)?;
                 return self.reply(Some(output));
             }
@@ -93,6 +95,13 @@ impl<'a> Control<'a> {
             return Err((ERR_NO_CONTROL, why));
         }
         self.reply(None)
+    }
+
+    /// The controller is at work, so the pause goes on.
+    pub(super) fn heard(&mut self) {
+        if let Some(pause) = &mut self.pause {
+            pause.since = Instant::now();
+        }
     }
 
     fn reply(&self, output: Option<String>) -> Result<Value, (i64, String)> {
@@ -143,7 +152,9 @@ impl<'a> Control<'a> {
         let changed = match command {
             DebugCommand::Pause => {
                 if !paused {
-                    self.stop(session, &StopReason::Step);
+                    self.pausing = true;
+                    self.mode = StepMode::Into;
+                    self.unarmed = true;
                 }
                 return Ok(String::new());
             }
@@ -206,6 +217,7 @@ impl<'a> Control<'a> {
         };
         debugger.clear(session);
         self.pause = None;
+        self.pausing = false;
         self.mode = StepMode::Continue;
         self.unarmed = true;
         self.lost = Some(format!("the control of the program ended: {why}"));
@@ -255,10 +267,19 @@ impl<'a> Control<'a> {
         }
     }
 
+    /// Pauses a program that waits, and so gets to no line, when it is asked to.
+    pub(super) fn after_wait(&mut self, session: &VmSession) {
+        self.after_slice(session);
+        if self.pausing {
+            self.stop(session, &StopReason::Step);
+        }
+    }
+
     fn stop(&mut self, session: &VmSession, reason: &StopReason) {
         let Some(debugger) = &mut self.debugger else {
             return;
         };
+        self.pausing = false;
         let snapshot = snapshot(session, 0).unwrap_or_default();
         let stop = debugger.record_stop(reason, &snapshot, "");
         let report = if snapshot.frames.is_empty() {
@@ -299,7 +320,7 @@ fn resolve(
         return Err("the program was started without its sources, so it has no lines".to_owned());
     }
     let source = (sources.iter())
-        .find(|source| source.path.ends_with(file.as_str()))
+        .find(|source| Path::new(&source.path).ends_with(file))
         .ok_or_else(|| format!("no module of the program was read from `{file}`"))?;
     Ok(Some(BreakpointSpec::Line {
         module: source.module.clone(),

@@ -39,18 +39,18 @@ pub(super) fn dispatch_safe_point_work(
     work: &QueuedAttachWork,
     entry_module: Option<&str>,
     server: &AttachServer,
-    control: Option<&mut Control<'_>>,
+    mut control: Option<&mut Control<'_>>,
 ) {
     let attach_sandbox = server.config().sandbox();
     let eval_interrupt = server.eval_interrupt();
     let result = match work.method.as_str() {
         CLIENT_LEFT => {
-            if let Some(control) = control {
+            if let Some(control) = &mut control {
                 control.client_left(session);
             }
             return;
         }
-        method if method.starts_with("debug/") => match control {
+        method if method.starts_with("debug/") => match &mut control {
             Some(control) => control.answer(session, method, &work.params),
             None => Err((ERR_NO_CONTROL, "no program runs here".to_owned())),
         },
@@ -59,7 +59,7 @@ pub(super) fn dispatch_safe_point_work(
         "showValue" => handle_show_value(session, &work.params, attach_sandbox, eval_interrupt),
         "eval" => handle_eval(session, &work.params, attach_sandbox, eval_interrupt),
         "hotSwap" => {
-            if let Some(control) = control {
+            if let Some(control) = &mut control {
                 control.code_changed();
             }
             handle_hot_swap(session, &work.params, attach_sandbox, server.diagnostics())
@@ -67,6 +67,12 @@ pub(super) fn dispatch_safe_point_work(
         "saveImage" => handle_save_image(session, &work.params, entry_module),
         other => Err((ERR_INVALID_PARAMS, format!("unsupported method `{other}`"))),
     };
+    // A look at the state is no work: a client may ask for it again and again.
+    if work.method != "debug/state"
+        && let Some(control) = &mut control
+    {
+        control.heard();
+    }
     match result {
         Ok(val) => work.reply_ok(&val),
         Err((code, msg)) => work.reply_err(code, &msg),

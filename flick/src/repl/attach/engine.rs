@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Interface;
@@ -127,6 +128,10 @@ impl AttachReplEngine {
 }
 
 impl ReplEngine for AttachReplEngine {
+    fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.client.limit = timeout;
+    }
+
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_printable = None;
         self.last_diagnostics.clear();

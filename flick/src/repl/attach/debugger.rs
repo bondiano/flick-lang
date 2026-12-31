@@ -2,16 +2,17 @@
 //! a stop pauses all of it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{mem, thread};
 
 use flick_vm::attach::{AttachDebugReply, AttachDebugRequest, AttachRunState, ERR_NO_CONTROL};
 
 use super::client::CallError;
 use super::engine::AttachReplEngine;
+use crate::repl::config::format_duration;
 use crate::repl::debug_command::{BreakTarget, DebugCommand, Resume};
 use crate::repl::engine::EngineResponse;
-use crate::repl::vm_breakpoints::{error, output};
+use crate::repl::vm_breakpoints::output;
 
 /// How often the client asks whether the program has stopped.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -35,62 +36,72 @@ impl AttachReplEngine {
         command: DebugCommand,
         interrupt: &AtomicBool,
     ) -> EngineResponse {
-        match self.controlled(command, interrupt) {
-            Ok(lines) => output(lines.join("\n")),
+        let mut lines = Vec::new();
+        let message = match self.controlled(command, interrupt, &mut lines) {
+            Ok(()) => return output(lines.join("\n")),
             Err(CallError::Closed(_)) => {
                 self.control = None;
-                error("the program has ended")
+                "the program has ended".to_owned()
             }
             Err(CallError::Refused { code, message }) => {
                 if code == Some(ERR_NO_CONTROL) {
                     self.control = None;
                 }
-                error(message)
+                message
             }
-            Err(CallError::Failed(message)) => error(message),
-        }
+            Err(CallError::Failed(message)) => message,
+        };
+        // What was done before it failed is said too.
+        let stdout = lines.into_iter().map(|line| line + "\n").collect();
+        EngineResponse::Error { stdout, message }
     }
 
+    /// Adds what to print to `lines`.
     fn controlled(
         &mut self,
         command: DebugCommand,
         interrupt: &AtomicBool,
-    ) -> Result<Vec<String>, CallError> {
-        let mut lines = self.take_control()?;
+        lines: &mut Vec<String>,
+    ) -> Result<(), CallError> {
+        self.take_control(lines)?;
         let command = self.qualified(command)?;
         let resumes = matches!(command, DebugCommand::Resume(_));
         if resumes && !self.control.as_ref().is_some_and(|control| control.shown) {
-            // A stop since the last answer is shown, not left.
+            // A stop that the user has not seen is shown, not left. It may
+            // come at any time, so no such command goes to the program.
             let reply = self.client.debug_state()?;
             let stopped = matches!(reply.state, AttachRunState::Paused { .. });
-            if stopped || command == DebugCommand::Resume(Resume::Continue) {
-                lines.extend(self.told(reply));
-                if !stopped {
-                    lines.extend(self.next_stop(interrupt)?);
-                }
-                return Ok(lines);
-            }
+            lines.extend(self.told(reply));
+            return if stopped {
+                Ok(())
+            } else if command == DebugCommand::Resume(Resume::Continue) {
+                self.next_stop(interrupt, lines)
+            } else {
+                Err(CallError::Failed("the program is not paused".to_owned()))
+            };
         }
+        let waits = resumes || command == DebugCommand::Pause;
         let reply = (self.client).debug_command(&AttachDebugRequest { command })?;
+        let stopped = matches!(reply.state, AttachRunState::Paused { .. });
         lines.extend(self.told(reply));
-        if resumes {
-            lines.extend(self.next_stop(interrupt)?);
+        if waits && !stopped {
+            self.next_stop(interrupt, lines)?;
         }
-        Ok(lines)
+        Ok(())
     }
 
     /// Claims control when this REPL has none, and says what that means.
-    fn take_control(&mut self) -> Result<Vec<String>, CallError> {
-        if self.control.is_some() {
-            return Ok(Vec::new());
+    fn take_control(&mut self, lines: &mut Vec<String>) -> Result<(), CallError> {
+        if self.control.is_none() {
+            let claimed = self.client.claim_control()?;
+            self.control = Some(Control::default());
+            lines.push(format!(
+                "this REPL now controls the program: a stop pauses all of it, and it runs on by \
+                 itself after {} s without a command",
+                claimed.pause_seconds
+            ));
         }
-        let claimed = self.client.claim_control()?;
-        self.control = Some(Control::default());
-        Ok(vec![format!(
-            "this REPL now controls the program: a stop pauses all of it, and it runs on by \
-             itself after {} s without a command",
-            claimed.pause_seconds
-        )])
+        Ok(())
     }
 
     /// `command` with the names of this session's scope written in full.
@@ -111,20 +122,34 @@ impl AttachReplEngine {
         Ok(DebugCommand::Break(target))
     }
 
-    fn next_stop(&mut self, interrupt: &AtomicBool) -> Result<Vec<String>, CallError> {
+    fn next_stop(
+        &mut self,
+        interrupt: &AtomicBool,
+        lines: &mut Vec<String>,
+    ) -> Result<(), CallError> {
+        const RUNS_ON: &str = "the program runs on; `:pause` stops it";
+        let since = Instant::now();
         loop {
             let reply = match self.client.debug_state() {
                 Err(CallError::Closed(_)) => {
                     self.control = None;
-                    return Ok(vec!["the program has ended".to_owned()]);
+                    lines.push("the program has ended".to_owned());
+                    return Ok(());
                 }
                 reply => reply?,
             };
             if matches!(reply.state, AttachRunState::Paused { .. }) {
-                return Ok(self.told(reply));
+                lines.extend(self.told(reply));
+                return Ok(());
             }
             if interrupt.swap(false, Ordering::AcqRel) {
-                return Ok(vec!["the program runs on; `:pause` stops it".to_owned()]);
+                lines.push(RUNS_ON.to_owned());
+                return Ok(());
+            }
+            if let Some(limit) = (self.client.limit).filter(|&limit| since.elapsed() >= limit) {
+                let limit = format_duration(limit);
+                let late = format!("no stop came in {limit}; {RUNS_ON}");
+                return Err(CallError::Failed(late));
             }
             thread::sleep(STOP_POLL);
         }

@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use flick_vm::attach::{
@@ -61,6 +61,8 @@ pub struct AttachClient {
     reader: Box<dyn BufRead + Send>,
     writer: Box<dyn Write + Send>,
     next_id: u64,
+    /// How long a phrase may run before it is interrupted.
+    pub(super) limit: Option<Duration>,
 }
 
 impl AttachClient {
@@ -105,6 +107,7 @@ impl AttachClient {
             reader: Box::new(BufReader::new(stream)),
             writer: Box::new(writer),
             next_id: 1,
+            limit: None,
         })
     }
 
@@ -155,6 +158,7 @@ impl AttachClient {
             reader: Box::new(reader),
             writer: Box::new(writer_stream),
             next_id: 2,
+            limit: None,
         })
     }
 
@@ -276,9 +280,14 @@ impl AttachClient {
         write_json_frame(&mut self.writer, &envelope)
             .map_err(|err| CallError::Closed(format!("attach write error ({method}): {err}")))?;
 
+        let since = Instant::now();
         let mut interrupt_sent = false;
         loop {
-            if forward_interrupt && !interrupt_sent && interrupt.swap(false, Ordering::AcqRel) {
+            let late = self.limit.is_some_and(|limit| since.elapsed() >= limit);
+            if forward_interrupt
+                && !interrupt_sent
+                && (interrupt.swap(false, Ordering::AcqRel) || late)
+            {
                 let intr = json!({
                     "jsonrpc": "2.0",
                     "method": "interrupt",

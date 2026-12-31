@@ -48,9 +48,10 @@ pub(super) fn handle_hot_swap(
 
     let (mig_batch, cell_specs) = match &req.migration_b64 {
         Some(b64) => {
-            let payload: AttachMigrationBatchPayload =
+            let mut payload: AttachMigrationBatchPayload =
                 decode_cbor_b64(b64, "hotSwap.migration").map_err(|e| (ERR_INVALID_PARAMS, e))?;
-            for step in &payload.migrations {
+            for step in &mut payload.migrations {
+                mark_client_files(&mut step.migrate_program);
                 prepare_client_bytecode(&step.migrate_program, &step.migrate_entry, &known_set)
                     .map_err(|e| (ERR_INVALID_PARAMS, e))?;
             }
@@ -75,8 +76,9 @@ pub(super) fn handle_hot_swap(
                 "send a post-migration alias separately".to_owned(),
             ));
         }
-        let program: Program =
+        let mut program: Program =
             decode_cbor_b64(prog_b64, "hotSwap.alias_prog").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+        mark_client_files(&mut program);
         let scheme = scheme_b64
             .as_deref()
             .map(|encoded| decode_cbor_b64::<Type>(encoded, "hotSwap.alias_scheme"))

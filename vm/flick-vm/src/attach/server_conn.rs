@@ -1,17 +1,17 @@
 //! Accept loops, peer authentication handshakes, and frame pumping for [`super::AttachServer`].
 
-use std::io::{self, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
-use flick_core::repl::framing::{read_json_frame, write_json_frame};
+use flick_core::repl::framing::{read_json_frame_until, write_json_frame};
 use serde_json::{Value, json};
 
 use super::auth::AuthToken;
@@ -22,8 +22,29 @@ use super::server::{CLIENT_LEFT, QueuedAttachWork, SharedFrameWriter};
 use super::wire::AuthParams;
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// How long a TCP peer may take to say its token.
 const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const SESSION_POLL_TIMEOUT: Duration = Duration::from_millis(100);
+/// How long a client may take none of a reply. The program waits for it.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How many TCP peers are heard at a time, the client included.
+const MAX_PEERS: usize = 16;
+const SESSION_ACTIVE: &str = "attach session already active";
+
+/// The flag of the host process that was asked to end, once `main` runs.
+pub(super) type ProcessInterrupt = Arc<Mutex<Option<Arc<AtomicBool>>>>;
+
+/// What the connections of one server share.
+#[derive(Clone)]
+pub(super) struct Connections {
+    pub(super) work_tx: Sender<QueuedAttachWork>,
+    pub(super) eval_interrupt: Arc<AtomicBool>,
+    pub(super) process_interrupt: ProcessInterrupt,
+    pub(super) shutdown: Arc<AtomicBool>,
+    pub(super) diagnostics: Arc<dyn AttachDiagnosticSink>,
+    /// A client is attached.
+    pub(super) active: Arc<AtomicBool>,
+}
 
 struct ActiveSessionGuard(Arc<AtomicBool>);
 
@@ -33,321 +54,302 @@ impl Drop for ActiveSessionGuard {
     }
 }
 
+impl Connections {
+    fn ended(&self) -> bool {
+        self.shutdown.load(Ordering::Acquire)
+    }
+
+    /// The place of the one client, unless another has it.
+    fn enter(&self) -> Option<ActiveSessionGuard> {
+        (!self.active.swap(true, Ordering::AcqRel))
+            .then(|| ActiveSessionGuard(Arc::clone(&self.active)))
+    }
+
+    fn refused(&self, peer: &str, reason: &str) {
+        self.diagnostics
+            .on_event(&AttachDiagnosticEvent::ConnectionRefused {
+                peer: peer.to_owned(),
+                reason: reason.to_owned(),
+            });
+    }
+
+    /// Ends the phrase that runs when the process was asked to end.
+    fn pass_process_interrupt(&self) {
+        let asked = (self.process_interrupt.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire));
+        if asked {
+            self.eval_interrupt.store(true, Ordering::Release);
+        }
+    }
+
+    /// Serves the client behind `reader` until it leaves.
+    fn serve<W: Write + Send + 'static>(&self, reader: &mut impl BufRead, writer: W, peer: &str) {
+        let gone = Arc::new(AtomicBool::new(false));
+        let writer: SharedFrameWriter = Arc::new(Mutex::new(Box::new(Replies {
+            stream: writer,
+            gone: Arc::clone(&gone),
+        })));
+        self.diagnostics
+            .on_event(&AttachDiagnosticEvent::ClientConnected {
+                peer: peer.to_owned(),
+            });
+        self.pump_authenticated_frames(reader, &writer, &gone);
+        self.diagnostics
+            .on_event(&AttachDiagnosticEvent::ClientDisconnected {
+                peer: peer.to_owned(),
+            });
+    }
+
+    /// Accepts peers until the server ends and gives each to `serve`, which
+    /// may leave a thread for it.
+    fn accept<S>(
+        &self,
+        mut accept: impl FnMut() -> io::Result<S>,
+        mut serve: impl FnMut(S, usize) -> Option<JoinHandle<()>>,
+    ) {
+        let mut peers: Vec<JoinHandle<()>> = Vec::new();
+        while !self.ended() {
+            peers.retain(|peer| !peer.is_finished());
+            match accept() {
+                Ok(stream) => peers.extend(serve(stream, peers.len())),
+                Err(_) => thread::sleep(ACCEPT_POLL_INTERVAL),
+            }
+        }
+        for peer in peers {
+            let _ = peer.join();
+        }
+    }
+}
+
+/// Replies to a client. One that takes nothing of them for `WRITE_TIMEOUT` is
+/// gone, so the replies after that cost the program nothing.
+struct Replies<W> {
+    stream: W,
+    gone: Arc<AtomicBool>,
+}
+
+impl<W: Write> Write for Replies<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.gone.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let written = self.stream.write(buf);
+        if matches!(&written, Err(err) if err.kind() != io::ErrorKind::Interrupted) {
+            self.gone.store(true, Ordering::Release);
+        }
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn session_thread(run: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
+    let name = "flick-attach-session".to_owned();
+    thread::Builder::new().name(name).spawn(run).ok()
+}
+
 #[cfg(unix)]
 pub(super) fn spawn_unix_accept_loop(
     listener: UnixListener,
     #[cfg(any(target_os = "linux", target_os = "android"))] expected_uid: u32,
-    work_tx: Sender<QueuedAttachWork>,
-    eval_interrupt: Arc<AtomicBool>,
-    shutdown: Arc<AtomicBool>,
-    diagnostics: Arc<dyn AttachDiagnosticSink>,
+    connections: Connections,
 ) -> io::Result<JoinHandle<()>> {
-    let session_active = Arc::new(AtomicBool::new(false));
+    let serve = move |mut stream: UnixStream, connections: &Connections| {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Err(reason) = verify_unix_peer_uid(&stream, expected_uid) {
+            connections.refused("unix", &reason);
+            let _ = write_refusal(&mut stream, &reason);
+            return None;
+        }
+        let Some(guard) = connections.enter() else {
+            connections.refused("unix", SESSION_ACTIVE);
+            let _ = write_refusal(&mut stream, SESSION_ACTIVE);
+            return None;
+        };
+        let connections = connections.clone();
+        session_thread(move || {
+            let _guard = guard;
+            let _ = stream.set_read_timeout(Some(SESSION_POLL_TIMEOUT));
+            if let Ok(writer) = stream.try_clone() {
+                connections.serve(&mut BufReader::new(stream), writer, "unix");
+            }
+        })
+    };
     thread::Builder::new()
         .name("flick-attach-unix".to_owned())
         .spawn(move || {
-            let mut client_handles: Vec<JoinHandle<()>> = Vec::new();
-            while !shutdown.load(Ordering::Acquire) {
-                client_handles.retain(|h| !h.is_finished());
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        #[cfg(any(target_os = "linux", target_os = "android"))]
-                        if let Err(reason) = verify_unix_peer_uid(&stream, expected_uid) {
-                            diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
-                                peer: "unix".to_owned(),
-                                reason: reason.clone(),
-                            });
-                            let mut s = stream;
-                            let _ = write_refusal(&mut s, &reason);
-                            continue;
-                        }
-                        if session_active.swap(true, Ordering::AcqRel) {
-                            let reason = "attach session already active".to_owned();
-                            diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
-                                peer: "unix".to_owned(),
-                                reason: reason.clone(),
-                            });
-                            let mut s = stream;
-                            let _ = write_refusal(&mut s, &reason);
-                            continue;
-                        }
-                        let guard = ActiveSessionGuard(Arc::clone(&session_active));
-                        let tx = work_tx.clone();
-                        let intr = Arc::clone(&eval_interrupt);
-                        let stop = Arc::clone(&shutdown);
-                        let diag = Arc::clone(&diagnostics);
-                        if let Ok(handle) = thread::Builder::new()
-                            .name("flick-attach-session".to_owned())
-                            .spawn(move || {
-                                let _guard = guard;
-                                handle_unix_client(stream, &tx, &intr, &stop, diag.as_ref());
-                            })
-                        {
-                            client_handles.push(handle);
-                        }
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(ACCEPT_POLL_INTERVAL);
-                    }
-                    Err(_) => {
-                        if shutdown.load(Ordering::Acquire) {
-                            break;
-                        }
-                        thread::sleep(ACCEPT_POLL_INTERVAL);
-                    }
-                }
-            }
-            for h in client_handles {
-                let _ = h.join();
-            }
+            let accept = || listener.accept().map(|(stream, _)| stream);
+            connections.accept(accept, |stream, _| serve(stream, &connections));
         })
 }
 
 pub(super) fn spawn_tcp_accept_loop(
     listener: TcpListener,
     token: AuthToken,
-    work_tx: Sender<QueuedAttachWork>,
-    eval_interrupt: Arc<AtomicBool>,
-    shutdown: Arc<AtomicBool>,
-    diagnostics: Arc<dyn AttachDiagnosticSink>,
+    connections: Connections,
 ) -> io::Result<JoinHandle<()>> {
-    let session_active = Arc::new(AtomicBool::new(false));
+    let serve = move |(mut stream, peer): (TcpStream, SocketAddr), others, all: &Connections| {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+        let peer = peer.to_string();
+        if others >= MAX_PEERS {
+            let reason = "too many connections";
+            all.refused(&peer, reason);
+            let _ = write_refusal(&mut stream, reason);
+            return None;
+        }
+        let (token, all) = (token.clone(), all.clone());
+        session_thread(move || handle_tcp_client(stream, &peer, &token, &all))
+    };
     thread::Builder::new()
         .name("flick-attach-tcp".to_owned())
         .spawn(move || {
-            let mut client_handles: Vec<JoinHandle<()>> = Vec::new();
-            while !shutdown.load(Ordering::Acquire) {
-                client_handles.retain(|h| !h.is_finished());
-                match listener.accept() {
-                    Ok((stream, peer_addr)) => {
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_nodelay(true);
-                        let peer = peer_addr.to_string();
-                        if session_active.swap(true, Ordering::AcqRel) {
-                            let reason = "attach session already active".to_owned();
-                            diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
-                                peer,
-                                reason: reason.clone(),
-                            });
-                            let mut s = stream;
-                            let _ = write_refusal(&mut s, &reason);
-                            continue;
-                        }
-                        let guard = ActiveSessionGuard(Arc::clone(&session_active));
-                        let tok = token.clone();
-                        let tx = work_tx.clone();
-                        let intr = Arc::clone(&eval_interrupt);
-                        let stop = Arc::clone(&shutdown);
-                        let diag = Arc::clone(&diagnostics);
-                        if let Ok(handle) = thread::Builder::new()
-                            .name("flick-attach-session".to_owned())
-                            .spawn(move || {
-                                let _guard = guard;
-                                handle_tcp_client(
-                                    stream,
-                                    &peer,
-                                    &tok,
-                                    &tx,
-                                    &intr,
-                                    &stop,
-                                    diag.as_ref(),
-                                );
-                            })
-                        {
-                            client_handles.push(handle);
-                        }
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(ACCEPT_POLL_INTERVAL);
-                    }
-                    Err(_) => {
-                        if shutdown.load(Ordering::Acquire) {
-                            break;
-                        }
-                        thread::sleep(ACCEPT_POLL_INTERVAL);
-                    }
-                }
-            }
-            for h in client_handles {
-                let _ = h.join();
-            }
+            let accept = || listener.accept();
+            connections.accept(accept, |stream, others| serve(stream, others, &connections));
         })
 }
 
-#[cfg(unix)]
-fn handle_unix_client(
-    stream: UnixStream,
-    work_tx: &Sender<QueuedAttachWork>,
-    eval_interrupt: &Arc<AtomicBool>,
-    shutdown: &Arc<AtomicBool>,
-    diagnostics: &dyn AttachDiagnosticSink,
-) {
-    let Ok(writer_stream) = stream.try_clone() else {
-        return;
-    };
-    let _ = stream.set_read_timeout(Some(SESSION_POLL_TIMEOUT));
-    let mut reader = BufReader::new(stream);
-    let writer: SharedFrameWriter = Arc::new(Mutex::new(Box::new(writer_stream)));
-    diagnostics.on_event(&AttachDiagnosticEvent::ClientConnected {
-        peer: "unix".to_owned(),
-    });
-    pump_authenticated_frames(&mut reader, &writer, work_tx, eval_interrupt, shutdown);
-    diagnostics.on_event(&AttachDiagnosticEvent::ClientDisconnected {
-        peer: "unix".to_owned(),
-    });
-}
-
+/// Lets a peer with the token in. One without it is no client yet: it takes
+/// nobody's place and has `PRE_AUTH_TIMEOUT` in all.
 fn handle_tcp_client(
     stream: TcpStream,
     peer: &str,
     expected_token: &AuthToken,
-    work_tx: &Sender<QueuedAttachWork>,
-    eval_interrupt: &Arc<AtomicBool>,
-    shutdown: &Arc<AtomicBool>,
-    diagnostics: &dyn AttachDiagnosticSink,
+    connections: &Connections,
 ) {
-    let Ok(mut writer_stream) = stream.try_clone() else {
+    let Ok(mut writer) = stream.try_clone() else {
         return;
     };
-    let _ = stream.set_read_timeout(Some(PRE_AUTH_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(SESSION_POLL_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let deadline = Instant::now() + PRE_AUTH_TIMEOUT;
+    let late = || connections.ended() || Instant::now() >= deadline;
     let first_msg: Option<Value> = loop {
-        if shutdown.load(Ordering::Acquire) || Instant::now() >= deadline {
+        if late() {
             break None;
         }
-        match read_json_frame(&mut reader) {
+        match read_json_frame_until(&mut reader, &late) {
             Ok(msg) => break msg,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => {}
+            Err(err) if waits(&err) => {}
             Err(_) => break None,
         }
     };
     let Some(msg) = first_msg else {
-        diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
-            peer: peer.to_owned(),
-            reason: "missing authentication handshake".to_owned(),
-        });
-        let _ = write_refusal(&mut writer_stream, "authentication required");
+        connections.refused(peer, "missing authentication handshake");
+        let _ = write_refusal(&mut writer, "authentication required");
         return;
     };
     let req_id = msg.get("id").cloned().unwrap_or(Value::Null);
-    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-    let auth_ok = if method == "auth" {
-        msg.get("params")
+    let auth_ok = msg.get("method").and_then(Value::as_str) == Some("auth")
+        && msg
+            .get("params")
             .cloned()
             .and_then(|p| serde_json::from_value::<AuthParams>(p).ok())
-            .is_some_and(|params| expected_token.verify(&params.token))
+            .is_some_and(|params| expected_token.verify(&params.token));
+    let entered = if auth_ok {
+        connections.enter().ok_or((SESSION_ACTIVE, SESSION_ACTIVE))
     } else {
-        false
+        Err((
+            "missing or invalid token",
+            "authentication refused: missing or invalid attach token",
+        ))
     };
-    if !auth_ok {
-        diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
-            peer: peer.to_owned(),
-            reason: "missing or invalid token".to_owned(),
-        });
-        let err_frame = json!({
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {
-                "code": -32001,
-                "message": "authentication refused: missing or invalid attach token",
-            },
-        });
-        let _ = write_json_frame(&mut writer_stream, &err_frame);
-        return;
-    }
+    let _guard = match entered {
+        Ok(guard) => guard,
+        Err((reason, message)) => {
+            connections.refused(peer, reason);
+            let _ = write_json_frame(&mut writer, &refusal(&req_id, message));
+            return;
+        }
+    };
     let ack = json!({
         "jsonrpc": "2.0",
         "id": req_id,
         "result": { "authenticated": true },
     });
-    if write_json_frame(&mut writer_stream, &ack).is_err() {
-        return;
+    if write_json_frame(&mut writer, &ack).is_ok() {
+        connections.serve(&mut reader, writer, peer);
     }
-    let _ = reader
-        .get_ref()
-        .set_read_timeout(Some(SESSION_POLL_TIMEOUT));
-    let writer: SharedFrameWriter = Arc::new(Mutex::new(Box::new(writer_stream)));
-    diagnostics.on_event(&AttachDiagnosticEvent::ClientConnected {
-        peer: peer.to_owned(),
-    });
-    pump_authenticated_frames(&mut reader, &writer, work_tx, eval_interrupt, shutdown);
-    diagnostics.on_event(&AttachDiagnosticEvent::ClientDisconnected {
-        peer: peer.to_owned(),
-    });
 }
 
-fn pump_authenticated_frames(
-    reader: &mut impl io::BufRead,
-    writer: &SharedFrameWriter,
-    work_tx: &Sender<QueuedAttachWork>,
-    eval_interrupt: &Arc<AtomicBool>,
-    shutdown: &Arc<AtomicBool>,
-) {
-    while !shutdown.load(Ordering::Acquire) {
-        let frame: Value = match read_json_frame(reader) {
-            Ok(Some(v)) => v,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
+/// A read timeout between two frames.
+fn waits(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+impl Connections {
+    fn pump_authenticated_frames(
+        &self,
+        reader: &mut impl BufRead,
+        writer: &SharedFrameWriter,
+        gone: &AtomicBool,
+    ) {
+        let (work_tx, eval_interrupt) = (&self.work_tx, &self.eval_interrupt);
+        let over = || self.ended() || gone.load(Ordering::Acquire);
+        while !over() {
+            self.pass_process_interrupt();
+            let frame: Value = match read_json_frame_until(reader, &over) {
+                Ok(Some(v)) => v,
+                Err(err) if waits(&err) => continue,
+                Ok(None) | Err(_) => break,
+            };
+            let id = frame.get("id").cloned().unwrap_or(Value::Null);
+            let Some(method) = frame.get("method").and_then(Value::as_str) else {
+                send_direct_err(writer, &id, -32600, "missing method in request");
                 continue;
-            }
-            Ok(None) | Err(_) => break,
-        };
-        let id = frame.get("id").cloned().unwrap_or(Value::Null);
-        let Some(method) = frame.get("method").and_then(Value::as_str) else {
-            send_direct_err(writer, &id, -32600, "missing method in request");
-            continue;
-        };
-        let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
-        match method {
-            "auth" => {
-                send_direct_ok(writer, &id, &json!({ "authenticated": true }));
-            }
-            "interrupt" => {
-                eval_interrupt.store(true, Ordering::Release);
-                if !id.is_null() {
-                    send_direct_ok(writer, &id, &json!({ "interrupted": true }));
+            };
+            let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
+            match method {
+                "auth" => {
+                    send_direct_ok(writer, &id, &json!({ "authenticated": true }));
                 }
-            }
-            "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" | "saveImage"
-            | "debug/claim" | "debug/release" | "debug/command" | "debug/state" => {
-                if matches!(method, "eval" | "showValue") {
-                    eval_interrupt.store(false, Ordering::Release);
+                "interrupt" => {
+                    eval_interrupt.store(true, Ordering::Release);
+                    if !id.is_null() {
+                        send_direct_ok(writer, &id, &json!({ "interrupted": true }));
+                    }
                 }
-                if work_tx
-                    .send(QueuedAttachWork {
-                        id,
-                        method: method.to_owned(),
-                        params,
-                        writer: Arc::clone(writer),
-                    })
-                    .is_err()
-                {
-                    break;
+                "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" | "saveImage"
+                | "debug/claim" | "debug/release" | "debug/command" | "debug/state" => {
+                    if matches!(method, "eval" | "showValue") {
+                        eval_interrupt.store(false, Ordering::Release);
+                    }
+                    if work_tx
+                        .send(QueuedAttachWork {
+                            id,
+                            method: method.to_owned(),
+                            params,
+                            writer: Arc::clone(writer),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-            }
-            other => {
-                send_direct_err(writer, &id, -32601, &format!("unknown method `{other}`"));
+                other => {
+                    send_direct_err(writer, &id, -32601, &format!("unknown method `{other}`"));
+                }
             }
         }
+        eval_interrupt.store(true, Ordering::Release);
+        // Before another client is let in, so its requests come after this.
+        let _ = work_tx.send(QueuedAttachWork {
+            id: Value::Null,
+            method: CLIENT_LEFT.to_owned(),
+            params: Value::Null,
+            writer: Arc::clone(writer),
+        });
     }
-    eval_interrupt.store(true, Ordering::Release);
-    // Before another client is let in, so its requests come after this.
-    let _ = work_tx.send(QueuedAttachWork {
-        id: Value::Null,
-        method: CLIENT_LEFT.to_owned(),
-        params: Value::Null,
-        writer: Arc::clone(writer),
-    });
 }
 
 fn send_direct_ok(writer: &SharedFrameWriter, id: &Value, result: &Value) {
@@ -368,11 +370,14 @@ fn send_direct_err(writer: &SharedFrameWriter, id: &Value, code: i64, message: &
     }
 }
 
-fn write_refusal(output: &mut impl Write, message: &str) -> io::Result<()> {
-    let msg = json!({
+fn refusal(id: &Value, message: &str) -> Value {
+    json!({
         "jsonrpc": "2.0",
-        "id": Value::Null,
+        "id": id,
         "error": { "code": -32001, "message": message },
-    });
-    write_json_frame(output, &msg)
+    })
+}
+
+fn write_refusal(output: &mut impl Write, message: &str) -> io::Result<()> {
+    write_json_frame(output, &refusal(&Value::Null, message))
 }

@@ -317,6 +317,7 @@ impl VmSession {
         self.root_layer_name = root.cloned();
         let entry_module = Some(entry.module.as_str());
         let mut control = Control::new(server, process_interrupt.clone());
+        server.heed_process_interrupt(process_interrupt.clone());
         let started = match self.start_active_main_task(
             entry,
             root,
@@ -364,6 +365,7 @@ impl VmSession {
                 }
                 MainPoll::Idle => {
                     self.active_main = Some(main_task);
+                    control.after_wait(self);
                     if let Some(work) = server.recv_work_timeout(IDLE_WAIT_SLICE) {
                         dispatch_safe_point_work(
                             self,
