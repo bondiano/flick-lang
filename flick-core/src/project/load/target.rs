@@ -4,10 +4,7 @@
 #[cfg(not(slim))]
 use super::{Compilation, SourceMap};
 use super::{Host, Project};
-#[cfg(all(
-    not(slim),
-    any(feature = "native-js", feature = "native-project")
-))]
+#[cfg(all(not(slim), any(feature = "native-js", feature = "native-project")))]
 use crate::diagnostics::codes;
 #[cfg(not(slim))]
 use crate::diagnostics::{Diagnostic, Severity};

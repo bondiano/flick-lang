@@ -148,6 +148,11 @@ impl ModuleCache {
         self.keep_ir = keep;
     }
 
+    #[cfg(not(slim))]
+    pub fn keeps_ir(&self) -> bool {
+        self.keep_ir
+    }
+
     /// Drops the modules a run no longer loaded.
     pub(super) fn retain_loaded(&mut self, modules: &[Loaded]) {
         let paths: HashSet<&Path> = modules.iter().map(|m| m.path.as_path()).collect();

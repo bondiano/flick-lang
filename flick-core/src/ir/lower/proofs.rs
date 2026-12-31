@@ -515,14 +515,8 @@ fn verify(
     info: &ProofInfo,
     program: &dyn logic::Program,
     lemmas: &[logic::Lemma],
-    #[cfg(not(slim))] mut evidence: Option<(
-        &mut ProofEvidence,
-        &logic::LemmaAliases,
-    )>,
-    #[cfg(not(slim))] lints: Option<(
-        &mut lints::Lints<'_>,
-        &mut Vec<Diagnostic>,
-    )>,
+    #[cfg(not(slim))] mut evidence: Option<(&mut ProofEvidence, &logic::LemmaAliases)>,
+    #[cfg(not(slim))] lints: Option<(&mut lints::Lints<'_>, &mut Vec<Diagnostic>)>,
 ) -> Result<logic::Statement, Failure> {
     let checked = statement(lowered, info).and_then(|statement| {
         let body = lowered.body.as_ref().ok_or_else(|| {

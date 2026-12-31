@@ -398,6 +398,7 @@ type alias Level state event completion internal command reason = {
 type Chart state event completion internal command reason view =
   | Chart (Sealed
     {
+      name : String
       places : List Place
       rules : List Rule
       active : state -> List String
@@ -415,6 +416,7 @@ type Chart state event completion internal command reason view =
 /// What a block gives as `chart`.
 chart :
   {
+    name : String
     places : List Place
     rules : List Rule
     active : state -> List String

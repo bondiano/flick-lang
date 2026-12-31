@@ -20,7 +20,7 @@ mod certificate;
 mod file;
 mod flat_de;
 mod invariant;
-#[cfg(feature = "native-project")]
+#[cfg(feature = "machines")]
 mod machine;
 mod strip;
 mod template;
@@ -29,7 +29,7 @@ pub use certificate::{Certificate, certificates};
 use file::publication_error;
 pub use file::{read, write};
 pub use invariant::{CheckOf, Invariant};
-#[cfg(feature = "native-project")]
+#[cfg(feature = "machines")]
 pub use machine::MachineModel;
 pub use template::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, LexicalScope, ModuleTemplate, StaticArgument,
@@ -273,7 +273,7 @@ pub struct Interface {
     pub local_schemes: Vec<LocalScheme>,
     /// The state machines the module declares; written by a build. They have
     /// a digest of their own and are no part of the fingerprint.
-    #[cfg(feature = "native-project")]
+    #[cfg(feature = "machines")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<MachineModel>,
 }
@@ -295,7 +295,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
     bare.docs.clear();
     #[cfg(not(slim))]
     bare.local_schemes.clear();
-    #[cfg(feature = "native-project")]
+    #[cfg(feature = "machines")]
     bare.machines.clear();
     for export in &mut bare.exports {
         export.at = None;

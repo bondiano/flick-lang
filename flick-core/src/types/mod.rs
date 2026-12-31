@@ -164,8 +164,12 @@ pub use crate::syntax::structure::{ProviderLists, RequireSignatures, ShortFuncti
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use builtins::check_builtins_interface_only;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
+#[cfg(not(slim))]
+pub(crate) use builtins::problem_of;
 #[cfg(not(slim))]
 pub use builtins::{Checked, check_after};
 pub use builtins::{
@@ -174,8 +178,6 @@ pub use builtins::{
     install_builtins, install_builtins_of_both, official_modules_named, sees_module, std_prelude,
     try_builtins,
 };
-#[cfg(not(slim))]
-pub(crate) use builtins::{check_builtins_interface_only, problem_of};
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
 pub(crate) use classes::capability::{is_storage_capability_name, kind_supports_capability};

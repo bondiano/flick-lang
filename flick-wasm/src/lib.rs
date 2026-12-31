@@ -33,6 +33,8 @@ mod builtins;
 mod component;
 mod format;
 mod ide;
+#[cfg(any(feature = "machines", not(target_arch = "wasm32")))]
+mod machines;
 mod packages;
 mod plugins;
 mod repl;

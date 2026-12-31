@@ -1,8 +1,14 @@
 use super::Session;
 use serde_json::Value;
 
+/// Registers a package of the checkout as the page does, with `plugin` in the
+/// process instead of its component.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
+pub(crate) fn populate_test_package(
+    virtual_pkgs: &mut crate::VirtualPackages,
+    package: &str,
+    plugin: impl flick_plugin::Plugin + Send + Sync + 'static,
+) {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
@@ -12,7 +18,7 @@ pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
 
     fn collect(root: &Path, dir: &Path) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
-        for entry in fs::read_dir(dir).expect("read packages/ui/src") {
+        for entry in fs::read_dir(dir).expect("read the sources of a package") {
             let path = entry.expect("dir entry").path();
             if path.is_dir() {
                 out.extend(collect(root, &path));
@@ -28,9 +34,14 @@ pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
         out
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
-    virtual_pkgs.register_package("ui", collect(&root, &root));
-    virtual_pkgs.register_plugin("ui", Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../packages/{package}/src"));
+    virtual_pkgs.register_package(package, collect(&root, &root));
+    virtual_pkgs.register_plugin(package, Arc::new(Native::new(package, plugin)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
+    populate_test_package(virtual_pkgs, "ui", flick_plugin_ui::UiPlugin);
 }
 
 #[test]

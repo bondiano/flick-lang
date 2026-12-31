@@ -23,6 +23,7 @@ use facades::{
 };
 pub(crate) use gated::needs_adapter;
 use gated::{GatedTable, scan_item_gated_services};
+#[cfg(not(target_arch = "wasm32"))]
 pub use gated::{
     gated_service, handled_services, handles, std_root_handlers, std_root_handlers_for,
 };

@@ -443,7 +443,7 @@ so they never read the source themselves.
 
 | Field | Holds |
 | - | - |
-| `graph` | the states, the inputs, the commands, the reasons, `rules` as the block has them, and `transitions`. It has a `version` |
+| `graph` | the name of the block, the states, the inputs, the commands, the reasons, `rules` as the block has them, and `transitions`. It has a `version` |
 | `model` | the rules in full |
 | `source` | the file with its SHA-256, and the places of the states, rules and conditions in it, as the language server protocol counts them |
 | `digest` | a hash of the machine and all the code it calls. It changes when a rule may decide otherwise, and stays for a comment or a move |

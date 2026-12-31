@@ -15,7 +15,8 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [features]
-typed-ir = ["flick-core/typed-ir"]
+# the build that the statechart view loads beside the compiler
+machines = ["flick-core/machines"]
 
 [dependencies]
 ciborium = "0.2.2"
@@ -31,8 +32,10 @@ wasm-bindgen = "0.2.130"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flick-backend = { path = "../flick-backend" }
 flick-backend-js = { path = "../backends/js", features = ["component"] }
+flick-core = { path = "../flick-core", default-features = false, features = ["machines"] }
 
 [dev-dependencies]
+flick-plugin-machine = { path = "../plugins/machine" }
 flick-plugin-ui = { path = "../plugins/ui" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -456,10 +456,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    #[cfg_attr(
-        all(slim, not(feature = "ide")),
-        allow(clippy::unused_self)
-    )]
+    #[cfg_attr(all(slim, not(feature = "ide")), allow(clippy::unused_self))]
     fn replace_pending_type(&mut self, at: Range, ty: &Type) {
         #[cfg(not(slim))]
         {

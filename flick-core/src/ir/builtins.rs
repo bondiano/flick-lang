@@ -312,7 +312,7 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
 
 /// [`types::try_builtins`] for a run that goes on to read the bundle: one
 /// full check of each module both finds what is wrong with it and lowers it.
-#[cfg(not(slim))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface], String> {
     let interfaces = types::check_builtins_interface_only(stages_by_class);
     types::install_builtins(stages_by_class, interfaces);

@@ -11,6 +11,7 @@ mod fln;
 mod hover;
 mod location;
 mod logging;
+mod machines;
 mod members;
 mod proof_search;
 pub mod protocol;
@@ -87,6 +88,8 @@ pub struct Server {
     deferred: Vec<Deferred>,
     hover: HoverQueue,
     search: Search,
+    /// The requests for machines that the worker has not answered.
+    machines: Vec<Value>,
 }
 
 impl Server {
@@ -115,6 +118,7 @@ impl Server {
             deferred: Vec::new(),
             hover: HoverQueue::default(),
             search: Search::default(),
+            machines: Vec::new(),
         }
     }
 
@@ -454,12 +458,14 @@ impl Server {
                     error!("analysis thread stopped; starting a new one");
                     self.worker = Worker::with_wake(self.wake.clone());
                     self.pending.clear();
+                    self.fail_machines();
                     break;
                 }
             }
         }
         self.resume();
         self.poll_hover();
+        self.poll_machines();
         self.poll_proof_search();
     }
 

@@ -179,7 +179,7 @@ macro_rules! constructor {
     };
     (structured) => {
         // The body and group encoders own their original structured CBOR payload.
-        #[cfg(feature = "native-project")]
+        #[cfg(feature = "machines")]
         pub(super) fn from_frame(bytes: &[u8]) -> Self {
             Self(*blake3::hash(bytes).as_bytes())
         }

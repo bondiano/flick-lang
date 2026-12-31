@@ -17,6 +17,7 @@ pub(crate) const PLAYGROUND: &[&str] = &[
     "observability",
     "cli",
     "js",
+    "machine",
 ];
 
 /// What the browser REPL's picker offers, whose phrases run on the VM: those
@@ -33,6 +34,7 @@ pub(crate) fn initial() -> Vec<&'static str> {
 fn source_package_uses(package: &str) -> &'static [&'static str] {
     match package {
         "ui" => &["std", "stream"],
+        "machine" => &["std"],
         _ => &[],
     }
 }

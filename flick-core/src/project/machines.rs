@@ -2,7 +2,7 @@
 //! does, read from the typed IR, and the digest of its behavior.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
 use flick_spec::{
@@ -187,7 +187,11 @@ impl<'a> Descriptions<'a> {
     fn addresses(&self, named: &[Marked]) -> Vec<Option<CodeRef>> {
         let homes: BTreeSet<Option<&str>> = named.iter().map(|v| v.package.as_deref()).collect();
         let addresses: BTreeMap<Option<&str>, _> = (homes.into_iter())
-            .map(|home| (home, closed_code(self.code(), &self.origins(home))))
+            .map(|home| {
+                let of = named.iter().filter(|v| v.package.as_deref() == home);
+                let code = self.reached(of.map(|value| value.code.as_str()));
+                (home, closed_code(code, &self.origins(home)))
+            })
             .collect();
         (named.iter())
             .map(|value| {
@@ -199,6 +203,27 @@ impl<'a> Descriptions<'a> {
                 addresses[&value.package.as_deref()].get(&id).copied()
             })
             .collect()
+    }
+
+    /// The modules named by `from` and all that their code refers to: an
+    /// address is of the code that a value reaches, and most of the library
+    /// is not.
+    fn reached<'b>(&'b self, from: impl Iterator<Item = &'b str>) -> Vec<&'b Module> {
+        let modules: HashMap<&str, &Module> = self.code().map(|m| (m.name.as_str(), m)).collect();
+        let mut names: BTreeSet<&str> = from.collect();
+        let mut waiting: Vec<&str> = names.iter().copied().collect();
+        let mut code = Vec::new();
+        while let Some(module) = waiting.pop().and_then(|name| modules.get(name)) {
+            module.each_referenced_module(&mut |name| {
+                if let Some((&name, _)) = modules.get_key_value(name)
+                    && names.insert(name)
+                {
+                    waiting.push(name);
+                }
+            });
+            code.push(*module);
+        }
+        code
     }
 
     /// The package of each module, as the package `home` sees it. The versions

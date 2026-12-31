@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::machines::{Drawn, Request, draw};
 use super::{Caches, Context, Snapshot, analyze};
 
 /// How long changes to the same context are collected before analyzing.
@@ -39,6 +40,8 @@ pub(super) struct Done {
 
 enum Task {
     Analyze(Job),
+    /// Read the machines of a file.
+    Draw(Request),
     /// A request is waiting for pending analysis. End this debounce window.
     Flush,
     /// Forget the cached modules of a context, or of every context.
@@ -61,6 +64,7 @@ pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 pub(super) struct Worker {
     tasks: Sender<Task>,
     done: Receiver<Done>,
+    drawn: Receiver<Drawn>,
     #[allow(dead_code)]
     len: Arc<AtomicUsize>,
 }
@@ -69,21 +73,36 @@ impl Worker {
     pub fn with_wake(wake: Option<Wake>) -> Self {
         let (tasks, received) = mpsc::channel();
         let (finished, done) = mpsc::channel();
+        let (answered, drawn) = mpsc::channel();
         let len = Arc::new(AtomicUsize::new(0));
         thread::Builder::new()
             .name("flick-lsp-analysis".to_owned())
             .spawn({
                 let len = len.clone();
-                move || run(received, finished, len, wake)
+                move || run(received, finished, answered, len, wake)
             })
             .expect("the analysis thread starts");
-        Worker { tasks, done, len }
+        Worker {
+            tasks,
+            done,
+            drawn,
+            len,
+        }
     }
 
     /// Queues a revision; the worker analyzes the last one queued per context.
     pub fn submit(&self, job: Job) {
         // a dead worker is noticed when `poll` finds its results disconnected
         let _ = self.tasks.send(Task::Analyze(job));
+    }
+
+    pub fn draw(&self, request: Request) {
+        let _ = self.tasks.send(Task::Draw(request));
+    }
+
+    /// The machines of a file, if a request for them is done.
+    pub fn drawn(&self) -> Option<Drawn> {
+        self.drawn.try_recv().ok()
     }
 
     pub fn flush(&self) {
@@ -138,13 +157,21 @@ impl Drop for Worker {
 }
 
 #[allow(clippy::needless_pass_by_value)]
-fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: Option<Wake>) {
+fn run(
+    tasks: Receiver<Task>,
+    done: Sender<Done>,
+    drawn: Sender<Drawn>,
+    len: Arc<AtomicUsize>,
+    wake: Option<Wake>,
+) {
     let mut caches = Caches::new();
     // submission order, so the newest buffers are the last published
     let mut queued: Vec<Job> = Vec::new();
+    let mut asked: Vec<Request> = Vec::new();
     loop {
         match tasks.recv() {
             Ok(Task::Analyze(job)) => queue(&mut queued, job),
+            Ok(Task::Draw(request)) => asked.push(request),
             Ok(Task::Flush) => continue,
             Ok(Task::Clear(context)) => {
                 clear(&mut caches, context);
@@ -168,13 +195,14 @@ fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: O
         // collect the changes that follow closely: a burst of keystrokes is
         // one analysis of the text they end at
         let deadline = Instant::now() + DEBOUNCE;
-        loop {
+        while asked.is_empty() {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
             match tasks.recv_timeout(left) {
                 Ok(Task::Analyze(job)) => queue(&mut queued, job),
+                Ok(Task::Draw(request)) => asked.push(request),
                 Ok(Task::Flush) => break,
                 Ok(Task::Clear(context)) => {
                     clear(&mut caches, context);
@@ -205,6 +233,17 @@ fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: O
                 snapshot,
             };
             if done.send(finished).is_err() {
+                return;
+            }
+            if let Some(wake) = &wake {
+                wake();
+            }
+        }
+        // after the diagnostics, which are of the same text or a newer one
+        for request in asked.drain(..) {
+            let answer = draw(&mut caches, request);
+            len.store(caches.len(), Ordering::Relaxed);
+            if drawn.send(answer).is_err() {
                 return;
             }
             if let Some(wake) = &wake {
@@ -274,7 +313,7 @@ mod tests {
             .expect("worker connected");
 
         let (finished, done) = mpsc::channel();
-        run(received, finished, Arc::default(), None);
+        run(received, finished, mpsc::channel().0, Arc::default(), None);
         let generations: Vec<_> = done.try_iter().map(|job| job.generation).collect();
         assert_eq!(generations, [requested]);
     }
