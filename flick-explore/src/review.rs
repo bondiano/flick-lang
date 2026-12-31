@@ -49,6 +49,8 @@ impl File {
 pub struct Reviewed {
     pub choices: Vec<Choice>,
     pub recorded: Vec<Recorded>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub undone: Vec<Undone>,
     /// The run goes on from here for ever.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again: Option<Again>,
@@ -83,16 +85,18 @@ pub struct Recorded {
     pub commands: Vec<Option<String>>,
     /// Which of them the program began to run, and the names of the tries.
     pub sent: Vec<Sent>,
-    /// What the program decided in this state and did not keep.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub undone: Vec<Recorded>,
-    /// Why it did not keep this one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
     /// Why the file does not say something here.
     pub left_out: Vec<String>,
     /// Whether the model does something else.
     pub differs: bool,
+}
+
+/// What the program decided in the state after a step, and did not keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Undone {
+    pub step: usize,
+    pub why: String,
+    pub said: Recorded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -301,11 +305,13 @@ impl Reviewed {
                     decided,
                     why,
                 } => {
-                    let (mut undone, _) = Told::of(input, Some(decided)).recorded(inputs, *number);
-                    undone.why = Some(why.clone());
+                    let (said, _) = Told::of(input, Some(decided)).recorded(inputs, *number);
                     let step = turns.get(after).copied();
-                    let step = step.unwrap_or(reviewed.recorded.len() - 1);
-                    reviewed.recorded[step].undone.push(undone);
+                    reviewed.undone.push(Undone {
+                        step: step.unwrap_or(reviewed.recorded.len() - 1),
+                        why: why.clone(),
+                        said,
+                    });
                     continue;
                 }
                 Line::Sent {
@@ -353,12 +359,10 @@ impl Reviewed {
     /// The step that this line is a part of, or else that the lines up to it
     /// lead to. The model does something else there.
     pub fn differs_in(&mut self, line: usize) -> usize {
-        for (step, one) in self.recorded.iter_mut().enumerate() {
-            let undone = one.undone.iter_mut().find(|one| one.line == Some(line));
-            if let Some(undone) = undone {
-                undone.differs = true;
-                return step;
-            }
+        let mut undone = self.undone.iter_mut();
+        if let Some(one) = undone.find(|one| one.said.line == Some(line)) {
+            one.said.differs = true;
+            return one.step;
         }
         let last = (self.recorded.iter()).rposition(|one| one.line.is_some_and(|at| at <= line));
         last.unwrap_or(0)
