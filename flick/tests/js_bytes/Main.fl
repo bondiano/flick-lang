@@ -1,0 +1,112 @@
+module App.Main exposing (main)
+
+import Bytes exposing (Bytes)
+import Host
+import List
+import Option
+import Platform
+import Result
+
+type error Refused = Refused String
+
+describe : Bytes ->{IO} String
+foreign describe from "./host.mjs" "describe"
+
+describe_all : List Bytes ->{IO} String
+foreign describe_all from "./host.mjs" "describeAll"
+
+describe_field : { name : String; data : Bytes } ->{IO} String
+foreign describe_field from "./host.mjs" "describeField"
+
+describe_optional : Option Bytes ->{IO} String
+foreign describe_optional from "./host.mjs" "describeOptional"
+  optional 0
+
+keep : Bytes ->{IO} Unit
+foreign keep from "./host.mjs" "keep"
+
+kept_now : Unit ->{IO} String
+foreign kept_now from "./host.mjs" "keptNow"
+  arity 0
+
+part : Unit ->{IO} Bytes
+foreign part from "./host.mjs" "part"
+  arity 0
+
+change : Unit ->{IO} Unit
+foreign change from "./host.mjs" "change"
+  arity 0
+
+pooled : Unit ->{IO} Bytes
+foreign pooled from "./host.mjs" "pooled"
+  arity 0
+
+data_view : Unit ->{IO} Bytes
+foreign data_view from "./host.mjs" "dataView"
+  arity 0
+
+parts : Unit ->{IO} List Bytes
+foreign parts from "./host.mjs" "parts"
+  arity 0
+
+maybe : Bool ->{IO} Option Bytes
+foreign maybe from "./host.mjs" "maybe"
+  nullable
+
+reason : JsValue -> String
+foreign pure reason from "./host.mjs" "reason"
+
+refused : JsValue -> Refused
+let refused thrown = Refused (reason thrown)
+
+give : String ->{IO; Refused} Bytes
+foreign give from "./host.mjs" "give"
+  catch refused
+
+give_later : String ->{Async; Refused} Bytes
+foreign give_later from "./host.mjs" "giveLater"
+  catch refused
+
+each_part : (Bytes -> Int) ->{IO} Int
+foreign each_part from "./host.mjs" "eachPart"
+
+// a pure function is called without a wrapper in release when it can be
+same : Bytes -> Bytes
+foreign pure same from inline "(bytes) => bytes"
+
+line : String -> String ->{Host.Console} Unit
+let line name value = Platform.stdout_line (name ++ "=" ++ value)
+
+shown : Bytes -> String
+let shown bytes = show (Bytes.to_list bytes)
+
+given : (Unit ->{Async, IO; Refused} Bytes) ->{Async, IO} String
+let given get =
+  try shown (get ()) with
+  | Refused why -> why
+
+main : Unit ->{Async, IO, Host.Console} Unit
+let main () =
+  let bytes = Result.with_default Bytes.empty (Bytes.from_list [1, 2, 3, 4])
+  let middle = Option.with_default Bytes.empty (Bytes.slice 1 3 bytes)
+  line "whole" (describe bytes)
+  line "slice" (describe middle)
+  line "empty" (describe Bytes.empty)
+  line "list" (describe_all [middle, bytes])
+  line "field" (describe_field { name = "part"; data = middle })
+  line "optional" (describe_optional (Some middle) ++ ", " ++ describe_optional None)
+  // the host writes to its copy, now and later
+  keep bytes
+  line "kept" (kept_now () ++ ", here " ++ shown bytes)
+  let got = part ()
+  let all = parts ()
+  let last = maybe true
+  line "callback" (show (each_part Bytes.length))
+  change ()
+  line "given" (shown got ++ " " ++ show (List.map Bytes.to_list all) ++ " " ++ show (Option.map Bytes.to_list last))
+  line "none" (show (Option.is_none (maybe false)))
+  line "pooled" (shown (pooled ()) ++ " " ++ describe (pooled ()))
+  line "view" (shown (data_view ()))
+  line "same" (shown (same middle))
+  for form <- ["tracking", "empty", "shared", "detached", "cut off", "cut off view", "words", "list"] do
+    line form (given (fun () -> give form) ++ " | " ++ given (fun () -> give_later form))
