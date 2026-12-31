@@ -18,11 +18,14 @@ export interface Problem {
 /** Runs a machine of `source` with the choices in `run`, both as JSON. */
 export type Simulate = (source: string, run: string, signal: AbortSignal) => Promise<string>;
 
+/** The answer of the program at `address` to a question, both as text. */
+export type AskProgram = (address: string, question: string, signal: AbortSignal) => Promise<string>;
+
 /** Shows a place of `source` in the editor beside the view. */
 export type Reveal = (source: string, start: Place, end: Place) => void;
 
 interface Update {
-  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "file" | "refused" | "resized";
+  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "file" | "refused" | "fed" | "unfed" | "resized";
   readonly number: number;
   readonly file: string;
   readonly text: string;
@@ -41,25 +44,42 @@ const LARGEST = 20_000_000;
 /** How far a pointer goes before a press is a drag. */
 const DRAG = 4;
 
+/** A key goes to this computer, or to another one in secret. */
+const allowed = (address: string): boolean => {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname } = new URL(address);
+  return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname));
+};
+
+interface ProgramQuestion {
+  readonly address: string;
+  readonly question: string;
+  readonly number: number;
+  readonly pause: number;
+}
+
 export class Host {
   /** What the types of the Flick module that it is passed to know it by. */
   declare readonly "~flick/brand": "Act.Host";
   readonly #root: HTMLElement;
   readonly #reveal: Reveal;
   readonly #simulate: Simulate;
+  readonly #askProgram: AskProgram;
   readonly #queue: Array<Update> = [];
   readonly #scope = new AbortController();
   readonly #pointers = new Map<number, { x: number; y: number }>();
   #wake: (() => void) | undefined;
   #running = new AbortController();
+  #following = new AbortController();
   #view: Viewport = start;
   #dragged = false;
   #seen = false;
 
-  constructor(root: HTMLElement, reveal: Reveal, simulate: Simulate) {
+  constructor(root: HTMLElement, reveal: Reveal, simulate: Simulate, askProgram: AskProgram) {
     this.#root = root;
     this.#reveal = reveal;
     this.#simulate = simulate;
+    this.#askProgram = askProgram;
     const { signal } = this.#scope;
     root.addEventListener("wheel", (event) => this.#wheel(event), { signal, passive: false });
     root.addEventListener("pointerdown", (event) => this.#down(event), { signal });
@@ -81,6 +101,7 @@ export class Host {
     signal.addEventListener("abort", () => {
       observer.disconnect();
       this.#running.abort();
+      this.#following.abort();
     });
   }
 
@@ -135,6 +156,27 @@ export class Host {
         this.#tell({ ...nothing, about: "stuck", number, reply: error instanceof Error ? error.message : String(error) });
       },
     );
+  }
+
+  /** Asks a running program after `pause` milliseconds; a later question ends the one before. */
+  askProgram({ address, question, number, pause }: ProgramQuestion): void {
+    this.leaveProgram();
+    const { signal } = this.#following = new AbortController();
+    const told = (about: "fed" | "unfed", reply: string): void => {
+      if (!signal.aborted) this.#tell({ ...nothing, about, number, reply });
+    };
+    const timer = setTimeout(() => {
+      if (!allowed(address)) return told("unfed", "the address is neither of this computer nor one with https");
+      this.#askProgram(address, question, signal).then(
+        (reply) => told("fed", reply),
+        (error: unknown) => told("unfed", error instanceof Error ? error.message : String(error)),
+      );
+    }, pause);
+    signal.addEventListener("abort", () => clearTimeout(timer));
+  }
+
+  leaveProgram(): void {
+    this.#following.abort();
   }
 
   chooseFile(): void {
@@ -243,6 +285,8 @@ export class Host {
 export const next = (host: Host, signal: AbortSignal): Promise<Update> => host.next(signal);
 export const showSource = (host: Host, source: string, start: Place, end: Place): void => host.showSource(source, start, end);
 export const runMachine = (host: Host, source: string, number: number, run: string): void => host.runMachine(source, number, run);
+export const askProgram = (host: Host, asked: ProgramQuestion): void => host.askProgram(asked);
+export const leaveProgram = (host: Host): void => host.leaveProgram();
 export const chooseFile = (host: Host): void => host.chooseFile();
 export const writeClipboard = (_: Host, text: string): void => void navigator.clipboard.writeText(text).catch(() => undefined);
 export const pane = (host: Host): { width: number; height: number } => host.pane();

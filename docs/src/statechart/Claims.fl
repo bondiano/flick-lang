@@ -166,17 +166,22 @@ let of_run ru facts =
 /// How much of a run is recorded. A command that was asked for is not one that
 /// was sent, and one that was sent is not one that succeeded.
 counted : Bool -> Seen -> String
-let counted ru { turns; rejected; commands; sent; late; redacted; open } =
+let counted ru { turns; rejected; commands; sent; late; undone; redacted; open } =
   let waiting =
     if open == [] then
       ""
     else
       let names = String.join ", " open
       tr ru " No recorded outcome settles \{names}." " Исхода нет в записи: \{names}."
+  let lost =
+    if undone == 0 then
+      ""
+    else
+      tr ru " Decisions that were not kept: \{undone}." " Решений, которые не сохранены: \{undone}."
   tr
     ru
-    "Turns \{turns}, refused \{rejected}; commands \{commands}, sent \{sent}; late outcomes \{late}; values left out \{redacted}.\{waiting}"
-    "Ходов \{turns}, отказов \{rejected}; команд \{commands}, отправлено \{sent}; опоздавших исходов \{late}; опущено значений \{redacted}.\{waiting}"
+    "Turns \{turns}, refused \{rejected}; commands \{commands}, sent \{sent}; late outcomes \{late}; values left out \{redacted}.\{lost}\{waiting}"
+    "Ходов \{turns}, отказов \{rejected}; команд \{commands}, отправлено \{sent}; опоздавших исходов \{late}; опущено значений \{redacted}.\{lost}\{waiting}"
 
 assumed : Bool -> String -> String
 let assumed ru one =

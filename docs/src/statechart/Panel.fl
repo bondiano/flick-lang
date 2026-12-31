@@ -8,6 +8,7 @@ import Chart exposing (Reading, guard_text, rules_of)
 import Fill exposing (held_by)
 import Found exposing (opener, overview, record)
 import Model exposing (Model, Picked(..))
+import Running exposing (follower, now)
 import Run exposing (Inner, Looked, Moment, Part, Step, Stopped, Waits)
 import Sim exposing (Goal(..), Shown, Sim)
 import Told exposing (coded, head, held, line, short, told)
@@ -387,7 +388,14 @@ let panel handle m reading =
     (box
       "fc-sim"
       (List.concat [
-        [opener handle m, runs handle m, notes m, overview handle m],
+        [
+          box "fc-moves" [opener handle m, given (not m.follow.open_) (follower handle m)],
+          given m.follow.open_ (follower handle m),
+          runs handle m,
+          now handle m,
+          notes m,
+          overview handle m,
+        ],
         body,
         [scenario handle m],
       ]))

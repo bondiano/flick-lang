@@ -50,7 +50,7 @@ export const PROGRAMS = [
     rt: true,
     budget: 9,
     effectFree: true,
-    unused: ["Machine/Inspect.js", "Machine/Spec.js", "Machine/System.js", "Machine/Trace.js"],
+    unused: ["Machine/Inspect.js", "Machine/Live.js", "Machine/Spec.js", "Machine/System.js", "Machine/Trace.js"],
   },
   // a browser client of a procedure keeps no Node server
   {

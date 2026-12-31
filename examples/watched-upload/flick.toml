@@ -4,6 +4,9 @@ schema-version = 1
 kind = "app"
 entry = "Shop.Main"
 
+[target.js]
+runtime = "effect"
+
 [tools]
 "flick/go" = ["go"]
 

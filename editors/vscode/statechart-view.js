@@ -1,4 +1,5 @@
 const REFRESH_DELAY_MS = 75;
+const ANSWER_LIMIT_MS = 10_000;
 
 function flickFile(document) {
   return document?.languageId === "flick" && document.uri.scheme === "file";
@@ -111,6 +112,25 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     }
   }
 
+  /** Asks a running program for the page, which may load nothing itself. */
+  async function ask({ number, address, question }) {
+    try {
+      const answer = await fetch(address, {
+        method: "POST",
+        body: question,
+        // the key goes to this address and to no other
+        redirect: "error",
+        signal: AbortSignal.timeout(ANSWER_LIMIT_MS),
+      });
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      post({ about: "fed", number, reply: await answer.text() });
+    } catch (error) {
+      // `fetch` says only that it failed, and has the reason as the cause
+      const cause = error?.cause;
+      post({ about: "unfed", number, why: cause?.code ?? cause?.message ?? reason(error) });
+    }
+  }
+
   function problems() {
     if (!document) return;
     const found = vscode.languages.getDiagnostics(document.uri).map(({ range, message }) => ({
@@ -178,6 +198,8 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
     } else if (message?.about === "simulate") {
       void simulate(message);
+    } else if (message?.about === "ask") {
+      void ask(message);
     }
   }
 

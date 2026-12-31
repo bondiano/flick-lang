@@ -6,24 +6,28 @@ module Act exposing (
   copy,
   fit,
   fold,
+  follow,
   key,
   key_of,
   give,
   input_id,
   lead,
   open_file,
+  open_live,
   put,
   select,
   serve,
   set_near,
   set_query,
   set_machine,
+  set_follow,
   simulate,
   switch,
   turn_to,
   zoom_by,
 )
 
+import Follow exposing (Follow)
 import Graph exposing (Place)
 import Model exposing (Model, Picked(..), Problem)
 import Review
@@ -39,8 +43,8 @@ type Host
 type alias Handle = { host : Host; port : Site.Port Model }
 
 /// `about` is `text`, `answer`, `failed`, `cursor`, `problems`, `ran`, `stuck`,
-/// `file`, `refused` or `resized`. An answer to a run has the `number` of its
-/// question.
+/// `file`, `refused`, `fed`, `unfed` or `resized`. An answer to a run, or of a
+/// program that is followed, has the `number` of its question.
 type alias Update = {
   about : String
   number : Int
@@ -50,6 +54,9 @@ type alias Update = {
   at : Place
   problems : List Problem
 }
+
+/// A question to a program, and the milliseconds before it.
+type alias Asked = { address : String; question : String; number : Int; pause : Int }
 
 foreign from "./host.ts" {
   /// The next thing that the page tells; it waits for one.
@@ -72,6 +79,13 @@ foreign from "./host.ts" {
   /// Lets the reader choose a file. Its text comes as `file`, or why there is
   /// none as `refused`.
   choose_file : Host ->{IO} Unit "chooseFile"
+    arity 1
+  /// Asks a running program. The answer comes as `fed` or `unfed` with the
+  /// number, and a later question ends this one.
+  ask_program : Host -> Asked ->{IO} Unit "askProgram"
+    arity 2
+  /// Asks nothing more.
+  leave_program : Host ->{IO} Unit "leaveProgram"
     arity 1
   write_clipboard : Host -> String ->{IO} Unit "writeClipboard"
     arity 2
@@ -211,6 +225,62 @@ let give handle choice =
 switch : Handle -> Int -> Action
 let switch handle line = put handle (Sim.switch line)
 
+/// Changes the form for a program to follow.
+set_follow : Handle -> (Follow -> Follow) -> Action
+let set_follow handle change = act (fun () -> update handle (Model.follow change))
+
+ask_next : Handle ->{IO} Unit
+let ask_next handle =
+  let pause = Follow.pause (Site.snapshot handle.port).follow
+  update handle (Model.follow Follow.asking)
+  let follow = (Site.snapshot handle.port).follow
+  ask_program handle.host {
+    address = follow.address
+    question = Follow.question follow
+    number = follow.asked
+    pause
+  }
+
+/// Follows the program of the form, or leaves it.
+follow : Handle -> Bool -> Action
+let follow handle on =
+  act (fun () ->
+    if on then
+      update handle (Model.follow Follow.start)
+      ask_next handle
+    else
+      update handle (Model.follow Follow.stop)
+      leave_program handle.host
+  )
+
+/// Goes to a machine of the program that is followed.
+open_live : Handle -> Follow.Machine -> Action
+let open_live handle one =
+  act (fun () ->
+    update handle (Model.open_live one)
+    ask handle
+  )
+
+/// Asks about what has come since the last question, unless the reader waits
+/// for another answer.
+refresh : Handle ->{IO} Unit
+let refresh handle =
+  let m = Site.snapshot handle.port
+  match Model.question m with
+  | Some question when m.sim.behind && not m.sim.waiting && not m.sim.refreshing ->
+    update handle (Model.lead Sim.refreshing)
+    run_machine handle.host m.text (Site.snapshot handle.port).sim.asked question
+  | _ -> ()
+
+/// Takes in the answer of the program, and asks for what comes after it.
+fed : Handle -> Update ->{IO} Unit
+let fed handle one =
+  if (Site.snapshot handle.port).follow.asked == one.number then
+    let change = if one.about == "fed" then Follow.took one.reply else Follow.failed one.reply
+    update handle (Model.fed change)
+    refresh handle
+    ask_next handle
+
 /// Lets the reader open what a search found or a program recorded.
 open_file : Handle -> Action
 let open_file handle = act (fun () -> choose_file handle.host)
@@ -315,5 +385,6 @@ let rec serve handle =
     if (Site.snapshot handle.port).picked != picked then uncover handle
   | "ran" | "stuck" -> ran handle one
   | "file" | "refused" -> opened handle one
+  | "fed" | "unfed" -> fed handle one
   | _ -> fit_now handle
   serve handle

@@ -431,6 +431,7 @@
         "commands": { "$ref": "#/$defs/count" },
         "sent": { "$ref": "#/$defs/count" },
         "late": { "$ref": "#/$defs/count" },
+        "undone": { "description": "Decisions that the program did not keep. Absent when there are none.", "$ref": "#/$defs/count" },
         "redacted": { "description": "Values that were left out.", "$ref": "#/$defs/count" },
         "open": {
           "description": "The attempts without a recorded outcome.",

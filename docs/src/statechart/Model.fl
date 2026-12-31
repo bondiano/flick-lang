@@ -11,13 +11,16 @@ module Model exposing (
   choose,
   drawing,
   edited,
+  fed,
   first,
   fold,
+  follow,
   item_box,
   key,
   lead,
   matching,
   neighbours,
+  open_live,
   pick,
   place_of,
   problem_at,
@@ -32,6 +35,7 @@ module Model exposing (
 )
 
 import Chart exposing (Arrow, Card, Chart, Label, Reading, Row)
+import Follow exposing (Follow)
 import Graph exposing (Drawing, Place, Range, Reply, Rule, Target(..))
 import Layout exposing (Box)
 import Review
@@ -71,6 +75,8 @@ type alias Model = {
   cursor : Option { text : String; at : Place }
   chart : Option Chart
   sim : Sim
+  /// The running program that the reader follows, whatever file they look at.
+  follow : Follow
 }
 
 first : Bool -> Model
@@ -92,6 +98,7 @@ let first ru = {
   cursor = None
   chart = None
   sim = Sim.first
+  follow = Follow.first
 }
 
 key : Drawing -> String
@@ -157,6 +164,7 @@ let edited file current m =
       current
       near = m.near
       sim = Sim.toggle m.sim.on Sim.first
+      follow = m.follow
     }
 
 /// The answer of the compiler about `text`, which the editor may not have any
@@ -202,6 +210,21 @@ let choose chosen m =
 /// Changes the run that the reader leads.
 lead : (Sim -> Sim) -> Model -> Model
 let lead change m = { ...m; sim = change m.sim }
+
+/// Changes what is followed.
+follow : (Follow -> Follow) -> Model -> Model
+let follow change m = { ...m; follow = change m.follow }
+
+/// Takes in what the followed program answers.
+fed : (Follow -> Follow) -> Model -> Model
+let fed change m =
+  let m = follow change m
+  let files = List.map (fun one -> (one.key, one.text)) m.follow.machines
+  lead (Sim.heard files) m
+
+/// Opens what a machine of the followed program has told.
+open_live : Follow.Machine -> Model -> Model
+let open_live one m = lead (Sim.follow one.key one.text) m
 
 /// Fills in the event of a picked rule next.
 aim : Picked -> Model -> Model
