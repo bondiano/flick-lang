@@ -45,6 +45,8 @@ Breakpoints (VM backend)
   :break <Module.fn|fn>  Stop on entry to a function
   :break <file.fl>:<n>   Stop on a line of a loaded file
   :break op <Effect.op>  Stop before a perform of an operation
+  :break machine <Module> [refused]
+                         Stop at each step of a machine, or at those it refuses
   :break error           Stop on a raised error or defect, before finalizers
   :breaks / :delete <n>  List breakpoints or remove one
   :continue / :abort     Run on, or end the phrase running its finalizers

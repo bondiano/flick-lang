@@ -98,6 +98,10 @@ pub(super) fn resolve_cli_target(
             effect: effect.clone(),
             op: op.clone(),
         },
+        BreakTarget::Machine { module, refused } => BreakpointSpec::Machine {
+            module: session.resolve_module_name(module),
+            refused: *refused,
+        },
     }))
 }
 

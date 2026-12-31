@@ -10,6 +10,7 @@ use std::ops::Deref;
 use flick_backend_support::Known;
 use flick_ir::{IrType, ItemKind, Lang, Module, Rep, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
+use serde::{Deserialize, Serialize};
 
 use super::adt::AdtShape;
 use super::adt_ptr::in_ptr_builder;
@@ -314,7 +315,7 @@ pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> Typ
 }
 
 /// A Go value representation more specific than erased `flickrt.Value`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum GoType {
     /// Native Go scalar (`int32`, `float64`, `bool`, `string`, fixed-width): already valid
     /// as a `flickrt.Value` without explicit conversion.

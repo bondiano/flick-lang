@@ -15,7 +15,7 @@ use super::emit_entry::{
 };
 use super::failure;
 use crate::codegen::{
-    GO_SUM, PACKAGES, Package, Unsupported, go_mod_with_deps, merge_go_sum, reachable_runtime,
+    GO_SUM, Output, PACKAGES, Package, RuntimeUse, Unsupported, go_mod_with_deps, merge_go_sum,
 };
 
 /// The name of the program that runs a project's tests.
@@ -92,15 +92,7 @@ pub(super) fn generate(
             &paths,
             &mut unsupported,
         ) {
-            add(
-                &mut result,
-                &data,
-                None,
-                LIB,
-                output.files,
-                &output.packages,
-                &output.go_imports,
-            );
+            add(&mut result, &data, None, LIB, output.into());
         }
     } else {
         let single_release = programs.len() == 1 && request.target.profile == Profile::Release;
@@ -115,15 +107,7 @@ pub(super) fn generate(
             ) else {
                 continue;
             };
-            add(
-                &mut result,
-                &data,
-                go,
-                name,
-                output.files,
-                &output.packages,
-                &output.go_imports,
-            );
+            add(&mut result, &data, go, name, output.into());
         }
     }
     finish_build(result, &data, unsupported)
@@ -152,51 +136,83 @@ fn finish_build(
     }
 }
 
+/// The Go files of a program and what they need.
+pub(super) struct Code {
+    /// By path in the Go module, without the text of a file that is written
+    /// apart.
+    pub files: Vec<(String, Option<String>)>,
+    /// The optional packages of the runtime it reaches.
+    pub packages: Vec<String>,
+    pub go_imports: BTreeSet<String>,
+    pub runtime: RuntimeUse,
+}
+
+impl From<Output> for Code {
+    fn from(output: Output) -> Self {
+        Self {
+            runtime: RuntimeUse::of_code(&output.files),
+            files: (output.files.into_iter())
+                .map(|(path, text)| (path, Some(text)))
+                .collect(),
+            packages: output.packages.into_iter().map(str::to_owned).collect(),
+            go_imports: output.go_imports,
+        }
+    }
+}
+
+/// The source `path` of the Go module `go/<name>`.
+pub(super) fn source(name: &str, path: &str, text: String) -> Artifact {
+    Artifact {
+        id: format!("go:go/{name}/{path}"),
+        path: format!("go/{name}/{path}"),
+        kind: ArtifactKind::Source,
+        bytes: text.into_bytes(),
+    }
+}
+
 /// The Go module `go/<name>` of a program, and (when `go` is `Some`) the step
 /// that builds it and the launch of its executable.
-fn add(
+pub(super) fn add(
     result: &mut BuildResult,
     data: &Data,
     go: Option<&Toolchain>,
     name: &str,
-    code: Vec<(String, String)>,
-    reached: &[&str],
-    go_imports: &BTreeSet<String>,
+    code: Code,
 ) {
     let dir = format!("go/{name}");
     let packages: Vec<&Package> = (PACKAGES.iter())
-        .filter(|p| reached.contains(&p.name))
+        .filter(|p| code.packages.iter().any(|name| name == p.name))
         .collect();
     let uses_go_deps = data.go_deps.keys().any(|dep| {
         let prefix = format!("{dep}/");
-        go_imports
+        code.go_imports
             .iter()
             .any(|imp| imp == dep || imp.starts_with(&prefix))
     });
     let mut files = vec![(
         "go.mod".to_owned(),
-        go_mod_with_deps(&packages, &data.go_deps),
+        Some(go_mod_with_deps(&packages, &data.go_deps)),
     )];
     let seed_sum = merge_go_sum(
         (!packages.is_empty()).then_some(GO_SUM),
         data.project_go_sum.as_deref(),
     );
     let capture_generated_go_sum = if let Some(sum) = seed_sum {
-        files.push(("go.sum".to_owned(), sum));
+        files.push(("go.sum".to_owned(), Some(sum)));
         false
     } else {
         // `go build -mod=mod` generates `go.sum` when imported `[target.go.dependencies]`
         // are present and no runtime or project `go.sum` was seeded.
         uses_go_deps
     };
-    let runtime = reachable_runtime(&code, &packages);
+    let runtime = code.runtime.files(&packages);
     let package_files = packages.iter().flat_map(|p| p.files);
-    files.extend(package_files.map(|(p, c)| ((*p).to_owned(), (*c).to_owned())));
-    files.extend(code);
+    files.extend(package_files.map(|(p, c)| ((*p).to_owned(), Some((*c).to_owned()))));
+    files.extend(code.files);
     files.extend(
         runtime
             .into_iter()
-            .map(|(p, c)| (format!("flickrt/{p}"), c.to_owned())),
+            .map(|(p, c)| (format!("flickrt/{p}"), Some(c.to_owned()))),
     );
     let inputs = go.map(|_| {
         files
@@ -206,12 +222,7 @@ fn add(
     });
     result
         .artifacts
-        .extend(files.into_iter().map(|(path, contents)| Artifact {
-            id: format!("go:{dir}/{path}"),
-            path: format!("{dir}/{path}"),
-            kind: ArtifactKind::Source,
-            bytes: contents.into_bytes(),
-        }));
+        .extend((files.into_iter()).filter_map(|(path, text)| Some(source(name, &path, text?))));
     if let (Some(go), Some(inputs)) = (go, inputs) {
         push_build_and_launch(
             result,
@@ -353,16 +364,18 @@ mod tests {
             diagnostics: vec![],
         };
         let imports: BTreeSet<String> = go_imports.iter().map(|&s| s.to_owned()).collect();
-        add(
-            &mut result,
-            data,
-            Some(&test_go_tool()),
-            "main",
-            code,
-            reached,
-            &imports,
-        );
+        let code = code_of(code, reached, imports);
+        add(&mut result, data, Some(&test_go_tool()), "main", code);
         result
+    }
+
+    fn code_of(files: Vec<(String, String)>, packages: &[&str], imports: BTreeSet<String>) -> Code {
+        Code {
+            runtime: RuntimeUse::of_code(&files),
+            files: files.into_iter().map(|(p, c)| (p, Some(c))).collect(),
+            packages: packages.iter().map(|&p| p.to_owned()).collect(),
+            go_imports: imports,
+        }
     }
 
     #[test]
@@ -445,7 +458,8 @@ mod tests {
             launches: vec![],
             diagnostics: vec![],
         };
-        add(&mut res, &data, None, LIB, code, &[], &BTreeSet::new());
+        let code = code_of(code, &[], BTreeSet::new());
+        add(&mut res, &data, None, LIB, code);
         assert!(res.steps.is_empty(), "expected no steps: {:?}", res.steps);
         assert!(
             res.launches.is_empty(),

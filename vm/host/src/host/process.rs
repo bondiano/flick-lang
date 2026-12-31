@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use flick_core::ir::Lit;
 use flick_core::ir::memory::HostServiceIntrinsic;
 
+use flick_vm_core::storage_bytes::MEMORY_LOG;
 use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::hooks::VmHooks;
 use flick_vm_stdlib::primitives::duration_sleep_nanos;
@@ -221,6 +222,8 @@ fn spawn_pipeline(specs: &[SingleCmd]) -> Result<Vec<Child>, io::Error> {
         let last = idx + 1 == specs.len();
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args);
+        // a Flick program this one starts writes no log over this one's
+        cmd.env_remove(MEMORY_LOG);
         if let Some(dir) = &spec.cwd {
             cmd.current_dir(dir);
         }

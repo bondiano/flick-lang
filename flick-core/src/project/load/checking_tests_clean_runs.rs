@@ -1,6 +1,7 @@
 //! Edits after which a kept answer once stood although a run without a cache
 //! gives another one.
 
+use super::line_edits::modules;
 use super::*;
 use crate::project::TargetOverride;
 use crate::source::Span;
@@ -360,6 +361,40 @@ fn the_error_of_an_application_moves_with_it() {
         let said = as_clean_runs(&[step(mode, HIGH), step(mode, LOW)]);
         assert!(!said[0].is_empty() && said[0] != said[1], "{said:?}");
     }
+}
+
+/// The part of a module above an application is checked under the module's own
+/// name, and its readers must not get that part for all of the module.
+#[test]
+fn a_module_that_applies_modules_in_its_middle_is_seen_whole() {
+    macro_rules! files {
+        ($seed:literal) => {
+            &[
+                ("A/Contracts.fl", "module A.Contracts exposing (Input, Output)\ntype module Input =\n  seed : Int\ntype module Output =\n  answer : Int\n"),
+                ("A/Argument.fl", concat!("module A.Argument exposing (seed)\nseed : Int\nlet seed = ", $seed, "\n")),
+                ("A/Factory.fl", "module A.Factory exposing (Make, MakeMore, answer)\noffset : Int\nlet offset = 1\nmodule Make(K : A.Contracts.Input) : A.Contracts.Output =\n  answer : Int\n  let answer = offset + K.seed\nmodule Example = Make(A.Argument)\nincrement : Int\nlet increment = Example.answer - 40\nmodule MakeMore(K : A.Contracts.Input) : A.Contracts.Output =\n  answer : Int\n  let answer = offset + increment + K.seed\nanswer : Int\nlet answer = Example.answer\n"),
+                ("A/Instances.fl", "module A.Instances exposing (Chosen, More)\nmodule Chosen = A.Factory.Make(A.Argument)\nmodule More = A.Factory.MakeMore(A.Argument)\n"),
+                ("A/Use.fl", "module A.Use exposing (all)\nimport A.Factory as Factory\nimport A.Instances.Chosen as Chosen\nimport A.Instances.More as More\nall : Int\nlet all = Factory.answer + Chosen.answer + More.answer\n"),
+            ]
+        };
+    }
+    const FILES: Files = files!("41");
+    const EDITED: Files = files!("42");
+    for mode in [Mode::Analyze, Mode::Check, Mode::Compile] {
+        let said = as_clean_runs(&[FILES, EDITED, FILES].map(|files| step(mode, files)));
+        assert_eq!(clean(&said), [true; 3], "{said:?}");
+    }
+}
+
+#[test]
+fn programs_of_applied_modules_are_said_as_by_a_clean_run() {
+    let files = modules("flick-model/tests/modules", "/p/src");
+    let roots: Vec<PathBuf> = files.keys().cloned().collect();
+    let host = Memory(files);
+    let found = |cache| said_for(&host, &roots, Mode::Compile, cache, 0, |_| {});
+    let clean = found(None);
+    assert!(clean.0.is_empty(), "{:?}", clean.0);
+    assert_eq!(found(Some(&mut ModuleCache::default())), clean);
 }
 
 #[test]

@@ -100,6 +100,7 @@ mod operands;
 mod opt_builtin;
 mod opt_repr;
 mod order;
+pub mod outline;
 mod own;
 mod pattern;
 mod pattern_or;
@@ -146,6 +147,7 @@ mod tuple;
 mod tuple_emit;
 mod tuple_subst;
 mod typed;
+pub mod units;
 
 pub(crate) use adt_derive::{DerivedInstances, derived_instances};
 pub use compile::{go, go_release};
@@ -158,7 +160,7 @@ pub use inspect::{go_module, go_module_release};
 pub use list_conv::{ListConvDirection, ListConversionSite};
 pub use main_file::OPTIONAL;
 pub use runtime::{
-    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps, merge_go_sum,
+    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, RuntimeUse, go_mod, go_mod_with_deps, merge_go_sum,
     reachable_runtime,
 };
 pub(crate) use scalar_ops::is_scalar_method_head;

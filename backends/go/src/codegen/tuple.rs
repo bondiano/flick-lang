@@ -6,6 +6,7 @@ use std::fmt::Write;
 use flick_backend_support::Known;
 use flick_ir::{Constructor, IrType, Lang, Rep};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtShape, align_up, native_size_align};
 use super::arith::Native;
@@ -67,7 +68,7 @@ pub(super) fn ord_con_of(lang: &Known, c: &Constructor) -> Option<OrdCon> {
 }
 
 /// One element slot in a concrete `TupleShape` (including boxed `flickrt.Value`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum TupleSlot {
     Value,
     Scalar(Native),
@@ -299,7 +300,7 @@ impl TupleSlot {
 }
 
 /// Concrete Go struct layout of a non-empty tuple `(T0, T1, ...)`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct TupleShape {
     pub(super) fields: Vec<TupleSlot>,
 }
