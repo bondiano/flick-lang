@@ -2,13 +2,14 @@
 //! closure provenance, and structural fingerprinting for suspension analysis.
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use crate::fast_hash::FastSet;
 use std::io::{self, Write};
+use std::iter;
 
 use flick_ir::memory::{
     Block, CodeId, Exit, Function, Instruction, Intrinsic, Local, Operation, Program,
 };
+
+use crate::fast_hash::FastSet;
 
 use super::arm::{count_block_instructions, is_cleanup_intrinsic};
 
@@ -21,6 +22,66 @@ pub(crate) struct PreorderSite<'a> {
     pub unwind_targets: Vec<usize>,
     /// Whether this instruction sits inside a cleanup scope within this function.
     pub inside_cleanup: bool,
+    /// The closures that this instruction runs, by the locals that hold them.
+    closures: Vec<(Local, Known<'a>)>,
+}
+
+/// The code of a closure with the locals that it captures.
+type Known<'a> = (CodeId, &'a [Local]);
+
+impl<'a> PreorderSite<'a> {
+    /// The closure that `local` holds here, when it is known.
+    pub fn closure(&self, local: Local) -> Option<Known<'a>> {
+        self.closures
+            .iter()
+            .find_map(|&(l, known)| (l == local).then_some(known))
+    }
+
+    /// The code that runs here, by its number or as a closure that is known.
+    fn callees(&self) -> impl Iterator<Item = CodeId> + '_ {
+        let direct = match self.instr {
+            Instruction::Let {
+                value:
+                    Operation::Call { code, .. }
+                    | Operation::Loop { code, .. }
+                    | Operation::Within { code, .. }
+                    | Operation::WithOwnerEvidence { code, .. }
+                    | Operation::FunctionBoundary { code, .. }
+                    | Operation::GenerateStrict { code, .. },
+                ..
+            } => Some(*code),
+            _ => None,
+        };
+        direct
+            .into_iter()
+            .chain(self.closures.iter().map(|(_, (code, _))| *code))
+    }
+}
+
+/// The closures in scope. Two branches give the same number to locals of their
+/// own, so a branch takes what it binds with it.
+type Scope<'a> = BTreeMap<Local, Known<'a>>;
+
+fn rebind<'a>(scope: &mut Scope<'a>, local: Local, known: Option<Known<'a>>) -> Option<Known<'a>> {
+    match known {
+        Some(known) => scope.insert(local, known),
+        None => scope.remove(&local),
+    }
+}
+
+/// The locals whose closures `op` runs.
+fn run_by(op: &Operation) -> Vec<Local> {
+    match op {
+        Operation::Handle { body, effects, .. } => iter::once(*body)
+            .chain(
+                effects
+                    .iter()
+                    .flat_map(|e| e.operations.iter().map(|op| op.function)),
+            )
+            .collect(),
+        Operation::Apply { function, .. } => vec![*function],
+        _ => Vec::new(),
+    }
 }
 
 /// A unary wrapper closure (`[self, arg]` -> `Perform { effect, op, dicts: [], args: [arg] }`)
@@ -29,28 +90,6 @@ pub(crate) struct PreorderSite<'a> {
 pub(crate) struct PerformWrapper {
     pub effect: String,
     pub op: String,
-}
-
-pub(crate) fn collect_known_closures(block: &Block) -> BTreeMap<Local, (CodeId, Vec<Local>)> {
-    let mut out = BTreeMap::new();
-    collect_known_closures_rec(block, &mut out);
-    out
-}
-
-fn collect_known_closures_rec(block: &Block, out: &mut BTreeMap<Local, (CodeId, Vec<Local>)>) {
-    for instr in &block.instructions {
-        if let Instruction::Let {
-            binding,
-            value: Operation::Closure { code, captures },
-        } = instr
-        {
-            out.insert(*binding, (*code, captures.clone()));
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_known_closures_rec(then_, out);
-        collect_known_closures_rec(else_, out);
-    }
 }
 
 pub(crate) fn detect_perform_wrappers(program: &Program) -> BTreeMap<CodeId, PerformWrapper> {
@@ -100,7 +139,14 @@ pub(crate) fn collect_preorder_sites(block: &Block) -> Vec<PreorderSite<'_>> {
     let mut out = Vec::new();
     let mut unwind = Vec::new();
     let mut idx = 0usize;
-    collect_preorder_rec(block, &mut idx, &mut unwind, false, &mut out);
+    collect_preorder_rec(
+        block,
+        &mut idx,
+        &mut unwind,
+        false,
+        &mut Scope::new(),
+        &mut out,
+    );
     out
 }
 
@@ -109,13 +155,24 @@ fn collect_preorder_rec<'a>(
     idx: &mut usize,
     unwind: &mut Vec<usize>,
     mut inside_cleanup: bool,
+    scope: &mut Scope<'a>,
     out: &mut Vec<PreorderSite<'a>>,
 ) {
     let saved_unwind = unwind.len();
+    let mut outer = Vec::new();
     for instr in &block.instructions {
         let cur = *idx;
         *idx += 1;
-        if let Instruction::Let { value, .. } = instr {
+        let mut closures = Vec::new();
+        if let Instruction::Let { binding, value } = instr {
+            closures = (run_by(value).into_iter())
+                .filter_map(|local| Some((local, *scope.get(&local)?)))
+                .collect();
+            let made = match value {
+                Operation::Closure { code, captures } => Some((*code, &captures[..])),
+                _ => None,
+            };
+            outer.push((*binding, rebind(scope, *binding, made)));
             if matches!(value, Operation::Within { .. })
                 || matches!(value, Operation::Intrinsic { kind, .. } if is_cleanup_intrinsic(*kind))
             {
@@ -136,13 +193,17 @@ fn collect_preorder_rec<'a>(
             instr,
             unwind_targets: unwind.clone(),
             inside_cleanup,
+            closures,
         });
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_preorder_rec(then_, idx, unwind, inside_cleanup, out);
-        collect_preorder_rec(else_, idx, unwind, inside_cleanup, out);
+        collect_preorder_rec(then_, idx, unwind, inside_cleanup, scope, out);
+        collect_preorder_rec(else_, idx, unwind, inside_cleanup, scope, out);
     }
     unwind.truncate(saved_unwind);
+    for (local, known) in outer.into_iter().rev() {
+        rebind(scope, local, known);
+    }
 }
 
 pub(crate) fn compute_preorder_liveness(func: &Function) -> Vec<Vec<Local>> {
@@ -231,55 +292,13 @@ pub(crate) fn function_has_cleanup(block: &Block) -> bool {
 pub(crate) fn collect_all_direct_callees(program: &Program) -> BTreeMap<CodeId, BTreeSet<CodeId>> {
     let mut map = BTreeMap::new();
     for (&code, func) in &program.functions {
-        let closures = collect_known_closures(&func.body);
         let mut set = BTreeSet::new();
-        collect_callees_block(&func.body, &closures, &mut set);
+        for site in collect_preorder_sites(&func.body) {
+            set.extend(site.callees());
+        }
         map.insert(code, set);
     }
     map
-}
-
-fn collect_callees_block(
-    block: &Block,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
-    out: &mut BTreeSet<CodeId>,
-) {
-    for instr in &block.instructions {
-        if let Instruction::Let { value, .. } = instr {
-            match value {
-                Operation::Call { code, .. }
-                | Operation::Loop { code, .. }
-                | Operation::Within { code, .. }
-                | Operation::WithOwnerEvidence { code, .. }
-                | Operation::FunctionBoundary { code, .. }
-                | Operation::GenerateStrict { code, .. } => {
-                    out.insert(*code);
-                }
-                Operation::Handle { body, effects, .. } => {
-                    if let Some(&(c, _)) = closures.get(body) {
-                        out.insert(c);
-                    }
-                    for eff in effects {
-                        for op in &eff.operations {
-                            if let Some(&(c, _)) = closures.get(&op.function) {
-                                out.insert(c);
-                            }
-                        }
-                    }
-                }
-                Operation::Apply { function, .. } => {
-                    if let Some(&(c, _)) = closures.get(function) {
-                        out.insert(c);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_callees_block(then_, closures, out);
-        collect_callees_block(else_, closures, out);
-    }
 }
 
 struct FnvWriter(u64);
@@ -306,18 +325,22 @@ pub(crate) fn fingerprint_function(func: &Function) -> u64 {
 
 pub(crate) fn collect_root_codes(
     program: &Program,
-    closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
+    sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
 ) -> BTreeSet<CodeId> {
     let mut handle_bodies = FastSet::default();
     let mut called_by_other = FastSet::default();
-    for (&code, func) in &program.functions {
-        collect_root_facts_block(
-            &func.body,
-            code,
-            &closures_by_fn[&code],
-            &mut handle_bodies,
-            &mut called_by_other,
-        );
+    for (&owner, sites) in sites_by_fn {
+        for site in sites {
+            if let Instruction::Let {
+                value: Operation::Handle { body, .. },
+                ..
+            } = site.instr
+            {
+                handle_bodies.extend(site.closure(*body).map(|(code, _)| code));
+            } else {
+                called_by_other.extend(site.callees().filter(|&code| code != owner));
+            }
+        }
     }
     let mut roots: BTreeSet<CodeId> = program.globals.iter().map(|g| g.initializer).collect();
     for &code in program.functions.keys() {
@@ -326,47 +349,4 @@ pub(crate) fn collect_root_codes(
         }
     }
     roots
-}
-
-fn collect_root_facts_block(
-    block: &Block,
-    owner: CodeId,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
-    handle_bodies: &mut FastSet<CodeId>,
-    called_by_other: &mut FastSet<CodeId>,
-) {
-    for instr in &block.instructions {
-        let Instruction::Let { value, .. } = instr else {
-            continue;
-        };
-        match value {
-            Operation::Handle { body, .. } => {
-                if let Some(&(body_code, _)) = closures.get(body) {
-                    handle_bodies.insert(body_code);
-                }
-            }
-            Operation::Call { code, .. }
-            | Operation::Loop { code, .. }
-            | Operation::Within { code, .. }
-            | Operation::WithOwnerEvidence { code, .. }
-            | Operation::FunctionBoundary { code, .. }
-            | Operation::GenerateStrict { code, .. } => {
-                if *code != owner {
-                    called_by_other.insert(*code);
-                }
-            }
-            Operation::Apply { function, .. } => {
-                if let Some(&(callee, _)) = closures.get(function)
-                    && callee != owner
-                {
-                    called_by_other.insert(callee);
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_root_facts_block(then_, owner, closures, handle_bodies, called_by_other);
-        collect_root_facts_block(else_, owner, closures, handle_bodies, called_by_other);
-    }
 }

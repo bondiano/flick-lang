@@ -401,6 +401,7 @@ codegen/record_identity_std
 codegen/record_ffi
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 
 stdlib/lists

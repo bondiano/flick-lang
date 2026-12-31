@@ -311,3 +311,55 @@ let main () = scope s {
 ";
     assert_source_returns_string_matching_reference(src, "\"interrupted\"", 1_000_000);
 }
+
+/// Both branches of an `if` number their locals from the same one, so what one
+/// of them binds says nothing about the other.
+#[test]
+fn the_operations_of_two_branches_have_their_own_arms() {
+    let source = "\
+module App.Main exposing (main)
+
+service Left =
+  left : Int ->{} Int
+
+service Right =
+  right : Int ->{} Int
+  far : Int ->{} Int
+
+effect Stop =
+  abort stop : forall a. Int ->{} a
+
+services : Int -> Int
+let services n =
+  try if n == 3 then Left.left n else Right.right n with
+  | Left.left q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+operations : Int -> Int
+let operations n =
+  try (if n == 3 then Right.far n else Right.right n) + 1 with
+  | Right.far q -> q + 1000
+  | Right.right q -> q + 10
+
+ended : Int -> Int
+let ended n =
+  try (if n == 3 then Stop.stop n else Right.right n) + 1 with
+  | Stop.stop q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+given : (Int -> Int) -> Int -> Int
+let given next n =
+  try (if n == 3 then next n else Right.right n) + 1 with
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+main : Unit -> String
+let main () =
+  let all = fun n -> \"\\{services n} \\{operations n} \\{ended n} \\{given (+ 1000) n}\"
+  \"\\{all 3}, \\{all 4}\"
+";
+    let expected = "\"1003 1004 1003 1004, 14 15 15 15\"";
+    assert_source_returns_string_matching_reference(source, expected, 100_000);
+}

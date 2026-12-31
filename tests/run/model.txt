@@ -156,6 +156,7 @@ codegen/record_constructor
 codegen/mutual_rec_arity
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 stdlib/effect/mutable_ref
 stdlib/effect/optic_parts
