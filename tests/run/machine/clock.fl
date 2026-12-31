@@ -93,6 +93,10 @@ tardy : Clock Unit
 let tardy =
   Clock.virtual { epoch = 1700000000; moments = [40]; horizon = 100; timers = 3; late = true }
 
+endless : Clock Unit
+let endless =
+  Clock.virtual { epoch = 0; moments = []; horizon = 2147483647; timers = 2; late = false }
+
 shown : List (String, Int)
 let shown =
   [("only a choice moves the time", 0)]
@@ -142,6 +146,8 @@ let shown =
       Now Advance,
       Now Advance,
     ]
+    ++ [("no time is after the last one", 0)]
+    ++ after endless [Set 2147483647, Set 1, Now Advance, Now (Fire First), Now Advance]
     ++ [("the clock goes on past a timer", 0)]
     ++ after tardy [
       Set 10,

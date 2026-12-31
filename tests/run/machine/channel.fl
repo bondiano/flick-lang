@@ -22,12 +22,12 @@ service Depot =
 type Seen = Sent | NoNumber Int | Took Answer | Stale Int | Forged
 
 /// The shop asks for three pieces.
-reserve : Int ->{Depot; Exhausted} Seen
-let reserve attempt =
+ask : Work -> Int ->{Depot; Exhausted} Seen
+let ask operation attempt =
   Depot.send {
     sender = Shop
     recipient = Store
-    operation = Reserve
+    operation
     attempt
     command = 0
     body = 3
@@ -45,8 +45,9 @@ let look attempt =
   else
     Took body
 
-/// What the shop does, and what happens on the way.
-type Step = Ask | Look | Forge | Way (Choice Answer)
+/// What the shop does, and what happens on the way. `Again` is the request
+/// that it sent, and `Free` another one with the same number.
+type Step = Ask | Again | Free | Look | Forge | Way (Choice Answer)
 
 type alias Way note = Channel Party Work Int Answer note
 
@@ -104,8 +105,14 @@ let after way steps =
     match left with
     | [] -> []
     | [Ask, ...rest] ->
-      let ran = run way session (fun () -> reserve (attempt + 1))
+      let ran = run way session (fun () -> ask Reserve (attempt + 1))
       line way ran ++ go (attempt + 1) ran.session rest
+    | [Again, ...rest] ->
+      let ran = run way session (fun () -> ask Reserve attempt)
+      line way ran ++ go attempt ran.session rest
+    | [Free, ...rest] ->
+      let ran = run way session (fun () -> ask Release attempt)
+      line way ran ++ go attempt ran.session rest
     | [Look, ...rest] ->
       let ran = run way session (fun () -> look attempt)
       line way ran ++ go attempt ran.session rest
@@ -160,6 +167,8 @@ let shown =
       Way (Create First Gone),
       Ask,
     ]
+    ++ [("two requests of one number", 0)]
+    ++ after two [Ask, Again, Free, Way (Create Second Held), Way (Deliver First), Look, Look]
     ++ [("from a stranger", 0)]
     ++ after two [Ask, Forge, Look, Look]
     ++ [("in order, and one is lost", 0)]

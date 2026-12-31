@@ -32,6 +32,11 @@ at once, too late and no more 0
   woken by 3
   now 40
   cannot happen 0
+no time is after the last one 0
+  set 1
+  set 2
+  now 1
+  cannot happen 0
 the clock goes on past a timer 0
   set 1
   now 10

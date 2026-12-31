@@ -430,6 +430,9 @@ The search finds the values of `Choice` by itself and tries them in every state.
   the same answers up to that place, and nothing happens twice. Two sessions
   that show the same in `observe` are still two states when they go on in
   different ways.
+- These answers are of one client. When a second one calls the same service while
+  the first waits, give each a `before` of its own beside the same `now`:
+  `{ now = service.now; before = mine }`.
 - For two services in one step, keep the states of both in one record.
   `Service.operation_at` and `Service.choice_at` take an operation and a choice
   of one of them to its field. Services of one kind have a field each, so
@@ -621,6 +624,8 @@ others at most. `Channel.bounded` loses nothing and delivers in any order.
   no room, the one asked keeps its request and no copy comes.
 - `send` fails with `Exhausted` for an attempt after the last of `attempts`. No
   number comes twice for want of new ones.
+- An answer is from the one that was asked. The model has no choice for a message of
+  somebody else.
 - The channel hands over old answers and copies as they are. Whether one is still
   wanted is for the client to see, and that is what the spec checks.
 - What the one asked has open does not depend on what the client thinks of it.
@@ -754,8 +759,10 @@ spec TimedRules for Upload {
   the client looks. Without one of them the client may wait for ever.
 - A timer that is due after `horizon` never goes off, and a client that reads the
   time sees only the `moments` and the times at which a timer is due. What was
-  `verified` is so for these runs. It is so for all runs when no timer can be due
-  after `horizon` and the client decides nothing by the time that it reads.
+  `verified` is so for these runs and no others.
+- Whatever else happens, happens at one of these times too. An answer that comes
+  between two deadlines, and sets a timer or cancels one, is tried only when
+  `moments` has a time there.
 
 Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
 are in the actions, so `flick spec replay` goes through the same ones.
@@ -876,7 +883,7 @@ spec KeptRules for Upload {
 | - | - |
 | `turns` | so many turns of the client are stored in all; then `commit` fails with `Unwritten` |
 | `crashes` | so often the client ends at most |
-| `rivals` | so many turns of others come at most; they change the revision and not the state |
+| `rivals` | so many turns of others come at most; they change the revision and never the state, so no check finds what a client does with a state that it does not expect |
 | `failures` | whether the store may be unable to write a turn, as when it has no encoding |
 
 | Choice | What happens |
@@ -895,11 +902,16 @@ spec KeptRules for Upload {
   client. So do the turns that were handed over: the store may take one later, also
   after `Unacknowledged` and after the end of the client. What waited for an answer
   is gone.
+- A turn is another one as soon as anything in it differs. When a client gives a new
+  turn the `id` of one that it handed over before, the store may still take the old
+  one, and the client gets `Stored` for a turn that is not stored.
 - After `Unacknowledged` nobody knows. `find` gives the revision when the turn is
   stored already, and `None` does not say that it never will be. A turn with the same
   `id` is not stored twice: the store answers `Stored`.
 - `Conflict` and `Unwritten` leave the state, the revision and the commands as they
-  were. The client goes on from the state before its step.
+  were. The client goes on from the state before its step. A turn that is stored is
+  not refused, but one that was handed over twice may be: `Unwritten` for the second
+  time, and the first one is stored later.
 - `pending` gives the commands that nobody confirmed, `sent` marks one, and
   `confirmed` drops one. That a turn is stored once does not say that its commands
   arrive once: a client that ends between `Send` and `sent` sends the command again,

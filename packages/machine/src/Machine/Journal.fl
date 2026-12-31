@@ -16,6 +16,7 @@ module Machine.Journal exposing (
   Outcome(..),
   Place(..),
   Save(..),
+  Stage(..),
   Turn,
   Unacknowledged(..),
   Unwritten(..),
@@ -44,7 +45,7 @@ type Save =
   | Conflict
 
 /// Nothing of the turn is in the store: it has no encoding, or the store is
-/// full.
+/// full. When the same turn was handed over before, that one may still come in.
 type error Unwritten = Unwritten
 
 /// Nobody knows whether the store has the turn, or will have it. `find` tells
@@ -72,6 +73,15 @@ type alias Loaded state = {
 /// What the store said of a turn.
 type Outcome = Saved Save | Refused | Lost
 
+/// How far the turn is that the client waits for.
+type Stage =
+  /// The store did not look at it.
+  | Asked
+  /// It did, and the answer is on its way.
+  | Decided Outcome
+  /// The client can read the answer.
+  | Answered Outcome
+
 type alias Kept input state command = {
   /// How many turns were stored, those of others among them.
   revision : Int
@@ -80,15 +90,11 @@ type alias Kept input state command = {
   log : List (Int, Int)
   /// The commands that nobody confirmed, in the order of their turns.
   outbox : List (Intent command)
-  /// Turns that were handed over. The store may still take them, also when
-  /// nobody waits for it.
+  /// Turns that were handed over and that nobody waits for any more. The store
+  /// may still take them.
   asked : List (Turn input state command)
-  /// The turn that the client waits for, by its `id` and its `revision`.
-  waits : Option (Int, Int)
-  /// What the store decided, on its way to the client.
-  decided : Option Outcome
-  /// What the client can read.
-  answer : Option Outcome
+  /// The turn that the client waits for.
+  call : Option { turn : Turn input state command; stage : Stage }
   /// How often the client ended.
   crashes : Int
   /// How many turns of others came.
@@ -189,9 +195,7 @@ let atomic limits =
       log = []
       outbox = []
       asked = []
-      waits = None
-      decided = None
-      answer = None
+      call = None
       crashes = 0
       rivals = 0
     }
@@ -217,7 +221,7 @@ let atomic limits =
       stored = List.map (fun (id, _) -> id) kept.log
       unsent = List.filter (not _.sent) kept.outbox |> List.map name_of
       sent = List.filter .sent kept.outbox |> List.map name_of
-      asked = List.map .id kept.asked
+      asked = List.map .id (kept.asked ++ awaited kept)
       crashes = kept.crashes
     }
     actions = {
@@ -246,17 +250,14 @@ commit :
   Turn input state command ->
   Told input state command note (Errors {Unwritten, Unacknowledged}) Save
 let commit kept turn =
-  let call = Some (turn.id, turn.revision)
-  let read = { ...kept; waits = None; answer = None }
-  if kept.waits != call then
-    let others = List.filter (fun other -> Some (other.id, other.revision) != call) kept.asked
-    Service.leaves { ...read; asked = others ++ [turn]; waits = call; decided = None }
-  else
-    match kept.answer with
-    | None -> Service.waits kept
-    | Some (Saved save) -> Service.returns read save
-    | Some Refused -> failed read Unwritten
-    | Some Lost -> failed read Unacknowledged
+  match kept.call with
+  | Some call when call.turn == turn ->
+    match call.stage with
+    | Answered (Saved save) -> Service.returns { ...kept; call = None } save
+    | Answered Refused -> failed { ...kept; call = None } Unwritten
+    | Answered Lost -> failed { ...kept; call = None } Unacknowledged
+    | Asked | Decided _ -> Service.waits kept
+  | _ -> Service.leaves { ...left kept; call = Some { turn; stage = Asked } }
 
 failed :
   Kept input state command ->
@@ -264,61 +265,83 @@ failed :
   Told input state command note (Errors {Unwritten, Unacknowledged}) Save
 let failed = Service.fails
 
+/// The turn of the call that the store did not look at.
+awaited : Kept input state command -> List (Turn input state command)
+let awaited kept =
+  match kept.call with
+  | Some { turn; stage = Asked } -> [turn]
+  | _ -> []
+
+/// Nobody waits any more, and the store may still take the turn. Of two that
+/// are the same it takes one.
+left : Kept input state command -> Kept input state command
+let left kept =
+  let others = List.filter (fun turn -> not (List.any (== turn) kept.asked)) (awaited kept)
+  { ...kept; call = None; asked = kept.asked ++ others }
+
 happened : Limits -> Kept input state command -> Choice -> Option (Kept input state command)
 let happened limits kept choice =
-  match choice with
-  | Decide place ->
-    taken place kept.asked
-    |> Option.map (fun (turn, asked) -> decided limits { ...kept; asked } turn)
-  | Refuse place when limits.failures ->
-    taken place kept.asked
-    |> Option.map (fun (turn, asked) -> told turn Refused { ...kept; asked })
-  | Answer when kept.decided != None && kept.answer == None ->
-    Some { ...kept; decided = None; answer = kept.decided }
-  | Lose when kept.waits != None && kept.answer == None ->
-    Some { ...kept; decided = None; answer = Some Lost }
-  | Crash when kept.crashes < limits.crashes ->
-    Some { ...kept; waits = None; decided = None; answer = None; crashes = kept.crashes + 1 }
-  | Overtake when kept.rivals < limits.rivals ->
+  match (choice, kept.call) with
+  | (Decide place, _) -> looked place kept |> Option.map (decided limits kept)
+  | (Refuse place, _) when limits.failures ->
+    match looked place kept with
+    | Some (turn, told) when not (is_stored turn kept) -> Some (told Refused)
+    | _ -> None
+  | (Answer, Some { turn; stage = Decided outcome }) ->
+    Some { ...kept; call = Some { turn; stage = Answered outcome } }
+  | (Lose, Some { turn; stage = Asked | Decided _ }) ->
+    Some { ...left kept; call = Some { turn; stage = Answered Lost } }
+  | (Crash, _) when kept.crashes < limits.crashes ->
+    Some { ...left kept; crashes = kept.crashes + 1 }
+  | (Overtake, _) when kept.rivals < limits.rivals ->
     Some { ...kept; revision = kept.revision + 1; rivals = kept.rivals + 1 }
   | _ -> None
 
-decided : Limits -> Kept input state command -> Turn input state command -> Kept input state command
-let decided limits kept turn =
-  if List.any (fun (id, _) -> id == turn.id) kept.log then
-    told turn (Saved Stored) kept
+is_stored : Turn input state command -> Kept input state command -> Bool
+let is_stored turn kept = List.any (fun (id, _) -> id == turn.id) kept.log
+
+decided :
+  Limits ->
+  Kept input state command ->
+  (Turn input state command, Outcome -> Kept input state command) ->
+  Kept input state command
+let decided limits kept (turn, told) =
+  if is_stored turn kept then
+    told (Saved Stored)
   else if turn.revision != kept.revision then
-    told turn (Saved Conflict) kept
+    told (Saved Conflict)
   else if List.length kept.log >= limits.turns then
-    told turn Refused kept
+    told Refused
   else
     let intents =
       List.map_indexed
         (fun command body -> { turn = turn.id; command; body; sent = false })
         turn.commands
     let revision = kept.revision + 1
-    told turn (Saved Stored) {
-      ...kept
+    {
+      ...told (Saved Stored)
       revision
       state = Some turn.next
       log = kept.log ++ [(turn.id, revision)]
       outbox = kept.outbox ++ intents
     }
 
-/// Only the call that handed the turn over gets the answer.
-told : Turn input state command -> Outcome -> Kept input state command -> Kept input state command
-let told turn outcome kept =
-  if kept.waits == Some (turn.id, turn.revision) && kept.answer == None then
-    { ...kept; decided = Some outcome }
-  else
-    kept
-
-/// The one at the place, and the others in their order.
-taken : Place -> List item -> Option (item, List item)
-let taken place items =
-  match (place, items) with
-  | (First, [one, ...rest]) -> Some (one, rest)
-  | (Second, [a, one, ...rest]) -> Some (one, [a] ++ rest)
-  | (Third, [a, b, one, ...rest]) -> Some (one, [a, b] ++ rest)
-  | (Fourth, [a, b, c, one, ...rest]) -> Some (one, [a, b, c] ++ rest)
+/// The turn at the place, and the state once the store looked at it. Only the
+/// call that handed over this one gets the answer: another with the same `id`
+/// is another turn.
+looked :
+  Place ->
+  Kept input state command ->
+  Option (Turn input state command, Outcome -> Kept input state command)
+let looked place kept =
+  let at =
+    match place with
+    | First -> 0
+    | Second -> 1
+    | Third -> 2
+    | Fourth -> 3
+  match (List.at at kept.asked, awaited kept) with
+  | (Some turn, _) -> Some (turn, fun _ -> { ...kept; asked = List.filter (!= turn) kept.asked })
+  | (None, [turn]) when at == List.length kept.asked ->
+    Some (turn, fun outcome -> { ...kept; call = Some { turn; stage = Decided outcome } })
   | _ -> None

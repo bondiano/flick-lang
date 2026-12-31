@@ -5,9 +5,9 @@ expression: "found.join(\"\\n\\n\")"
 all goes on
 it ends: VerifiedFinite
 no deadlock: VerifiedFinite
-17 inputs, 178 states, 412 steps, 18 deep, Finished
+17 inputs, 205 states, 526 steps, 18 deep, Finished
 
 nobody starts it
 it ends: [Load, Publish, Store (Decide First), Store Crash] then [] for ever; Send NotAfter(4), Mark NotAfter(4), Confirm NotAfter(4), Store.decide NotAfter(4), Store.answer NotAfter(4)
 no deadlock: VerifiedFinite
-17 inputs, 178 states, 412 steps, 18 deep, Finished
+17 inputs, 205 states, 526 steps, 18 deep, Finished

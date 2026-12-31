@@ -28,7 +28,8 @@ type alias Settings = {
   /// When the clock starts, in seconds since 1970-01-01 UTC.
   epoch : Int
   /// Where the clock may stop, in milliseconds from the start. It also stops
-  /// when a timer is due.
+  /// when a timer is due. Nothing happens at any other time, so what may come
+  /// between two deadlines needs a moment there.
   moments : List Int
   /// The clock does not go past this, in milliseconds from the start. A timer
   /// that is due later never goes off, so what a check finds is of runs that
@@ -98,7 +99,8 @@ type alias Clock note = Model Time (Operations note) Choice note View Actions
 
 /// A clock that only the choices of a check move.
 virtual : Settings -> Clock note
-let virtual settings =
+let virtual given =
+  let settings = { ...given; horizon = Int.min given.horizon (never - 1) }
   Model {
     initial = { now = 0; set = 0; waiting = []; fired = [] }
     operations = {
