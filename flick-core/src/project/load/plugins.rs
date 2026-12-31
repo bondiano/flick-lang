@@ -38,6 +38,7 @@ use crate::plugin::written::user_type;
 use crate::plugin::{EditorBlock, Expander, Failure, ROUNDS, blocks_under, first_party, placed};
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types;
 
 /// The plugin of each package a module imports, or why it does not load.
@@ -99,7 +100,12 @@ impl Loader<'_> {
         for (i, m) in self.modules.iter().enumerate() {
             heads.push(self.heads(m, &mut plugins, &mut diagnostics));
             let mut blocks = Vec::new();
-            blocks_under(&m.parse.tree, &mut blocks);
+            if [K::PluginExpr, K::PluginDecl]
+                .iter()
+                .any(|&kind| m.parse.may_have(kind))
+            {
+                blocks_under(&m.parse.tree, &mut blocks);
+            }
             if blocks.is_empty() {
                 continue;
             }

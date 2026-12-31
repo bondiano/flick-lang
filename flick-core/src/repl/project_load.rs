@@ -377,7 +377,7 @@ impl Session {
                     file: compiled.file,
                     package: compiled.package.clone(),
                     attached: false,
-                    interface: compiled.interface.clone(),
+                    interface: (*compiled.interface).clone(),
                     declarations: Arc::clone(&compiled.declarations),
                     private_view: view,
                     ir: Arc::clone(&compiled.ir),

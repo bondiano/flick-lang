@@ -24,7 +24,7 @@ pub fn published_interfaces<'a>(
     let modules = &compilation.modules;
     #[cfg(not(target_arch = "wasm32"))]
     let by_name: HashMap<&str, &Interface> = (modules.iter())
-        .map(|module| (module.name.as_str(), &module.interface))
+        .map(|module| (module.name.as_str(), &*module.interface))
         .collect();
     #[cfg(not(target_arch = "wasm32"))]
     let checked_interfaces = |name: &str| by_name.get(name).copied().cloned();
@@ -44,7 +44,7 @@ pub fn published_interfaces<'a>(
             &checked_interfaces,
         );
         #[cfg(target_arch = "wasm32")]
-        let mut published = module.interface.clone();
+        let mut published = (*module.interface).clone();
         if let Some(targets) = targets {
             published.targets = targets.to_vec();
         }

@@ -184,7 +184,7 @@ impl Session {
         let builtin_ifaces = builtins_of(stages_by_class);
         let mut all_interfaces = self.all_session_interfaces();
         if let Some(m) = compilation.modules.iter().find(|m| m.name == check_module) {
-            all_interfaces.push(m.interface.clone());
+            all_interfaces.push((*m.interface).clone());
         }
         if let Err(compat) = check_migration_scheme(
             &mig_scheme,

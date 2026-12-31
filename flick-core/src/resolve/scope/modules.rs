@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use super::Scope;
 use crate::diagnostics::{Diagnostic, codes};
+use crate::resolve::Import;
 use crate::resolve::Interface;
-use crate::resolve::syntax::Import;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;

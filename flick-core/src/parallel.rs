@@ -27,6 +27,7 @@ pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<
                     .stack_size(STACK)
                     .spawn_scoped(scope, || {
                         enter_world(world);
+                        reserve_heap();
                         let mut done = Vec::new();
                         loop {
                             let k = next.fetch_add(1, Ordering::Relaxed);
@@ -46,6 +47,23 @@ pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<
     });
     results.sort_unstable_by_key(|(k, _)| *k);
     results.into_iter().map(|(_, t)| t).collect()
+}
+
+/// Gives the heap of this thread room to grow in. glibc asks the system for
+/// it page by page, and each such call holds the lock that the page faults of
+/// all threads wait for: 28 threads that decode do the work of three.
+#[cfg(not(target_arch = "wasm32"))]
+fn reserve_heap() {
+    use std::array;
+    use std::hint::black_box;
+
+    // malloc maps larger blocks apart from the heap
+    const BLOCK: usize = 100 << 10;
+    const BLOCKS: usize = 80;
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        let blocks: [Vec<u8>; BLOCKS] = array::from_fn(|_| Vec::with_capacity(BLOCK));
+        drop(black_box(blocks));
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

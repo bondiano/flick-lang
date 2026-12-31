@@ -1,7 +1,7 @@
 //! Errors for names an import asks for that its module does not export.
 
-use super::syntax::{Import, Item};
 use super::{Decl, Interface, Namespace};
+use super::{Import, Item};
 use crate::diagnostics::suggest::closest_all;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;

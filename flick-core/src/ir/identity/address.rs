@@ -220,7 +220,8 @@ macro_rules! addresses {
                 /// Numeric domain tag in the v1 wire envelope.
                 pub const DOMAIN_TAG: u8 = $tag;
                 pub(super) const DOMAIN: &'static str = concat!("flick:", $domain, ":v", stringify!($schema));
-                pub(super) const SCHEMA: u8 = $schema;
+                /// The version of the domain's encoding in the wire envelope.
+                pub const SCHEMA: u8 = $schema;
 
                 constructor!($shape);
 

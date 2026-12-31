@@ -135,7 +135,7 @@ pub fn decls(modules: &[Compiled]) -> Decls {
     }
     for seen in modules
         .iter()
-        .map(|m| &m.interface)
+        .map(|m| m.interface.as_ref())
         .chain(types::builtins())
     {
         decls.seal(seen);

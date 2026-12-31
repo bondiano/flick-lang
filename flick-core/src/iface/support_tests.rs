@@ -41,6 +41,8 @@ fn provider(text: &str) -> Interface {
         .find(|m| m.name == "Probe")
         .expect("root module")
         .interface
+        .as_ref()
+        .clone()
 }
 
 #[test]

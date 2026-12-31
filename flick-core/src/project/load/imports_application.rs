@@ -140,7 +140,7 @@ impl Loader<'_> {
             .sources
             .add(format!("<parameterized module {name}>"), generated);
         let generated = &self.sources.get(file).text;
-        let parse = Arc::new(syntax::parse(generated, file));
+        let parse = Arc::new(Tree::from(syntax::parse(generated, file)));
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, generated, file));
         let syntax = self.with_ids(&self.modules[template].root, syntax);
         let index = self.modules.len();
