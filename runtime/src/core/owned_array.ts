@@ -105,6 +105,13 @@ export const ownedArrayJoin = (
 export const ownedArrayIntoList = (arr: OwnedArrayHandle): unknown[] =>
   arr.backing.slots.slice(arr.start, arr.end);
 
+export const ownedArrayStorageLength = (
+  arr: OwnedArrayHandle,
+): [number, OwnedArrayHandle] => [arr.backing.slots.length, arr];
+
+/** The storage itself: the caller has checked that `arr` covers all of it. */
+export const ownedArrayShare = (arr: OwnedArrayHandle): unknown[] => arr.backing.slots;
+
 export const ownedArrayAsSlice = (
   arr: OwnedArrayHandle,
 ): [OwnedArrayHandle, OwnedArrayHandle] => [arr, arr];

@@ -29,6 +29,7 @@ use crate::toolchain;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
+mod said;
 mod signed;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod step_cache;
@@ -36,6 +37,7 @@ pub(crate) mod trivia;
 pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
+pub use said::Said;
 pub use signed::{Signed, missed, path as inputs_path};
 
 /// Files under `dir`, recursively, in a stable order.
@@ -346,15 +348,18 @@ fn trivia_entry_path(root: &Path, key: &str) -> PathBuf {
 
 const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
 
-fn load_from(path: &Path, key: &str) -> Option<Vec<Artifact>> {
+/// What a build wrote and the warnings it gave.
+pub type Built = (Vec<Artifact>, Said);
+
+fn load_from(path: &Path, key: &str) -> Option<Built> {
     let bytes = verified::read(path, BUILD_ARTIFACTS, key, artifact::EXECUTABLE_CACHE_BYTES)?;
-    let files: Vec<Artifact> = ciborium::from_reader(bytes.as_slice()).ok()?;
-    artifact::validate(&files).ok()?;
-    Some(files)
+    let built: Built = ciborium::from_reader(bytes.as_slice()).ok()?;
+    artifact::validate(&built.0).ok()?;
+    Some(built)
 }
 
-/// The artifacts cached under `key`.
-pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
+/// The build cached under `key`.
+pub fn load(root: &Path, key: &str) -> Option<Built> {
     load_from(&entry_path(root, key), key)
 }
 
@@ -364,8 +369,8 @@ pub(crate) fn entry_exists(root: &Path, key: &str) -> bool {
     entry_path(root, key).exists()
 }
 
-/// The artifacts cached under a trivia-invariant fallback key (`#2550`).
-pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Vec<Artifact>> {
+/// The build cached under a trivia-invariant fallback key (`#2550`).
+pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Built> {
     load_from(&trivia_entry_path(root, key), key)
 }
 
@@ -373,8 +378,7 @@ pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Vec<Artifact>> {
 /// leaves a whole copy of what it built.
 const KEPT: usize = 16;
 
-/// Caches `artifacts` under `key` when the build read the inputs the key is
-/// of: `before` is the key from before it ran, and `read` the roots, the
+/// Caches `built` under `key` when the build read the inputs the key is of: `before` is the key from before it ran, and `read` the roots, the
 /// working directory and the sources it compiled. Says whether it did.
 pub fn store_built(
     project: &Project,
@@ -382,22 +386,28 @@ pub fn store_built(
     target_override: Option<&str>,
     before: &Signed,
     key: &Signed,
-    artifacts: &[Artifact],
+    built: (&[Artifact], &Said),
 ) -> bool {
     let (roots, cwd, sources) = read;
     let current = before == key && read_unchanged(project, roots, cwd, sources, target_override);
     if current {
-        store(&project.root, key, artifacts);
+        store(&project.root, key, built);
     }
     current
 }
 
-fn store_at(root: &Path, path: &Path, key: &Signed, artifacts: &[Artifact], record_signed: bool) {
-    if artifact::validate(artifacts).is_err() {
+fn store_at(
+    root: &Path,
+    path: &Path,
+    key: &Signed,
+    built: (&[Artifact], &Said),
+    record_signed: bool,
+) {
+    if artifact::validate(built.0).is_err() {
         return;
     }
     let mut bytes = Vec::new();
-    if ciborium::into_writer(artifacts, &mut bytes).is_ok()
+    if ciborium::into_writer(&built, &mut bytes).is_ok()
         && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
         && verified::write(path, BUILD_ARTIFACTS, key, bytes).is_ok()
     {
@@ -410,18 +420,21 @@ fn store_at(root: &Path, path: &Path, key: &Signed, artifacts: &[Artifact], reco
     }
 }
 
-/// Caches `artifacts` under `key`; a cache that cannot be written is only
+/// Caches `built` under `key`; a cache that cannot be written is only
 /// slower.
-pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
+pub fn store(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
     let path = entry_path(root, key);
-    store_at(root, &path, key, artifacts, true);
+    store_at(root, &path, key, built, true);
 }
 
-/// Caches `artifacts` under a trivia-invariant fallback key in `.flick/trivia-cache/`
+/// Caches `built` under a trivia-invariant fallback key in `.flick/trivia-cache/`
 /// so `.flick/cache/` keeps exact 1:1 entries per exact build key (`#2550`).
-pub(crate) fn store_trivia(root: &Path, key: &Signed, artifacts: &[Artifact]) {
-    let path = trivia_entry_path(root, key);
-    store_at(root, &path, key, artifacts, false);
+/// A comment moves the places of warnings, so a build that gave any has none.
+pub(crate) fn store_trivia(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
+    if built.1.is_empty() {
+        let path = trivia_entry_path(root, key);
+        store_at(root, &path, key, built, false);
+    }
 }
 
 /// Whether all cached files still have the bytes we published.

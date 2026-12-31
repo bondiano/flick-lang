@@ -24,6 +24,11 @@ pub enum LowerError {
         why: &'static str,
         span: Span,
     },
+    /// A storage capability the memory representation does not have.
+    Capability {
+        name: &'static str,
+        span: Span,
+    },
     UnboundLocal {
         name: String,
         span: Span,
@@ -58,6 +63,9 @@ impl fmt::Display for LowerError {
             Self::NoAlloc { why, .. } => write!(f, "cannot confirm `@no_alloc`: {why}"),
             Self::HostStack { why, .. } => {
                 write!(f, "cannot certify physical host stack placement: {why}")
+            }
+            Self::Capability { name, .. } => {
+                write!(f, "backend lacks required capability `{name}`")
             }
             Self::UnboundLocal { name, span } => {
                 write!(f, "unbound memory source local {name} at {span:?}")

@@ -76,6 +76,9 @@ pub(super) fn lowering_failed(err: &LowerError) -> Diagnostic {
     if let LowerError::HostStack { span, .. } = err {
         return Diagnostic::error(codes::T150, err.to_string(), *span);
     }
+    if let LowerError::Capability { span, .. } = err {
+        return Diagnostic::error(codes::P013, err.to_string(), *span);
+    }
     Diagnostic::new(
         codes::P012,
         Severity::Error,

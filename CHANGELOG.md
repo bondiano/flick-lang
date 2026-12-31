@@ -28,10 +28,16 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   `Static.area`. A `Buffer.Stack` gives one error there, not several.
   On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
   writes it: blocks, views, leases, copies and what the engine still holds.
+- A project with a warning is cached like any other. Before, one warning made
+  every `flick build` and `flick test` compile again and every `flick check`
+  check that module again. The cached run says the same warnings.
 - Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
   `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
   another mutable buffer. `OwnedArray.freeze` takes the only owner.
   `Buffer.Local.freeze` took none and is `Buffer.Local.to_list` now.
+- `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
+  On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
+  other targets refuse them.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
@@ -237,6 +243,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- `flick lsp` keeps what it checked when a file is saved. Before, an editor
+  that watches the files, as VS Code does, made it check the whole project
+  again after each save.
 
 ## 0.5.0 — 2026-12-25
 

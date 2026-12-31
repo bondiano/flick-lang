@@ -12,6 +12,8 @@ mod project_alias;
 mod adapter_contract;
 #[path = "test_command/verdicts.rs"]
 mod verdicts;
+#[path = "test_command/warnings.rs"]
+mod warnings;
 #[path = "test_command/watch.rs"]
 mod watch;
 

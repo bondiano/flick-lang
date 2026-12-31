@@ -28,13 +28,14 @@ pub type LoadInputs = dyn Fn(&str) -> Option<Vec<(String, String)>> + Send + Syn
 /// How a host records them for a module it saved.
 pub type SaveInputs = dyn Fn(&str, &[(String, String)]) + Send + Sync;
 
-/// A module of the project as a run checked it: without errors or
-/// warnings, so with nothing to report.
+/// A module of the project as a run checked it, without errors.
 #[derive(Serialize, Deserialize)]
 pub struct SavedModule {
     reads: Trace<Observation<String>>,
     interface: Interface,
     declarations: Arc<Interface>,
+    /// Its warnings, with their spans in file 0.
+    diagnostics: Vec<Diagnostic>,
     /// The IR with its spans in file 0, when the run lowered the module.
     ir: Option<ir::Module>,
     /// What the keys of its importers take of its interface.
@@ -46,7 +47,7 @@ pub struct SavedModule {
 
 impl Checking<'_> {
     /// [`Checking::module`] with a store: the module saved under its key,
-    /// else `check`, saved when it reports nothing; with the digest of what
+    /// else `check`, saved when it reports no error; with the digest of what
     /// importers read of it, and why it was checked or taken.
     fn stored(
         &self,
@@ -98,7 +99,7 @@ impl Checking<'_> {
         let output = check();
         let digest = exported_digest(&output.exported);
         if let (Some((key, parts)), Some(digest)) = (&signed, &digest)
-            && output.diagnostics.is_empty()
+            && (output.diagnostics.iter()).all(|d| d.severity != Severity::Error)
             && let Some(reads) = recorder.observe(read)
             && let Some(saved) = saved_module(loaded.file, &output, digest.clone(), reads)
         {
@@ -122,10 +123,14 @@ impl Checking<'_> {
         let SavedModule {
             mut interface,
             declarations,
+            mut diagnostics,
             ir,
             projections,
             ..
         } = saved;
+        for diagnostic in &mut diagnostics {
+            diagnostic.each_span_mut(&mut |span| span.file = loaded.file);
+        }
         let ir = ir.filter(|_| wants_ir).map(|mut ir| {
             ir.each_span_mut(&mut |span| span.file = loaded.file);
             ir
@@ -138,7 +143,7 @@ impl Checking<'_> {
         }
         Output {
             proof_reads: None,
-            diagnostics: Vec::new(),
+            diagnostics,
             #[cfg(feature = "ide")]
             typing: Arc::new(types::Typing::default()),
             #[cfg(feature = "ide")]
@@ -333,21 +338,27 @@ fn exported_digest(exported: &Interface) -> Option<String> {
     Some(key.finish())
 }
 
-/// What to save of `output`, a module of `file` checked cleanly, with its
-/// IR in file 0; `None` when the IR has spans in another file.
+/// What to save of `output`, a module of `file` checked without errors, with
+/// its spans in file 0; `None` when it has some in another file.
 fn saved_module(file: FileId, output: &Output, digest: String, reads: Trace<Observation<String>>) -> Option<SavedModule> {
     let mut ir = output.ir.as_deref().cloned();
+    let mut diagnostics = output.diagnostics.clone();
     let mut own = true;
+    let mut moved = |span: &mut Span| {
+        own &= span.file == file;
+        span.file = FileId::default();
+    };
     if let Some(ir) = &mut ir {
-        ir.each_span_mut(&mut |span| {
-            own &= span.file == file;
-            span.file = FileId::default();
-        });
+        ir.each_span_mut(&mut moved);
+    }
+    for diagnostic in &mut diagnostics {
+        diagnostic.each_span_mut(&mut moved);
     }
     own.then(|| SavedModule {
         reads,
         interface: output.interface.clone(),
         declarations: Arc::clone(&output.declarations),
+        diagnostics,
         ir,
         digest,
         projections: output.projections.clone(),
