@@ -10,7 +10,7 @@ use wasmtime::{Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder}
 use super::super::common::{flick_in, project};
 use super::{NATIVE_TOOLS, require_llvm_tools};
 
-const PAGE: usize = 65536;
+pub(super) const PAGE: usize = 65536;
 
 /// What each export answers. The VM answers the same.
 const ANSWERS: [(&str, i32, i32); 29] = [
@@ -49,7 +49,12 @@ const ANSWERS: [(&str, i32, i32); 29] = [
     ("Loops.linear", 0, -9),
 ];
 
-fn storage_project(name: &str, environment: &str, target: &str, extra: &[&str]) -> PathBuf {
+pub(super) fn storage_project(
+    name: &str,
+    environment: &str,
+    target: &str,
+    extra: &[&str],
+) -> PathBuf {
     let dir = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/backends/llvm_wasm_migration/storage"
@@ -75,7 +80,7 @@ fn storage_project(name: &str, environment: &str, target: &str, extra: &[&str]) 
     project(name, &files)
 }
 
-fn build(root: &PathBuf, profile: &str) {
+pub(super) fn build(root: &PathBuf, profile: &str) {
     let out = flick_in(root, &["build", "--offline", "--profile", profile]);
     assert!(
         out.status.success(),
@@ -85,13 +90,13 @@ fn build(root: &PathBuf, profile: &str) {
 }
 
 /// An instance whose memory may have at most `limit` bytes.
-struct Guest {
+pub(super) struct Guest {
     store: Store<StoreLimits>,
     instance: Instance,
 }
 
 impl Guest {
-    fn new(engine: &Engine, module: &Module, limit: usize) -> wasmtime::Result<Self> {
+    pub(super) fn new(engine: &Engine, module: &Module, limit: usize) -> wasmtime::Result<Self> {
         let limits = StoreLimitsBuilder::new().memory_size(limit).build();
         let mut store = Store::new(engine, limits);
         store.limiter(|limits| limits);
@@ -99,12 +104,12 @@ impl Guest {
         Ok(Self { store, instance })
     }
 
-    fn call(&mut self, name: &str, n: i32) -> wasmtime::Result<i32> {
+    pub(super) fn call(&mut self, name: &str, n: i32) -> wasmtime::Result<i32> {
         let run = (self.instance).get_typed_func::<i32, i32>(&mut self.store, name)?;
         run.call(&mut self.store, n)
     }
 
-    fn counter(&mut self, name: &str) -> i32 {
+    pub(super) fn counter(&mut self, name: &str) -> i32 {
         let read = (self.instance)
             .get_typed_func::<(), i32>(&mut self.store, name)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -122,7 +127,7 @@ impl Guest {
         .map(|name| self.counter(name))
     }
 
-    fn pages(&mut self) -> u64 {
+    pub(super) fn pages(&mut self) -> u64 {
         let memory = (self.instance).get_memory(&mut self.store, "memory");
         memory.expect("a memory").size(&self.store)
     }

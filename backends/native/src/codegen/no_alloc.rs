@@ -13,6 +13,7 @@ use flick_ir::Program;
 use super::cgu::CguUnit;
 use super::no_alloc_span::locate_failure_span;
 use super::tail_trampoline::FnSig;
+use super::wit_cabi::BRIDGE_PREFIX;
 use super::{CodegenError, ExportedSymbol};
 
 /// The functions of the runtime that allocate nothing. What is not on the list
@@ -148,10 +149,11 @@ fn build_ir_call_graph(cgus: &[CguUnit]) -> BTreeMap<String, CallInfo> {
                 continue;
             }
             let info = graph.entry(cur_fn.clone()).or_default();
-            if let Some(target) = parse_direct_callee(line) {
-                info.direct.insert(target);
-            } else if is_indirect_call(line) {
-                info.has_indirect = true;
+            match parse_direct_callee(line) {
+                Some(target) => {
+                    info.direct.insert(target);
+                }
+                None => info.has_indirect = true,
             }
         }
     }
@@ -178,20 +180,6 @@ fn parse_direct_callee(line: &str) -> Option<String> {
     let at = head.rfind('@')?;
     let name = extract_symbol_name(&head[at + 1..]);
     if name.is_empty() { None } else { Some(name) }
-}
-
-fn is_indirect_call(line: &str) -> bool {
-    let Some(call_idx) = line.find("call ") else {
-        return false;
-    };
-    let after_call = &line[call_idx + 5..];
-    let Some(paren) = after_call.find('(') else {
-        return false;
-    };
-    let head = after_call[..paren].trim_end();
-    head.rsplit_once(' ')
-        .map_or(head, |(_, tok)| tok)
-        .starts_with('%')
 }
 
 fn find_allocation_path(
@@ -223,7 +211,7 @@ fn find_allocation_path(
             });
         }
         for callee in &info.direct {
-            if host_imports.contains(callee) {
+            if host_imports.contains(callee) || callee.starts_with(BRIDGE_PREFIX) {
                 return Some(FailurePath {
                     kind: FailureKind::HostImport,
                     first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
