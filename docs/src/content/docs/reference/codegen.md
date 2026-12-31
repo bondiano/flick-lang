@@ -1075,6 +1075,9 @@ mismatches). Sibling `.go` files and `from inline` bindings keep the
 | `bytes` | `Bytes` | `[]byte` | `copy` | `both` | Freshly copied Go `[]byte` slice; host mutations never alias immutable Flick `Bytes` |
 | `list` | `List a` | `[]T` | `copy` | `both` | Freshly copied Go slice `[]T` with recursive element conversion; host mutations never alias Flick `List` |
 | `option` | `Option a` | `*T or (T, bool)` | `copy` | `both` | Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption |
+| `range` | `Range u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read until the call returns; the slice has no room after them, so an append copies |
+| `writer` | `Writer u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts |
+| `lease` | `Lease t m n UInt8` | `[]byte or []byte, func()` | `view` | `in` | The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it |
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->

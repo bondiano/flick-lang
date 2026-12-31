@@ -27,6 +27,10 @@ flickFromAsyncIterable
 flickFromEventListener
 
 [flick:rt]
+# the storage of an array as a list: a Go list has the type of its elements,
+# and the target lacks `storage.reuse`
+ownedArrayStorageLength
+ownedArrayShare
 # a thrown JS value, which only a foreign `catch` gives and Go has no form of
 jsErrorMessage
 

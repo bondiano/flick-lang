@@ -345,6 +345,7 @@ ownedArrayMake @flick-lang/runtime/core/owned_array
 ownedArrayRange @flick-lang/runtime/core/owned_array
 ownedArraySameBacking @flick-lang/runtime/core/owned_array
 ownedArraySet @flick-lang/runtime/core/owned_array
+ownedArrayShare @flick-lang/runtime/core/owned_array
 ownedArraySliceBackingId @flick-lang/runtime/core/owned_array
 ownedArraySliceGet @flick-lang/runtime/core/owned_array
 ownedArraySliceLength @flick-lang/runtime/core/owned_array
@@ -353,6 +354,7 @@ ownedArraySliceSet @flick-lang/runtime/core/owned_array
 ownedArraySliceSwap @flick-lang/runtime/core/owned_array
 ownedArraySliceToList @flick-lang/runtime/core/owned_array
 ownedArraySplitAt @flick-lang/runtime/core/owned_array
+ownedArrayStorageLength @flick-lang/runtime/core/owned_array
 ownedArraySwap @flick-lang/runtime/core/owned_array
 parallel @flick-lang/runtime/rt/concurrency
 parallelAll @flick-lang/runtime/rt/concurrency

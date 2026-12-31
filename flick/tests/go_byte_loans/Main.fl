@@ -1,0 +1,331 @@
+module App.Main exposing (main)
+
+import Arena
+import Buffer exposing (Size)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (BufferPool, Lease, Slot)
+import Bytes exposing (Bytes)
+import Duration
+import Effect
+import Host
+import Platform
+import UInt8
+
+type error LoadFailed = LoadFailed String
+
+describe : Range u UInt8 ->{mut u} String
+foreign describe from "example.com/flicktest/loans" "Describe"
+  retention call
+  reviewed "loans@1.0.0"
+
+spill : Range u UInt8 ->{mut u} Int
+foreign spill from "example.com/flicktest/loans" "Spill"
+  retention call
+  reviewed "loans@1.0.0"
+
+fill : Writer u UInt8 -> Int ->{mut u} Unit
+foreign fill from "example.com/flicktest/loans" "Fill"
+  retention call
+  reviewed "loans@1.0.0"
+
+// a view of a loan by another name
+type alias From (v : Region) = Range v Byte
+
+move : Writer u UInt8 -> From u ->{mut u} Int
+foreign move from "example.com/flicktest/loans" "Move"
+  retention call
+  reviewed "loans@1.0.0"
+
+same : Range u UInt8 ->{mut u} Bool
+foreign same from "example.com/flicktest/loans" "Same"
+  retention call
+  reviewed "loans@1.0.0"
+
+sum : Range u UInt8 ->{mut u} Int
+foreign sum from "example.com/flicktest/loans" "Sum"
+  retention call
+  reviewed "loans@1.0.0"
+
+sum_copy : Bytes ->{IO} Int
+foreign sum_copy from "example.com/flicktest/loans" "Sum"
+
+fill_copy : Bytes -> Int ->{IO} Unit
+foreign fill_copy from "example.com/flicktest/loans" "Fill"
+
+calls : Unit ->{IO} Int
+foreign calls from "example.com/flicktest/loans" "Calls"
+  arity 0
+
+load : Lease t m n UInt8 -> Int -> Bool ->{IO; LoadFailed} Int
+foreign load from "example.com/flicktest/loans" "Load"
+  retention call
+  catch LoadFailed
+  reviewed "loans@1.0.0"
+
+linger : Lease t m n UInt8 ->{Async} Int
+foreign linger from "example.com/flicktest/loans" "Linger"
+  retention call
+  reviewed "loans@1.0.0"
+
+keep : Lease t m n UInt8 ->{IO} Unit
+foreign keep from "example.com/flicktest/loans" "Keep"
+  owned 0
+  retention call
+  reviewed "loans@1.0.0"
+
+finish : Unit ->{IO} Unit
+foreign finish from "example.com/flicktest/loans" "Finish"
+  arity 0
+
+serve : Lease t m n UInt8 ->{Async} Int
+foreign serve from "example.com/flicktest/loans" "Serve"
+  owned 0
+  retention call
+  reviewed "loans@1.0.0"
+
+// Go code beside the module, which gets the runtime's own values
+keep_callback : Range u UInt8 -> (Int -> Int)^c ->{mut u} Int
+foreign keep_callback from "./kept.mjs" "KeepCallback"
+  retention call
+  reviewed "kept@1.0.0"
+
+call_kept : Int ->{IO} Int
+foreign call_kept from "./kept.mjs" "CallKept"
+
+mark : Unit ->{IO} Unit
+foreign mark from "example.com/flicktest/loans" "Mark"
+  arity 0
+
+allocated : Unit ->{IO} Int
+foreign allocated from "example.com/flicktest/loans" "Bytes"
+  arity 0
+
+mallocs : Unit ->{IO} Int
+foreign mallocs from "example.com/flicktest/loans" "Mallocs"
+  arity 0
+
+eight : Size 8
+let eight = Buffer.double (Buffer.double (Buffer.double Buffer.one))
+
+line : String -> String ->{Host.Console} Unit
+let line name value = Platform.stdout_line (name ++ "=" ++ value)
+
+count_up : Int -> Slot u 8 UInt8 ->{mut u} Unit
+let count_up i slot =
+  match Buffer.fin eight i with
+  | None -> ()
+  | Some at ->
+    BufferPool.write at (UInt8.wrapping_from_int i) slot
+    count_up (i + 1) slot
+
+ranges : Slot u 8 UInt8 ->{mut u} List String
+let ranges slot =
+  count_up 0 slot
+  let inner = show (BufferPool.lend slot 2 3 describe)
+  let empty = show (BufferPool.lend slot 8 0 describe)
+  let spilled = show (BufferPool.lend slot 2 3 spill)
+  let filled = show (BufferPool.lend_writer slot 6 1 (fill _ 9))
+  let moved = show (BufferPool.lend_writer slot 0 4 (Range.split _ 2 halves))
+  [inner, empty, spilled, filled, moved, show (BufferPool.copy_out slot)]
+
+halves : Writer u UInt8 -> Writer u UInt8 ->{mut u} Int
+let halves left right = move left (Range.view right)
+
+local : Unit -> String
+let local () = mut {
+  match LocalBuffer.make eight 3 7 with
+  | None -> "none"
+  | Some b ->
+    ignore (LocalBuffer.set b 1 9)
+    show (LocalBuffer.lend b 1 2 describe)
+}
+
+// a writer with a view of its own bytes
+overlap : Slot u 8 UInt8 ->{mut u} Result Buffer.RangeError Int
+let overlap = BufferPool.lend_writer _ 0 4 (fun w -> move w (Range.view w))
+
+// what the next holder of the slot finds, and how many slots are free
+after : BufferPool s Buffer.Managed 8 UInt8 ->{IO, State} String
+let after pool =
+  let free = BufferPool.free pool
+  let left = scope {
+    match BufferPool.acquire pool with
+    | Err _ -> "none"
+    | Ok lease ->
+      let elements = BufferPool.borrow lease (fun slot -> show (BufferPool.copy_out slot))
+      BufferPool.release lease
+      elements
+  }
+  show free ++ " " ++ left
+
+held :
+  BufferPool s Buffer.Managed 8 UInt8 ->
+  (forall (t : Region). Lease t Buffer.Managed 8 UInt8 ->{IO, State, Async} String) ->{IO, State, Async}
+  String
+let held pool body = scope {
+  match BufferPool.acquire pool with
+  | Err _ -> "no slot"
+  | Ok lease -> body lease
+}
+
+timed_out : Send c => (Eff {IO, State, Async, Host.Clock} none String)^c ->{IO, State, Async, Host.Clock} String
+let timed_out work =
+  match Duration.millis 40.0 with
+  | Err _ -> "bad duration"
+  | Ok d -> Effect.timeout_or_else d (task { "timed out" }) work
+
+loans :
+  BufferPool s Buffer.Managed 8 UInt8 ->{IO, State, Async, Host.Console, Host.Clock} Unit
+let loans pool =
+  let shown =
+    held pool (fun lease ->
+      let all = BufferPool.borrow lease ranges
+      BufferPool.release lease
+      String.join "; " all
+    )
+  line "ranges" shown
+  let before = calls ()
+  let shared =
+    Effect.catch_defect
+      (fun _ -> "refused")
+      (task {
+        held pool (fun lease ->
+          let moved = show (BufferPool.borrow lease overlap)
+          BufferPool.release lease
+          moved
+        )
+      })
+  line "overlap" (shared ++ " after " ++ show (calls () - before) ++ " calls")
+
+leases :
+  BufferPool s Buffer.Managed 8 UInt8 ->{IO, State, Async, Host.Console, Host.Clock} Unit
+let leases pool =
+  let loaded =
+    held pool (fun lease ->
+      let n =
+        try show (load lease 3 false) with
+        | LoadFailed e -> e
+      let failed =
+        try show (load lease 4 true) with
+        | LoadFailed e -> e
+      BufferPool.release lease
+      n ++ ", " ++ failed
+    )
+  line "load" (loaded ++ ", " ++ after pool)
+  // the slot comes back after Go has let go of it, not when the wait ends
+  let waited =
+    timed_out (task {
+      held pool (fun lease ->
+        let n = linger lease
+        BufferPool.release lease
+        show n
+      )
+    })
+  line "linger" (waited ++ ", " ++ after pool)
+  let kept =
+    held pool (fun lease ->
+      keep lease
+      "kept"
+    )
+  let without = after pool
+  finish ()
+  line "keep" (kept ++ ", " ++ without ++ ", " ++ after pool)
+  let served = timed_out (task { held pool (fun lease -> show (serve lease)) })
+  line "serve" (served ++ ", " ++ after pool)
+
+// a callback Go calls after the loan has the length it closed over, not a byte
+callback : BufferPool s Buffer.Managed 8 UInt8 ->{IO, State, Async, Host.Console} Unit
+let callback pool =
+  let during =
+    held pool (fun lease ->
+      let read = BufferPool.borrow lease (BufferPool.lend _ 0 3 with_callback)
+      BufferPool.release lease
+      show read
+    )
+  line "callback" (during ++ ", " ++ show (call_kept 100))
+
+with_callback : Range u UInt8 ->{mut u} Int
+let with_callback range = keep_callback range (+ Range.length range)
+
+copies : Unit ->{IO, Host.Console} Unit
+let copies () =
+  match Bytes.from_list [1, 2, 3] with
+  | Err _ -> ()
+  | Ok bytes ->
+    fill_copy bytes 0
+    line "copy" (show (Bytes.to_list bytes))
+
+four_kib : Size 4096
+let four_kib =
+  let two_fifty_six =
+    Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double eight))))
+  Buffer.double (Buffer.double (Buffer.double (Buffer.double two_fifty_six)))
+
+rounds : Int
+let rounds = 100
+
+in_place : Int -> Lease t Buffer.Managed 4096 UInt8 ->{IO, State} Unit
+let in_place left lease =
+  if left == 0 then
+    BufferPool.release lease
+  else
+    ignore (BufferPool.borrow lease (BufferPool.lend _ 0 4096 sum))
+    in_place (left - 1) lease
+
+copied : Int -> Bytes ->{IO} Unit
+let copied left bytes =
+  if left > 0 then
+    ignore (sum_copy bytes)
+    copied (left - 1) bytes
+
+// what one call allocates with a slot of 4 KiB, in place and as a copy
+measure : Unit ->{IO, State, Host.Console} Unit
+let measure () = scope {
+  match (Arena.allocator Arena.managed_memory, Arena.budget 4200) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Err _ -> line "arena" "none"
+    | Ok arena ->
+      match BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = four_kib } 1 1 with
+      | Err _ -> line "pool" "none"
+      | Ok pool ->
+        match BufferPool.acquire pool with
+        | Err _ -> line "slot" "none"
+        | Ok lease ->
+          let first = BufferPool.borrow lease (BufferPool.lend _ 0 4096 same)
+          let again = BufferPool.borrow lease (BufferPool.lend _ 0 4096 same)
+          line "same" (show first ++ ", " ++ show again)
+          mark ()
+          in_place rounds lease
+          let (bytes, count) = (allocated () / rounds, mallocs () / rounds)
+          line "in place" (show bytes ++ " " ++ show count)
+          let whole = Bytes.encode_utf8 (String.repeat 4096 "a")
+          mark ()
+          copied rounds whole
+          line "copied" (show (allocated () / rounds) ++ " " ++ show (mallocs () / rounds))
+  | _ -> line "budget" "none"
+}
+
+run : Unit ->{IO, State, Async, Host.Console, Host.Clock} Unit
+let run () = scope {
+  match (Arena.allocator Arena.managed_memory, Arena.budget 256) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Err _ -> line "arena" "none"
+    | Ok arena ->
+      match BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = eight } 1 5 with
+      | Err _ -> line "pool" "none"
+      | Ok pool ->
+        loans pool
+        leases pool
+        callback pool
+  | _ -> line "budget" "none"
+}
+
+main : Unit ->{IO, State, Async, Host.Console, Host.Clock} Unit
+let main () =
+  line "local" (local ())
+  copies ()
+  run ()
+  measure ()
