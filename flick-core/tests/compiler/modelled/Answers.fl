@@ -18,6 +18,7 @@ type alias Answers packet note =
     Choice
     note
     { unread : Int }
+    {}
 
 /// So many copies come in all.
 answers : { copies : Int } -> Answers packet note
@@ -39,4 +40,5 @@ let answers { copies } =
         Some { state; notes = [] }
       | _ -> None
     observe = ({ unread = List.length _.here })
+    actions = {}
   }

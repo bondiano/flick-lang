@@ -37,7 +37,7 @@ type Reply failure value =
 type alias Change state note = { state : state; notes : List note }
 
 /// A service that a check can go through.
-type Model state operations choice note view =
+type Model state operations choice note view actions =
   | Model {
     initial : state
     /// A function for each operation: from the state and the argument of the
@@ -48,6 +48,10 @@ type Model state operations choice note view =
     happen : state -> choice -> Option (Change state note)
     /// What a condition sees of the service.
     observe : state -> view
+    /// Which choices are of one kind, each by its name, as `deliver` of a
+    /// channel: what `fairness weak Wire.deliver` is of. `{}` where no spec
+    /// asks.
+    actions : actions
   }
 
 /// The call returns `value`.
@@ -95,12 +99,12 @@ let choice_at part happen whole choice =
 type alias Session state = { now : state; before : List state }
 
 /// A service that nobody called yet.
-start : Model state operations choice note view -> Session state
+start : Model state operations choice note view actions -> Session state
 let start (Model model) = { now = model.initial; before = [] }
 
 /// The service after this choice, or `None` when it cannot happen now.
 happen :
-  Model state operations choice note view ->
+  Model state operations choice note view actions ->
   Session state ->
   choice ->
   Option (Session state, List note)

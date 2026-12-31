@@ -24,7 +24,7 @@ type alias Office post = {
 }
 
 /// Letters go one by one, and there is room for some of them on the way.
-office : Int -> Model Post (Office Post) Choice Int { unread : Int }
+office : Int -> Model Post (Office Post) Choice Int { unread : Int } {}
 let office room =
   Model {
     initial = { going = []; box = []; lost = 0 }
@@ -47,6 +47,7 @@ let office room =
       | (Lose, [first, ...rest]) ->
         Some { state = { ...post; going = rest; lost = post.lost + 1 }; notes = [first] }
     observe = ({ unread = List.length _.box })
+    actions = {}
   }
 
 type Went = Sum Int | Refused Int
@@ -59,7 +60,7 @@ let client letter =
   let first = Mail.read ()
   first * 100 + Mail.read ()
 
-step : Model Post (Office Post) Choice Int { unread : Int } -> Session Post -> Ran Post Int Went
+step : Model Post (Office Post) Choice Int { unread : Int } {} -> Session Post -> Ran Post Int Went
 let step (Model model) session =
   Service.run session (fun calls ->
     let mail = {
@@ -97,7 +98,7 @@ type alias Both = { near : Post; far : Post }
 
 type Place = Near Choice | Far Choice
 
-both : Model Both { near : Office Both; far : Office Both } Place Int { near : Int; far : Int }
+both : Model Both { near : Office Both; far : Office Both } Place Int { near : Int; far : Int } {}
 let both =
   let near : Part Both Post = { get = .near; put = fun near all -> { ...all; near } }
   let far : Part Both Post = { get = .far; put = fun far all -> { ...all; far } }
@@ -122,6 +123,7 @@ let both =
       near = (small.observe all.near).unread
       far = (large.observe all.far).unread
     }
+    actions = {}
   }
 
 /// The office around answers what the one inside does not.

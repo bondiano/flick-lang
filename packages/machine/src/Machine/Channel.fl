@@ -1,0 +1,221 @@
+/// The way between a client and the one that it asks, as a model of the
+/// service that the client calls. The one asked answers when it likes, answers
+/// pass one another, and a copy may come long after. The model hands over all
+/// of it as it is: whether an answer is still wanted is for the client to see.
+module Machine.Channel exposing (
+  Actions,
+  Channel,
+  Choice(..),
+  Envelope,
+  Exhausted(..),
+  Limits,
+  Operations,
+  Place(..),
+  Policy,
+  Traffic,
+  View,
+  bounded,
+  make,
+)
+
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply)
+
+/// A message, with whom it is from and what it is about. An answer keeps the
+/// `operation`, `attempt` and `command` of its request, and so does a copy.
+type alias Envelope party operation body = {
+  sender : party
+  recipient : party
+  operation : operation
+  /// Which try of the operation it is of, from 1.
+  attempt : Int
+  /// Which command of its step asked for it, from 0.
+  command : Int
+  body : body
+}
+
+type alias Limits = {
+  /// So many answers find room at a time, those that arrived and that the
+  /// client did not read yet among them. While it is full, the one asked keeps
+  /// its request and no copy comes.
+  capacity : Int
+  /// A request of a later attempt is not sent: `Exhausted`. No number comes
+  /// twice for want of new ones.
+  attempts : Int
+  /// Whether each answer may come once more.
+  duplicates : Bool
+}
+
+type alias Policy = {
+  capacity : Int
+  attempts : Int
+  duplicates : Bool
+  /// Whether the answers arrive in the order in which they were made.
+  in_order : Bool
+  /// Whether an answer may get lost.
+  losses : Bool
+}
+
+/// The attempt that has no number left.
+type error Exhausted = Exhausted Int
+
+type alias Traffic party operation request reply = {
+  /// What the one asked has not answered. It knows nothing of the client.
+  pending : List (Envelope party operation request)
+  /// The answers on their way.
+  coming : List (Envelope party operation reply)
+  /// Those that the client can read.
+  here : List (Envelope party operation reply)
+  /// Those that may come once more.
+  again : List (Envelope party operation reply)
+}
+
+/// Which of several, from the oldest. An answer passes three others at most.
+type Place = First | Second | Third | Fourth
+
+/// What may happen by itself.
+type Choice reply =
+  /// The one asked answers a request.
+  | Create Place reply
+  /// An answer arrives.
+  | Deliver Place
+  /// A copy of an answer sets out.
+  | Repeat Place
+  /// An answer on its way is lost.
+  | Lose Place
+
+/// `send` and `receive` for a client. The channel is the state, and an answer
+/// comes to `receive` when it was delivered.
+type alias Operations party operation request reply note = {
+  send :
+    Traffic party operation request reply ->
+    Envelope party operation request ->
+    (Change (Traffic party operation request reply) note, Reply Exhausted Unit)
+  receive :
+    Traffic party operation request reply ->
+    Unit ->
+    (
+      Change (Traffic party operation request reply) note,
+      Reply (Errors none) (Envelope party operation reply),
+    )
+}
+
+/// The attempts of the messages in each part of the channel.
+type alias View = { pending : List Int; coming : List Int; here : List Int; again : List Int }
+
+/// Which choices are of one kind, for a `fairness` clause.
+type alias Actions reply = {
+  create : Choice reply -> Bool
+  deliver : Choice reply -> Bool
+  repeat : Choice reply -> Bool
+  lose : Choice reply -> Bool
+}
+
+type alias Channel party operation request reply note =
+  Model
+    (Traffic party operation request reply)
+    (Operations party operation request reply note)
+    (Choice reply)
+    note
+    View
+    (Actions reply)
+
+/// A channel that loses nothing and delivers in any order.
+bounded : Limits -> Channel party operation request reply note
+let bounded { capacity; attempts; duplicates } =
+  make { capacity; attempts; duplicates; in_order = false; losses = false }
+
+make : Policy -> Channel party operation request reply note
+let make policy =
+  Model {
+    initial = { pending = []; coming = []; here = []; again = [] }
+    operations = {
+      send = fun traffic request ->
+        if request.attempt > policy.attempts then
+          Service.fails traffic (Exhausted request.attempt)
+        else
+          Service.returns { ...traffic; pending = asked request traffic.pending } ()
+      receive = fun traffic () ->
+        match traffic.here with
+        | [first, ...rest] -> Service.returns { ...traffic; here = rest } first
+        | [] -> Service.waits traffic
+    }
+    happen = fun traffic choice ->
+      happened policy traffic choice |> Option.map (fun state -> { state; notes = [] })
+    observe = fun traffic -> {
+      pending = attempts traffic.pending
+      coming = attempts traffic.coming
+      here = attempts traffic.here
+      again = attempts traffic.again
+    }
+    actions = {
+      create = fun
+        | Create _ _ -> true
+        | _ -> false
+      deliver = fun
+        | Deliver _ -> true
+        | _ -> false
+      repeat = fun
+        | Repeat _ -> true
+        | _ -> false
+      lose = fun
+        | Lose _ -> true
+        | _ -> false
+    }
+  }
+
+attempts : List (Envelope party operation body) -> List Int
+let attempts = List.map .attempt
+
+/// A request that is still open and comes again is the same request.
+asked :
+  Envelope party operation request ->
+  List (Envelope party operation request) ->
+  List (Envelope party operation request)
+let asked request pending =
+  let same other = other.attempt == request.attempt && other.command == request.command
+  if List.any same pending then pending else pending ++ [request]
+
+happened :
+  Policy ->
+  Traffic party operation request reply ->
+  Choice reply ->
+  Option (Traffic party operation request reply)
+let happened policy traffic choice =
+  let room = List.length traffic.coming + List.length traffic.here < policy.capacity
+  match choice with
+  | Create place reply when room ->
+    let answered (request, pending) =
+      let answer = answer_to request reply
+      let again = if policy.duplicates then traffic.again ++ [answer] else traffic.again
+      { ...traffic; pending; coming = traffic.coming ++ [answer]; again }
+    taken place traffic.pending |> Option.map answered
+  | Deliver place when place == First || not policy.in_order ->
+    taken place traffic.coming
+    |> Option.map (fun (one, coming) -> { ...traffic; coming; here = traffic.here ++ [one] })
+  | Repeat place when room ->
+    taken place traffic.again
+    |> Option.map (fun (one, again) -> { ...traffic; again; coming = traffic.coming ++ [one] })
+  | Lose place when policy.losses ->
+    taken place traffic.coming |> Option.map (fun (_, coming) -> { ...traffic; coming })
+  | _ -> None
+
+answer_to : Envelope party operation request -> reply -> Envelope party operation reply
+let answer_to request reply = {
+  sender = request.recipient
+  recipient = request.sender
+  operation = request.operation
+  attempt = request.attempt
+  command = request.command
+  body = reply
+}
+
+/// The one at the place, and the others in their order.
+taken : Place -> List item -> Option (item, List item)
+let taken place items =
+  match (place, items) with
+  | (First, [one, ...rest]) -> Some (one, rest)
+  | (Second, [a, one, ...rest]) -> Some (one, [a] ++ rest)
+  | (Third, [a, b, one, ...rest]) -> Some (one, [a, b] ++ rest)
+  | (Fourth, [a, b, c, one, ...rest]) -> Some (one, [a, b, c] ++ rest)
+  | _ -> None

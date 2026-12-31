@@ -11,6 +11,8 @@ pub mod alias_kinds;
 pub mod bounded_buffer;
 pub mod builtin_provenance;
 #[cfg(feature = "native-project")]
+pub mod channels;
+#[cfg(feature = "native-project")]
 pub mod charts;
 pub mod consteval_node;
 pub mod counted_bigint_conversion;

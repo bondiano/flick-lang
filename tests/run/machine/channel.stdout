@@ -1,0 +1,29 @@
+a refusal comes twice, the second time while the next try is open
+sent: open [1], coming [], here [], again []
+gone: open [], coming [], here [], again [1]
+sent: open [2], coming [], here [], again [1]
+stale 1: open [2], coming [], here [], again []
+waits: open [2], coming [], here [], again []
+the shop gave up on a try, and its answer comes after that of the next
+sent: open [1], coming [], here [], again []
+sent: open [1 2], coming [], here [], again []
+gone: open [], coming [1], here [], again [1 2]
+stale 1: open [], coming [], here [], again [1 2]
+no room for a third answer until one is read
+sent: open [1], coming [], here [], again []
+sent: open [1 2], coming [], here [], again []
+sent: open [1 2 3], coming [], here [], again []
+cannot happen
+cannot happen
+held: open [2], coming [1], here [], again [3 1]
+no number 4: open [], coming [1 2], here [], again [3 1 2]
+from a stranger
+sent: open [1], coming [], here [], again []
+forged: open [1], coming [], here [], again []
+waits: open [1], coming [], here [], again []
+in order, and one is lost
+sent: open [1], coming [], here [], again []
+sent: open [1 2], coming [], here [], again []
+cannot happen
+cannot happen
+gone: open [], coming [], here [], again []

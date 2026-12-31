@@ -1,0 +1,165 @@
+module App.Client exposing (..)
+
+import App.Upload as Upload exposing (Command(..), Completion(..), Phase(..))
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Channel as Channel exposing (Channel, Choice, Envelope, Exhausted(..))
+import Machine.Service as Service exposing (Model(..), Session)
+import Machine.System as System exposing (System)
+import Option
+
+type Party = Client | Store
+
+type Work = Save
+
+type Answer = Refused | Stored
+
+service Wire =
+  receive : Unit -> Envelope Party Work Answer
+
+type Receipt = Fresh Answer | Stale Int | Forged
+
+/// The client of the program: it waits for an answer and looks whose it is.
+admit : Int ->{Wire} Receipt
+let admit issued =
+  let { sender; attempt; body } = Wire.receive ()
+  if sender != Store then Forged else if attempt != issued then Stale attempt else Fresh body
+
+type Note = StaleAttempt Int | Stranger
+
+type alias Way = Channel Party Work Int Answer Note
+
+type alias Traffic = Channel.Traffic Party Work Int Answer
+
+type alias World = { client : Upload.State; issued : Int; wire : Session Traffic }
+
+type alias View = {
+  phase : Phase
+  issued : Int
+  recipient : { pending : List Int; pending_count : Int }
+}
+
+type Action = Publish | Cancel | Wire (Choice Answer)
+
+phase_of : World -> Phase
+let phase_of world = (Upload.observe world.client).phase
+
+/// What an answer is to a client that waits for it, or that stopped waiting.
+completion : Phase -> Answer -> Completion
+let completion phase answer =
+  match (phase, answer) with
+  | (Uncertain, Stored) -> ResolvedPublished
+  | (Uncertain, Refused) -> ResolvedAbsent
+  | (_, Stored) -> CommitConfirmed
+  | (_, Refused) -> CommitRejected
+
+/// The requests of a step go out by its commands, each with its place there.
+publish : Way -> World -> Decision World Note Unit
+let publish (Model { operations }) world =
+  let attempt = world.issued + 1
+  let send command asked session =
+    match asked with
+    | Commit body ->
+      let envelope = {
+        sender = Client
+        recipient = Store
+        operation = Save
+        attempt
+        command
+        body
+      }
+      let ran =
+        Service.run session (fun calls ->
+          try
+            Service.ask calls operations.send envelope
+            true
+          with
+          | Exhausted _ -> false
+        )
+      if ran.result == Some true then Some ran.session else None
+    | _ -> Some session
+  let rec all index session commands =
+    match commands with
+    | [] -> Some session
+    | [first, ...rest] -> send index first session |> Option.bind (all (index + 1) _ rest)
+  match Upload.step world.client Upload.Publish with
+  | Accepted client commands ->
+    match all 0 world.wire commands with
+    | Some wire -> Accepted { client; issued = attempt; wire } []
+    | None -> Rejected Unhandled
+  | Rejected _ -> Rejected Unhandled
+
+/// The client reads what is here. Nothing here is no step of the client.
+read : (Int ->{Wire} Receipt) -> Way -> World -> Decision World Note Unit
+let read client_reads (Model { operations }) world =
+  let ran =
+    Service.run
+      world.wire
+      (fun calls -> provide Wire ({ receive = Service.ask calls operations.receive }) {
+        client_reads world.issued
+      })
+  let next = { ...world; wire = ran.session }
+  match ran.result with
+  | None -> Accepted world []
+  | Some (Stale attempt) -> Accepted next [StaleAttempt attempt]
+  | Some Forged -> Accepted next [Stranger]
+  | Some (Fresh answer) ->
+    match Upload.complete world.client (completion (phase_of world) answer) with
+    | Accepted client _ -> Accepted { ...next; client } []
+    | Rejected _ -> Accepted next []
+
+happens : (Int ->{Wire} Receipt) -> Way -> World -> Choice Answer -> Decision World Note Unit
+let happens client_reads way world choice =
+  match Service.happen way world.wire choice with
+  | Some (wire, _) -> read client_reads way { ...world; wire }
+  | None -> Rejected Unhandled
+
+step : (Int ->{Wire} Receipt) -> Way -> World -> Action -> Decision World Note Unit
+let step client_reads wire world action =
+  match action with
+  | Publish -> publish wire world
+  | Cancel when phase_of world == Publishing ->
+    match Upload.step world.client Upload.Cancel with
+    | Accepted client _ -> Accepted { ...world; client } []
+    | Rejected _ -> Rejected Unhandled
+  | Cancel -> Rejected Unhandled
+  | Wire choice -> happens client_reads wire world choice
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+system : (Int ->{Wire} Receipt) -> { wire : Way } -> System World Action Note Unit View
+let system client_reads { wire } =
+  let (Model { observe }) = wire
+  System.make {
+    initial = { client = sealed; issued = 0; wire = Service.start wire }
+    step = step client_reads wire
+    observe = fun world ->
+      let { pending } = observe world.wire.now
+      {
+        phase = phase_of world
+        issued = world.issued
+        recipient = { pending; pending_count = List.length pending }
+      }
+    done = fun world ->
+      match phase_of world with
+      | Published -> true
+      | Sealed -> world.issued == 3
+      | _ -> false
+  }
+
+volatile : { wire : Way } -> System World Action Note Unit View
+let volatile = system admit
+
+/// The client that does not look whose the answer is.
+faulty : { wire : Way } -> System World Action Note Unit View
+let faulty = system any_answer
+
+any_answer : Int ->{Wire} Receipt
+let any_answer _ = Fresh (Wire.receive ()).body
