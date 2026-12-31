@@ -621,6 +621,8 @@ others at most. `Channel.bounded` loses nothing and delivers in any order.
   no room, the one asked keeps its request and no copy comes.
 - `send` fails with `Exhausted` for an attempt after the last of `attempts`. No
   number comes twice for want of new ones.
+- An answer is from the one that was asked. The model has no choice for a message of
+  somebody else.
 - The channel hands over old answers and copies as they are. Whether one is still
   wanted is for the client to see, and that is what the spec checks.
 - What the one asked has open does not depend on what the client thinks of it.
@@ -754,8 +756,10 @@ spec TimedRules for Upload {
   the client looks. Without one of them the client may wait for ever.
 - A timer that is due after `horizon` never goes off, and a client that reads the
   time sees only the `moments` and the times at which a timer is due. What was
-  `verified` is so for these runs. It is so for all runs when no timer can be due
-  after `horizon` and the client decides nothing by the time that it reads.
+  `verified` is so for these runs and no others.
+- Whatever else happens, happens at one of these times too. An answer that comes
+  between two deadlines, and sets a timer or cancels one, is tried only when
+  `moments` has a time there.
 
 Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
 are in the actions, so `flick spec replay` goes through the same ones.
