@@ -38,7 +38,7 @@ impl<'a> PreorderSite<'a> {
     }
 
     /// The code that runs here, by its number or as a closure that is known.
-    fn callees(&self) -> impl Iterator<Item = CodeId> + '_ {
+    pub fn callees(&self) -> impl Iterator<Item = CodeId> + '_ {
         let direct = match self.instr {
             Instruction::Let {
                 value:
@@ -56,11 +56,32 @@ impl<'a> PreorderSite<'a> {
             .into_iter()
             .chain(self.closures.iter().map(|(_, (code, _))| *code))
     }
+
+    /// The code that a handler here runs outside its own body.
+    pub fn clauses(&self, body: Local) -> impl Iterator<Item = CodeId> + '_ {
+        (self.closures.iter())
+            .filter(move |&&(local, _)| local != body)
+            .map(|(_, (code, _))| *code)
+    }
+
+    /// Whether every closure that runs here is known.
+    pub fn knows(&self, op: &Operation) -> bool {
+        run_by(op)
+            .iter()
+            .all(|&local| self.closure(local).is_some())
+    }
 }
 
 /// The closures in scope. Two branches give the same number to locals of their
 /// own, so a branch takes what it binds with it.
 type Scope<'a> = BTreeMap<Local, Known<'a>>;
+
+fn made(op: &Operation) -> Option<Known<'_>> {
+    match op {
+        Operation::Closure { code, captures } => Some((*code, captures)),
+        _ => None,
+    }
+}
 
 fn rebind<'a>(scope: &mut Scope<'a>, local: Local, known: Option<Known<'a>>) -> Option<Known<'a>> {
     match known {
@@ -72,12 +93,19 @@ fn rebind<'a>(scope: &mut Scope<'a>, local: Local, known: Option<Known<'a>>) -> 
 /// The locals whose closures `op` runs.
 fn run_by(op: &Operation) -> Vec<Local> {
     match op {
-        Operation::Handle { body, effects, .. } => iter::once(*body)
+        Operation::Handle {
+            body,
+            effects,
+            ret,
+            errors,
+        } => iter::once(*body)
             .chain(
                 effects
                     .iter()
                     .flat_map(|e| e.operations.iter().map(|op| op.function)),
             )
+            .chain(*ret)
+            .chain(*errors)
             .collect(),
         Operation::Apply { function, .. } => vec![*function],
         _ => Vec::new(),
@@ -168,11 +196,7 @@ fn collect_preorder_rec<'a>(
             closures = (run_by(value).into_iter())
                 .filter_map(|local| Some((local, *scope.get(&local)?)))
                 .collect();
-            let made = match value {
-                Operation::Closure { code, captures } => Some((*code, &captures[..])),
-                _ => None,
-            };
-            outer.push((*binding, rebind(scope, *binding, made)));
+            outer.push((*binding, rebind(scope, *binding, made(value))));
             if matches!(value, Operation::Within { .. })
                 || matches!(value, Operation::Intrinsic { kind, .. } if is_cleanup_intrinsic(*kind))
             {
@@ -323,14 +347,54 @@ pub(crate) fn fingerprint_function(func: &Function) -> u64 {
     hasher.0
 }
 
+/// Adds to `out` the closures in `scope` that leave `block` as a value. Whoever
+/// gets one may run it under handlers of its own.
+fn collect_passed_on<'a>(block: &'a Block, scope: &mut Scope<'a>, out: &mut BTreeSet<CodeId>) {
+    let mut outer = Vec::new();
+    for instr in &block.instructions {
+        let Instruction::Let { binding, value } = instr else {
+            continue;
+        };
+        let mut run = match value {
+            Operation::Apply { function, .. } => Some(*function),
+            Operation::Handle { body, .. } => Some(*body),
+            // What a function reads of its own closure is a capture.
+            Operation::Project { object, .. } => Some(*object),
+            _ => None,
+        };
+        for local in value.consumed().into_iter().chain(value.borrowed()) {
+            if run == Some(local) {
+                run = None;
+            } else if let Some((code, _)) = scope.get(&local) {
+                out.insert(*code);
+            }
+        }
+        outer.push((*binding, rebind(scope, *binding, made(value))));
+    }
+    match &block.exit {
+        Exit::Return(local) => out.extend(scope.get(local).map(|(code, _)| *code)),
+        Exit::Branch { then_, else_, .. } => {
+            collect_passed_on(then_, scope, out);
+            collect_passed_on(else_, scope, out);
+        }
+    }
+    for (local, known) in outer.into_iter().rev() {
+        rebind(scope, local, known);
+    }
+}
+
 pub(crate) fn collect_root_codes(
     program: &Program,
     sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
 ) -> BTreeSet<CodeId> {
     let mut handle_bodies = FastSet::default();
     let mut called_by_other = FastSet::default();
+    let mut closures = FastSet::default();
     for (&owner, sites) in sites_by_fn {
         for site in sites {
+            if let Instruction::Let { value, .. } = site.instr {
+                closures.extend(made(value).map(|(code, _)| code));
+            }
             if let Instruction::Let {
                 value: Operation::Handle { body, .. },
                 ..
@@ -343,7 +407,14 @@ pub(crate) fn collect_root_codes(
         }
     }
     let mut roots: BTreeSet<CodeId> = program.globals.iter().map(|g| g.initializer).collect();
-    for &code in program.functions.keys() {
+    for (&code, func) in &program.functions {
+        // The code of a closure gets that closure as its first parameter.
+        let own = (func.params.first()).filter(|_| closures.contains(&code));
+        let mut scope: Scope<'_> = own
+            .map(|&local| (local, (code, &[][..])))
+            .into_iter()
+            .collect();
+        collect_passed_on(&func.body, &mut scope, &mut roots);
         if !handle_bodies.contains(&code) && !called_by_other.contains(&code) {
             roots.insert(code);
         }

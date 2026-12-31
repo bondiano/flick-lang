@@ -345,16 +345,11 @@ fn scan_sites(
             | Operation::GenerateStrict { code, .. } => {
                 summary.direct_callees.insert(*code);
             }
-            Operation::Handle { body, effects, .. } => {
-                if let Some((body_code, _)) = site.closure(*body) {
-                    summary.direct_callees.insert(body_code);
-                }
-                for eff in effects {
-                    for op in &eff.operations {
-                        if let Some((arm_code, _)) = site.closure(op.function) {
-                            summary.direct_callees.insert(arm_code);
-                        }
-                    }
+            Operation::Handle { .. } => {
+                summary.direct_callees.extend(site.callees());
+                if !site.knows(value) {
+                    summary.has_unknown_call = true;
+                    summary.may_suspend = true;
                 }
             }
             Operation::Apply { function, .. } => {
@@ -508,6 +503,7 @@ fn summary_edges(
         };
         match value {
             Operation::Handle { body, effects, .. } => {
+                edges.direct.extend(site.clauses(*body));
                 if let Some((body_code, _)) = site.closure(*body) {
                     let mut handled_ops = BTreeSet::new();
                     for eff in effects {

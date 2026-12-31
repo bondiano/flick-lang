@@ -363,3 +363,60 @@ let main () =
     let expected = "\"1003 1004 1003 1004, 14 15 15 15\"";
     assert_source_returns_string_matching_reference(source, expected, 100_000);
 }
+
+/// A closure that leaves the place that calls it may also run under the
+/// handler of whoever got it.
+#[test]
+fn a_closure_that_is_passed_on_has_the_arms_of_who_runs_it() {
+    let source = "\
+module App.Main exposing (main)
+
+service Port =
+  pick : Int ->{} Int
+
+run : Int -> (Int ->{Port} Int)^c ->{Port} Int
+let rec run n f = if n == 0 then f 1 else run (n - 1) f
+
+given : Int -> Int
+let given n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let inner = try run n f with | Port.pick q -> q + 1000
+    f 1 + inner
+  with
+  | Port.pick q -> q + 10
+
+captured : Int -> Int
+let captured n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let inner = try f 2 + f 3 with | Port.pick q -> q + 1000
+    f 1 + inner
+  with
+  | Port.pick q -> q + 10
+
+own : Int -> Int
+let own n =
+  try
+    let rec go x =
+      if x > 3 then Port.pick (x + n) + 1
+      else go (x + 1) + (try go (x + 2) with | Port.pick q -> q + 1000)
+    go 1
+  with
+  | Port.pick q -> q + 10
+
+chosen : Int -> Int
+let chosen n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let g = if n > 1 then f else (fun x -> Port.pick x + 5)
+    f 1 + (try g 1 with | Port.pick q -> q + 1000)
+  with
+  | Port.pick q -> q + 10
+
+main : Unit -> String
+let main () = \"\\{given 1} \\{captured 1} \\{own 1} \\{chosen 1} \\{chosen 3}\"
+";
+    let expected = "\"2030 4041 4042 1031 2038\"";
+    assert_source_returns_string_matching_reference(source, expected, 100_000);
+}
