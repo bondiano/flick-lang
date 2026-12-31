@@ -5,6 +5,7 @@ use std::slice;
 
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{CodeId, Name};
+use flick_vm_alloc::note_loaded;
 
 use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage};
@@ -375,6 +376,7 @@ fn execute_image_main_opt_sink_inner(
     } else {
         None
     };
+    note_loaded();
     let execution = allocate_execution_id();
     let persistent = restore_standalone_persistent(heap, image, execution)?;
     #[cfg(not(target_arch = "wasm32"))]

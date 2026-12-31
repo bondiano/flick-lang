@@ -20,6 +20,8 @@ pub mod engine;
 mod engine_profile;
 pub mod ffi;
 pub mod image;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod memory_log;
 #[cfg(feature = "vm-plugins")]
 pub mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
