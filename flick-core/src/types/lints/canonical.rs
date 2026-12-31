@@ -258,6 +258,10 @@ impl Checker<'_> {
     /// The function of `params`, each a plain name not bound again, and
     /// `body`.
     fn function_of<'n>(&self, params: &[&Node], body: &'n Node) -> Option<Function<'n>> {
+        // a statement stands between no parentheses
+        if matches!(body.kind, K::AssignStmt | K::DeferStmt) {
+            return None;
+        }
         let names: Vec<&str> = params
             .iter()
             .map(|p| (p.kind == K::VarPat).then(|| self.source_of(p).trim()))

@@ -509,5 +509,6 @@ impl Heap {
         self.stats.transient_in_place_edits += ext.transient_in_place_edits;
         self.stats.transient_copied_nodes += ext.transient_copied_nodes;
         self.peak_live_bytes = self.peak_live_bytes.max(flat.peak_live_bytes());
+        self.storage = self.storage.most(self.storage_now() + flat.storage());
     }
 }

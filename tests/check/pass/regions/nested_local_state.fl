@@ -1,0 +1,78 @@
+// A block inside another runs with the region of each. A call takes the one
+// that its handle belongs to, whenever that becomes known.
+module App.NestedLocalState exposing (..)
+
+type alias Counter = { mut value : Int }
+
+service Probe =
+  note : Int -> Unit
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+add : Local s Counter -> Int ->{mut s} Unit
+let add c n = c.value = c.value + n
+
+apply : (Unit ->{r} Unit) ->{r} Unit
+let apply f = f ()
+
+with_new : (Local s Counter ->{mut s} Unit) ->{mut s} Unit
+let with_new f = f (counter 0)
+
+given : (a ->{r} Unit) -> a ->{r} Unit
+let given f x = f x
+
+// the callback comes before the handle that names its region
+later : Local s Counter -> List Int ->{mut s, Probe} Unit
+let later c xs = mut {
+  let d = counter 2
+  given (fun e -> List.each (add e) xs) c
+  given (fun e -> List.each (add e) xs) d
+  let more = add _ 5
+  Probe.note d.value
+  given more c
+}
+
+// a block of the callback's own, before the handle is known
+inside : List Int ->{Probe} Int
+let inside xs = mut {
+  let c = counter 1
+  given
+    (fun e ->
+      let sum = mut {
+        let d = counter 0
+        List.each (add d) xs
+        List.each (add e) xs
+        d.value
+      }
+      e.value = e.value * sum
+    )
+    c
+  c.value
+}
+
+// three blocks; no handle names the region that `with_new` works in
+deep : List Int ->{Probe} Int
+let deep xs = mut {
+  let a = counter 1
+  let outer = mut {
+    let b = counter 2
+    let inner = mut {
+      let c = counter 3
+      apply (fun () -> with_new (add _ 1))
+      List.each (add a) xs
+      List.each (add b) xs
+      List.each (add c) xs
+      c.value
+    }
+    let pair = (_, inner)
+    let (name, _) = pair "s"
+    apply (fun () -> with_new (add _ 2))
+    Probe.note (String.length name)
+    b.value + inner
+  }
+  let pair = (_, outer)
+  let (one, _) = pair 1
+  let (_, sum) = pair "t"
+  a.value + one + sum
+}
