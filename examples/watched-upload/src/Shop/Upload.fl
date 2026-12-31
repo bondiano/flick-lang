@@ -1,0 +1,41 @@
+/// The rules of an upload of at most four bytes, which `Shop.Desk` runs.
+module Shop.Upload exposing (
+  Command(..),
+  Completion(..),
+  Event(..),
+  Phase(..),
+  Reason(..),
+  State,
+  View,
+  complete,
+  initial,
+  observe,
+  step,
+)
+
+import Machine exposing (plugin machine)
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed | Publishing | Uncertain
+  terminal Published
+
+  event Append { count : Int } | Seal | Publish
+  command Audit | Commit Int
+  completion Commit = Confirmed | Failed | Unknown | FoundPublished | FoundAbsent
+  reason Pending
+
+  on Writing + Append { count } when count > 0 && count <= 4 - data.bytes
+    -> stay { bytes = data.bytes + count }
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Sealed + Publish -> Publishing emit Audit emit Commit data.bytes
+  on Uncertain + Publish -> reject Pending
+
+  on Publishing + Confirmed -> Published
+  on Publishing + Failed -> Sealed
+  on Publishing + Unknown -> Uncertain
+  on Uncertain + FoundPublished -> Published
+  on Uncertain + FoundAbsent -> Sealed
+  otherwise reject
+}

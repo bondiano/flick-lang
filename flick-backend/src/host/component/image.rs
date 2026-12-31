@@ -10,6 +10,7 @@ use wasmtime::{Engine, Store};
 
 use super::super::runtime::on_call_stack;
 use super::super::session as host_session;
+use super::super::units::{self as host_units, bindings::UnitEmissionPre};
 use super::{Budget, State, bindings, convert};
 use crate::{BackendPin, CallTimings, Descriptor};
 
@@ -19,6 +20,8 @@ pub(super) struct Image {
     /// The component linked once; each call instantiates it in a fresh store.
     pre: bindings::BackendPre<State>,
     pub(super) session_linker: Option<Linker<State>>,
+    /// The same component, linked for its calls in units.
+    pub(super) units: Option<UnitEmissionPre<State>>,
 }
 
 impl Image {
@@ -56,6 +59,7 @@ impl Image {
         bindings::Backend::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
             .map_err(|e| e.to_string())?;
         let session_linker = host_session::build_linker(engine, &component)?;
+        let units = host_units::link(engine, &component, &linker)?;
         let pre = linker
             .instantiate_pre(&component)
             .and_then(bindings::BackendPre::new)
@@ -65,6 +69,7 @@ impl Image {
             component,
             pre,
             session_linker,
+            units,
         });
         let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         let image = find(&mut images).unwrap_or(image);

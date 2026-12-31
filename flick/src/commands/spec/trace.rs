@@ -145,6 +145,9 @@ fn seen(seen: &Seen) {
         seen.sent,
         seen.late
     );
+    if seen.undone > 0 {
+        println!("  {} not kept", count(seen.undone, "decision"));
+    }
     if !seen.open.is_empty() {
         println!("  no recorded outcome settles {}", seen.open.join(", "));
     }

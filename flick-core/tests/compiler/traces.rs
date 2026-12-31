@@ -11,6 +11,7 @@ use crate::specs::{read, upload};
 
 pub mod attempts;
 mod refusals;
+mod undone;
 
 const NONE: &str = "spec None for Upload {
   scenario \"starts\" {
@@ -137,8 +138,17 @@ fn say(checked: &Checked) -> String {
     let seen = &checked.seen;
     match &checked.verdict {
         Verdict::Conforms => format!(
-            "conforms: {} turns, {} rejected, {} commands, {} sent, {} late, open {:?}",
-            seen.turns, seen.rejected, seen.commands, seen.sent, seen.late, seen.open
+            "conforms: {} turns, {} rejected, {} commands, {} sent, {} late, open {:?}{}",
+            seen.turns,
+            seen.rejected,
+            seen.commands,
+            seen.sent,
+            seen.late,
+            seen.open,
+            match seen.undone {
+                0 => String::new(),
+                n => format!(", {n} undone"),
+            }
         ),
         Verdict::Differs(it) => format!(
             "differs in line {}, turn {}, {}: {}\n    recorded {}\n    expected {}",
