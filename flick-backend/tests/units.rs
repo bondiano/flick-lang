@@ -25,6 +25,8 @@ struct ByModule {
     unstable: bool,
     /// Whether the last file is made from what the units reported.
     closes: bool,
+    /// What is wrong with its plan.
+    misplans: Option<fn(&mut EmissionPlan)>,
     calls: AtomicU32,
 }
 
@@ -100,7 +102,7 @@ impl BackendUnits for ByModule {
             module: s.module.clone(),
             facts: facts.clone(),
         });
-        Ok(EmissionPlan {
+        let mut plan = EmissionPlan {
             units: units.collect(),
             roots: vec!["App".into()],
             rest: if self.closes {
@@ -108,7 +110,11 @@ impl BackendUnits for ByModule {
             } else {
                 Remainder::Known(common::result())
             },
-        })
+        };
+        if let Some(misplan) = self.misplans {
+            misplan(&mut plan);
+        }
+        Ok(plan)
     }
 
     fn emit(
@@ -349,6 +355,34 @@ fn a_refused_unit_leaves_the_build_to_the_whole_program() {
     // what the others answered is whole, and only the refused one is missing
     let backend = ByModule::default();
     assert_eq!(ran(build(&backend, TEXTS, &kept, |_| ())), (0, false, 1));
+}
+
+#[test]
+fn a_plan_that_names_no_module_or_one_twice_fails_before_a_file_is_written() {
+    let wrong: [(fn(&mut EmissionPlan), &str); 3] = [
+        (
+            |p| p.units[1].module = "Missing".into(),
+            "unknown or repeated",
+        ),
+        (|p| p.units[1].module = "App".into(), "unknown or repeated"),
+        (|p| p.roots.push("Missing".into()), "root it did not plan"),
+    ];
+    for (misplan, why) in wrong {
+        let backend = ByModule {
+            misplans: Some(misplan),
+            ..ByModule::default()
+        };
+        let kept = Kept::default();
+        // the second build has the wrong plan from the first
+        for _ in 0..2 {
+            let built = build(&backend, TEXTS, &kept, |_| ());
+            assert!(matches!(&built, Err(Failure::Protocol(told)) if told.contains(why)));
+        }
+    }
+    // two units with one file
+    let one_file = |r: &mut BuildRequest| r.modules[1].output = r.modules[0].output.clone();
+    let built = build(&ByModule::default(), TEXTS, &Kept::default(), one_file);
+    assert!(matches!(built, Err(Failure::Protocol(_))));
 }
 
 #[test]
