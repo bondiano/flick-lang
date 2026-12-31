@@ -15,6 +15,7 @@ use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
+use super::file_numbers::number_files;
 use super::{RuntimeBinary, extensions, lower};
 use crate::apart::drop_apart;
 use crate::artifact::Artifact;
@@ -196,11 +197,12 @@ fn encode_image(
     release: bool,
     runtime: Runtime,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let lowered = timings::timed("vm lower & specialize", || {
+    let mut lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, release, false)
     })
     .map_err(|err| super::check::lowering_failed(&err))?;
     super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
+    number_files(&mut lowered.program);
     let bundled_plugins = if runtime.has(Service::VmPlugins) {
         extensions::bundle(project)?
     } else {

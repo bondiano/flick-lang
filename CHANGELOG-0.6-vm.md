@@ -4,6 +4,9 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `flick build --target vm` writes the same image whatever is in the cache. Two
+  builds of one program could number its source files differently. After an edit
+  in a project of 22,000 lines a debug build takes 0.48 s, not 0.57.
 - Release builds for the VM copy a generic function for each instance, so
   native code sorts a list of records or tuples itself: 200,000 pairs take
   0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
