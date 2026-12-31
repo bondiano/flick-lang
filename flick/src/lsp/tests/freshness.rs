@@ -328,3 +328,56 @@ fn a_dead_worker_settles_held_requests_and_a_new_one_analyzes_the_next_edit() {
     );
     fs::remove_dir_all(dir).expect("removed");
 }
+
+/// A client that watches the project's files reports a save too. It changes
+/// nothing the server reads, so what it analyzed and cached stays; a file
+/// that did change is analyzed anew over the cached modules.
+#[test]
+fn a_save_keeps_the_analysis_and_a_changed_file_keeps_the_cache() {
+    let dir = project_dir("saved-document");
+    let (a, b) = (dir.join("A.fl"), dir.join("B.fl"));
+    let text = "module A exposing (x)\n\nimport B\n\nx : Int\nlet x = B.y\n";
+    fs::write(&a, text).expect("written");
+    fs::write(&b, "module B exposing (y)\n\ny : Int\nlet y = 1\n").expect("written");
+    let written = Written::default();
+    let mut server = server(Box::new(written.clone()));
+    let watched = |server: &mut Server, path: &Path| {
+        server.notify(
+            "workspace/didChangeWatchedFiles",
+            &json!({ "changes": [{ "uri": protocol::uri_of(path), "type": 2 }] }),
+        );
+    };
+    server.notify("textDocument/didOpen", &opened(&a, text));
+    settle(&mut server);
+    take_messages(&written);
+
+    // saved while its last edit is still being analyzed, then again after it
+    server.notify("textDocument/didChange", &change(&a, (5, 8), (5, 11), "2"));
+    let generation = server.generation;
+    fs::write(&a, text.replace("B.y", "2")).expect("saved");
+    watched(&mut server, &a);
+    assert_eq!(server.generation, generation, "the edit's analysis goes on");
+    settle(&mut server);
+    watched(&mut server, &a);
+    watched(&mut server, &b);
+    assert!(server.pending.is_empty(), "nothing is analyzed again");
+    assert_eq!(server.snapshots.len(), 1);
+
+    // another program changes a file that is not open
+    fs::write(&b, "module B exposing (y)\n\ny : Int\nlet y = \"one\"\n").expect("written");
+    watched(&mut server, &b);
+    assert!(!server.pending.is_empty(), "the change is analyzed");
+    server.worker.synchronize();
+    assert_eq!(server.worker.cache_len(), 1, "over the modules it kept");
+    take_messages(&written);
+    settle(&mut server);
+    let reports = take_messages(&written);
+    assert!(
+        (reports.iter()).any(|m| m["params"]["uri"] == protocol::uri_of(&b)
+            && m["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|ds| ds.iter().any(|d| d["code"] == "FLICK-T003"))),
+        "{reports:?}"
+    );
+    fs::remove_dir_all(dir).expect("removed");
+}
