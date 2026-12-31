@@ -368,6 +368,7 @@ These are taken on trust, and the tests do not check them:
 - the parametricity of generics: `.d.ts` does not prove it (spec/06);
 - a primitive result: `number` is not checked at run time;
 - the distinction between a missing argument and `undefined` (§2.12);
+- that a reviewed function which borrows a `Range` or a `Writer` keeps none of it past the call (`regions.md` G4);
 - an export's fingerprint: for a named type it is only the name, so `ffi check` does not see a change in its members.
 
 ### Outside the catalog, not fixed
