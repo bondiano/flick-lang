@@ -5,10 +5,8 @@ use std::sync::Arc;
 
 use super::super::shared::Shared;
 use super::look::Owner;
-#[cfg(feature = "native-project")]
-use super::stored::exported_digest;
 use super::{
-    CachedIr, Checking, Interface, K, LexicalScope, Loaded, ModuleCache, ReplSchemes, Root,
+    CachedIr, Checking, Interface, K, LexicalScope, Loaded, ModuleCache, ReplSchemes, Root, Span,
 };
 use super::{StaticCapture, StaticMember, comparable_copy, ir, types};
 use crate::query::{Fingerprint, Kind, Query, Reads, Stopped};
@@ -31,7 +29,8 @@ impl<'a> Checking<'a> {
     }
 }
 
-/// The text of a module, with all that finding it says of it.
+/// The text of a module, with all that finding it says of it: also what the
+/// paths it imports stand for, which other files and the manifest decide.
 pub(super) struct Source;
 
 impl<'a> Query<Checking<'a>> for Source {
@@ -52,6 +51,18 @@ impl<'a> Query<Checking<'a>> for Source {
             Root::Other(_) => "other",
             Root::Package(package) => package,
         };
+        let syntax = &loaded.syntax;
+        let imports = (syntax.imports.iter())
+            .chain(&syntax.inline_imports)
+            .chain(&syntax.implicit)
+            .fold(String::new(), |all, import| {
+                all + &import.module + " " + import.qualifier() + "\n"
+            });
+        let lengths = [syntax.imports.len(), syntax.inline_imports.len()].map(usize::to_le_bytes);
+        let ids = (syntax.ids.iter()).fold(String::new(), |all, (path, id)| {
+            all + path + " " + id + "\n"
+        });
+        let focus = checking.repl_private_access.get(&loaded.name);
         let flags = [
             u8::from(loaded.syntax.packages.is_some()),
             u8::from(matches!(loaded.root, Root::Package(_))),
@@ -65,6 +76,10 @@ impl<'a> Query<Checking<'a>> for Source {
             root.as_bytes(),
             packages.as_bytes(),
             checking.condition(loaded).as_bytes(),
+            imports.as_bytes(),
+            lengths.as_flattened(),
+            ids.as_bytes(),
+            focus.map_or(&[], String::as_bytes),
             &flags,
         ]))
     }
@@ -97,6 +112,8 @@ impl<'a> Query<Checking<'a>> for File {
 pub(super) struct Made {
     code: Fingerprint,
     capture: Option<StaticCapture>,
+    /// The place of the application that made it, where its errors are.
+    at: Option<Span>,
     member: Option<StaticMember>,
     scope: Option<LexicalScope>,
     /// The scopes that belong to it.
@@ -127,6 +144,7 @@ impl<'a> Checking<'a> {
         (!self.is_plain(loaded)).then(|| Made {
             code: code(loaded),
             capture: loaded.virtual_of.as_ref().map(|made| made.capture.clone()),
+            at: loaded.virtual_of.as_ref().map(|made| made.at),
             member: loaded.member_of.clone(),
             scope: loaded.scope_of.clone(),
             scopes: self.scopes_of(loaded).cloned().collect(),
@@ -407,11 +425,20 @@ impl<'a> Query<Checking<'a>> for Outside {
     }
 }
 
-/// Whether two interfaces say the same to an importer.
+/// The digest of what importers read of `exported`.
+pub(in crate::project::load) fn exported_digest(exported: &Interface) -> Fingerprint {
+    Fingerprint::of(&serde_json::to_vec(&comparable_copy(exported)).unwrap_or_default())
+}
+
+/// Whether two interfaces say the same to an importer. Types are equal however
+/// their arrows are called, which the code of an importer depends on, so equal
+/// ones are compared by what a digest covers too.
 pub(super) fn alike(before: Option<&Shared>, now: Option<&Shared>) -> bool {
     match (before, now) {
         (Some(before), Some(now)) => {
-            before.same_place(now) || comparable_copy(before) == comparable_copy(now)
+            before.same_place(now)
+                || (comparable_copy(before) == comparable_copy(now)
+                    && exported_digest(before) == exported_digest(now))
         }
         (None, None) => true,
         _ => false,

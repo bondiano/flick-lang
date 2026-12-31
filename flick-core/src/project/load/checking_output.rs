@@ -368,14 +368,19 @@ fn exported(interface: &Interface) -> Interface {
     out
 }
 
-/// `interface` as a cache key compares it: without where its names are
-/// declared and their docs, which checking does not read.
+/// `interface` as a cache key compares it: without where its names and those
+/// of the modules in it are declared and their docs, which checking does not
+/// read.
 fn comparable_copy(interface: &Interface) -> Arc<Interface> {
-    let mut copy = interface.clone();
-    for export in &mut copy.exports {
-        export.at = None;
+    fn clear(interface: &mut Interface) {
+        for export in &mut interface.exports {
+            export.at = None;
+        }
+        interface.docs.clear();
+        interface.modules.values_mut().for_each(clear);
     }
-    copy.docs.clear();
+    let mut copy = interface.clone();
+    clear(&mut copy);
     Arc::new(copy)
 }
 

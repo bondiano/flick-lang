@@ -9,6 +9,7 @@ use super::run::Found;
 use super::{
     BTreeMap, Checking, FileId, Interface, Loaded, Output, Root, companion_of, ir, private_view,
 };
+use crate::iface::Export;
 
 /// What a run has worked out so far. It fills up between the levels of the
 /// import graph, so all modules of one level see the same.
@@ -214,37 +215,61 @@ impl Checking<'_> {
     }
 }
 
+/// Whether it holds places of names that other modules declare.
 fn re_exports(interface: &Interface) -> bool {
-    (interface.exports.iter()).any(|export| export.entity.module != interface.module)
+    !interface.modules.is_empty()
+        || (interface.exports.iter()).any(|export| export.entity.module != interface.module)
 }
 
-/// `interface` with the names it re-exports declared where their modules
-/// now say. No answer depends on places, which an edit above a declaration
-/// moves, so whoever uses one takes it from here.
+/// `interface` with the names it re-exports, also in the modules it holds,
+/// declared where their modules now say. No answer depends on places, which an
+/// edit above a declaration moves, so whoever uses one takes it from here.
 pub(super) fn placed(
     mut interface: Arc<Interface>,
     exported: &dyn Fn(&str) -> Option<Shared>,
 ) -> Arc<Interface> {
-    let mut owners: BTreeMap<&str, Option<Shared>> = BTreeMap::new();
-    let mut moved = Vec::new();
-    for (n, export) in interface.exports.iter().enumerate() {
-        let owner = export.entity.module.as_str();
-        if owner == interface.module {
-            continue;
-        }
-        let owner = owners.entry(owner).or_insert_with(|| exported(owner));
-        let found = (owner.iter().flat_map(|owner| &owner.exports))
-            .find(|declared| declared.entity == export.entity);
-        if let Some(found) = found.filter(|found| found.at != export.at) {
-            moved.push((n, found.at));
-        }
-    }
-    drop(owners);
-    if !moved.is_empty() {
-        let exports = &mut Arc::make_mut(&mut interface).exports;
-        for (n, at) in moved {
-            exports[n].at = at;
-        }
+    let mut owners = BTreeMap::new();
+    if moves(&interface, &interface.module, &mut owners, exported) {
+        place(Arc::make_mut(&mut interface), &owners);
     }
     interface
+}
+
+type Owners = BTreeMap<String, Option<Shared>>;
+
+/// Whether [`place`] changes `interface`, which is the module `own` or in it;
+/// finds the `owners` of its names.
+fn moves(
+    interface: &Interface,
+    own: &str,
+    owners: &mut Owners,
+    exported: &dyn Fn(&str) -> Option<Shared>,
+) -> bool {
+    let mut any = false;
+    for export in &interface.exports {
+        let owner = &export.entity.module;
+        if owner != own && !owners.contains_key(owner) {
+            owners.insert(owner.clone(), exported(owner));
+        }
+        any |= declared(export, owners).is_some_and(|at| at != export.at);
+    }
+    (interface.modules.values()).fold(any, |any, part| moves(part, own, owners, exported) || any)
+}
+
+fn place(interface: &mut Interface, owners: &Owners) {
+    for export in &mut interface.exports {
+        if let Some(at) = declared(export, owners) {
+            export.at = at;
+        }
+    }
+    for part in interface.modules.values_mut() {
+        place(part, owners);
+    }
+}
+
+/// Where the module that declares the name of `export` now says it is.
+fn declared(export: &Export, owners: &Owners) -> Option<Option<[u32; 2]>> {
+    let owner = owners.get(&export.entity.module)?.as_ref()?;
+    let declared = (owner.exports.iter()).find(|declared| declared.entity == export.entity)?;
+    Some(declared.at)
 }

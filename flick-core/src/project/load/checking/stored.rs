@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use super::ModuleCache;
 use super::queries::{Body, Kept};
-use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface, comparable_copy, ir};
+use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface, ir};
 use crate::query::{Fingerprint, Values};
 
 /// Where a host keeps what the checks of a project found, by names, and the
@@ -51,11 +51,6 @@ impl Checking<'_> {
         .map(<[u8]>::to_vec);
         Some(Fingerprint::of_parts(parts.iter().map(Vec::as_slice)).to_string())
     }
-}
-
-/// The digest of what importers read of `exported`.
-pub(in crate::project::load) fn exported_digest(exported: &Interface) -> Fingerprint {
-    Fingerprint::of(&serde_json::to_vec(&comparable_copy(exported)).unwrap_or_default())
 }
 
 /// The warnings of the module in `file` with their spans in file 0, in no bytes

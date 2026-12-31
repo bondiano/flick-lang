@@ -36,6 +36,10 @@ fn said_for(
     let mut project = library(&mut sources);
     edit(&mut project);
     let output = run(host, &mut sources, Some(&project), roots, mode, cache, None);
+    said_of(output, &sources, mode)
+}
+
+fn said_of(output: super::Output, sources: &SourceMap, mode: Mode) -> Said {
     let mut diagnostics: Vec<String> = output
         .diagnostics
         .iter()

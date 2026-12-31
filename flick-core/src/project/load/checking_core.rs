@@ -132,6 +132,9 @@ impl Checking<'_> {
             )
         });
         debug!(micros = micros(check_elapsed), "frontend check");
+        // types it cannot compile, which only a run that lowers looks for: why
+        // the module is not lowered, and nothing a check says
+        let mut refused: Vec<_> = (checked.extract_if(.., |d| d.code == codes::P012)).collect();
         if let Some(mut expected) = result_signature {
             if let Some(context) = &loaded.virtual_of {
                 // Publish equalities using the caller-visible transparent
@@ -284,12 +287,11 @@ impl Checking<'_> {
         interface.proofs = typing.proofs.iter().map(|p| p.name.clone()).collect();
         interface.certificates = certificates(&typing.proofs);
         let mut declarations = typing.declarations.clone();
-        let mut refused = Vec::new();
         let mut ir = self.lower_if_clean(
             loaded,
             &module,
             &typing,
-            whole && interface.parameterized.is_none(),
+            whole && interface.parameterized.is_none() && refused.is_empty(),
             &mut declarations,
             &mut refused,
         );

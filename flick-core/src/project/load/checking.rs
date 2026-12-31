@@ -63,6 +63,8 @@ mod run;
 #[cfg(feature = "native-project")]
 mod stored;
 
+#[cfg(feature = "native-project")]
+pub(super) use facts::exported_digest;
 pub(super) use graph::levels;
 use look::{Known, Look, Plain};
 pub(super) use queries::Kept;
@@ -71,8 +73,6 @@ use run::Whole;
 pub use stored::ModuleStore;
 #[cfg(all(test, feature = "native-project"))]
 pub(super) use stored::Saved;
-#[cfg(feature = "native-project")]
-pub(super) use stored::exported_digest;
 
 /// The output of checking each module in earlier runs, reused while the
 /// module's text, the interfaces of its imports and the configuration stay

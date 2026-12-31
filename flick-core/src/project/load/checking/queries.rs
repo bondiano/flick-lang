@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::super::shared::Shared;
 use super::facts::{
     Before, CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting,
-    Shape, Site, Source, Untold, WORLD, alike,
+    Shape, Site, Source, Untold, WORLD, alike, exported_digest,
 };
 use super::look::{Look, Owner};
 #[cfg(feature = "native-project")]
@@ -151,10 +151,10 @@ impl Tracked<'_, '_> {
             return Ok((*self.reads.peek::<Exported>(name)?).clone());
         }
         if self.named && self.imports(name) {
-            let named = self
-                .reads
+            self.reads
                 .get::<Named>(&format!("{}{SEP}{name}", self.path))?;
-            return Ok(named.whole.clone());
+            // the docs and places in it are not of the time it was compared
+            return Ok((*self.reads.peek::<Exported>(name)?).clone());
         }
         Ok((*self.reads.get::<Exported>(name)?).clone())
     }
@@ -279,17 +279,11 @@ impl<'a> Query<Checking<'a>> for Exported {
     }
 
     fn fingerprint(value: &Option<Shared>) -> Option<Fingerprint> {
-        #[cfg(feature = "native-project")]
-        return Some(match value {
+        Some(match value {
             None => Fingerprint::of(b"absent"),
             Some(Shared::BuiltIn(_)) => Fingerprint::of(b"built-in"),
-            Some(Shared::Counted(interface)) => stored::exported_digest(interface),
-        });
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = value;
-            None
-        }
+            Some(Shared::Counted(interface)) => exported_digest(interface),
+        })
     }
 
     #[cfg(feature = "native-project")]
@@ -334,16 +328,10 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 
     fn fingerprint(value: &Option<Arc<Interface>>) -> Option<Fingerprint> {
-        #[cfg(feature = "native-project")]
-        return Some(match value {
+        Some(match value {
             None => Fingerprint::of(b"absent"),
-            Some(view) => stored::exported_digest(view),
-        });
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = value;
-            None
-        }
+            Some(view) => exported_digest(view),
+        })
     }
 
     #[cfg(feature = "native-project")]
@@ -362,24 +350,13 @@ impl<'a> Query<Checking<'a>> for Private {
 /// tell two answers apart.
 pub(super) struct Named;
 
-pub(super) struct Narrow {
-    whole: Option<Shared>,
-    narrow: Option<Shared>,
-}
-
-impl Narrow {
-    fn read(&self) -> Option<&Shared> {
-        self.narrow.as_ref().or(self.whole.as_ref())
-    }
-}
-
 impl<'a> Query<Checking<'a>> for Named {
-    type Value = Narrow;
+    type Value = Option<Shared>;
     const NAME: &'static str = "named";
     const VERSION: u32 = 1;
     const COMPARED: bool = true;
 
-    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<Narrow, Stopped> {
+    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<Option<Shared>, Stopped> {
         let (path, name) = key.split_once(SEP).expect("a path and a name");
         reads.fingerprint::<Source>(path)?;
         reads.fingerprint::<Shape>(path)?;
@@ -389,24 +366,18 @@ impl<'a> Query<Checking<'a>> for Named {
         let narrow = (whole.as_ref().zip(names.as_ref()))
             .and_then(|(whole, names)| narrow::project(whole, names))
             .map(Shared::from);
-        Ok(Narrow { whole, narrow })
+        Ok(narrow.or(whole))
     }
 
-    fn same(before: &Narrow, now: &Narrow) -> bool {
-        alike(before.read(), now.read())
+    fn same(before: &Option<Shared>, now: &Option<Shared>) -> bool {
+        alike(before.as_ref(), now.as_ref())
     }
 
-    fn fingerprint(value: &Narrow) -> Option<Fingerprint> {
-        #[cfg(feature = "native-project")]
-        return Some(match value.read() {
+    fn fingerprint(value: &Option<Shared>) -> Option<Fingerprint> {
+        Some(match value {
             None => Fingerprint::of(b"absent"),
-            Some(interface) => stored::exported_digest(interface),
-        });
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = value;
-            None
-        }
+            Some(interface) => exported_digest(interface),
+        })
     }
 }
 
