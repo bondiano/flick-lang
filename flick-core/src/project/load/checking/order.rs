@@ -15,7 +15,7 @@ pub(super) fn imports(loaded: &Loaded) -> impl Iterator<Item = &Import> {
         .chain(&syntax.implicit)
 }
 
-impl<'a> Checking<'a> {
+impl Checking<'_> {
     /// Whether the module `name` is checked before the one at `path`. One
     /// that the run did not load from its source always is.
     pub(super) fn is_before(&self, name: &str, path: &str) -> bool {

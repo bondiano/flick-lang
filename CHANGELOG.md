@@ -29,7 +29,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   something its check read has changed, so a new module or an edit of
   `flick.toml` that no check reads leaves the rest alone, and an undone edit
   takes its earlier result. In a project of 22k lines `flick check` after an
-  edit in a function body takes about 70 ms, not 160.
+  edit in a function body takes about 70 ms, not 160. A module that imports
+  another is checked again for the values its text names, and for types, classes
+  and instances: a function added to a module that much of the project imports
+  takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
