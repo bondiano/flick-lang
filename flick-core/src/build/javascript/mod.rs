@@ -33,7 +33,12 @@ pub fn preflight(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let modules: Vec<_> = compilation.modules.iter().map(|m| m.ir.as_ref()).collect();
-    let reached = flick_ir::Program::reached_items_from(&modules, [], []);
+    // without a built-in module among them every item runs
+    let reached = if modules.iter().any(|m| m.builtin) {
+        flick_ir::Program::reached_items_from(&modules, [], [])
+    } else {
+        (modules.iter().map(|m| vec![true; m.items.len()])).collect()
+    };
     for (module, items) in modules.into_iter().zip(reached) {
         let mut stacks = Vec::new();
         module.each_storage_requirement_in(&items, |name, span| {

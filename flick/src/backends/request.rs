@@ -20,6 +20,7 @@ use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
+use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::commands::build::BuildPlan;
 #[cfg(test)]
@@ -119,16 +120,10 @@ impl Prepared {
             descriptor,
             declared_dependencies.as_deref(),
         );
-        let pruned;
-        let compilation = if preflight_diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            compilation
-        } else {
-            pruned = compilation.prune_for_environment(sources, output.stages_by_class);
-            &pruned
-        };
+        let refused = (preflight_diagnostics.iter()).any(|d| d.severity == Severity::Error);
+        let pruned =
+            (!refused).then(|| compilation.prune_for_environment(sources, output.stages_by_class));
+        let compilation = pruned.as_ref().unwrap_or(compilation);
         if let Some(t) = t_preflight {
             timings::phase("backend prepare: preflight & prune", t.elapsed());
         }
@@ -229,6 +224,7 @@ impl Prepared {
         });
         storage::prepare(&mut data, descriptor);
         data.static_areas = data.static_areas(&compilation.modules);
+        drop_apart(pruned);
 
         data
     }
@@ -337,6 +333,7 @@ impl Prepared {
             self.attach_memory_ir_projection(compilation, output, descriptor);
         });
         self.attach_plugin_projections(compilation, descriptor);
+        drop_apart(interfaces.into_values().collect::<Vec<_>>());
         Ok(())
     }
 
