@@ -15,7 +15,7 @@
       "required": ["name", "version", "digest", "runtime", "options"],
       "properties": {
         "name": { "type": "string" },
-        "version": { "description": "As the program says it.", "type": "string" },
+        "version": { "description": "As the program says it. Empty when it was asked nothing.", "type": "string" },
         "digest": { "description": "Of the file of the program.", "type": "string" },
         "runtime": { "description": "What the program runs on.", "type": "string" },
         "options": { "type": "array", "items": { "type": "string" } }

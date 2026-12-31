@@ -89,6 +89,22 @@ fn another_order_of_the_commands_is_another_module() {
     assert_ne!(turned.text, first.text);
 }
 
+/// `Left` and `Right` join the same states. A run that has to be fair to one of
+/// them says which of them it took.
+#[test]
+fn a_step_that_has_to_be_fair_keeps_its_input() {
+    let rules = "  invariant \"told twice\" on before, event, after, commands =
+    commands == [] || before.phase == after.phase\n";
+    let fair = changed(RULES, rules, "");
+    let free = changed(&fair, "  fairness weak Left\n", "");
+    let keeps = |rules: &str| {
+        let of = exported(BELL, rules).expect("a module");
+        of.module
+            .contains("VARIABLES at, state, shown, turn, last\n")
+    };
+    assert!(keeps(&fair) && !keeps(&free));
+}
+
 fn left(map: &Map) -> Vec<&str> {
     map.left.iter().map(|one| &*one.property).collect()
 }

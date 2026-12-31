@@ -65,6 +65,9 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         SpecCommand::Test(_) => Ok(report.test()),
         SpecCommand::Verify(options) => Policy::read(&options.needs).and_then(|policy| {
             let tlc = Tlc::new(&options.checker)?;
+            if let Some(out) = tlc.as_ref().and_then(|tlc| tlc.out.as_deref()) {
+                report.ready(out)?;
+            }
             Ok(if options.json {
                 report.record(policy, tlc.as_ref())
             } else {

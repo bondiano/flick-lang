@@ -27,18 +27,30 @@ pub fn write(out: &Path, system: &SystemDescription, exported: &Exported) -> Res
     Ok(())
 }
 
-/// Removes the files of an earlier export, so that nobody checks a spec that
-/// is no more.
-fn remove(out: &Path, module: &str) -> Result<(), String> {
+/// Removes the files of an earlier run for the spec with this module, so that
+/// nobody checks one that is no more. A module without a map is of the user.
+fn clear(out: &Path, module: &str) -> Result<(), String> {
     let path = |kind: &str| out.join(format!("{module}.{kind}"));
-    if path("map.json").exists() {
-        for path in KINDS.map(path) {
-            match fs::remove_file(&path) {
-                Err(why) if why.kind() != io::ErrorKind::NotFound => {
-                    return Err(failed(&path, &why));
-                }
-                _ => {}
-            }
+    if !path("map.json").exists() {
+        return match KINDS.map(path).into_iter().find(|path| path.exists()) {
+            Some(path) => Err(format!(
+                "{} is not of an export, and this would write over it",
+                path.display()
+            )),
+            None => Ok(()),
+        };
+    }
+    let asked = format!("{module}.Asked_");
+    let ours = |name: &str| {
+        let kind = name
+            .strip_prefix(module)
+            .and_then(|rest| rest.strip_prefix('.'));
+        name.starts_with(&asked) || kind.is_some_and(|kind| KINDS.contains(&kind))
+    };
+    for entry in fs::read_dir(out).map_err(|why| failed(out, &why))? {
+        let entry = entry.map_err(|why| failed(out, &why))?;
+        if entry.file_name().to_str().is_some_and(ours) {
+            fs::remove_file(entry.path()).map_err(|why| failed(&entry.path(), &why))?;
         }
     }
     Ok(())
@@ -49,9 +61,8 @@ pub fn failed(path: &Path, why: &io::Error) -> String {
 }
 
 impl Report<'_> {
-    /// Writes the files into `out`. Whether every spec has its module; an error
-    /// is of the files.
-    pub fn export(&self, out: &Path) -> Result<bool, String> {
+    /// Makes `out` ready for the files of the specs.
+    pub fn ready(&self, out: &Path) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         let file = |spec: &&FoundSpec| module_name(spec.value.named()).to_lowercase();
         if let Some(twice) = (self.specs.iter()).find(|spec| !seen.insert(file(spec))) {
@@ -61,6 +72,13 @@ impl Report<'_> {
             ));
         }
         fs::create_dir_all(out).map_err(|why| failed(out, &why))?;
+        (self.specs.iter()).try_for_each(|spec| clear(out, &module_name(spec.value.named())))
+    }
+
+    /// Writes the files into `out`. Whether every spec has its module; an error
+    /// is of the files.
+    pub fn export(&self, out: &Path) -> Result<bool, String> {
+        self.ready(out)?;
         let mut reader = self.code.reader();
         let mut good = true;
         for of in &self.specs {
@@ -73,7 +91,6 @@ impl Report<'_> {
                 Ok(exported) => exported,
                 Err(why) => {
                     println!("  no module: {}", self.say(&why, &Place::default()));
-                    remove(out, &module_name(of.value.named()))?;
                     good = false;
                     continue;
                 }

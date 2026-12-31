@@ -1184,8 +1184,10 @@ the states were made: it gets them ready.
   found it to hold for, and the map says why under `listed`. So it does for an
   order of texts and for a sum beyond 32 bits, at which TLC stops.
 - What a module cannot ask is under `left` in the map, and the command prints it: a
-  condition that Flick cannot decide, one that is `vacuous`, and one that needs the
-  runs after `max_depth`.
+  condition that Flick cannot decide, one that is `vacuous`, one that needs the
+  runs after `max_depth`, and `no deadlock` or a condition with `fairness` where an
+  input was not tried. `internal events settle` is there too, since a module has
+  the steps of a machine and not the rules inside one.
 - A search that stopped at `max_depth`, gave only some values of a field, or gave an
   event none, makes a module of a part of the runs. `max_depth`, `sampled` and
   `untried` in the map say which part, and so do the head of the module and the
@@ -1207,8 +1209,7 @@ only laid out anew. JSON Schemas describe [the map](https://flick-lang.dev/schem
 ### Asking TLC in one command
 
 `flick spec verify --backend tlc` does all of this for each condition and gives
-the same report, exit code and [policy](#what-ci-needs-to-pass) as
-a search of Flick:
+the report, exit codes and [policy](#what-ci-needs-to-pass) of a search of Flick:
 
 ```sh
 flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
@@ -1218,20 +1219,22 @@ flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
 | - | - |
 | `--tlc <file>` | the `tla2tools.jar` of TLC 1.8.0, by default the file that `FLICK_TLC` names. Java is `java` of `PATH`, or that of `JAVA_HOME` |
 | `--timeout <seconds>` | how long TLC may take for one condition, by default 300 |
-| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`); without it they are deleted |
+| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`); without it they are deleted. Files of an earlier run for the spec are replaced, and files of yours are not: Flick stops at an `UploadSafety.tla` that it did not write |
 
 - A run that TLC finds is not shown as TLC wrote it. The machine makes it again
-  from its inputs, and each state and command has to be the one that TLC has.
-  Then Flick asks the condition itself. If anything differs, the answer is an
-  `error` that names the first difference.
+  from its inputs, and each state has to be the one that TLC has. The commands are
+  those of the machine, as TLC does not write them down. Then Flick asks the
+  condition itself. If anything differs, the answer is an `error` that names the
+  first difference.
 - A run may repeat a state for ever: TLC gives the state where nothing happens
   any more, or the step that leads back. Flick checks that `fairness` permits it.
-- No answer in time is `inconclusive`, and so is a condition that the module
-  cannot ask. An answer that Flick has a run against is an `error`. None of them
-  passes.
+- No answer in time is `unknown` (`inconclusive` in JSON), and so is a condition
+  that the module cannot ask. An answer that Flick has a run against is an
+  `error`. None of them passes.
+- What Flick says of `internal events settle` stays, as TLC is not asked.
 - `--json` names the program under `checker`: its version, the SHA-256 of its
-  file, the version of Java and the options. The records can be replayed without
-  Java: `flick spec replay found.json`.
+  file, the version of Java and the options. What TLC answered can be replayed
+  without Java: `flick spec replay found.json`.
 
 The file of release 1.8.0 is built anew from time to time under the same name,
 so record the SHA-256 of the one you use. In CI:

@@ -59,9 +59,9 @@ pub struct CheckerArguments {
     /// names.
     #[arg(long, value_name = "FILE")]
     pub tlc: Option<PathBuf>,
-    /// How many seconds TLC has for each condition.
-    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
-    pub timeout: u64,
+    /// How many seconds TLC has for each condition, 300 when not said.
+    #[arg(long, value_name = "SECONDS")]
+    pub timeout: Option<u64>,
     /// Keep the modules, what TLC said and the runs it found in this directory.
     #[arg(long, value_name = "DIR")]
     pub out: Option<PathBuf>,

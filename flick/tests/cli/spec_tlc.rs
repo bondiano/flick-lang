@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 use std::{env, fs, thread};
 
 use flick_explore::Report;
@@ -18,7 +19,7 @@ fn java(dir: &Path, answers: &str) {
     let bin = dir.join("java/bin");
     fs::create_dir_all(&bin).expect("dir");
     fs::create_dir_all(dir.join("temp")).expect("dir");
-    let version = "[ \"$1\" = -version ] && { echo 'openjdk version \"0\"' >&2; exit; }";
+    let version = "[ \"$1\" = -version ] && { echo 'Picked up JAVA_TOOL_OPTIONS: secret' >&2; echo 'openjdk version \"0\"' >&2; exit; }";
     let script = format!("#!/bin/sh\n{version}\necho 'TLC2 Version 9 (rev: 1)'\n{answers}\n");
     write_script(&bin.join("java"), &script);
     fs::write(dir.join("tla2tools.jar"), "not a jar").expect("write");
@@ -26,13 +27,17 @@ fn java(dir: &Path, answers: &str) {
 
 /// Verifies `name` with what [`java`] put there.
 fn ask(dir: &Path, name: &str, more: &[&str]) -> Output {
+    asking(dir, name).args(more).output().expect("flick runs")
+}
+
+fn asking(dir: &Path, name: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
     command.args(["spec", "verify", name, "--backend", "tlc"]);
-    command.args(more).current_dir(dir);
+    command.current_dir(dir);
     command.env("JAVA_HOME", dir.join("java"));
     command.env("FLICK_TLC", dir.join("tla2tools.jar"));
     command.env("TMPDIR", dir.join("temp"));
-    command.output().expect("flick runs")
+    command
 }
 
 fn said(out: &Output) -> String {
@@ -44,7 +49,7 @@ const HOLDS: &str = "echo 'Model checking completed. No error has been found.'";
 
 #[test]
 fn without_tlc_or_java_nothing_is_checked() {
-    let dir = example("verified-upload", "examples/verified-upload-no-tlc");
+    let dir = example("verified-upload", "examples/no-tlc");
     let run = |vars: &[(&str, &str)], part: &str| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
         command.args(["spec", "verify", "--backend", "tlc"]);
@@ -57,7 +62,7 @@ fn without_tlc_or_java_nothing_is_checked() {
     run(&[], "no TLC to run: name the `tla2tools.jar`");
     run(&[("FLICK_TLC", "none.jar")], "none.jar");
     let java = [("FLICK_TLC", "flick.toml"), ("JAVA_HOME", "nowhere")];
-    run(&java, "TLC needs Java: nowhere/bin/java");
+    run(&java, "nowhere/bin/java");
     // Flick itself needs neither
     spec(&dir, &["verify", "UploadSafety"], 0);
 }
@@ -104,6 +109,77 @@ fn an_answer_that_cannot_be_trusted_does_not_pass() {
             assert!(said.contains(why), "{answers}: {said}");
         }
     }
+}
+
+/// Files that Flick did not write stay, and nobody runs what is no more.
+#[test]
+fn the_directory_of_the_user_keeps_their_files() {
+    let dir = example("verified-upload", "examples/verified-upload-kept-tlc");
+    java(&dir, HOLDS);
+    let out = dir.join("out");
+    let file = |name: &str| out.join(format!("UploadSafety.{name}"));
+    fs::create_dir_all(&out).expect("dir");
+    fs::write(file("tla"), "mine").expect("write");
+    let refused = ask(&dir, "UploadSafety", &["--out", "out"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(said(&refused).contains("UploadSafety.tla is not of an export"));
+    let [_, why] = spec(&dir, &["export", "UploadSafety", "--out", "out"], 2);
+    assert!(why.contains("is not of an export"), "{why}");
+    assert_eq!(fs::read(file("tla")).expect("read"), b"mine");
+
+    fs::remove_file(file("tla")).expect("remove");
+    assert!(
+        ask(&dir, "UploadSafety", &["--out", "out"])
+            .status
+            .success()
+    );
+    assert!(file("tla").exists() && file("Asked_1.log").exists());
+    fs::write(file("Asked_99.log"), HOLDS).expect("write");
+    fs::write(file("notes"), "mine").expect("write");
+    spec(&dir, &["export", "UploadSafety", "--out", "out"], 0);
+    assert!(file("tla").exists() && file("notes").exists());
+    assert!(!file("Asked_1.log").exists() && !file("Asked_99.log").exists());
+
+    let [_, why] = spec(&dir, &["verify", "--out", "out"], 2);
+    assert!(why.contains("are for `--backend tlc`"), "{why}");
+}
+
+/// A signal ends TLC too, and the files of the run go with it.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_run_of_tlc() {
+    let dir = example("verified-upload", "examples/verified-upload-signal-tlc");
+    java(
+        &dir,
+        "sleep 300 & echo $! > ../../pid.new; mv ../../pid.new ../../pid; wait",
+    );
+    let mut command = asking(&dir, "UploadSafety");
+    let mut flick = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("flick runs");
+    let pid = dir.join("temp/pid");
+    while !pid.exists() {
+        assert!(flick.try_wait().expect("a child").is_none(), "it ended");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let kill = |arguments: &[&str]| {
+        let mut kill = Command::new("kill");
+        let status = kill.args(arguments).stderr(Stdio::null()).status();
+        status.expect("kill runs").success()
+    };
+    assert!(kill(&["-s", "TERM", &flick.id().to_string()]));
+    assert_eq!(flick.wait().expect("it ends").code(), Some(128 + 15));
+    let sleeper = fs::read_to_string(&pid).expect("read");
+    let gone = (0..500).any(|_| {
+        thread::sleep(Duration::from_millis(10));
+        !kill(&["-0", sleeper.trim()])
+    });
+    assert!(gone, "what the script started still runs");
+    fs::remove_file(&pid).expect("remove");
+    let temp = fs::read_dir(dir.join("temp")).expect("read dir");
+    assert_eq!(temp.count(), 0, "nothing is left");
 }
 
 /// What TLC says that holds is what Flick finds; the file tells who was asked.
@@ -224,6 +300,12 @@ fn graph(dir: &Path, module: &str, state: fn(&str) -> String) -> Graph {
             states.insert(id, state(&label));
         }
     }
+    // a state that TLC has once for each way into it goes on the same way
+    let mut one = BTreeMap::new();
+    for (id, state) in &states {
+        one.entry(state).or_insert(*id);
+    }
+    steps.retain(|(from, ..)| one[&states[from]] == *from);
     let mut graph = Graph::new();
     for (from, action, to) in steps {
         let step = [states[from].clone(), action, states[to].clone()];

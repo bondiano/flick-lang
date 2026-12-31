@@ -93,7 +93,13 @@ fn write_module(
     writer.config.push_str("CHECK_DEADLOCK FALSE\n");
     let actions = actions(&reached.inputs, names);
     let name = module_name(of);
-    let last = (spec.properties.iter()).any(|one| matches!(one.rule, Rule::Each(_)));
+    // two inputs that join the same states are one step to TLC, which then
+    // names only one of them in a run that has to be fair to both
+    let last = (spec.properties.iter()).any(|one| match one.rule {
+        Rule::Each(_) => true,
+        Rule::Eventually(_) | Rule::LeadsTo(..) => !spec.fairness.is_empty(),
+        _ => false,
+    });
     let about = about(of, &found, &part.untried);
     let head = head(reached, (&name, &about), &actions, &fairness, last)?;
     let module = format!("{head}{}====\n", writer.body);
