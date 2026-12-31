@@ -1,0 +1,60 @@
+/// The small controls that the view and the simulator are made of.
+module Bits exposing (Field, box, button, given, say, select, toggle)
+
+import Ui exposing (Ui(..))
+import Ui.Event exposing (Action)
+import Ui.Node as Node
+
+box : String -> List Ui -> Ui
+let box class_name = Ui.div { class_name }
+
+/// A part that is there only when something holds.
+given : Bool -> Ui -> Ui
+let given holds part = if holds then part else Ui.empty
+
+/// A named button that is on or off.
+toggle : String -> Bool -> Action -> Ui
+let toggle label on click =
+  Ui.with_host
+    { ...Ui.host; class_name = Some "fc-button"; aria_pressed = Some on }
+    (Ui.button { disabled = false; on_click = fun _ -> click } [Ui.text label])
+
+button : String -> String -> Bool -> Action -> Ui
+let button label sign disabled click =
+  Ui.attributes
+    [("title", label)]
+    (Ui.with_host
+      { ...Ui.host; class_name = Some "fc-button"; aria_label = Some label }
+      (Ui.button { disabled; on_click = fun _ -> click } [Ui.text sign]))
+
+say : String -> String -> Ui
+let say class_name text =
+  Ui.with_host { ...Ui.host; role = Some "status" } (box class_name [Ui.text text])
+
+/// How a control is found, and whether what it holds is wrong. A control with
+/// an id has a label elsewhere, and its complaint has the id with `-wrong`.
+type alias Field = { id : String; class_name : String; label : String; wrong : Bool }
+
+/// One of several texts, each with its value.
+select : Field -> List (String, String) -> String -> (String -> Action) -> Ui
+let select { id; class_name; label; wrong } options chosen on_input =
+  let option (value, text) =
+    let mark = if value == chosen then [("selected", "")] else []
+    Ui.to_node
+      (Ui.keyed value (Ui.tag "option" (List.append [("value", value)] mark) [Ui.text text]))
+  let named =
+    if id == "" then [{ name = "aria-label"; value = label }] else [{ name = "id"; value = id }]
+  let invalid =
+    if wrong then
+      [
+        { name = "aria-invalid"; value = "true" },
+        { name = "aria-describedby"; value = "\{id}-wrong" },
+      ]
+    else
+      []
+  Tree
+    (Node.element
+      (Node.Html "select")
+      (List.concat [[{ name = "class"; value = class_name }], named, invalid])
+      [Node.on_input on_input]
+      (List.map option options))

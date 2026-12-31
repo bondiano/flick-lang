@@ -16,6 +16,8 @@ use crate::iface::{Interface, MachineModel, Namespace};
 use crate::ir::builtins::builtin_module_of;
 use crate::ir::identity::{CodeRef, ValueId, closed_code};
 use crate::source::FileId;
+#[cfg(feature = "ide")]
+use crate::types::builtins_of;
 use crate::types::{NativeOverrideEnv, builtin_sources};
 use crate::world::PerWorld;
 
@@ -35,6 +37,8 @@ pub struct Marked {
 #[derive(Debug, Clone)]
 pub struct FoundMachine {
     pub value: Marked,
+    /// The value that has its single rules.
+    pub chart: Option<Marked>,
     /// What it does, or why that cannot be read at all.
     pub machine: Result<Machine, Unsupported>,
     /// Changes with the behavior: with the code of the machine, all the code it
@@ -132,6 +136,20 @@ impl<'a> Descriptions<'a> {
         Reader::new(|name| self.module(name))
     }
 
+    /// Whether code outside the module may name the constructors of its type.
+    #[cfg(feature = "ide")]
+    pub(super) fn shows(&self, module: &str, ty: &str) -> bool {
+        let own = self.modules.iter().find(|m| m.ir.name == module);
+        let own = own.map(|m| &m.interface);
+        let library = || builtins_of(false).iter().find(|i| i.module == module);
+        own.or_else(library).is_some_and(|interface| {
+            (interface.exports.iter()).any(|export| {
+                export.entity.namespace == Namespace::Constructor
+                    && export.parent.as_deref() == Some(ty)
+            })
+        })
+    }
+
     pub fn machines(&self) -> Vec<FoundMachine> {
         let named: Vec<Marked> = marked(self.modules, LABEL).collect();
         let addresses = self.addresses(&named);
@@ -145,14 +163,15 @@ impl<'a> Descriptions<'a> {
             .map(|(value, code)| {
                 let of = state(&reader, &value);
                 let chart = charts.iter().find(|chart| state(&reader, chart) == of);
-                let chart = chart.map(|chart| (&*chart.code, &*chart.name));
-                let machine = machine(&mut reader, (&value.code, &value.name), chart);
+                let rules = chart.map(|chart| (&*chart.code, &*chart.name));
+                let machine = machine(&mut reader, (&value.code, &value.name), rules);
                 let types = machine.as_ref().ok().map(|machine| &machine.types);
                 FoundMachine {
                     digest: types
                         .zip(code)
                         .and_then(|(types, code)| digest(types, &code)),
                     value,
+                    chart: chart.cloned(),
                     machine,
                 }
             })

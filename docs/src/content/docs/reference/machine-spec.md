@@ -618,5 +618,7 @@ A function with a `@native` clause is read by its body in Flick. That the
 clause does the same is a [promise](../ffi/) of
 who wrote it.
 
+A value that takes more than 100 MB of memory is not computed further.
+
 A machine of a package needs `publish model` in its block. Without it the rules
 stay in the package, and the command says so.

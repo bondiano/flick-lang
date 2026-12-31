@@ -717,6 +717,7 @@
 @flick-lang/runtime/core/owned_array ownedArrayRange
 @flick-lang/runtime/core/owned_array ownedArraySameBacking
 @flick-lang/runtime/core/owned_array ownedArraySet
+@flick-lang/runtime/core/owned_array ownedArrayShare
 @flick-lang/runtime/core/owned_array ownedArraySliceBackingId
 @flick-lang/runtime/core/owned_array ownedArraySliceGet
 @flick-lang/runtime/core/owned_array ownedArraySliceLength
@@ -725,6 +726,7 @@
 @flick-lang/runtime/core/owned_array ownedArraySliceSwap
 @flick-lang/runtime/core/owned_array ownedArraySliceToList
 @flick-lang/runtime/core/owned_array ownedArraySplitAt
+@flick-lang/runtime/core/owned_array ownedArrayStorageLength
 @flick-lang/runtime/core/owned_array ownedArraySwap
 @flick-lang/runtime/core/route routes
 @flick-lang/runtime/core/route tagOf
@@ -1285,6 +1287,7 @@
 @flick-lang/runtime/rt ownedArrayRange
 @flick-lang/runtime/rt ownedArraySameBacking
 @flick-lang/runtime/rt ownedArraySet
+@flick-lang/runtime/rt ownedArrayShare
 @flick-lang/runtime/rt ownedArraySliceBackingId
 @flick-lang/runtime/rt ownedArraySliceGet
 @flick-lang/runtime/rt ownedArraySliceLength
@@ -1293,6 +1296,7 @@
 @flick-lang/runtime/rt ownedArraySliceSwap
 @flick-lang/runtime/rt ownedArraySliceToList
 @flick-lang/runtime/rt ownedArraySplitAt
+@flick-lang/runtime/rt ownedArrayStorageLength
 @flick-lang/runtime/rt ownedArraySwap
 @flick-lang/runtime/rt parallel
 @flick-lang/runtime/rt parallelAll

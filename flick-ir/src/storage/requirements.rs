@@ -2,9 +2,14 @@ use crate::Expr;
 use std::collections::BTreeSet;
 
 use super::{
-    NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES, StorageFieldMode, StorageLayout, StorageOp,
-    slot_type,
+    NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES, STORAGE_REUSE_CAPABILITY, StorageFieldMode,
+    StorageLayout, StorageOp, slot_type,
 };
+
+/// The functions of `OwnedArray` that give its storage away as a list.
+fn hands_storage_over(module: &str, name: &str) -> bool {
+    module == "OwnedArray.Core" && matches!(name, "share" | "freeze_zero_copy")
+}
 
 impl crate::Module {
     /// Enumerate storage instructions in this module that are not supported on
@@ -76,6 +81,11 @@ impl crate::Module {
         mut f: impl FnMut(&'static str, crate::Span),
     ) {
         fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
+            if let crate::ExprKind::Global { module, name, .. } = &expr.kind
+                && hands_storage_over(module, name)
+            {
+                f(STORAGE_REUSE_CAPABILITY, expr.span);
+            }
             if let crate::ExprKind::Storage(storage) = &expr.kind {
                 f(storage.op.capability(), expr.span);
                 if storage.validate_memory().is_err() {

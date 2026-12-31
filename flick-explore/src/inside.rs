@@ -63,6 +63,8 @@ pub enum Fault {
 /// What an input runs, and what is wrong with it.
 pub struct Followed {
     pub inside: Vec<Inner>,
+    /// The whole state after each of them.
+    pub states: Vec<Term>,
     pub fault: Option<Fault>,
     /// Whether the rules were followed to an end.
     pub known: bool,
@@ -84,7 +86,7 @@ impl Explored<'_> {
         let follow = || {
             let found = chart.inside(machine, channel, state, input)?;
             let mut before = machine.show(state)?;
-            let mut inside = Vec::new();
+            let (mut inside, mut states) = (Vec::new(), Vec::new());
             for step in found.steps {
                 let after = Moment::new(machine, &step.state)?;
                 let shown = mem::replace(&mut before, after.shown.clone());
@@ -97,6 +99,7 @@ impl Explored<'_> {
                     commands: step.commands,
                     waiting: step.waiting,
                 });
+                states.push(step.state);
             }
             let first = || inside.last().and_then(|last| last.waiting.first().cloned());
             let known = found.over || found.end != End::Unknown;
@@ -117,6 +120,7 @@ impl Explored<'_> {
             };
             Ok(Followed {
                 inside,
+                states,
                 fault,
                 known,
             })

@@ -1,0 +1,191 @@
+/// The runs that a reader leads, with a compiler played by hand: a door that
+/// takes `Push` with a number and a side, and refuses it when it is shut.
+module SimTest
+
+import Index
+import Run
+import Sim exposing (Goal(..), Sim)
+import Test
+
+moment : String -> String
+let moment phase = "{\"phase\":\"\{phase}\",\"fields\":[]}"
+
+part : String -> String
+let part of = "{\"of\":\"\{of}\",\"commands\":[]}"
+
+inner : String -> String -> String
+let inner answer phase =
+  let looked = "{\"state\":\"Open\",\"rule\":\"Open+Push\",\"answer\":\"\{answer}\"}"
+  let parts = if answer == "taken" then "\{part "exit"},\{part "rule"}" else ""
+  "{\"channel\":\"event\",\"input\":\"Push\",\"looked\":[\{looked}],\"parts\":[\{parts}],\"waiting\":[],\"after\":\{moment phase}}"
+
+/// A step that is `accepted`, or none that changes the state.
+step : (String, String) -> String
+let step (is, phase) =
+  let one = inner (if is == "accepted" then "taken" else "refused") phase
+  "{\"channel\":\"event\",\"input\":\"Push\",\"answer\":{\"is\":\"\{is}\"},\"after\":\{moment phase},\"commands\":[],\"inside\":[\{one}]}"
+
+forms : String
+let forms =
+  String.join "" [
+    "{\"events\":[{\"name\":\"Push\",\"fields\":[{\"kind\":\"record\",\"fields\":[",
+    "{\"label\":\"by\",\"form\":{\"kind\":\"whole\",\"least\":\"0\"}},",
+    "{\"label\":\"sides\",\"form\":{\"kind\":\"list\",\"of\":{\"kind\":\"choice\",\"ty\":\"Side\"}}}]}]},",
+    "{\"name\":\"Knock\"}],\"completions\":[{\"name\":\"Done\"}],",
+    "\"types\":{\"Side\":[{\"name\":\"Left\"},{\"name\":\"Other\",\"fields\":[{\"kind\":\"text\"}]}]}}",
+  ]
+
+reply : List (String, String) -> String -> String
+let reply steps stopped =
+  "{\"run\":{\"forms\":\{forms},\"start\":\{moment "Open"},\"asked\":[],\"steps\":[\{String.join "," (List.map step steps)}],\"awaited\":[]\{stopped},\"scenario\":\"\"}}"
+
+/// The state after the compiler has answered the question that is asked.
+told : List (String, String) -> String -> Sim -> Sim
+let told steps stopped s =
+  let asked = Sim.asking s
+  Sim.answer asked.asked (Run.read (reply steps stopped)) asked
+
+knock : Run.Choice
+let knock = { of = None; input = "{\"con\":\"Knock\"}" }
+
+opened : Sim
+let opened = told [] "" (Sim.toggle true Sim.first)
+
+/// Three inputs: one accepted, one refused, and one that ends the run.
+three : Sim
+let three =
+  let all = [("accepted", "Ajar"), ("rejected", "Ajar"), ("accepted", "Shut")]
+  opened
+  |> Sim.give knock
+  |> told (List.take 1 all) ""
+  |> Sim.give knock
+  |> told (List.take 2 all) ""
+  |> Sim.give knock
+  |> told all ""
+
+phase : Sim -> String
+let phase s = Sim.state s |> Option.map .phase |> Option.with_default "none"
+
+counts : Sim -> List Int
+let counts s = List.map (List.length _.choices) s.lines
+
+suite "a run" {
+  test "grows by an input, and the reader stands at its end" {
+    Test.check (Test.equal ("Shut", 3) (phase three, three.at))
+    Test.check (Test.equal [3] (counts three))
+  }
+
+  test "an input in the middle starts another, and the first stays" {
+    let branch = Sim.look 1 three |> Sim.give knock |> told [("accepted", "Ajar"), ("rejected", "Ajar")] ""
+    Test.check (Test.equal [3, 2] (counts branch))
+    Test.check (Test.equal (1, 2) (branch.line, branch.at))
+    Test.check (Test.equal ["Shut", "Ajar"] (List.map .end branch.lines))
+    let first = Sim.switch 0 branch
+    Test.check (Test.equal (0, 3) (first.line, first.at))
+  }
+
+  test "an input that the machine does not take is taken back" {
+    let wrong = ",\"stopped\":{\"is\":\"unfit\",\"why\":\"no-number\",\"at\":[\"Push\",\"by\"]}"
+    let s = Sim.look 1 three |> Sim.give knock |> told [("accepted", "Ajar")] wrong
+    Test.check (Test.equal [3] (counts s))
+    Test.check (Test.equal ("Ajar", 1) (phase s, s.at))
+    Test.check (Test.equal (Some ["Push", "by"]) (Option.map .at s.unfit))
+    // the same end of a run after an edit of the machine keeps its inputs
+    let edited = told [("accepted", "Ajar")] wrong three
+    Test.check (Test.equal ([3], 1) (counts edited, edited.at))
+    Test.check (Test.equal None (Option.map .at edited.unfit))
+  }
+
+  test "an edit drops the open question and keeps what was given" {
+    let edited = Sim.look 1 three |> Sim.give knock |> Sim.asking |> Sim.edited
+    Test.check (Test.equal (false, [3, 2]) (edited.waiting, counts edited))
+    // the machine as it is now takes one of the two, and the other is no reason to go back
+    let wrong = ",\"stopped\":{\"is\":\"unfit\",\"why\":\"no-such\",\"at\":[]}"
+    let s = told [("accepted", "Shut")] wrong edited
+    Test.check (Test.equal ("Shut", [3, 2]) (phase s, counts s))
+    Test.check (Test.equal ["", "Shut"] (List.map .end s.lines))
+  }
+
+  test "a run that cannot be had is not shown as another" {
+    let asked = Sim.look 1 three |> Sim.give knock |> told [("accepted", "Ajar")] "" |> Sim.switch 0
+    let failed = Sim.asking asked
+    let s = Sim.answer failed.asked (Err "the file has changed") failed
+    Test.check (Test.equal ("none", Some "the file has changed") (phase s, s.problem))
+  }
+
+  test "an answer to an earlier question is worth nothing" {
+    let asked = Sim.asking (Sim.asking opened)
+    let late = Sim.answer (asked.asked - 1) (Run.read (reply [("accepted", "Shut")] "")) asked
+    Test.check (Test.equal ("Open", true) (phase late, late.waiting))
+    let failed = Sim.answer asked.asked (Err "no server") (Sim.give knock asked)
+    Test.check (Test.equal (Some "no server", [0]) (failed.problem, counts failed))
+  }
+}
+
+suite "going through a run" {
+  test "part by part, and back" {
+    let into = Sim.look 0 three |> Sim.into
+    let of s = Sim.shown s |> Option.bind .part |> Option.map .of
+    Test.check (Test.equal (1, Some "exit") (into.at, of into))
+    // nothing of the step is there before its rule ends
+    Test.check (Test.equal ("Open", "Ajar") (phase into, phase (Sim.into into)))
+    Test.check (Test.equal (Some "rule") (of (Sim.into into)))
+    Test.check (Test.equal (2, None) ((Sim.into (Sim.into into)).at, of (Sim.into (Sim.into into))))
+    Test.check (Test.equal (0, None) ((Sim.back into).at, of (Sim.back into)))
+  }
+
+  test "on to a refusal, a state, a rule, or the end" {
+    let to goal = (Sim.look 0 three |> Sim.run_on goal).at
+    Test.check (Test.equal [2, 3, 1, 3] (List.map to [
+      Refusal,
+      Within ["Shut"],
+      Rule "Open+Push",
+      Fault,
+    ]))
+  }
+
+  test "the picture shows the state and the rule only while the simulator is open" {
+    Test.check (Test.equal (["Shut"], ["Open+Push"]) (Sim.running three))
+    Test.check (Test.equal ([], []) (Sim.running (Sim.toggle false three)))
+  }
+}
+
+/// A push of seven to two sides, as it is typed.
+filled : Sim
+let filled =
+  opened
+  |> Sim.fill "Push/by" "7\""
+  |> Sim.fill "Push/sides" "2"
+  |> Sim.fill "Push/sides/0" "Left"
+  |> Sim.fill "Push/sides/1" "Other"
+  |> Sim.fill "Push/sides/1/Other" "top"
+
+suite "filling in an input" {
+  test "what is typed goes as it is, by the shape of the type" {
+    let sides = "[{\"con\":\"Left\",\"fields\":[]},{\"con\":\"Other\",\"fields\":[\"top\"]}]"
+    let wanted = "{\"con\":\"Push\",\"fields\":[{\"by\":\"7\\\"\",\"sides\":\{sides}}]}"
+    Test.check (Test.equal (Some wanted) (Sim.json filled |> Option.map .input))
+  }
+
+  test "what was typed goes with the types that it was typed for" {
+    Test.check (Test.equal "2" (Index.find "" "Push/sides" (told [] "" filled).drafts))
+    let other = String.replace_all "\"least\":\"0\"" "\"least\":\"1\"" (reply [] "")
+    let asked = Sim.asking filled
+    let retyped = Sim.answer asked.asked (Run.read other) asked
+    Test.check (Test.equal "" (Index.find "" "Push/sides" retyped.drafts))
+  }
+
+  test "a constructor that is not chosen is no value" {
+    let without = Sim.fill "Push/sides" "3" filled |> Sim.json |> Option.map .input
+    Test.check (Test.equal (Some true) (Option.map (String.contains ",null]") without))
+  }
+
+  test "an outcome names its command" {
+    let outcome = Sim.aim (Some { step = 2; place = 1 }) "Done" opened
+    let choices = Sim.json outcome |> Option.map (Sim.give _ outcome) |> Option.map Sim.choices
+    let question = Option.map (Run.question "Main" "Door$machine") choices
+    let wanted =
+      "{\"module\":\"Main\",\"name\":\"Door$machine\",\"choices\":[{\"of\":{\"step\":2,\"place\":1},\"input\":{\"con\":\"Done\",\"fields\":[]}}]}"
+    Test.check (Test.equal (Some wanted) question)
+  }
+}

@@ -217,6 +217,7 @@ export {
   ownedArrayRange,
   ownedArraySameBacking,
   ownedArraySet,
+  ownedArrayShare,
   ownedArraySliceBackingId,
   ownedArraySliceGet,
   ownedArraySliceLength,
@@ -225,6 +226,7 @@ export {
   ownedArraySliceSwap,
   ownedArraySliceToList,
   ownedArraySplitAt,
+  ownedArrayStorageLength,
   ownedArraySwap,
 } from "../core/owned_array.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";

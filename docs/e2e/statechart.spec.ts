@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { scanAccessibility } from "./a11y.ts";
 import { ready, replaceSource } from "./helpers.ts";
+import { openPanel, sent } from "./statechart-panel.ts";
 
 const chart = (page: Page) => page.locator("#fp-machines");
 const rule = (page: Page, id: string) => chart(page).locator(`[id="fc-r-${id}"]`);
@@ -185,23 +186,6 @@ test("the Russian page names the view in Russian", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Автомат", exact: true })).toBeVisible();
   await expect(chart(page).getByRole("status")).toContainText("нет автомата", { timeout: 60_000 });
 });
-
-/** The page of the VS Code panel, with the extension's side played by the test. */
-const openPanel = async (page: Page): Promise<void> => {
-  const built = (name: string): string => readFileSync(path.join(import.meta.dirname, "../../editors/vscode/dist", name), "utf8");
-  await page.goto("about:blank");
-  await page.setContent('<!doctype html><html lang="en"><div id="flick-statechart"></div></html>');
-  await page.addStyleTag({ content: built("statechart.css") });
-  await page.evaluate(() => {
-    const scope = window as unknown as { sent: Array<unknown>; acquireVsCodeApi: unknown };
-    scope.sent = [];
-    scope.acquireVsCodeApi = () => ({ postMessage: (message: unknown) => scope.sent.push(message) });
-  });
-  await page.addScriptTag({ content: built("statechart.js") });
-};
-
-const sent = (page: Page): Promise<ReadonlyArray<{ about: string; source?: string; start?: { line: number; character: number }; end?: { line: number; character: number } }>> =>
-  page.evaluate(() => (window as unknown as { sent: Array<never> }).sent);
 
 test("the panel of VS Code shows the same rule at the same place", async ({ page, context }) => {
   // what the playground's reader answers, which the language server answers too
