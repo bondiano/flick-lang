@@ -131,7 +131,11 @@ impl Machine<'_, '_> {
         &mut self,
         result: Result<KernelLanguageExit<FlatVal, FlatCause>, Error>,
     ) -> KernelOutcome<FlatVal, FlatCause> {
-        kernel_cleanup::finish(self, result)
+        // the end of the run takes the buffers away, and its finalizers fill new ones
+        self.note_storage(self.parked_fibers.len());
+        let outcome = kernel_cleanup::finish(self, result);
+        self.note_storage(self.parked_fibers.len());
+        outcome
     }
 
     pub(super) fn report_exit(
