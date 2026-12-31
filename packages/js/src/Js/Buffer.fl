@@ -27,7 +27,9 @@ import BufferPool exposing (Lease, Slot)
 import Bytes exposing (Bytes)
 import UInt8
 
-/// The only owner of its memory.
+/// The only owner of its memory. A host function that takes one, also in an
+/// `Async` call or one that may fail, gets the `ArrayBuffer` itself.
+@ts "ArrayBuffer"
 affine type Buffer
 
 /// Why the host's memory cannot change its owner.

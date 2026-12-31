@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 use common::{APP, flick_in, project};
@@ -40,8 +42,9 @@ const DETACHED: &str =
 const OTHER: &str = "TypeError: `Bytes` come from a `Uint8Array` or a `DataView`";
 
 /// Builds and runs the program with both runtimes and both profiles, and
-/// compares what it prints.
-fn prints(name: &str, main: &str, host: &str, expected: &str) {
+/// compares what it prints. Gives the last project.
+fn prints(name: &str, main: &str, host: &str, expected: &str) -> PathBuf {
+    let mut last = PathBuf::new();
     for runtime in ["rt", "effect"] {
         let config = format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n");
         let root = project(
@@ -53,7 +56,7 @@ fn prints(name: &str, main: &str, host: &str, expected: &str) {
             ],
         );
         for profile in ["debug", "release"] {
-            let build = flick_in(&root, &["build", "--target", "js", "--profile", profile]);
+            let build = flick_in(&root, &["build", "--declarations", "--profile", profile]);
             let err = String::from_utf8_lossy(&build.stderr);
             assert!(build.status.success(), "{runtime} {profile}:\n{err}");
             let run = Command::new("node")
@@ -69,7 +72,9 @@ fn prints(name: &str, main: &str, host: &str, expected: &str) {
                 "{runtime} {profile}"
             );
         }
+        last = root;
     }
+    last
 }
 
 #[test]
@@ -124,7 +129,12 @@ late=timed out, then [77,77]
 #[ignore = "runs JS builds and Node; run `just e2e-tests`"]
 fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
     let host = include_str!("js_loans/host.mjs");
-    prints("js_loans", include_str!("js_loans/Main.fl"), host, LOANS);
+    let root = prints("js_loans", include_str!("js_loans/Main.fl"), host, LOANS);
+    let types = fs::read_to_string(root.join("dist/_flick/Js/Buffer.d.ts")).expect("declarations");
+    assert!(
+        types.contains("make: (arg: number) => $Effect.Effect<ArrayBuffer, never, never>;"),
+        "{types}"
+    );
 }
 
 /// Loans that no runtime takes: a wider row, a kept range, and memory used

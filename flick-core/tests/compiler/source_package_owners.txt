@@ -259,6 +259,7 @@ cli Cli
 cli Cli.Prompt
 js Js
 js Js.Array
+js Js.Buffer
 js JsError
 vm-host Vm.Graphics
 vm-host Vm.Graphics.Commands
