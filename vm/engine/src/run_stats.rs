@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::native::ExecutionCounters;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_vm_core::GpuRunStats;
-use flick_vm_core::Stats as HeapStats;
+use flick_vm_core::{Heap, Stats as HeapStats, StorageBytes};
 
 use super::profile::EngineMetrics;
 
@@ -28,6 +28,9 @@ pub struct RunStats {
     /// High-water mark of tracked VM heap bytes during execution.
     #[serde(default)]
     pub peak_live_bytes: u64,
+    /// The most each part of the VM's storage took, live or not.
+    #[serde(default)]
+    pub storage: StorageBytes,
     pub frames: u64,
     pub native_calls: u64,
     pub region_calls: u64,
@@ -71,6 +74,7 @@ impl RunStats {
             reuses: 0,
             peak_live_objects: 0,
             peak_live_bytes: 0,
+            storage: StorageBytes::default(),
             frames: vm.frames,
             native_calls: counters.native_calls,
             region_calls: counters.region_calls,
@@ -114,9 +118,10 @@ impl RunStats {
         self.transient_copied_nodes = usize_to_u64(heap.transient_copied_nodes);
     }
 
-    /// Updates the tracked VM heap peak-byte high-water mark.
-    pub fn refresh_peak_bytes(&mut self, peak_live_bytes: usize) {
-        self.peak_live_bytes = self.peak_live_bytes.max(usize_to_u64(peak_live_bytes));
+    /// Updates the high-water marks of the heap's live bytes and storage.
+    pub fn refresh_peaks(&mut self, heap: &Heap) {
+        self.peak_live_bytes = self.peak_live_bytes.max(usize_to_u64(heap.peak_live_bytes()));
+        self.storage = heap.storage();
     }
 
     /// Attaches native GPU execution counters collected during the run.

@@ -18,6 +18,7 @@ use crate::image::{HeapInventory, LoadReport, VmImage};
 use crate::reference::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
 use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
+use flick_vm_core::StorageBytes;
 
 pub(super) struct ActiveEmbedCall {
     #[expect(dead_code, reason = "retained for call handle identity tracking")]
@@ -85,6 +86,13 @@ impl EmbeddedVm {
     #[must_use]
     pub const fn heap_live_bytes(&self) -> usize {
         self.session.heap_live_bytes()
+    }
+
+    /// The most each part of this VM's storage took since it was made, which
+    /// the sandbox's `heap_bytes` does not count.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        self.session.storage()
     }
 
     /// Returns the per-drop work budget configured on this VM (`None` = eager).
