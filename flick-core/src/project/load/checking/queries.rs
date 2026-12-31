@@ -34,7 +34,7 @@ pub(super) fn by_path(query: &str) -> bool {
 }
 
 pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
-    (Providers::new()
+    let all = (Providers::new()
         .with::<Source>()
         .with::<File>()
         .with::<Shape>())
@@ -51,11 +51,17 @@ pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
     .with::<Said>()
     .with::<Exported>()
     .with::<Private>()
-    .with::<Names>()
-    .with::<Values>()
-    .with::<Named>()
-    .with::<Lowering>()
+    .with::<Lowering>();
+    if BY_NAME {
+        all.with::<Names>().with::<Values>().with::<Named>()
+    } else {
+        all
+    }
 }
+
+/// Whether modules read the values of others by name: not on a web page,
+/// whose projects are small, for the size of the code.
+pub(super) const BY_NAME: bool = cfg!(feature = "native-project");
 
 /// The check of the module at a path. What others read of it are queries of
 /// their own, so its answer only says whether it was checked again.
@@ -97,7 +103,7 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
         reads,
         path,
         loaded,
-        by_name: checking.takes_by_name(loaded),
+        by_name: BY_NAME && checking.takes_by_name(loaded),
         named: RefCell::default(),
         stopped: Cell::new(None),
     };
@@ -165,7 +171,8 @@ impl Tracked<'_, '_> {
             return Ok((*self.reads.peek::<Exported>(name)?).clone());
         }
         let interface = (*self.reads.peek::<Exported>(name)?).clone();
-        let parts = self.by_name
+        let parts = BY_NAME
+            && self.by_name
             && matches!(interface, Some(Shared::Counted(_)))
             && self.reads.peek::<Values>(name)?.is_some();
         if parts {
