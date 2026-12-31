@@ -250,7 +250,8 @@ impl VmReplEngine {
         accelerate_list_range(&mut lowered.program);
 
         if let Some(m) = compilation.modules.iter().find(|m| m.name == check_module) {
-            self.host.register_module_interface(m.interface.clone());
+            self.host
+                .register_module_interface(m.interface.as_ref().clone());
         }
 
         let mut migrations = Vec::with_capacity(cells.len());
@@ -313,7 +314,8 @@ impl VmReplEngine {
             };
 
         if let Some(m) = commit_comp.modules.iter().find(|m| m.name == new_module) {
-            self.host.register_module_interface(m.interface.clone());
+            self.host
+                .register_module_interface(m.interface.as_ref().clone());
         }
         if !cells.is_empty() {
             let commit_entries: Vec<MemoryName> = cells
@@ -387,7 +389,8 @@ impl VmReplEngine {
             .iter()
             .find(|m| m.name == plan.check_module)
         {
-            self.host.register_module_interface(m.interface.clone());
+            self.host
+                .register_module_interface(m.interface.as_ref().clone());
         }
 
         let cell_name = MemoryName::new(&plan.source_module, &plan.name);
@@ -443,7 +446,8 @@ impl VmReplEngine {
                 }
             };
         if let Some(m) = commit_comp.modules.iter().find(|m| m.name == new_module) {
-            self.host.register_module_interface(m.interface.clone());
+            self.host
+                .register_module_interface(m.interface.as_ref().clone());
         }
         let to = MemoryName::new(&new_module, &plan.name);
         let commit_lowered = match self.lower_phrase(&commit_comp, slice::from_ref(&to)) {

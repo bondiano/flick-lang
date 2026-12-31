@@ -12,7 +12,7 @@ use super::Fingerprint;
 use super::graph::{Answer, Graph, Kept, Read, State};
 
 /// The layout below, first in the bytes: another is no graph.
-const LAYOUT: &[u8] = b"flick query graph 1\0";
+const LAYOUT: &[u8] = b"flick query graph 2\0";
 
 /// How many times in a row a graph is saved without anyone asking for a query
 /// before it leaves: a removed file, or a part of the project no command
@@ -20,23 +20,23 @@ const LAYOUT: &[u8] = b"flick query graph 1\0";
 const MOST_IDLE: u8 = 15;
 
 impl Graph {
-    /// The answers another process can start from: none that is volatile, of
-    /// another provider, or that read one left out.
+    /// The answers another process can start from: none of another
+    /// provider, or that read one left out.
     pub(crate) fn save(&self) -> Vec<u8> {
         let state = self.lock();
-        let idle = |answer: &Answer| match answer.verified == self.revision {
-            true => 0,
-            false => answer.idle + 1,
+        let idle = |answer: &Answer| {
+            if answer.verified == self.revision {
+                0
+            } else {
+                answer.idle + 1
+            }
         };
         let mut place = vec![None; state.nodes.len()];
         let mut kept = Vec::new();
         // a read is not always before its reader: a changed branch may read a
         // query first asked for later, so the places are found by a walk
         let mut left: Vec<bool> = (state.nodes.iter())
-            .map(|node| {
-                (node.answer.as_ref())
-                    .is_none_or(|a| a.outdated || a.volatile || idle(a) > MOST_IDLE)
-            })
+            .map(|node| (node.answer.as_ref()).is_none_or(|a| a.outdated || idle(a) > MOST_IDLE))
             .collect();
         loop {
             let before = left.iter().filter(|left| **left).count();
@@ -64,23 +64,14 @@ impl Graph {
         for (node, answer) in kept {
             out.number(u32::from(node.kind));
             out.bytes(node.key.as_bytes());
-            out.0.extend(answer.fingerprint.0);
             out.0.push(idle(answer));
-            out.count(answer.reads.len());
-            for read in answer.reads.iter() {
-                out.number(place[read.node as usize].expect("a kept read"));
-                out.0.extend(read.fingerprint.0);
-            }
-            match &answer.kept {
-                None => out.0.push(0),
-                Some(Kept::Inline(bytes)) => {
-                    out.0.push(1);
-                    out.bytes(bytes);
-                }
-                Some(Kept::Stored(id)) => {
-                    out.0.push(2);
-                    out.0.extend(id);
-                }
+            out.answer(answer, &place);
+            let whole = |older: &&Answer| {
+                (older.reads.iter()).all(|read| place[read.node as usize].is_some())
+            };
+            out.count(node.older.iter().filter(whole).count());
+            for older in node.older.iter().filter(whole) {
+                out.answer(older, &place);
             }
         }
         out.0
@@ -100,31 +91,14 @@ impl Graph {
             if usize::from(kind) >= state.kinds.len() || state.node(kind, from.text()?) != id {
                 return None;
             }
-            let fingerprint = Fingerprint(from.array()?);
             let [idle] = from.array()?;
-            let reads = (0..from.number()?)
-                .map(|_| {
-                    let node = from.number().filter(|node| *node < nodes)?;
-                    let fingerprint = Fingerprint(from.array()?);
-                    Some(Read { node, fingerprint })
-                })
+            let answer = from.answer(nodes)?;
+            let older = (0..from.number()?)
+                .map(|_| from.answer(nodes))
                 .collect::<Option<_>>()?;
-            let kept = match from.array()? {
-                [0] => None,
-                [1] => Some(Kept::Inline(from.bytes()?.into())),
-                [2] => Some(Kept::Stored(from.array()?)),
-                _ => return None,
-            };
-            state.nodes[id as usize].answer = Some(Answer {
-                fingerprint,
-                reads,
-                kept,
-                verified: 0,
-                changed: 0,
-                outdated: false,
-                volatile: false,
-                idle,
-            });
+            let node = &mut state.nodes[id as usize];
+            node.answer = Some(Answer { idle, ..answer });
+            node.older = older;
         }
         from.0.is_empty().then(|| Self {
             state: Mutex::new(state),
@@ -151,6 +125,30 @@ impl Writer {
     }
 }
 
+/// The part of an answer that a later process reads, with its reads at
+/// their places in the bytes.
+impl Writer {
+    fn answer(&mut self, answer: &Answer, place: &[Option<u32>]) {
+        self.0.extend(answer.fingerprint.0);
+        self.count(answer.reads.len());
+        for read in answer.reads.iter() {
+            self.number(place[read.node as usize].expect("a kept read"));
+            self.0.extend(read.fingerprint.0);
+        }
+        match &answer.kept {
+            None => self.0.push(0),
+            Some(Kept::Inline(bytes)) => {
+                self.0.push(1);
+                self.bytes(bytes);
+            }
+            Some(Kept::Stored(id)) => {
+                self.0.push(2);
+                self.0.extend(id);
+            }
+        }
+    }
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -169,6 +167,33 @@ impl<'a> Reader<'a> {
         let (first, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(first)
+    }
+
+    /// An answer whose reads name some of `nodes` nodes.
+    fn answer(&mut self, nodes: u32) -> Option<Answer> {
+        let fingerprint = Fingerprint(self.array()?);
+        let reads = (0..self.number()?)
+            .map(|_| {
+                let node = self.number().filter(|node| *node < nodes)?;
+                let fingerprint = Fingerprint(self.array()?);
+                Some(Read { node, fingerprint })
+            })
+            .collect::<Option<_>>()?;
+        let kept = match self.array()? {
+            [0] => None,
+            [1] => Some(Kept::Inline(self.bytes()?.into())),
+            [2] => Some(Kept::Stored(self.array()?)),
+            _ => return None,
+        };
+        Some(Answer {
+            fingerprint,
+            reads,
+            kept,
+            verified: 0,
+            changed: 0,
+            outdated: false,
+            idle: 0,
+        })
     }
 
     fn text(&mut self) -> Option<&'a str> {

@@ -1,0 +1,159 @@
+//! What a host keeps of the project's modules between processes.
+
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+
+use flick_plugin::ProjectionFact;
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+use super::ModuleCache;
+use super::queries::{Body, Kept};
+use super::{Checking, FileId, IFACE_VERSION, Interface, comparable_copy, ir};
+use crate::query::{Fingerprint, Values};
+
+/// Where a host keeps what the checks of a project found, by names, and the
+/// values of its answers.
+/// The core gives and takes bytes, and does no I/O itself.
+pub struct ModuleStore {
+    /// The compiler and its std, as the host identifies them.
+    pub salt: String,
+    /// What was last saved under a name, if anything: a graph, or what the
+    /// texts of a project say of their modules.
+    pub load: Box<Load>,
+    /// Saves something under a name; a failure only means the work is done
+    /// again.
+    pub save: Box<Save>,
+    pub values: Box<dyn Values + Send>,
+}
+
+pub type Load = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
+
+pub type Save = dyn Fn(&str, &[u8]) + Send + Sync;
+
+impl Checking<'_> {
+    /// Names the graph of the commands that share answers: of one project,
+    /// compiler and kind of check. `None` for modules without a project.
+    pub(super) fn graph_name(&self, store: &ModuleStore) -> Option<String> {
+        let project = self.project?;
+        let backend = self.env_ctx.foreign_backend_for(None);
+        let parts = [
+            store.salt.as_bytes(),
+            &IFACE_VERSION.to_le_bytes(),
+            flick_ir::VERSION.as_bytes(),
+            project.root.to_string_lossy().as_bytes(),
+            &[u8::from(self.stages_by_class)],
+            &serde_json::to_vec(&backend).unwrap_or_default(),
+        ]
+        .map(<[u8]>::to_vec);
+        Some(Fingerprint::of_parts(parts.iter().map(Vec::as_slice)).to_string())
+    }
+}
+
+/// The digest of what importers read of `exported`.
+pub(in crate::project::load) fn exported_digest(exported: &Interface) -> Fingerprint {
+    Fingerprint::of(&serde_json::to_vec(&comparable_copy(exported)).unwrap_or_default())
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedBody<I, D> {
+    ir: Option<I>,
+    declarations: D,
+    projections: Vec<ProjectionFact>,
+}
+
+/// A lowered module with its spans in file 0; `None` for one that says why
+/// it is not lowered, has proofs, or spans in another file.
+pub(super) fn encode_body(body: &Body) -> Option<Vec<u8>> {
+    if !body.refused.is_empty() || !body.proofs.is_empty() {
+        return None;
+    }
+    let mut ir = body.ir.get().as_deref().cloned();
+    let mut own = true;
+    if let Some(ir) = &mut ir {
+        ir.each_span_mut(&mut |span| {
+            own &= span.file == body.file;
+            span.file = FileId::default();
+        });
+    }
+    let saved = SavedBody {
+        ir,
+        declarations: &body.declarations,
+        projections: body.projections.clone(),
+    };
+    own.then(|| serde_json::to_vec(&saved).ok()).flatten()
+}
+
+pub(super) fn decode_body(file: FileId, bytes: &[u8]) -> Option<Body> {
+    let saved: SavedBody<ir::Module, Arc<Interface>> = serde_json::from_slice(bytes).ok()?;
+    let ir = saved.ir.map(|mut ir| {
+        ir.each_span_mut(&mut |span| span.file = file);
+        Arc::new(ir)
+    });
+    Some(Body {
+        file,
+        ir: Kept::new(ir),
+        declarations: saved.declarations,
+        proofs: Vec::new(),
+        projections: saved.projections,
+        refused: Vec::new(),
+    })
+}
+
+/// What a host keeps between processes, in a test: graphs by name and
+/// values by the hash of their bytes.
+#[cfg(test)]
+pub(in crate::project::load) type Saved = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+#[cfg(test)]
+struct SavedValues(Saved);
+
+#[cfg(test)]
+impl Values for SavedValues {
+    fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>> {
+        self.0
+            .lock()
+            .expect("the store")
+            .get(&format!("{id:?}"))
+            .cloned()
+    }
+
+    fn save(&self, bytes: &[u8]) -> Option<[u8; 32]> {
+        let id = *blake3::hash(bytes).as_bytes();
+        let mut saved = self.0.lock().expect("the store");
+        saved.insert(format!("{id:?}"), bytes.to_vec());
+        Some(id)
+    }
+}
+
+#[cfg(test)]
+impl ModuleCache {
+    /// The cache of a process that finds what earlier ones left in `saved`,
+    /// and says what it took.
+    pub(in crate::project::load) fn of_process(salt: &str, saved: &Saved) -> Self {
+        let (reader, writer) = (Arc::clone(saved), Arc::clone(saved));
+        let mut cache = Self::stored(ModuleStore {
+            salt: salt.to_owned(),
+            load: Box::new(move |name| reader.lock().expect("the store").get(name).cloned()),
+            save: Box::new(move |name, bytes| {
+                (writer.lock().expect("the store")).insert(name.to_owned(), bytes.to_vec());
+            }),
+            values: Box::new(SavedValues(Arc::clone(saved))),
+        });
+        cache.explain(true);
+        cache
+    }
+
+    /// How many modules the last run took from the store.
+    #[cfg(feature = "ide")]
+    pub(in crate::project::load) fn taken(&self) -> usize {
+        let reasons = self.reasons();
+        reasons
+            .iter()
+            .filter(|(_, reason)| reason == "taken from the store")
+            .count()
+    }
+}

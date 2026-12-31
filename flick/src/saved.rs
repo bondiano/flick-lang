@@ -153,6 +153,13 @@ pub fn keep_newest(dir: &Path, keep: usize) {
     }
 }
 
+/// Whether a day went by since this last said so of `mark`, a file it renews.
+pub fn is_due(mark: &Path) -> bool {
+    let renewed = fs::metadata(mark).and_then(|meta| meta.modified());
+    let age = renewed.ok().and_then(|at| at.elapsed().ok());
+    age.is_none_or(|age| age >= Duration::from_hours(24)) && fs::write(mark, []).is_ok()
+}
+
 /// Removes the directories of `dir` but the `keep` written last, a part of
 /// them in each run. The time of a directory is that of its `inner` one, which
 /// holds its files. One to remove is renamed first: removals would renew it.

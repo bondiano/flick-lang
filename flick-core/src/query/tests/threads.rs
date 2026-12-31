@@ -10,12 +10,27 @@ use super::{
     Files, Fingerprint, Graph, Number, Odd, Providers, Query, Reads, Stopped, Text, Words, asked,
     providers, ran,
 };
+use crate::parallel::parallel;
+use crate::query::Engine;
 
 /// Files, and what to do inside [`Held`] while it runs.
 struct Watched {
     files: Files,
     runs: AtomicUsize,
     inside: Box<dyn Fn(usize) + Sync>,
+}
+
+/// The answers of `keys` in their order, asked for from as many threads as
+/// there are cores.
+fn at_once(
+    engine: &Engine<'_, Files>,
+    files: &Files,
+    keys: &[&str],
+) -> Vec<Result<Arc<i64>, Stopped>> {
+    let places: Vec<usize> = (0..keys.len()).collect();
+    parallel(&places, |at| {
+        engine.ask(files, None).get::<Number>(keys[at])
+    })
 }
 
 impl Watched {
@@ -109,7 +124,7 @@ fn queries_that_read_each_other_say_so_on_one_thread_and_on_two() {
     let engine = graph.begin(providers());
     let names = |stopped: Stopped| match stopped {
         Stopped::Cycle(path) => path.into_iter().map(|(_, key)| key).collect::<Vec<_>>(),
-        Stopped::Cancelled => panic!("no one cancelled"),
+        Stopped::Cancelled | Stopped::Unsettled => panic!("an answer was wanted"),
     };
     let one = engine
         .ask(&circle, None)
@@ -117,10 +132,9 @@ fn queries_that_read_each_other_say_so_on_one_thread_and_on_two() {
         .expect_err("a circle");
     assert_eq!(names(one), ["self"]);
     for _ in 0..200 {
-        for (key, answer) in
-            ["a", "b"]
-                .into_iter()
-                .zip(engine.all::<Number>(&circle, None, &["a", "b"]))
+        for (key, answer) in ["a", "b"]
+            .into_iter()
+            .zip(at_once(&engine, &circle, &["a", "b"]))
         {
             // which one closes the circle depends on the threads; both are in it
             let mut met = names(answer.expect_err("a circle"));
@@ -185,37 +199,6 @@ fn a_provider_that_panics_leaves_its_query_open() {
 }
 
 #[test]
-fn a_fork_answers_for_its_own_snapshot() {
-    let before = Files::of(&[("a", "one"), ("other", "two")]);
-    let after = before.with("a", "three").with("other", "four");
-    let mut graph = Graph::default();
-    let quiet = |files: &Files| Watched::new(files.clone(), |_| ());
-    let first = quiet(&before);
-    (graph.begin(held()).ask(&first, None).get::<Held>("a")).expect("an answer");
-    let mut other = graph.fork();
-    // each reads a text, waits for the other to start, and reads the second
-    let both = Arc::new(Barrier::new(2));
-    let paused = |files: &Files| {
-        let both = Arc::clone(&both);
-        Watched::new(files.clone(), move |_| {
-            both.wait();
-        })
-    };
-    let (old, new) = (paused(&before.with("other", "old")), paused(&after));
-    let ask = |graph: &mut Graph, watched: &Watched| {
-        let engine = graph.begin(held());
-        let answer = engine.ask(watched, None).get::<Held>("a");
-        answer.expect("an answer").to_string()
-    };
-    let answers = thread::scope(|scope| {
-        let old = scope.spawn(|| ask(&mut graph, &old));
-        let new = ask(&mut other, &new);
-        (old.join().expect("no panic"), new)
-    });
-    assert_eq!(answers, ("one old".into(), "three four".into()));
-}
-
-#[test]
 fn any_order_of_the_threads_gives_the_answers_of_one() {
     // a fork and a join over a chain, asked for from the leaves and the top
     let mut files = Files::of(&[("n0", "1")]);
@@ -241,7 +224,7 @@ fn any_order_of_the_threads_gives_the_answers_of_one() {
         for order in [&up, &down] {
             let mut graph = Graph::default();
             let engine = graph.begin(providers());
-            for (key, answer) in order.iter().zip(engine.all::<Number>(&files, None, order)) {
+            for (key, answer) in order.iter().zip(at_once(&engine, &files, order)) {
                 let n: usize = key[1..].parse().expect("a number");
                 assert_eq!(*answer.expect("an answer"), one[n], "{key}");
             }

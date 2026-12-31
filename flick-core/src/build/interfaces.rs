@@ -24,7 +24,7 @@ pub fn published_interfaces<'a>(
         modules
             .iter()
             .find(|module| module.name == name)
-            .map(|module| module.interface.clone())
+            .map(|module| (*module.interface).clone())
     };
     #[cfg(target_arch = "wasm32")]
     let _ = package;

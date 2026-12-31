@@ -1,13 +1,12 @@
 //! Answering queries of one revision, from any number of threads.
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use super::graph::{Answer, Graph, Kept, Read, State, Value};
 use super::{Fingerprint, Kind, Query, Stopped, Values};
-use crate::parallel::parallel;
 
 /// The providers of a program, by the names of their queries.
 pub(crate) struct Providers<C: ?Sized>(Vec<Provider<C>>);
@@ -17,16 +16,23 @@ struct Provider<C: ?Sized> {
     version: u32,
     kind: Kind,
     inline: bool,
+    same: fn(&Value, &Value) -> bool,
     run: fn(&Reads<'_, C>, &str, bool) -> Result<Made, Stopped>,
     decode: fn(&C, &str, &[u8]) -> Option<Value>,
 }
 
-/// What a provider gave: the value, its fingerprint and, for a run that
-/// saves, its bytes.
+/// What a provider gave: the value, what tells it from another and, for a
+/// run that saves, its bytes.
 struct Made {
     value: Value,
-    fingerprint: Option<Fingerprint>,
+    told: Told,
     bytes: Option<Vec<u8>>,
+}
+
+enum Told {
+    By(Fingerprint),
+    ByReads,
+    ByComparing,
 }
 
 impl<C: ?Sized> Providers<C> {
@@ -45,11 +51,22 @@ impl<C: ?Sized> Providers<C> {
             version: Q::VERSION,
             kind: Q::KIND,
             inline: Q::INLINE,
-            run: |reads, key, encode| {
+            same: |before, now| {
+                let (before, now) = (before.downcast_ref(), now.downcast_ref());
+                before
+                    .zip(now)
+                    .is_some_and(|(before, now)| Q::same(before, now))
+            },
+            run: |reads, key, saves| {
                 let value = Q::run(reads, key)?;
+                let told = if Q::COMPARED && !saves {
+                    Told::ByComparing
+                } else {
+                    Q::fingerprint(&value).map_or(Told::ByReads, Told::By)
+                };
                 Ok(Made {
-                    fingerprint: Q::fingerprint(&value),
-                    bytes: encode.then(|| Q::encode(&value)).flatten(),
+                    told,
+                    bytes: saves.then(|| Q::encode(&value)).flatten(),
                     value: Arc::new(value),
                 })
             },
@@ -90,10 +107,11 @@ pub(crate) struct Reads<'e, C: ?Sized> {
     pub(crate) context: &'e C,
     engine: &'e Engine<'e, C>,
     stop: Option<&'e AtomicBool>,
+    /// Runs no provider but those of inputs.
+    standing: bool,
     /// The node whose provider reads; none for a request from outside.
     of: Option<u32>,
     seen: RefCell<Vec<Read>>,
-    volatile: Cell<bool>,
 }
 
 /// Clears what a node says while its provider runs, also when that panics.
@@ -116,7 +134,6 @@ impl Drop for Running<'_> {
 struct Current {
     fingerprint: Fingerprint,
     value: Option<Value>,
-    volatile: bool,
 }
 
 impl<'g, C: ?Sized> Engine<'g, C> {
@@ -135,6 +152,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
 
     /// Takes the values of earlier processes from `values` and gives it those
     /// of this one.
+    #[cfg(any(test, feature = "native-project"))]
     pub(crate) const fn keep_in(mut self, values: &'g dyn Values) -> Self {
         self.values = Some(values);
         self
@@ -147,9 +165,9 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             context,
             engine: self,
             stop,
+            standing: false,
             of: None,
             seen: RefCell::default(),
-            volatile: Cell::new(false),
         }
     }
 
@@ -174,7 +192,6 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                     return Ok(Current {
                         fingerprint: answer.fingerprint,
                         value: node.value.clone(),
-                        volatile: answer.volatile,
                     });
                 }
                 break;
@@ -204,11 +221,11 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             context: reads.context,
             engine: self,
             stop: reads.stop,
+            standing: reads.standing,
             of: Some(id),
             seen: RefCell::default(),
-            volatile: Cell::new(false),
         };
-        self.refreshed(&within, id, kind, &key, before, value, want)
+        self.refreshed(&within, id, kind, &key, before.as_ref(), value, want)
     }
 
     /// The answer of a node this thread holds: the one of `before` if its
@@ -220,15 +237,16 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         id: u32,
         kind: u16,
         key: &str,
-        before: Option<Answer>,
+        before: Option<&Answer>,
         value: Option<Value>,
         want: bool,
     ) -> Result<Current, Stopped> {
         let revision = self.graph.revision;
         let provider = self.provider(kind).expect("a query with a provider");
+        let old = value.clone();
         let mut because = None;
         let mut same = false;
-        if let Some(answer) = before.as_ref().filter(|answer| !answer.outdated) {
+        if let Some(answer) = before.filter(|answer| !answer.outdated) {
             same = answer.verified == revision
                 || (provider.kind == Kind::Derived && {
                     because = within.first_changed(&answer.reads)?;
@@ -248,31 +266,47 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                 return Ok(Current {
                     fingerprint: answer.fingerprint,
                     value,
-                    volatile: answer.volatile,
                 });
             }
+        }
+        if because.is_some()
+            && let Some(current) = self.earlier(within, id, provider, key, want)?
+        {
+            return Ok(current);
+        }
+        if within.standing && provider.kind == Kind::Derived {
+            return Err(Stopped::Unsettled);
         }
         // what validating read says nothing of what the provider reads now
         let own = Reads {
             seen: RefCell::default(),
-            volatile: Cell::new(provider.kind == Kind::Volatile),
             ..*within
         };
         let made = (provider.run)(&own, key, self.values.is_some())?;
-        let volatile = own.volatile.get();
         let seen = own.seen.into_inner();
-        let fingerprint = (made.fingerprint).unwrap_or_else(|| self.of_reads(provider, key, &seen));
-        let kept = made.bytes.filter(|_| !volatile).and_then(|bytes| {
+        let fingerprint = match made.told {
+            Told::By(fingerprint) => fingerprint,
+            Told::ByReads => self.of_reads(provider, key, &seen),
+            Told::ByComparing => (before.zip(old))
+                .filter(|(_, old)| (provider.same)(old, &made.value))
+                .map_or_else(
+                    || Fingerprint::of_parts([key.as_bytes(), &revision.to_le_bytes()]),
+                    |(answer, _)| answer.fingerprint,
+                ),
+        };
+        let kept = made.bytes.and_then(|bytes| {
             if provider.inline {
                 return Some(Kept::Inline(bytes.into()));
             }
             self.values?.save(&bytes).map(Kept::Stored)
         });
-        let changed = match &before {
+        let changed = match before {
             Some(answer) if answer.fingerprint == fingerprint => answer.changed,
             _ => {
+                // an answer told by its reads may be worked out again with
+                // more of them, as a check that also lowers its module
                 debug_assert!(
-                    !same,
+                    !same || matches!(made.told, Told::ByReads),
                     "`{}` of `{key}` answers the same reads otherwise",
                     provider.name
                 );
@@ -280,24 +314,53 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             }
         };
         let mut state = self.graph.lock();
-        state.ran.push((id, because));
-        let node = &mut state.nodes[id as usize];
-        node.value = Some(Arc::clone(&made.value));
-        node.answer = Some(Answer {
+        state.ran.push((id, because, before.is_some()));
+        let answer = Answer {
             fingerprint,
             reads: seen.into(),
             kept,
             verified: revision,
             changed,
             outdated: false,
-            volatile,
             idle: 0,
-        });
+        };
+        let keep = self.values.is_some() && provider.kind == Kind::Derived;
+        state.nodes[id as usize].replace(answer, Some(Arc::clone(&made.value)), keep);
         Ok(Current {
             fingerprint,
             value: Some(made.value),
-            volatile,
         })
+    }
+
+    /// The answer of an earlier revision whose reads are all as they were
+    /// then, put in the place of the last one. The first read of a provider
+    /// is always the same and each next one follows from those before it, so
+    /// an older trace asks for nothing the provider would not ask for now.
+    fn earlier(
+        &self,
+        within: &Reads<'_, C>,
+        id: u32,
+        provider: &Provider<C>,
+        key: &str,
+        want: bool,
+    ) -> Result<Option<Current>, Stopped> {
+        let older = self.graph.lock().nodes[id as usize].older.clone();
+        for mut answer in older {
+            if within.first_changed(&answer.reads)?.is_some() {
+                continue;
+            }
+            let value = (answer.kept.as_ref().filter(|_| want))
+                .and_then(|kept| (provider.decode)(within.context, key, &self.load(kept)?));
+            if want && value.is_none() {
+                return Ok(None);
+            }
+            let revision = self.graph.revision;
+            (answer.verified, answer.changed, answer.idle) = (revision, revision, 0);
+            let fingerprint = answer.fingerprint;
+            self.graph.lock().nodes[id as usize].replace(answer, value.clone(), true);
+            return Ok(Some(Current { fingerprint, value }));
+        }
+        Ok(None)
     }
 
     /// The fingerprint of an answer that stands for all its reads.
@@ -320,25 +383,29 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     }
 }
 
-impl<C: ?Sized + Sync> Engine<'_, C> {
-    /// The answers of `keys` in their order, worked out on the available
-    /// cores. Keys whose queries read each other's go last to first read.
-    pub(crate) fn all<Q: Query<C>>(
-        &self,
-        context: &C,
-        stop: Option<&AtomicBool>,
-        keys: &[&str],
-    ) -> Vec<Result<Arc<Q::Value>, Stopped>> {
-        let items: Vec<usize> = (0..keys.len()).collect();
-        parallel(&items, |i| self.ask(context, stop).get::<Q>(keys[i]))
-    }
-}
-
 impl<C: ?Sized> Reads<'_, C> {
+    /// The same request for an answer that stands as an earlier revision left
+    /// it, which costs a look at its inputs. Any other ends it with
+    /// [`Stopped::Unsettled`].
+    pub(crate) fn standing(mut self) -> Self {
+        self.standing = true;
+        self
+    }
+
     pub(crate) fn get<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
         let value = (self.read::<Q>(key, true)?.value).expect("a wanted value");
         let value: Arc<dyn Any + Send + Sync> = value;
         Ok(value.downcast().expect("the value of the query's own type"))
+    }
+
+    /// The answer now, which the caller does not depend on: nothing records
+    /// that it was read.
+    pub(crate) fn peek<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
+        let asked = Reads {
+            standing: self.standing,
+            ..self.engine.ask(self.context, self.stop)
+        };
+        asked.get::<Q>(key)
     }
 
     /// Reads whether the answer is another without its value, which stays
@@ -354,9 +421,6 @@ impl<C: ?Sized> Reads<'_, C> {
             state.node(kind, key)
         };
         let current = self.engine.current(self, id, want)?;
-        if current.volatile {
-            self.volatile.set(true);
-        }
         let mut seen = self.seen.borrow_mut();
         // one revision answers a repeated question alike
         if self.of.is_some() && seen.iter().all(|read| read.node != id) {
@@ -371,8 +435,29 @@ impl<C: ?Sized> Reads<'_, C> {
     /// The first of `reads` that no longer has its fingerprint. Those after
     /// it are not looked at: a new run may not read them.
     fn first_changed(&self, reads: &[Read]) -> Result<Option<u32>, Stopped> {
-        for read in reads {
-            let kind = self.engine.graph.lock().nodes[read.node as usize].kind;
+        let mut left = reads.iter();
+        loop {
+            // most reads are up to date by now, and one look at the graph
+            // passes them all
+            let state = self.engine.graph.lock();
+            let next = left.find_map(|read| {
+                let node = &state.nodes[read.node as usize];
+                let answer = (node.answer.as_ref()).filter(|answer| {
+                    !node.running && answer.verified == self.engine.graph.revision
+                });
+                match answer {
+                    Some(answer) if answer.fingerprint == read.fingerprint => None,
+                    Some(_) => Some((read, None)),
+                    None => Some((read, Some(node.kind))),
+                }
+            });
+            drop(state);
+            let Some((read, kind)) = next else {
+                return Ok(None);
+            };
+            let Some(kind) = kind else {
+                return Ok(Some(read.node));
+            };
             if self.engine.provider(kind).is_none()
                 || self.engine.current(self, read.node, false)?.fingerprint != read.fingerprint
             {

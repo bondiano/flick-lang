@@ -245,7 +245,11 @@ let send_area () = scope {
         }
     }
     let lowered = lower_compilation(&comp, &roots, false).expect("lower");
-    let interfaces: Vec<Interface> = comp.modules.iter().map(|m| m.interface.clone()).collect();
+    let interfaces: Vec<Interface> = comp
+        .modules
+        .iter()
+        .map(|m| m.interface.as_ref().clone())
+        .collect();
     let declarations: Vec<&Interface> = comp
         .modules
         .iter()

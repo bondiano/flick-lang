@@ -6,10 +6,10 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::defs::Def;
-use super::syntax::{Import, Item, ItemKind};
 use super::unexported::{no_members, not_exported};
 use super::uses::Reference;
 use super::{Export, Interface, Module, Namespace};
+use super::{Import, Item, ItemKind};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::sort::sort_strs;
 use crate::source::Span;

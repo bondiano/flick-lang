@@ -31,7 +31,7 @@ pub(super) struct State {
     /// them is one of the program and not of the moment.
     pub(super) waiting: HashMap<u32, u32>,
     /// The providers that ran in this revision, in the order they finished.
-    pub(super) ran: Vec<(u32, Option<u32>)>,
+    pub(super) ran: Vec<(u32, Option<u32>, bool)>,
 }
 
 /// One query: the number of its kind and its key, with the last answer.
@@ -40,6 +40,10 @@ pub(super) struct Node {
     pub(super) kind: u16,
     pub(super) key: Arc<str>,
     pub(super) answer: Option<Answer>,
+    /// The answers before it, the last first, for a text that comes back:
+    /// an edit undone, or another branch. Only a graph that keeps values has
+    /// them.
+    pub(super) older: Vec<Answer>,
     /// The value in memory; an answer without one is loaded or run again
     /// when someone wants more than its fingerprint.
     pub(super) value: Option<Value>,
@@ -57,8 +61,6 @@ pub(super) struct Answer {
     pub(super) changed: u64,
     /// The provider is of another version than the one that answered.
     pub(super) outdated: bool,
-    /// It or something it read is volatile.
-    pub(super) volatile: bool,
     /// How many times the graph was saved since a revision last wanted it.
     pub(super) idle: u8,
 }
@@ -85,6 +87,8 @@ pub(crate) struct Ran {
     /// The read that was not as before; `None` for a query without an answer
     /// before, with another provider or with a lost value, and for an input.
     pub(crate) because: Option<(String, String)>,
+    /// It had an answer before.
+    pub(crate) again: bool,
 }
 
 impl Graph {
@@ -99,21 +103,6 @@ impl Graph {
         Engine::new(self, providers, kinds)
     }
 
-    /// A graph with the same answers that goes its own way: a build and an
-    /// editor that work on different texts at a time.
-    pub(crate) fn fork(&self) -> Self {
-        let mut state = self.lock().clone();
-        for node in &mut state.nodes {
-            node.running = false;
-        }
-        state.waiting.clear();
-        Self {
-            state: Mutex::new(state),
-            settled: Condvar::new(),
-            revision: self.revision,
-        }
-    }
-
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -122,18 +111,47 @@ impl Graph {
     pub(crate) fn ran(&self) -> Vec<Ran> {
         let state = self.lock();
         (state.ran.iter())
-            .map(|&(id, because)| {
+            .map(|&(id, because, again)| {
                 let (query, key) = state.name(id);
                 Ran {
                     query,
                     key,
                     because: because.map(|id| state.name(id)),
+                    again,
                 }
             })
             .collect()
     }
 
+    /// Whether the last revision gave an answer that no saved graph has.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn answered(&self) -> bool {
+        !self.lock().ran.is_empty()
+    }
+
+    /// Forgets the answers of queries that `keep` does not want.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str, &str) -> bool) {
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for node in &mut state.nodes {
+            if !keep(&state.kinds[usize::from(node.kind)].0, &node.key) {
+                (node.answer, node.value) = (None, None);
+                node.older.clear();
+            }
+        }
+    }
+
+    /// The keys of the query `name` that have an answer.
+    #[cfg(test)]
+    pub(crate) fn keys_of(&self, name: &str) -> Vec<String> {
+        let state = self.lock();
+        (state.nodes.iter())
+            .filter(|node| node.answer.is_some() && *state.kinds[usize::from(node.kind)].0 == *name)
+            .map(|node| node.key.to_string())
+            .collect()
+    }
+
     /// What the last answer of a query read, in order.
+    #[cfg(test)]
     pub(crate) fn reads_of(&self, query: &str, key: &str) -> Option<Vec<(String, String)>> {
         let state = self.lock();
         let kind = state.kinds.iter().position(|(name, _)| **name == *query)?;
@@ -151,6 +169,26 @@ impl Graph {
     }
 }
 
+/// How many answers before the last a node keeps.
+const OLDER: usize = 3;
+
+impl Node {
+    /// Puts `answer` in the place of the last one, which stays among the
+    /// older ones if `keep`.
+    pub(super) fn replace(&mut self, answer: Answer, value: Option<Value>, keep: bool) {
+        self.value = value;
+        self.older.retain(|older| older.reads != answer.reads);
+        let before = self.answer.replace(answer);
+        let last = self.answer.as_ref().map(|answer| &answer.reads);
+        if let Some(before) = before.filter(|before| keep && !before.outdated)
+            && last != Some(&before.reads)
+        {
+            self.older.insert(0, before);
+            self.older.truncate(OLDER);
+        }
+    }
+}
+
 impl State {
     /// The number of the query `name`, given one if it has none.
     pub(super) fn kind(&mut self, name: &str, version: u32) -> u16 {
@@ -165,6 +203,7 @@ impl State {
                     && usize::from(node.kind) == at
                 {
                     answer.outdated = true;
+                    node.older.clear();
                     node.value = None;
                 }
             }
@@ -182,6 +221,7 @@ impl State {
                     kind: *kind,
                     key: Arc::clone(key),
                     answer: None,
+                    older: Vec::new(),
                     value: None,
                     running: false,
                 });

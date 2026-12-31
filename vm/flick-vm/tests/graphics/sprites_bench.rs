@@ -66,7 +66,7 @@ pub(crate) fn lower_sprites_full() -> (Program, Name, Vec<Interface>) {
     let interfaces: Vec<Interface> = compilation
         .modules
         .iter()
-        .map(|m| m.interface.clone())
+        .map(|m| m.interface.as_ref().clone())
         .collect();
     let lowered = repl::lower_compilation(&compilation, &[main_name()], false).expect("lower");
     (

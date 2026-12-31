@@ -29,7 +29,12 @@ mod saved;
 #[cfg(test)]
 mod tests;
 
+use std::collections::hash_map::RandomState;
 use std::fmt;
+use std::hash::BuildHasher;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
 
 pub(crate) use engine::{Engine, Providers, Reads};
 pub(crate) use graph::{Graph, Ran};
@@ -49,7 +54,16 @@ pub(crate) trait Query<C: ?Sized>: 'static {
     /// that every run reads.
     const INLINE: bool = false;
 
+    /// Whether a graph that stays in memory compares two answers instead of
+    /// their fingerprints: of a value it costs less to compare than to hash.
+    const COMPARED: bool = false;
+
     fn run(reads: &Reads<'_, C>, key: &str) -> Result<Self::Value, Stopped>;
+
+    /// Whether two answers are alike, for a query that is [`Self::COMPARED`].
+    fn same(_before: &Self::Value, _now: &Self::Value) -> bool {
+        false
+    }
 
     /// What tells two answers apart for those that read them. `None` takes the
     /// reads for it: of an answer that nothing but queries with fingerprints
@@ -72,14 +86,11 @@ pub(crate) enum Kind {
     Input,
     /// Reads other queries only.
     Derived,
-    /// An input no fingerprint covers for another process, such as the
-    /// environment. It and what reads it stay out of saved graphs.
-    Volatile,
 }
 
 /// 128 bits of a hash of the bytes that stand for a value.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct Fingerprint([u8; 16]);
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Fingerprint([u8; 16]);
 
 impl Fingerprint {
     pub(crate) fn of(bytes: &[u8]) -> Self {
@@ -96,9 +107,23 @@ impl Fingerprint {
         Self::first_half(*hash.finalize().as_bytes())
     }
 
+    /// One that no answer had before and none will have.
+    pub(crate) fn unlike_any() -> Self {
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        // each state hashes with keys of its own
+        let part = || RandomState::new().hash_one(ASKED.fetch_add(1, Ordering::Relaxed));
+        Self::of_parts([&part().to_le_bytes()[..], &part().to_le_bytes()])
+    }
+
     fn first_half(hash: [u8; 32]) -> Self {
         let (half, _) = hash.split_first_chunk().expect("32 bytes");
         Self(*half)
+    }
+}
+
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
     }
 }
 
@@ -114,13 +139,16 @@ impl fmt::Debug for Fingerprint {
 pub(crate) enum Stopped {
     /// The caller no longer wants the answer.
     Cancelled,
+    /// An answer is another now, or not known, and the caller wants only
+    /// those that stand: see [`Reads::standing`].
+    Unsettled,
     /// The queries that wait for each other, each with its key, from the one
     /// that closed the circle.
     Cycle(Vec<(String, String)>),
 }
 
 /// Where the encoded values of a saved graph live, by a hash of their bytes.
-pub(crate) trait Values: Sync {
+pub trait Values: Sync {
     fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>>;
     /// Keeps `bytes`; `None` when it cannot, and the value is computed again.
     fn save(&self, bytes: &[u8]) -> Option<[u8; 32]>;

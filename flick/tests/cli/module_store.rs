@@ -33,6 +33,13 @@ main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (x + 1.0))
 ";
 
+/// How many texts a run that said `out` parsed.
+fn parsed(out: &str) -> usize {
+    (out.lines())
+        .filter(|line| line.ends_with(" frontend parse"))
+        .count()
+}
+
 /// `flick args` in `root/app` with the cache directory of `root`: the exit
 /// code, the output, and how many modules the run checked.
 fn flick(root: &Path, args: &[&str]) -> (Option<i32>, String, usize) {
@@ -77,8 +84,11 @@ fn a_saved_module_serves_the_next_process_until_what_it_read_changes() {
         assert_eq!((code, count), (Some(status), checked), "{what}: {out}");
         out
     };
-    check("the first", 0, 2);
-    check("nothing changed", 0, 0);
+    let out = check("the first", 0, 2);
+    assert_eq!(parsed(&out), 2, "{out}");
+    // `Base` derives, so its plugin reads the declarations in every run
+    let out = check("nothing changed", 0, 0);
+    assert_eq!(parsed(&out), 1, "{out}");
     fs::write(&base, BASE.replace("x = 1.0", "x = 2.0")).expect("write");
     check("a body, the interface as it was", 0, 1);
     let string = BASE.replace("x : Float", "x : String");
@@ -88,12 +98,20 @@ fn a_saved_module_serves_the_next_process_until_what_it_read_changes() {
     fs::write(&base, BASE).expect("write");
     check("the text saved before", 0, 0);
 
-    // what cannot be read back is checked again
-    let saved = root.join("cache/flick/modules");
-    for entry in fs::read_dir(&saved).expect("saved modules") {
-        fs::write(entry.expect("an entry").path(), "{").expect("write");
-    }
-    check("every saved module unreadable", 0, 2);
+    // what cannot be read back is checked again; the entry of the project is
+    // read in every run
+    let damage = |part| {
+        let files = common::module_cache_files(&root.join("cache"), part);
+        assert!(!files.is_empty(), "{part}");
+        for file in files {
+            fs::write(file, "{").expect("write");
+        }
+    };
+    damage(common::OBJECTS);
+    check("the interface of the entry", 0, 2);
+    check("kept again", 0, 0);
+    damage(common::GRAPHS);
+    check("nothing tells what was read", 0, 2);
 }
 
 #[test]
@@ -163,9 +181,10 @@ fn timings_say_why_each_module_was_checked_again() {
     );
 }
 
-/// A saved module whose text changed but still parses, one cut short and
-/// one saved under another module's key: each is checked again, the build
-/// writes what the first build wrote, and the next save repairs the entry.
+/// A saved value whose text changed but still parses, values and graphs cut
+/// short and ones saved under other names: the modules that need them are
+/// checked again, the build writes what the first build wrote, and the next
+/// one takes all from the store.
 #[test]
 fn a_damaged_saved_module_is_checked_again() {
     let base = BASE.replace("exposing (x,", "exposing (x, label,")
@@ -191,38 +210,63 @@ fn a_damaged_saved_module_is_checked_again() {
     assert_eq!((code, checked), (Some(0), 2), "{out}");
     assert!(clean.contains("AAAAMARK"), "{clean}");
     assert_eq!(build().1, 0, "both taken from the store");
-    let mut saved: Vec<PathBuf> = fs::read_dir(root.join("cache/flick/modules"))
-        .expect("saved modules")
-        .map(|entry| entry.expect("an entry").path())
-        .collect();
-    saved.sort();
-    assert_eq!(saved.len(), 2, "{saved:?}");
-    let whole: Vec<Vec<u8>> = saved.iter().map(|p| fs::read(p).expect("saved")).collect();
-    let marked = whole
-        .iter()
-        .position(|b| b.windows(8).any(|w| w == b"AAAAMARK"));
-    let marked = marked.expect("the saved Base");
-    let flipped = String::from_utf8_lossy(&whole[marked]).replace("AAAAMARK", "BBBBMARK");
-    // each damage, the entries it leaves and how many modules it rechecks
-    let damages: [(&str, Vec<Vec<u8>>, usize); 3] = [
+    let mark = b"AAAAMARK";
+    let flipped = |bytes: &[u8]| {
+        let mut bytes = bytes.to_vec();
+        if let Some(at) = bytes.windows(mark.len()).position(|w| w == mark) {
+            bytes[at..at + mark.len()].copy_from_slice(b"BBBBMARK");
+        }
+        bytes
+    };
+    let half = |bytes: &[u8]| bytes[..bytes.len() / 2].to_vec();
+    // each damage, what it leaves of the files in their order, how many
+    // modules it checks again and what refuses it
+    type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
+    let damages: [(&str, &str, Damage<'_>, usize, &str); 5] = [
         (
-            "changed",
-            {
-                let mut entries = whole.clone();
-                entries[marked] = flipped.into_bytes();
-                entries
-            },
+            "a value changed",
+            common::OBJECTS,
+            &|files| files.iter().map(|b| flipped(b)).collect(),
             1,
+            "store object",
         ),
         (
-            "cut short",
-            whole.iter().map(|b| b[..b.len() / 2].to_vec()).collect(),
+            "values cut short",
+            common::OBJECTS,
+            &|files| files.iter().map(|b| half(b)).collect(),
             2,
+            "store object",
         ),
-        ("misfiled", whole.iter().rev().cloned().collect(), 2),
+        (
+            "values misfiled",
+            common::OBJECTS,
+            &|files| [&files[1..], &files[..1]].concat(),
+            2,
+            "store object",
+        ),
+        (
+            "a graph changed",
+            common::GRAPHS,
+            &|files| {
+                (files.iter())
+                    .map(|b| [&b[..40], &[b[40] ^ 1], &b[41..]].concat())
+                    .collect()
+            },
+            2,
+            "module-graph-v1",
+        ),
+        (
+            "a graph cut short",
+            common::GRAPHS,
+            &|files| files.iter().map(|b| half(b)).collect(),
+            2,
+            "module-graph-v1",
+        ),
     ];
-    for (what, entries, rechecked) in damages {
-        for (path, bytes) in saved.iter().zip(&entries) {
+    for (what, part, damage, rechecked, refused) in damages {
+        let saved = common::module_cache_files(&root.join("cache"), part);
+        let whole: Vec<Vec<u8>> = saved.iter().map(|p| fs::read(p).expect("saved")).collect();
+        for (path, bytes) in saved.iter().zip(damage(&whole)) {
             fs::write(path, bytes).expect("a damaged entry");
         }
         let (code, checked, js, out) = build();
@@ -232,11 +276,10 @@ fn a_damaged_saved_module_is_checked_again() {
             "{what}: {out}"
         );
         assert!(
-            out.contains("Rejected as damaged: module-json-v1 "),
+            out.contains(&format!("Rejected as damaged: {refused} ")),
             "{what}: {out}"
         );
-        for (path, bytes) in saved.iter().zip(&whole) {
-            assert_eq!(&fs::read(path).expect("saved"), bytes, "{what}: repaired");
-        }
+        let (code, checked, js, out) = build();
+        assert_eq!((code, checked, &js), (Some(0), 0, &clean), "{what}: {out}");
     }
 }

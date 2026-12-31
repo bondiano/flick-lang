@@ -1,8 +1,7 @@
 impl Checking<'_> {
-    /// Selects the foreign metadata specification for `loaded`: if its module
-    /// or package `@when` condition is inactive under the active environment
-    /// and uniquely matches another known backend, uses that backend's spec.
-    fn foreign_backend_for(&self, loaded: &Loaded) -> types::ForeignBackendSpec {
+    /// The condition of the environment `loaded` is for: its own and its
+    /// package's `@when`, or empty.
+    fn condition(&self, loaded: &Loaded) -> String {
         let module_when = loaded
             .syntax
             .header
@@ -14,16 +13,22 @@ impl Checking<'_> {
             Some(pkg) => self.package_when.get(pkg).map(String::as_str),
             None => self.own_package_when,
         };
-        #[cfg(not(slim))]
-        let cond = match (module_when, pkg_when) {
-            (Some(m), Some(p)) => Some(Cow::Owned(format!("({p}) && ({m})"))),
-            (Some(m), None) => Some(Cow::Borrowed(m)),
-            (None, Some(p)) => Some(Cow::Borrowed(p)),
-            (None, None) => None,
-        };
         #[cfg(slim)]
-        let cond = module_when.map(Cow::Borrowed);
-        self.env_ctx.foreign_backend_for(cond.as_deref())
+        let pkg_when = None;
+        match (module_when, pkg_when) {
+            (Some(m), Some(p)) => format!("({p}) && ({m})"),
+            (Some(cond), None) | (None, Some(cond)) => cond.to_owned(),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// Selects the foreign metadata specification for `loaded`: if its module
+    /// or package `@when` condition is inactive under the active environment
+    /// and uniquely matches another known backend, uses that backend's spec.
+    fn foreign_backend_for(&self, loaded: &Loaded) -> types::ForeignBackendSpec {
+        let condition = self.condition(loaded);
+        let condition = (!condition.is_empty()).then_some(condition.as_str());
+        self.env_ctx.foreign_backend_for(condition)
     }
 
     /// Runs official JS/Go adapter and inline code validators on both `foreign`

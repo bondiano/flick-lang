@@ -1,10 +1,8 @@
 //! What runs again after an edit and what does not.
 
-use std::cell::Cell;
-
 use super::{
-    Files, Fingerprint, Graph, Kind, Label, Number, Odd, Providers, Query, Reads, Shelf, Stopped,
-    Text, Words, asked, providers, ran,
+    Files, Fingerprint, Graph, Label, Number, Odd, Query, Reads, Stopped, Text, Words, asked,
+    providers, ran,
 };
 
 #[test]
@@ -156,8 +154,98 @@ fn a_query_wants_the_fingerprint_of_a_read_without_its_value() {
     assert_eq!(engine.ask(&files, None).get::<Same>(""), Ok(false.into()));
 }
 
+/// The words of a file, told apart by comparing them, for a reader that
+/// looks at them once more unrecorded.
+struct Compared;
+
+impl Query<Files> for Compared {
+    type Value = Vec<String>;
+    const NAME: &'static str = "compared";
+    const VERSION: u32 = 1;
+    const COMPARED: bool = true;
+
+    fn run(reads: &Reads<'_, Files>, key: &str) -> Result<Vec<String>, Stopped> {
+        reads.get::<Words>(key).map(|words| words.to_vec())
+    }
+
+    // the order of the words does not count
+    fn same(before: &Vec<String>, now: &Vec<String>) -> bool {
+        let sorted = |words: &Vec<String>| {
+            let mut words = words.clone();
+            words.sort();
+            words
+        };
+        sorted(before) == sorted(now)
+    }
+
+    fn fingerprint(_: &Vec<String>) -> Option<Fingerprint> {
+        panic!("a graph in memory hashes no value that it compares")
+    }
+}
+
+struct Count;
+
+impl Query<Files> for Count {
+    type Value = (usize, String);
+    const NAME: &'static str = "count";
+    const VERSION: u32 = 1;
+
+    fn run(reads: &Reads<'_, Files>, key: &str) -> Result<(usize, String), Stopped> {
+        let count = reads.get::<Compared>(key)?.len();
+        Ok((count, reads.peek::<Compared>("other")?.join(" ")))
+    }
+
+    fn fingerprint((count, _): &(usize, String)) -> Option<Fingerprint> {
+        Some(Fingerprint::of(&count.to_le_bytes()))
+    }
+}
+
+#[test]
+fn compared_values_stop_a_change_and_a_peek_is_no_read() {
+    let ask = |graph: &mut Graph, files: &Files| {
+        let all = providers().with::<Compared>().with::<Count>();
+        let engine = graph.begin(all);
+        let count = engine.ask(files, None).get::<Count>("a");
+        (count.expect("an answer").0, ran(graph))
+    };
+    let mut graph = Graph::default();
+    let files = Files::of(&[("a", "one two"), ("other", "x")]);
+    let first = [
+        "words a",
+        "compared a",
+        "words other",
+        "compared other",
+        "count a",
+    ];
+    assert_eq!(ask(&mut graph, &files), (2, first.map(String::from).into()));
+    let files = files.with("a", "two one");
+    assert_eq!(ask(&mut graph, &files).1, ["words a", "compared a"]);
+    assert_eq!(
+        graph.reads_of("count", "a").map(|reads| reads.len()),
+        Some(1)
+    );
+    assert_eq!(ask(&mut graph, &files.with("other", "y")).1, [""; 0]);
+    let files = files.with("a", "two one three");
+    assert_eq!(ask(&mut graph, &files).0, 3);
+}
+
+#[test]
+fn a_graph_forgets_the_answers_it_is_told_to() {
+    let files = Files::of(&[("a", "1"), ("b", "2")]);
+    let mut graph = Graph::default();
+    asked::<Number>(&mut graph, &files, "a");
+    asked::<Number>(&mut graph, &files, "b");
+    graph.retain(|_, key| key == "a");
+    assert_eq!(graph.keys_of("number"), ["a"]);
+    asked::<Number>(&mut graph, &files, "a");
+    assert_eq!(ran(&graph), [""; 0]);
+    asked::<Number>(&mut graph, &files, "b");
+    assert_eq!(ran(&graph), ["words b", "number b"]);
+}
+
 #[cfg(feature = "native-project")]
 mod saved {
+    use super::super::{Providers, Shelf};
     use super::*;
 
     /// The graph a later process starts from.
@@ -280,47 +368,30 @@ mod saved {
     }
 
     #[test]
-    fn what_reads_a_volatile_query_stays_in_its_process() {
-        struct Clock;
-        impl Query<Files> for Clock {
-            type Value = usize;
-            const NAME: &'static str = "clock";
-            const VERSION: u32 = 1;
-            const KIND: Kind = Kind::Volatile;
-            fn run(_: &Reads<'_, Files>, _: &str) -> Result<usize, Stopped> {
-                thread_local!(static NOW: Cell<usize> = const { Cell::new(0) });
-                Ok(NOW.replace(NOW.get() + 1) / 2)
-            }
-            fn fingerprint(value: &usize) -> Option<Fingerprint> {
-                Some(Fingerprint::of(&value.to_le_bytes()))
-            }
-        }
-        struct Dated;
-        impl Query<Files> for Dated {
-            type Value = usize;
-            const NAME: &'static str = "dated";
-            const VERSION: u32 = 1;
-            fn run(reads: &Reads<'_, Files>, key: &str) -> Result<usize, Stopped> {
-                reads.get::<Words>(key)?;
-                reads.get::<Clock>("").map(|now| *now)
-            }
-            fn fingerprint(value: &usize) -> Option<Fingerprint> {
-                Clock::fingerprint(value)
-            }
-        }
-        let all = || providers().with::<Clock>().with::<Dated>();
-        let (files, shelf) = (Files::of(&[("a", "1")]), Shelf::default());
+    fn a_text_that_comes_back_takes_its_earlier_answers() {
+        let shelf = Shelf::default();
+        let of = |a: &str| Files::of(&[("a", a), ("sum", "+ a")]);
         let mut graph = Graph::default();
-        assert_eq!(kept::<Dated>(&mut graph, &shelf, all(), &files, "a"), 0);
-        assert_eq!(kept::<Dated>(&mut graph, &shelf, all(), &files, "a"), 0);
-        assert_eq!(ran(&graph), ["clock "], "the same time: its reader stays");
-        assert_eq!(kept::<Dated>(&mut graph, &shelf, all(), &files, "a"), 1);
-        let graph = reopened(&graph);
-        assert_eq!(graph.reads_of("dated", "a"), None);
-        assert_eq!(
-            graph.reads_of("words", "a").map(|reads| reads.len()),
-            Some(1)
-        );
+        let mut ask = |a: &str| {
+            graph = reopened(&graph);
+            let answer = kept::<Number>(&mut graph, &shelf, providers(), &of(a), "sum");
+            (answer, ran(&graph))
+        };
+        let all = ["words a", "number a", "number sum"];
+        assert_eq!(ask("1").0, 1);
+        for text in ["2", "3", "4"] {
+            assert_eq!(ask(text).1, all, "a new text");
+        }
+        // the last answer and the three before it stay, whichever comes back
+        for text in ["1", "3", "2", "4", "4"] {
+            assert_eq!(ask(text), (text.parse().expect("a number"), Vec::new()));
+        }
+        // a fifth takes the place of the one longest unused
+        ask("5");
+        assert_eq!(ask("3").1, Vec::<String>::new());
+        assert_eq!(ask("1").1, all);
+        shelf.0.lock().expect("a shelf").clear();
+        assert_eq!(ask("3"), (3, vec!["number a".into(), "number sum".into()]));
     }
 
     #[test]
@@ -354,4 +425,28 @@ mod saved {
         longer.push(0);
         assert!(Graph::restore(&longer).is_none());
     }
+}
+
+#[test]
+fn only_an_answer_that_stands_is_given_without_work() {
+    let files = Files::of(&[("a", "+ b c"), ("b", "1"), ("c", "2")]);
+    let mut graph = Graph::default();
+    let engine = graph.begin(providers());
+    let first = engine.ask(&files, None).get::<Number>("a");
+    assert_eq!(first.map(|sum| *sum), Ok(3));
+    let standing = |graph: &mut Graph, files: &Files| {
+        let engine = graph.begin(providers());
+        let answer = engine.ask(files, None).standing().get::<Number>("a");
+        let answer = answer.map(|sum| *sum);
+        let worked = engine.ask(files, None).get::<Number>("a").map(|sum| *sum);
+        (answer, worked)
+    };
+    assert_eq!(standing(&mut graph, &files), (Ok(3), Ok(3)));
+    let other = files.with("c", "5");
+    assert_eq!(
+        standing(&mut graph, &other),
+        (Err(Stopped::Unsettled), Ok(6)),
+        "what is refused is asked again and worked out"
+    );
+    assert_eq!(standing(&mut graph, &other), (Ok(6), Ok(6)));
 }

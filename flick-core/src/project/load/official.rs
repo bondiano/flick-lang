@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Loader, Root};
+use super::{Loader, Root, Shared};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
 use crate::implicit_packages::{STD, is_implicit_package, is_official_package};
@@ -68,11 +68,11 @@ impl Loader<'_> {
 
     /// Takes the built-in module `name`, `builtin`, into the run, with the
     /// modules it exposes as `module M`, whose qualifiers its importers write.
-    pub(super) fn add_built_in(&mut self, name: &str, builtin: &Interface) {
-        self.from_packages.insert(name.to_owned(), builtin.clone());
+    pub(super) fn add_built_in(&mut self, name: &str, builtin: &'static Interface) {
+        (self.from_packages).insert(name.to_owned(), Shared::BuiltIn(builtin));
         for exposed in &builtin.qualifiers {
             if let Some(module) = self.builtins().iter().find(|i| i.module == *exposed) {
-                (self.from_packages.entry(exposed.clone())).or_insert_with(|| module.clone());
+                (self.from_packages.entry(exposed.clone())).or_insert(Shared::BuiltIn(module));
             }
         }
     }

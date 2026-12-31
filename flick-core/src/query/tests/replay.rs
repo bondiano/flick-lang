@@ -69,11 +69,15 @@ fn said(
     let reads = engine.ask(files, None);
     let circle = |stopped| match stopped {
         Stopped::Cycle(_) => "a circle".to_owned(),
-        Stopped::Cancelled => panic!("no one cancelled"),
+        Stopped::Cancelled | Stopped::Unsettled => panic!("an answer was wanted"),
     };
+    let standing = engine.ask(files, None).standing().get::<Label>(key);
     let label = reads
         .get::<Label>(key)
         .map_or_else(circle, |label| label.to_string());
+    if let Ok(standing) = standing {
+        assert_eq!(standing.to_string(), label, "it stood without a run");
+    }
     (label, reads.get::<Number>(key).map_or(0, |number| *number))
 }
 

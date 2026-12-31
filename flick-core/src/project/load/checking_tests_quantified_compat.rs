@@ -226,10 +226,9 @@ fn quantified_superclass_module_store_persists_invalidates_and_recovers() {
     let base_host = quant_host(QUANT_TRANS, QUANT_USE);
 
     let compile_with_store = |host: &Memory| {
-        let taken = Arc::default();
-        let mut cache = ModuleCache::stored(memory_store("quant-compat", &saved, &taken));
+        let mut cache = ModuleCache::of_process("quant-compat", &saved);
         let (diags, ir_map) = quant_compile(host, Some(&mut cache));
-        (diags, ir_map, stored_count(&taken))
+        (diags, ir_map, cache.taken())
     };
 
     // Process 1: cold compile populates store.
@@ -282,18 +281,20 @@ fn quantified_superclass_module_store_persists_invalidates_and_recovers() {
     assert_eq!(d5, cold_d5);
     assert_eq!(ir5, cold_ir5);
 
-    // Corrupt store entries fail safely and trigger clean rebuild.
-    let corrupt_store = ModuleStore {
-        inputs: Box::new(|_| None),
-        keep_inputs: Box::new(|_, _| {}),
-        salt: "quant-compat".into(),
-        load: Box::new(|_| None),
-        save: Box::new(|_, _| {}),
-    };
-    let mut corrupt_cache = ModuleCache::stored(corrupt_store);
-    let (d6, ir6) = quant_compile(&base_host, Some(&mut corrupt_cache));
-    assert!(d6.is_empty(), "{d6:?}");
-    assert_eq!(ir6, ir1);
+    // Corrupt entries fail safely and trigger a clean rebuild: the values
+    // alone, then the graph too.
+    compile_with_store(&base_host);
+    for values_only in [true, false] {
+        let graph = |name: &str| !name.starts_with('[');
+        for (name, bytes) in saved.lock().expect("the store").iter_mut() {
+            if !(values_only && graph(name)) {
+                bytes.truncate(bytes.len() / 2);
+            }
+        }
+        let (d6, ir6, _) = compile_with_store(&base_host);
+        assert!(d6.is_empty(), "{d6:?}");
+        assert_eq!(ir6, ir1);
+    }
 }
 
 #[test]
