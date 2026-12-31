@@ -208,6 +208,9 @@ fn timings_say_why_each_module_was_checked_again() {
 /// A saved value whose text changed but still parses, values and graphs cut
 /// short and ones saved under other names: the modules that need them are
 /// checked again, the build writes what the first build wrote, and the next
+/// What a damage leaves of the files, given in their order.
+type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
+
 /// one takes all from the store.
 #[test]
 fn a_damaged_saved_module_is_checked_again() {
@@ -243,9 +246,7 @@ fn a_damaged_saved_module_is_checked_again() {
         bytes
     };
     let half = |bytes: &[u8]| bytes[..bytes.len() / 2].to_vec();
-    // each damage, what it leaves of the files in their order, how many
-    // modules it checks again and what refuses it
-    type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
+    // each damage, how many modules it checks again and what refuses it
     let damages: [(&str, &str, Damage<'_>, usize, &str); 5] = [
         (
             "a value changed",

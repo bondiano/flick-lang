@@ -1,6 +1,7 @@
 impl Checking<'_> {
     /// The condition of the environment `loaded` is for: its own and its
     /// package's `@when`, or empty.
+    #[cfg_attr(slim, allow(clippy::unused_self))]
     fn condition(&self, loaded: &Loaded) -> String {
         let module_when = loaded
             .syntax
