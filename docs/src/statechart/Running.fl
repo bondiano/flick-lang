@@ -83,7 +83,7 @@ let machines handle m =
               "Lines that are not taken, since a view keeps no more: \{missed}."
               "Строк не взято, больше вид не хранит: \{missed}.")),
       ])
-  Ui.list (List.filter (not _.gone) m.follow.machines |> List.map one)
+  Ui.list (List.filter (Option.is_none _.gone) m.follow.machines |> List.map one)
 
 /// What comes of the questions to the program.
 status : Model -> Ui
@@ -96,7 +96,7 @@ let status m =
     | None ->
       if not f.on then
         ""
-      else if Option.is_none f.run then
+      else if not f.answers then
         tr ru "Asking the program…" "Запрос к программе…"
       else if f.machines == [] then
         tr
@@ -174,7 +174,6 @@ let now handle m =
   let ru = m.ru
   match (Sim.newer m.sim, Sim.file m.sim) with
   | (Some count, Some text) ->
-    let more = Sim.live m.sim |> Option.exists (Follow.goes_on _ m.follow)
     let place =
       if count > 0 then
         act
@@ -182,7 +181,7 @@ let now handle m =
           (Act.lead handle Sim.to_newest)
       else
         given
-          more
+          (Model.goes_on m)
           (Ui.span { class_name = "fc-standing" } [
             Ui.text (tr ru "New steps are shown as they come." "Новые шаги видны сразу."),
           ])

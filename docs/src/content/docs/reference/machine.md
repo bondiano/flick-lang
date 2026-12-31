@@ -708,9 +708,9 @@ The reader only looks:
 - The program never waits for a reader. The feed keeps the last `lines` lines.
   Whoever asks too late sees a gap in the record, and the check ends before it.
   The list still has the present state of each machine.
-- The view asks only while the page shows the program. Close the simulator or
-  go to another tab, and it waits: what the feed drops until you are back is a
-  gap.
+- The view asks only while the panel shows the program. Close the simulator or
+  open another tab of the result in the playground, and it waits: what the feed
+  drops until you are back is a gap.
 - With `values = false` no value leaves the program, and neither does the reason
   of an `Undone` or a `Redacted`, which may have one in it. The reader sees the
   turns, the names of the attempts and the reasons of a gap. With `true` all

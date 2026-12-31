@@ -47,9 +47,9 @@ type alias Machine = {
   /// What the last turn led to, which is known without the lines.
   now : Option Said
   ended : Bool
-  /// The program has given its place in the list to another one. It is here
-  /// until the last lines of it have come.
-  gone : Bool
+  /// The program has given its place in the list to another one, and no line
+  /// of it comes after this one. Then it is not here any more either.
+  gone : Option Int
 }
 
 /// Why nothing more comes for now.
@@ -68,6 +68,8 @@ type alias Follow = {
   address : String
   key : String
   on : Bool
+  /// It has answered since the reader began to follow it.
+  answers : Bool
   /// The number of the last question.
   asked : Int
   /// The address that the machines are of, and the last question before the
@@ -92,6 +94,7 @@ let first = {
   address = "http://127.0.0.1:4600/machines"
   key = ""
   on = false
+  answers = false
   asked = 0
   source = ""
   since = 0
@@ -121,7 +124,7 @@ start : Follow -> Follow
 let start f =
   let address = String.trim f.address
   if address == f.source then
-    { ...f; address; on = true; again = false; trouble = None }
+    { ...f; address; on = true; answers = false; again = false; trouble = None }
   else
     {
       ...first
@@ -166,9 +169,10 @@ let not_taken one = if one.kept < longest then 0 else one.told - one.lines
 goes_on : String -> Follow -> Bool
 let goes_on key f =
   f.on
+    && f.answers
     && Option.is_none f.trouble
     && List.any
-      (fun one -> one.key == key && not one.ended && not one.gone && one.kept < longest)
+      (fun one -> one.key == key && not one.ended && Option.is_none one.gone && one.kept < longest)
       f.machines
 
 with_text : String -> Machine -> Machine
@@ -206,7 +210,7 @@ let found f page { id; name; start } = {
   turns = 0
   now = None
   ended = false
-  gone = false
+  gone = None
 }
 
 /// The number of the last line that a reader of this page has.
@@ -227,7 +231,8 @@ let listed page one now =
 /// Whether the file has the line that ends it.
 is_whole : Machine -> Bool
 let is_whole one =
-  let last = String.split "\n" one.text |> List.last |> Option.with_default ""
+  let begin = String.last_index_of "\n" one.text |> Option.map (+ 1) |> Option.with_default 0
+  let last = String.slice begin (String.length one.text) one.text
   match Json.parse last |> Result.bind (Codec.decode_result Trace.line_codec) with
   | Ok (End _) -> true
   | _ -> false
@@ -236,8 +241,11 @@ let is_whole one =
 /// had ended, so its last line is known.
 left : Page -> Machine -> Machine
 let left page one =
-  let one = with_lines page { ...one; gone = true }
-  if reached page < page.last || one.kept >= longest || is_whole one then
+  let until = Option.with_default page.last one.gone
+  let one = with_lines page one
+  let whole = is_whole one
+  let one = { ...one; gone = Some (if whole then 0 else until) }
+  if whole || reached page < until || one.kept >= longest then
     one
   else
     with_text (Trace.line (Gap "the last lines were gone before the reader asked")) one
@@ -259,11 +267,12 @@ let with_answer answer f =
     let same = f.run == Some page.run
     let known = if same then f.machines else []
     let is_listed one = List.any (_.id == one.id) page.machines
-    // one that left the list may have lines in each page that was to come then
-    let leaving = List.filter (fun one -> not (is_listed one) && (f.more || not one.gone)) known
+    let to_come one = Option.with_default true (Option.map (f.after <) one.gone)
+    let leaving = List.filter (fun one -> not (is_listed one) && to_come one) known
     let of now = List.find (_.id == now.id) known |> Option.with_default (found f page now)
     {
       ...f
+      answers = true
       run = Some page.run
       after = reached page
       more = reached page < page.last

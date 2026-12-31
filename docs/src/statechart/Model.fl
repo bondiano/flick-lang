@@ -15,6 +15,8 @@ module Model exposing (
   first,
   fold,
   follow,
+  goes_on,
+  grown,
   item_box,
   key,
   lead,
@@ -221,6 +223,22 @@ let fed change m =
   let m = follow change m
   let files = List.map (fun one -> (one.key, one.text)) m.follow.machines
   lead (Sim.heard files) m
+
+/// What the compiler is asked when the file of the run has grown, unless the
+/// reader waits for another answer. In a text with an error, or after a
+/// failure that the reader sees, the run stays as it is.
+grown : Model -> Option String
+let grown m =
+  let { behind; waiting; refreshing; problem } = m.sim
+  let rests = stale m || waiting || refreshing || Option.is_some problem
+  if behind && not rests then question m else None
+
+/// Whether the reader sees what comes next of the machine of the run.
+goes_on : Model -> Bool
+let goes_on m =
+  not (stale m)
+    && Option.is_none m.sim.problem
+    && Option.exists (Follow.goes_on _ m.follow) (Sim.live m.sim)
 
 /// Opens what a machine of the followed program has told.
 open_live : Follow.Machine -> Model -> Model

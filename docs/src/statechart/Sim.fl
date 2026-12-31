@@ -80,7 +80,7 @@ type alias Line = {
 }
 
 /// What the reader had before an input that the machine may not take.
-type alias Kept = { lines : List Line; line : Int; at : Int }
+type alias Kept = { lines : List Line; line : Int; at : Int; newest : Bool }
 
 type alias Sim = {
   on : Bool
@@ -178,7 +178,7 @@ let keeping s = {
     if s.waiting && Option.is_some s.kept then
       s.kept
     else
-      Some { lines = s.lines; line = s.line; at = s.at }
+      Some { lines = s.lines; line = s.line; at = s.at; newest = s.newest }
   unfit = None
   part = None
 }
@@ -212,7 +212,7 @@ let open_file text s = another { ...blank; file = Some { text; at = 0 } } (keepi
 follow : String -> String -> Sim -> Sim
 let follow live text s =
   match List.find_index (_.live == Some live) s.lines with
-  | Some line -> if line == s.line then to_newest s else switch line s
+  | Some line -> if line == s.line then { ...to_newest s; problem = None } else switch line s
   | None ->
     let line = { ...blank; file = Some { text; at = 0 }; live = Some live }
     { ...another line (keeping s); newest = true }
@@ -228,7 +228,10 @@ let heard files s =
     | Some (_, text) -> { ...line; file = Some { text; at = 0 } }
     | None -> line
   let lines = List.map grown s.lines
-  { ...s; lines; behind = s.behind || (line_of { ...s; lines }).file != (line_of s).file }
+  if (line_of { ...s; lines }).file == (line_of s).file then
+    { ...s; lines }
+  else
+    { ...s; lines; behind = true; problem = None }
 
 /// What tells the machine of a running program from the others, for a run of one.
 live : Sim -> Option String
@@ -314,7 +317,16 @@ taken_back : Sim -> Sim
 let taken_back s =
   let (run, review) = if s.old || Option.is_none s.kept then (None, None) else (s.run, s.review)
   match s.kept with
-  | Some { lines; line; at } -> { ...s; lines; line; at; run; review; kept = None }
+  | Some { lines; line; at; newest } -> {
+    ...s
+    lines
+    line
+    at
+    newest
+    run
+    review
+    kept = None
+  }
   | None -> { ...s; run; review }
 
 /// What the compiler answers to a question. A later one makes it worthless.
@@ -326,7 +338,11 @@ let answer number reply s =
   else
     match reply with
     // the steps that were there before are still what they were
-    | Err why | Ok { refused = Some why } when s.refreshing -> { ...done; problem = Some why }
+    | Err why | Ok { refused = Some why } when s.refreshing -> {
+      ...done
+      behind = true
+      problem = Some why
+    }
     | Err why | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
     | Ok { run = None; unsupported; review } -> {
       ...done

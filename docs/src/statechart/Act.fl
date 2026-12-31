@@ -257,23 +257,21 @@ let follow handle on =
 open_live : Handle -> Follow.Machine -> Action
 let open_live handle one =
   act (fun () ->
+    let { sim } = Site.snapshot handle.port
+    let is_open = Sim.live sim == Some one.key && Option.is_some sim.run
     update handle (Model.open_live one)
-    ask handle
+    if is_open then refresh handle else ask handle
   )
 
-/// Asks about what has come since the last question, unless the reader waits
-/// for another answer. In a text with an error the run stays as it is.
+/// Asks about what has come since the last question.
 refresh : Handle ->{IO} Unit
 let refresh handle =
   let m = Site.snapshot handle.port
-  match Model.question m with
-  | Some question when m.sim.behind
-    && not m.sim.waiting
-    && not m.sim.refreshing
-    && not (Model.stale m) ->
+  match Model.grown m with
+  | Some question ->
     update handle (Model.lead Sim.refreshing)
     run_machine handle.host m.text (Site.snapshot handle.port).sim.asked question
-  | _ -> ()
+  | None -> ()
 
 /// Takes in the answer of the program, and asks for what comes after it.
 fed : Handle -> Update ->{IO} Unit
