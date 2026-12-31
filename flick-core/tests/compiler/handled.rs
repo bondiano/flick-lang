@@ -5,7 +5,7 @@ use flick_core::diagnostics::Severity;
 use flick_core::project::{self, Descriptions};
 use flick_core::source::{FileId, SourceMap};
 use flick_ir::{Lit, Span};
-use flick_spec::{Reader, Term};
+use flick_spec::{Given, Reader, Term};
 
 use crate::machines::{compiled, project_of};
 use crate::specs::line;
@@ -168,7 +168,7 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
             let line = at.map_or_else(String::new, |_| line(sources, &why.at));
             format!("{name}: {} | {line}", why.what)
         };
-        let state = || Some(Term::Given(flick_spec::Given::State));
+        let state = || Some(Term::Given(Given::State));
         [
             said("resumed", None),
             said("either", state()),
@@ -206,10 +206,72 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
 fn an_unknown_error_may_be_of_each_type() {
     let which = read(UNKNOWN, |reader, _| {
         let which = reader.global("App.Calls", "which", nowhere());
-        let state = Term::Given(flick_spec::Given::State);
+        let state = Term::Given(Given::State);
         reader.value(&which, vec![state], nowhere()).to_string()
     });
     assert_eq!(which, "if state is Lost then 1 else 2");
+}
+
+const AFTER_ANOTHER: &str = "module App.Calls exposing (..)
+
+type error Low = Low Int
+
+type error High = High Int
+
+service Wire =
+  stop : Int -> Int
+
+low : Int ->{; Low} Int
+let low n = if n == 0 then Fail.fail (Low 1) else n
+
+high : Int ->{; Low} Int
+let high n = if n == 3 then Fail.fail (Low 2) else n
+
+both : Int -> Int
+let both n =
+  try
+    let _checked = low n
+    10 + high n
+  with
+  | Low n -> n
+
+paired : Int -> Int
+let paired n =
+  try if (low n, [high n]) == (5, []) then 7 else 6 with
+  | Low n -> n
+
+// `next` may stop before the argument after it fails
+passed : (Int ->{; High} Int -> Int) -> Int
+let passed next =
+  try
+    try (next 5) (Fail.fail (Low 1)) with
+    | Low n -> n
+  with
+  | High n -> n
+";
+
+/// The code after a possible failure may fail too. The first one is not lost
+/// then, and neither is what an unknown function does with its first argument.
+#[test]
+fn a_possible_failure_stays_beside_the_next_one() {
+    read(AFTER_ANOTHER, |reader, _| {
+        let mut value = |name: &str| {
+            let of = reader.global("App.Calls", name, nowhere());
+            let state = Term::Given(Given::State);
+            reader.value(&of, vec![state], nowhere())
+        };
+        let [both, paired, passed] = ["both", "paired", "passed"].map(&mut value);
+        for of in [&both, &paired] {
+            let at = |n: i32| (of.clone()).given(Given::State, &Term::Lit(Lit::Int(n)));
+            assert!(
+                at(0).unknown().is_some() && at(3).unknown().is_some(),
+                "{of}"
+            );
+        }
+        let known = both.given(Given::State, &Term::Lit(Lit::Int(5)));
+        assert_eq!(known.to_string(), "15");
+        assert!(passed.unknown().is_some(), "{passed}");
+    });
 }
 
 const LISTS: &str = "module App.Calls exposing (..)
@@ -313,7 +375,7 @@ fn two_arguments_of_many_ways_are_read_or_refused_soon() {
         let module = format!("{imports}\nitem : Int -> Option Int\n{item}\n");
         read(&module, |reader, _| {
             let item = reader.global("App.Calls", "item", nowhere());
-            let state = Term::Given(flick_spec::Given::State);
+            let state = Term::Given(Given::State);
             let item = reader.value(&item, vec![state], nowhere());
             item.unknown().map(|why| why.what.clone())
         })
