@@ -57,3 +57,124 @@ let local_only f c = f c
 fails_where_local_expected : Local s Counter ->{mut s} Unit
 let fails_where_local_expected c = local_only bump c
 //~ FLICK-E002 @58:47-58:51
+
+local_function : Int -> Int
+let local_function n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    if m > 0 then Fail.fail (Full m) else m
+  add n
+}
+//~ FLICK-E002 @67:3-67:8
+
+reads_only : Int -> Int
+let reads_only n = mut {
+  let c = counter 0
+  let add = fun m -> if c.value < m then Fail.fail (Full m) else m
+  add n
+}
+//~ FLICK-E002 @75:3-75:8
+
+two_steps : Int -> Int
+let two_steps n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    if m > 0 then Fail.fail (Full m) else m
+  let twice = fun m -> add (add m)
+  twice n
+}
+//~ FLICK-E002 @86:3-86:10
+
+// an error left by a construct inside the local function goes on
+type error Empty = Empty
+
+service Note =
+  note : Int -> Unit
+
+drop : Int -> Unit
+let drop _ = ()
+
+either : Int ->{; Full, Empty} Int
+let either m = if m > 0 then Fail.fail (Full m) else Fail.fail Empty
+
+left_by_try : Int -> Int
+let left_by_try n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    try either m with
+    | Full k -> k
+  add n
+}
+//~ FLICK-E002 @109:3-109:8
+
+left_by_guard : Int -> Int
+let left_by_guard n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    try either m with
+    | Full k when k > 5 -> k
+    | Empty -> 0
+  add n
+}
+//~ FLICK-E002 @121:3-121:8
+
+left_by_catch : Int -> Int
+let left_by_catch n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    either m catch
+    | Full k -> k
+  add n
+}
+//~ FLICK-E002 @132:3-132:8
+
+through_scope : Int -> Int
+let through_scope n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    scope { either m }
+  add n
+}
+//~ FLICK-E002 @142:3-142:8
+
+through_provide : Int -> Int
+let through_provide n = mut {
+  let c = counter 0
+  let impl = { note = drop }
+  let add = fun m ->
+    c.value = m
+    provide Note impl { either m }
+  add n
+}
+//~ FLICK-E002 @153:3-153:8
+
+through_layer : Int -> Int
+let through_layer n = mut {
+  let c = counter 0
+  let impl = { note = drop }
+  let add = fun m ->
+    c.value = m
+    provide (Layer.succeed Note impl) { either m }
+  add n
+}
+//~ FLICK-E002 @164:3-164:8
+
+// from two constructs, one in the other
+through_both : Int -> Int
+let through_both n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    scope {
+      try either m with
+      | Empty -> 0
+    }
+  add n
+}
+//~ FLICK-E002 @178:3-178:8

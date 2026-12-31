@@ -4,6 +4,10 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `EmbeddedVm::storage` and `storage` in `flick-vm run --stats-json` tell how
+  much memory the storage of a run took: objects, tables, reservations of arenas,
+  frames, registers, and the buffers of the fibers that wait. `heap_bytes` counts
+  what it did.
 - On the VM `Bytes.slice` shares the storage when it takes at least half of it,
   and copies a shorter slice, so one byte does not keep a megabyte. In the
   Engine a slice took 1.7 µs of 256 bytes and up to 9 µs of 256 KiB; now it

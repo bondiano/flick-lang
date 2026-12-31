@@ -20,6 +20,7 @@ use super::format::extract_value;
 use super::hotswap::prepare_verified_engine;
 use super::program::SessionProgram;
 use super::{EvalOutcome, PrintableEvalOutcome, VmSession};
+use flick_vm_core::StorageBytes;
 
 /// Exact Reference heap allocation, free, FBIP reuse, RC, peak-live, and leak counts
 /// for one measured expression (`:alloc`).
@@ -68,6 +69,12 @@ pub struct CodeInventory {
 }
 
 impl VmSession {
+    /// The most each part of the session's storage took.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        self.heap.storage()
+    }
+
     /// Counts the code bodies this session holds.
     #[must_use]
     pub fn code_inventory(&self) -> CodeInventory {
