@@ -9,6 +9,7 @@ mod common;
 use std::process::Command;
 
 use common::{APP, flick_in, project};
+use serde_json::Value;
 
 const EXPECTED: &str = "\
 whole=Uint8Array [1,2,3,4] at 0 of 4
@@ -124,4 +125,70 @@ late=timed out, then [77,77]
 fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
     let host = include_str!("js_loans/host.mjs");
     prints("js_loans", include_str!("js_loans/Main.fl"), host, LOANS);
+}
+
+/// Loans that no runtime takes: a wider row, a kept range, and memory used
+/// after it changed its owner.
+const REFUSED: &str = "\
+module App.Main exposing (..)
+
+import Buffer.Range exposing (Range)
+import Bytes exposing (Bytes)
+import Js.Buffer
+import UInt8
+
+noisy : Range u UInt8 ->{IO, mut u} Int
+foreign noisy from \"./host.mjs\" \"f\"
+  retention call
+  reviewed \"host@1.0.0\"
+
+calling : Range u UInt8 -> (Int ->{mut u} Int) ->{mut u} Int
+foreign calling from \"./host.mjs\" \"f\"
+  retention call
+  reviewed \"host@1.0.0\"
+
+kept : Range u UInt8 ->{mut u} Int
+foreign kept from \"./host.mjs\" \"f\"
+  reviewed \"host@1.0.0\"
+
+twice : JsValue -> Js.Buffer.Buffer ->{IO, State} Bytes
+let twice port buffer =
+  ignore (Js.Buffer.transfer port buffer)
+  Js.Buffer.to_bytes buffer
+
+main : Unit ->{IO} Unit
+let main () = ()
+";
+
+#[test]
+fn both_runtimes_refuse_what_is_no_loan() {
+    for runtime in ["rt", "effect"] {
+        let root = project(
+            &format!("js_loans_refused_{runtime}"),
+            &[
+                (
+                    "flick.toml",
+                    &format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n"),
+                ),
+                ("src/App/Main.fl", REFUSED),
+            ],
+        );
+        let checked = flick_in(&root, &["check", "--diagnostics", "json"]);
+        let err = String::from_utf8(checked.stderr).expect("UTF-8");
+        let codes: Vec<String> = err
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|d| d["severity"] == "error")
+            .map(|d| d["code"].as_str().expect("a code").to_owned())
+            .collect();
+        let expected = [
+            "FLICK-F001",
+            "FLICK-F001",
+            "FLICK-F001",
+            // `kept` says nothing of its retention
+            "FLICK-F002",
+            "FLICK-T106",
+        ];
+        assert_eq!(codes, expected, "{runtime}:\n{err}");
+    }
 }

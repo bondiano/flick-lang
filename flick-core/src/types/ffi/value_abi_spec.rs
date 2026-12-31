@@ -396,7 +396,10 @@ impl ValueAbiSpec {
                     },
                 )
                 .collect(),
-            unsupported: Vec::new(),
+            unsupported: vec![ValueAbiRefusalSpec {
+                key: "lease".to_owned(),
+                reason: "a view gives the host the memory of all slots of the pool; copy the elements with `Js.Buffer.copy_from`".to_owned(),
+            }],
             fallback_reason: "type is outside the `flick.javascript-ffi` value ABI table"
                 .to_owned(),
             admits_copied_data: true,
