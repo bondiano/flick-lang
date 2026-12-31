@@ -79,6 +79,8 @@ mod view_tests;
 #[cfg(feature = "vm")]
 mod vm_breakpoints;
 #[cfg(all(test, feature = "vm"))]
+mod vm_breakpoints_machine_tests;
+#[cfg(all(test, feature = "vm"))]
 mod vm_breakpoints_tests;
 #[cfg(feature = "vm")]
 mod vm_debug;

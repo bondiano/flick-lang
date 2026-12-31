@@ -16,10 +16,14 @@ use flick_vm_core::{
 
 /// Renders a live heap value without type metadata in plain Flick syntax.
 pub fn render_value(heap: &Heap, value: &Value) -> Result<String, Error> {
-    let ctx = TypePrintContext::default();
-    let limits = PrintLimits::default();
-    let view = extract_value(heap, value, None, &ctx, &limits)?;
+    let view = view_value(heap, value)?;
     Ok(format_printable(&view, &PrintOptions::plain()))
+}
+
+/// The [`PrintableValue`] of a live heap value without type metadata.
+pub fn view_value(heap: &Heap, value: &Value) -> Result<PrintableValue, Error> {
+    let ctx = TypePrintContext::default();
+    extract_value(heap, value, None, &ctx, &PrintLimits::default())
 }
 
 /// Extracts an engine-independent [`PrintableValue`] from a live VM heap value

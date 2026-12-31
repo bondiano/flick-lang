@@ -166,7 +166,7 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         ":break",
-        "stop at a function, a file line, an operation or a raised failure (VM)",
+        "stop at a function, a file line, an operation, a machine's steps or a raised failure (VM)",
     ),
     (":breaks", "list the breakpoints"),
     (":delete", "delete a breakpoint by number"),

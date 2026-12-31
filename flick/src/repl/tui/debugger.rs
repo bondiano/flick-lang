@@ -163,6 +163,10 @@ impl Debugger {
     pub(super) fn stop(&self) -> Option<String> {
         let reason = self.snapshot.stop.as_ref().map(|stop| match stop {
             StopReason::Breakpoint(id) => format!("breakpoint {id}"),
+            StopReason::Machine { breakpoint, step } => {
+                let moment = (step.decision.as_ref()).map_or("before", |_| "after");
+                format!("breakpoint {breakpoint} {moment} a step")
+            }
             StopReason::Step => "step".to_owned(),
             StopReason::Failure { defect: true } => "defect raised".to_owned(),
             StopReason::Failure { defect: false } => "error raised".to_owned(),
