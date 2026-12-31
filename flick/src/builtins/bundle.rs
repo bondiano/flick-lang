@@ -13,7 +13,10 @@ use tracing::debug;
 
 use super::bundle_index::IndexedBundleReader;
 use super::bundle_write::{Encoded, assemble, each_place, encode_indexed, places};
-use super::{INDEXED_MODULES, SEED, earlier, implicit_hash, location, seed_name};
+use super::{
+    INDEXED_MODULES, SEED, earlier, implicit_hash, location, preflight_beside, save_preflight,
+    seed_name,
+};
 use crate::{fetch, saved, timings};
 
 /// What `make` gives for each of `parts`, each made on its own thread.
@@ -90,9 +93,9 @@ pub(super) fn again(stages_by_class: bool) -> Option<Result<(), String>> {
     }
     let started = Instant::now();
     let reads = types::builtin_reads(stages_by_class)?;
-    let path = earlier(stages_by_class, INDEXED_MODULES)?;
-    let action = path.file_name()?.to_string_lossy();
-    let kept = IndexedBundleReader::open(&path, &action, None, stages_by_class)?;
+    let kept_at = earlier(stages_by_class, INDEXED_MODULES)?;
+    let action = kept_at.file_name()?.to_string_lossy();
+    let kept = IndexedBundleReader::open(&kept_at, &action, None, stages_by_class)?;
     let same = |i: &usize| kept.reads().get(*i) == Some(&reads[*i]);
     let (taken, stale): (Vec<usize>, Vec<usize>) = (0..reads.len()).partition(same);
     if taken.is_empty() {
@@ -112,6 +115,11 @@ pub(super) fn again(stages_by_class: bool) -> Option<Result<(), String>> {
     let action = path.file_name()?.to_string_lossy();
     let bytes = assemble(modules, reads, stages_by_class, &action)?;
     saved::write(&path, &bytes).ok()?;
+    if let Some(before) = preflight_beside(&kept_at) {
+        let names = types::builtin_sources().iter().map(|(name, _)| *name);
+        let lowered = lowered.iter().map(|lowered| &lowered.module);
+        save_preflight(stages_by_class, &before.with(names, lowered));
+    }
     timings::phase("built-in modules lowered again", started.elapsed());
     debug!(
         counter = "built-in modules lowered",

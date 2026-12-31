@@ -3,17 +3,16 @@
 //! checks them once for each `std` it is given, and later runs read what it
 //! saved.
 
+use std::env;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Instant;
-use std::{env, fs};
 
 use flick_core::build::{self, BuiltinModules, BuiltinPreflight, BuiltinStore};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::{IFACE_VERSION, Interface};
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::iface::Interface;
 use flick_core::types::{self, BuiltinRead};
 use flick_core::world::PerWorld;
 
@@ -23,8 +22,6 @@ use crate::saved;
 use crate::stdlib;
 use crate::timings;
 use crate::toolchain;
-use flick_core::project::store;
-use sha2::{Digest, Sha256};
 use tracing::debug;
 
 const PREFIX: &str = "builtins-";
@@ -106,7 +103,11 @@ pub fn write_seed(dir: &Path) -> Result<(), String> {
 mod bundle;
 mod bundle_index;
 mod bundle_write;
+mod files;
 pub(crate) mod runtime_archive;
+
+pub use files::implicit_hash;
+use files::{earlier, location, seed_name};
 
 /// Warms only the compact indexed stdlib IR header without decoding module bodies.
 #[cfg(feature = "wasm-backends")]
@@ -267,31 +268,11 @@ fn save_interfaces(stages_by_class: bool) -> Option<()> {
         json.push(b'\n');
     }
     // other binaries' files are stale once this one runs; its files for
-    // other implicit packages serve other projects
+    // other implicit packages serve other projects and the run after an edit
     saved::evict_others(&dir, PREFIX, &binary);
     write_saved(&dir.join(name), INTERFACES_RECORD, json);
+    files::forget_old(&dir, &binary);
     Some(())
-}
-
-/// The file with `extension` that this binary wrote last for other implicit
-/// packages, in the same mode.
-fn earlier(stages_by_class: bool, extension: &str) -> Option<PathBuf> {
-    let (dir, binary, own) = location(stages_by_class)?;
-    let own = Path::new(&own).with_extension(extension);
-    let mode = format!("{}.{extension}", mode(stages_by_class));
-    let entries = fs::read_dir(dir).ok()?;
-    (entries.flatten())
-        .filter(|entry| {
-            let name = entry.file_name();
-            let text = name.to_string_lossy();
-            Path::new(&name) != own
-                && text.starts_with(&binary)
-                && text.ends_with(&mode)
-                && (stages_by_class || !text.ends_with(&format!("{BY_CLASS}.{extension}")))
-        })
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .max()
-        .map(|(_, path)| path)
 }
 
 /// How many threads read the saved interfaces at most.
@@ -371,6 +352,13 @@ fn saved_preflight(stages_by_class: bool) -> Option<BuiltinPreflight> {
     flick_ir::from_cbor(&bytes).ok()
 }
 
+/// The one saved with the bundle at `path`.
+fn preflight_beside(path: &Path) -> Option<BuiltinPreflight> {
+    let path = path.to_str()?.strip_suffix(INDEXED_MODULES)?;
+    let bytes = read_saved(Path::new(&format!("{path}{PREFLIGHT}")), PREFLIGHT_RECORD)?;
+    flick_ir::from_cbor(&bytes).ok()
+}
+
 /// A failure to save only means the next preflight reads the bundle again.
 fn save_preflight(stages_by_class: bool, preflight: &BuiltinPreflight) {
     let Some(path) = preflight_path(stages_by_class) else {
@@ -397,97 +385,10 @@ fn unfit(problem: &str) -> Diagnostic {
     Diagnostic::new(codes::P043, Severity::Error, message)
 }
 
-/// The cache directory, the prefix of this binary's files and the file
-/// name for its implicit packages: the interfaces depend on the checker as
-/// much as on the sources, so the name follows the executable, not only the
-/// version, and the hash of the sources of those packages, which a project picks.
-pub(super) fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
-    let dir = store::cache_dir()?;
-    let binary = format!("{PREFIX}{}-", toolchain::fingerprint()?);
-    let name = format!("{binary}{}", packages_name(stages_by_class));
-    Some((dir, binary, name))
-}
-
-/// The name of the interfaces a release brings for this binary.
-pub(super) fn seed_name(stages_by_class: bool) -> Option<PathBuf> {
-    let release = toolchain::release()?;
-    let packages = packages_name(stages_by_class);
-    Some(PathBuf::from(format!("{PREFIX}{release}-{packages}")))
-}
-
-const BY_CLASS: &str = "-by-class";
-
-fn mode(stages_by_class: bool) -> &'static str {
-    if stages_by_class { BY_CLASS } else { "" }
-}
-
-/// The part of a file name that says which implicit packages it is of.
-fn packages_name(stages_by_class: bool) -> String {
-    let mode = mode(stages_by_class);
-    format!(
-        "v{IFACE_VERSION}-{}{mode}.{INTERFACES}",
-        &implicit_hash()[..16]
-    )
-}
-
 /// The go binding tables of the run's packages, each a resource of its
 /// package named `go/bindings/<package>/<file>`: a build and a REPL session
 /// hand them to the go backend alike.
 pub fn go_binding_tables() -> impl Iterator<Item = (String, &'static str)> {
     (types::implicit_go_bindings())
         .map(|(package, file, text)| (format!("go/bindings/{package}/{file}"), text))
-}
-
-/// The hash of the names and texts of the built-in modules of every implicit
-/// package, of the tables that bind them on go, each with its package, of
-/// what their manifests require and of which packages are trusted: the
-/// providers and the role table of the run, what a cache of anything checked
-/// or emitted against them keys on.
-pub fn implicit_hash() -> &'static str {
-    static HASH: PerWorld<String> = PerWorld::new();
-    HASH.get_or_init(|| {
-        let mut hasher = Sha256::new();
-        for (name, text) in types::builtin_sources() {
-            hasher.update(
-                types::implicit_package_of(name)
-                    .unwrap_or("core")
-                    .as_bytes(),
-            );
-            hasher.update([0]);
-            hasher.update(name.as_bytes());
-            hasher.update([0]);
-            hasher.update(text.as_bytes());
-            hasher.update([0]);
-        }
-        for (package, file, text) in types::implicit_go_bindings() {
-            for part in [package, file, text] {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-        }
-        for (package, target, name, version) in types::implicit_target_dependencies() {
-            for part in [package, target, name, version] {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-        }
-        // the providers of the run: an untrusted official package loads as an
-        // ordinary one, and its roles are no longer the compiler's
-        for name in IMPLICIT_PACKAGES {
-            hasher.update([u8::from(types::is_untrusted_package(name))]);
-        }
-        // what the package check reads of them
-        for package in IMPLICIT_PACKAGES {
-            let Some((abi, when)) = types::implicit_package_abi(package) else {
-                continue;
-            };
-            for part in abi.iter().flat_map(|(abi, req)| [abi, req]) {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-            hasher.update(when.unwrap_or_default().as_bytes());
-            hasher.update([0]);
-        }
-        fetch::hex(&hasher.finalize())
-    })
 }

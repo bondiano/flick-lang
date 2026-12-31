@@ -10,6 +10,7 @@ use super::parallel::check_after;
 use super::{builtin_sources, builtins_of, install_builtins, problem_of};
 use crate::iface::Interface;
 use crate::parallel::parallel;
+use crate::plugin::derive::builtin_expansion;
 use crate::query::Fingerprint;
 use crate::source::SourceMap;
 use crate::syntax::cst::Node;
@@ -27,6 +28,8 @@ use crate::{resolve, syntax};
 pub struct BuiltinRead {
     /// It finds the values of the modules before it by names of its text alone.
     by_name: bool,
+    /// The compiler adds declarations to its text.
+    generates: bool,
     /// Of its text and of all it can tell of the modules before it.
     key: Fingerprint,
 }
@@ -99,21 +102,15 @@ impl Before {
     }
 
     /// What the module `name` of `text` reads after them.
-    fn read_by(&self, (name, text): (&str, &str), words: &Words, by_name: bool) -> BuiltinRead {
-        let seen = if by_name {
-            self.seen_by(words)
-        } else {
-            self.whole
+    fn read_by(&self, (name, text): (&str, &str), own: &Own) -> BuiltinRead {
+        let seen = match own.by_name {
+            true => self.seen_by(&own.words),
+            false => self.whole,
         };
-        let of = [
-            name.as_bytes(),
-            text.as_bytes(),
-            &[u8::from(by_name)],
-            &seen.0,
-        ];
         BuiltinRead {
-            by_name,
-            key: Fingerprint::of_parts(of),
+            by_name: own.by_name,
+            generates: own.generates,
+            key: Fingerprint::of_parts([name.as_bytes(), text.as_bytes(), &seen.0]),
         }
     }
 }
@@ -133,16 +130,42 @@ fn all_parts(interfaces: &[Interface]) -> Vec<Option<Parts>> {
     parallel(&places, |i| Parts::of(&interfaces[i]))
 }
 
-/// Whether the check of a built-in module finds the values of others by names
-/// of its text alone.
-fn takes_by_name(text: &str) -> bool {
-    let file = SourceMap::default().add("<builtin>", text);
-    let parse = syntax::parse(text, file);
-    let syntax = resolve::module_syntax(&parse.tree, text, file);
-    syntax.applications.is_empty()
-        && syntax.inline_imports.is_empty()
-        && !takes_modules(&parse.tree)
-        && !proves(&parse.tree)
+/// What the text of a module says of how it reads others.
+struct Own {
+    by_name: bool,
+    generates: bool,
+    /// Those of the generated declarations too.
+    words: Words,
+}
+
+impl Own {
+    fn of((name, text): (&str, &str)) -> Self {
+        let file = SourceMap::default().add("<builtin>", text);
+        let parse = syntax::parse(text, file);
+        let syntax = resolve::module_syntax(&parse.tree, text, file);
+        let (expansion, _) = builtin_expansion(text, file, &parse.tree, name, &syntax);
+        let whole = |tree: &Node| takes_modules(tree) || proves(tree);
+        Self {
+            by_name: syntax.applications.is_empty()
+                && syntax.inline_imports.is_empty()
+                && !whole(&parse.tree)
+                && !expansion.as_ref().is_some_and(|e| whole(&e.tree)),
+            generates: expansion.is_some(),
+            words: Words::of(expansion.as_ref().map_or(text, |e| &e.text)),
+        }
+    }
+
+    /// Of a module of which an earlier run says `read`, for the same text.
+    fn known(read: &BuiltinRead, source: (&str, &str)) -> Self {
+        if read.generates {
+            return Self::of(source);
+        }
+        Self {
+            by_name: read.by_name,
+            generates: false,
+            words: Words::of(source.1),
+        }
+    }
 }
 
 /// Whether a check of `node` proves something, for which it may read any of
@@ -151,56 +174,87 @@ fn proves(node: &Node) -> bool {
     matches!(node.kind, K::ProofDecl | K::LawDecl) || node.nodes().any(proves)
 }
 
+/// What the first built-in modules read, and what a later one can tell of them.
+struct Reads {
+    before: Before,
+    read: Vec<BuiltinRead>,
+    /// The parts and the text of the modules that come next, where an earlier
+    /// run says them.
+    kept: Vec<Option<(Option<Parts>, Own)>>,
+}
+
+impl Reads {
+    /// Goes on to all of `done`, the first modules.
+    fn follow(&mut self, done: &[Interface]) {
+        let sources = builtin_sources();
+        let next = self.read.len()..done.len();
+        let new: Vec<usize> = (next.clone().filter(|&i| self.kept[i].is_none())).collect();
+        let found = parallel(&new, |i| (Parts::of(&done[i]), Own::of(sources[i])));
+        for (i, found) in new.into_iter().zip(found) {
+            self.kept[i] = Some(found);
+        }
+        for i in next {
+            let (parts, own) = self.kept[i].take().expect("found above");
+            self.read.push(self.before.read_by(sources[i], &own));
+            self.before.add(&done[i], parts.as_ref());
+        }
+    }
+}
+
 /// Installs the interfaces of the built-in modules: those of `earlier`, the
 /// modules of an earlier run in their order, whose check would read the same,
 /// and new ones of the others, whose places it returns. They are found
 /// without the bodies, which [`check_builtins_at`] checks.
 pub fn take_builtins(stages_by_class: bool, earlier: Vec<(BuiltinRead, Interface)>) -> Vec<usize> {
     let sources = builtin_sources();
-    let places: Vec<usize> = (0..sources.len()).collect();
-    let words = parallel(&places, |i| Words::of(sources[i].1));
-    let kept: Vec<usize> = (0..earlier.len()).collect();
-    let kept = parallel(&kept, |i| Parts::of(&earlier[i].1));
-    let mut earlier = earlier.into_iter().zip(kept);
+    let kept: Vec<usize> = (0..sources.len().min(earlier.len())).collect();
+    let kept = parallel(&kept, |i| {
+        let (read, interface) = &earlier[i];
+        Some((Parts::of(interface), Own::known(read, sources[i])))
+    });
+    let mut reads = Reads {
+        before: Before::new(),
+        read: Vec::new(),
+        kept,
+    };
+    reads.kept.resize_with(sources.len(), || None);
 
+    // what a module reads says which ones are before it, so only the one of
+    // the same place can be the same
+    let mut earlier = earlier.into_iter();
     let mut done: Vec<Interface> = Vec::with_capacity(sources.len());
     let (mut known, mut learned) = (Builtins::default(), 0);
-    let (mut before, mut read, mut stale) = (Before::new(), Vec::new(), Vec::new());
+    let mut stale = Vec::new();
     for (i, &(name, text)) in sources.iter().enumerate() {
-        // what a module reads says which ones are before it, so it can only be
-        // the one of the same place
-        let kept = (earlier.next())
-            .filter(|((kept, _), _)| *kept == before.read_by(sources[i], &words[i], kept.by_name));
-        let (now, interface, parts) = match kept {
-            Some(((read, interface), parts)) => (read, interface, parts),
-            None => {
-                stale.push(i);
-                done[learned..].iter().for_each(|before| known.add(before));
-                learned = i;
-                let interface = check_builtin_step(
-                    name,
-                    text,
-                    sources,
-                    &done,
-                    &known,
-                    stages_by_class,
-                    true,
-                    false,
-                    BuiltinCheckMode::InterfaceOnly,
-                    NativeOverrideEnv::builtins(),
-                    &mut |_, _, _| {},
-                );
-                let read = before.read_by(sources[i], &words[i], takes_by_name(text));
-                let parts = Parts::of(&interface);
-                (read, interface, parts)
+        if let Some((read, interface)) = earlier.next() {
+            reads.follow(&done);
+            let own = reads.kept[i].as_ref().map(|(_, own)| own);
+            if own.is_some_and(|own| read == reads.before.read_by(sources[i], own)) {
+                done.push(interface);
+                continue;
             }
-        };
-        before.add(&interface, parts.as_ref());
-        read.push(now);
-        done.push(interface);
+        }
+        stale.push(i);
+        reads.kept[i] = None;
+        done[learned..].iter().for_each(|before| known.add(before));
+        learned = i;
+        done.push(check_builtin_step(
+            name,
+            text,
+            sources,
+            &done,
+            &known,
+            stages_by_class,
+            true,
+            false,
+            BuiltinCheckMode::InterfaceOnly,
+            NativeOverrideEnv::builtins(),
+            &mut |_, _, _| {},
+        ));
     }
-    install_builtins_read(stages_by_class, read.into_iter().zip(done).collect());
-    let _ = ALL[usize::from(stages_by_class)].set(before);
+    reads.follow(&done);
+    install_builtins_read(stages_by_class, reads.read.into_iter().zip(done).collect());
+    let _ = ALL[usize::from(stages_by_class)].set(reads.before);
     stale
 }
 
@@ -223,3 +277,7 @@ pub fn check_builtins_at(stages_by_class: bool, places: &[usize]) -> Result<(), 
         .find_map(|(&i, mut checked)| problem_of(i, &mut checked.diagnostics, interfaces))
         .map_or(Ok(()), Err)
 }
+
+#[cfg(test)]
+#[path = "builtins_again_tests.rs"]
+mod tests;
