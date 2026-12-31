@@ -16,7 +16,7 @@ nothing is sent before it is stored: does not hold
 no command is lost: VerifiedFinite
 the audit goes first: VerifiedFinite
 no deadlock: VerifiedFinite
-17 inputs, 522 states, 1485 steps, 20 deep, Finished
+17 inputs, 603 states, 1864 steps, 20 deep, Finished
 
 forgetful
 the audit goes first: passed
@@ -34,7 +34,7 @@ no deadlock: does not hold
   Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
   Store Crash: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
   Load: Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
-17 inputs, 130 states, 261 steps, 18 deep, Finished
+17 inputs, 144 states, 314 steps, 18 deep, Finished
 
 swapped
 the audit goes first: expected the commands `[Ran Audit]`, but they are `[Ran (Commit 2)]`
@@ -48,4 +48,4 @@ nothing is sent before it is stored: VerifiedFinite
 no command is lost: VerifiedFinite
 the audit goes first: VerifiedFinite
 no deadlock: VerifiedFinite
-17 inputs, 178 states, 412 steps, 18 deep, Finished
+17 inputs, 205 states, 526 steps, 18 deep, Finished

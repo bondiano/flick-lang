@@ -430,6 +430,9 @@ The search finds the values of `Choice` by itself and tries them in every state.
   the same answers up to that place, and nothing happens twice. Two sessions
   that show the same in `observe` are still two states when they go on in
   different ways.
+- These answers are of one client. When a second one calls the same service while
+  the first waits, give each a `before` of its own beside the same `now`:
+  `{ now = service.now; before = mine }`.
 - For two services in one step, keep the states of both in one record.
   `Service.operation_at` and `Service.choice_at` take an operation and a choice
   of one of them to its field. Services of one kind have a field each, so
@@ -880,7 +883,7 @@ spec KeptRules for Upload {
 | - | - |
 | `turns` | so many turns of the client are stored in all; then `commit` fails with `Unwritten` |
 | `crashes` | so often the client ends at most |
-| `rivals` | so many turns of others come at most; they change the revision and not the state |
+| `rivals` | so many turns of others come at most; they change the revision and never the state, so no check finds what a client does with a state that it does not expect |
 | `failures` | whether the store may be unable to write a turn, as when it has no encoding |
 
 | Choice | What happens |
@@ -899,11 +902,16 @@ spec KeptRules for Upload {
   client. So do the turns that were handed over: the store may take one later, also
   after `Unacknowledged` and after the end of the client. What waited for an answer
   is gone.
+- A turn is another one as soon as anything in it differs. When a client gives a new
+  turn the `id` of one that it handed over before, the store may still take the old
+  one, and the client gets `Stored` for a turn that is not stored.
 - After `Unacknowledged` nobody knows. `find` gives the revision when the turn is
   stored already, and `None` does not say that it never will be. A turn with the same
   `id` is not stored twice: the store answers `Stored`.
 - `Conflict` and `Unwritten` leave the state, the revision and the commands as they
-  were. The client goes on from the state before its step.
+  were. The client goes on from the state before its step. A turn that is stored is
+  not refused, but one that was handed over twice may be: `Unwritten` for the second
+  time, and the first one is stored later.
 - `pending` gives the commands that nobody confirmed, `sent` marks one, and
   `confirmed` drops one. That a turn is stored once does not say that its commands
   arrive once: a client that ends between `Send` and `sent` sends the command again,

@@ -102,7 +102,9 @@ let choice_at part happen whole choice =
 /// A service between two steps of its client. A client that waits in the middle
 /// of a step starts that step anew and gets the same answers as before: `before`
 /// has the state at each call that was answered. Compare it with the rest, since
-/// clients that see the same may have got here by different answers.
+/// clients that see the same may have got here by different answers. The answers
+/// are of one client: when two of them share the service, each needs a `before`
+/// of its own beside the same `now`, or the second one gets those of the first.
 type alias Session state = { now : state; before : List state }
 
 /// A service that nobody called yet.
