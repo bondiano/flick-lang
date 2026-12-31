@@ -15,7 +15,11 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [features]
-# the build that the statechart view loads beside the compiler
+default = ["compiler"]
+# the playground's compiler and the REPL
+compiler = []
+# state machines for the statechart view, which loads a build of its own with
+# this feature alone
 machines = ["flick-core/machines"]
 
 [dependencies]
