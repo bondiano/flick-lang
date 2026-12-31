@@ -7,7 +7,9 @@ break programs.
 ## Unreleased
 
 What changes in the VM, in its native code and for Rust hosts that embed it is
-in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
+in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md), and what is new in state machines
+and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md); add
+such entries there.
 
 - A debug build for JS emits again only the modules an edit reaches, and writes
   the files a clean build writes. After an edit of one function in a project of
@@ -120,23 +122,6 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   violate a [precondition](docs/src/content/docs/reference/proofs.md)
   (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
   still type-check, and `flick prove` checks them when proving the caller.
-- The new official package `machine` declares
-  [state machines](docs/src/content/docs/reference/machine.md): a block gives
-  types and a pure `step` to the next state and its commands. States may stand
-  inside states, with work on entry and exit and with events that the machine
-  tells itself. `Machine.Inspect` tells why an event was decided so. The
-  playground and VS Code draw [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
-  run it by hand without carrying out a command, open a counterexample or a
-  recorded run, and
-  [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
-  that tells its lines with `Machine.Live` while it runs.
-- `flick spec` [checks a machine](docs/src/content/docs/reference/machine-spec.md) by
-  scenarios, invariants and `temporal` conditions, and reads the code of a client
-  that calls services, fails or writes local state. `Machine.Service` makes
-  [a model of a service](docs/src/content/docs/reference/machine-spec.md#a-model-of-a-service)
-  a value, whose choices a check tries in every order. `Machine.Channel`,
-  `Machine.Clock` and `Machine.Journal` model a network, time and a store that
-  takes a turn with its commands. `.iface` is version 61.
 - The TypeScript of `[(1, "a")] ++ rest`, a list of tuples written before `++`,
   type-checks. It was `TS2322`.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
