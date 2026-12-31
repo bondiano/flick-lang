@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/reviewed.rs
+expression: "told(&opened(&modules, asked(&file, unsettled, None)))"
+---
+Rules: internal events settle [Again]
+  unsettled
+  0. -: - - []
+  1. Close { force = false }: Cycle { again: 3 } - []

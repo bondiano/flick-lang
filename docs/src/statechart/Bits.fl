@@ -1,5 +1,5 @@
 /// The small controls that the view and the simulator are made of.
-module Bits exposing (Field, box, button, given, say, select, toggle)
+module Bits exposing (Field, box, button, given, idle, say, select, toggle)
 
 import Ui exposing (Ui(..))
 import Ui.Event exposing (Action)
@@ -19,13 +19,21 @@ let toggle label on click =
     { ...Ui.host; class_name = Some "fc-button"; aria_pressed = Some on }
     (Ui.button { disabled = false; on_click = fun _ -> click } [Ui.text label])
 
-button : String -> String -> Bool -> Action -> Ui
-let button label sign disabled click =
+/// A button that may do nothing now. It stays one that has the focus, which a
+/// press that uses it up would lose.
+idle : Bool -> List (String, String) -> Action -> String -> Ui
+let idle off attributes click text =
+  let nothing = Ui.Event.latest (fun () -> task { () }) ()
   Ui.attributes
-    [("title", label)]
+    (List.append attributes [("aria-disabled", if off then "true" else "false")])
     (Ui.with_host
-      { ...Ui.host; class_name = Some "fc-button"; aria_label = Some label }
-      (Ui.button { disabled; on_click = fun _ -> click } [Ui.text sign]))
+      { ...Ui.host; class_name = Some "fc-button" }
+      (Ui.button { disabled = false; on_click = fun _ -> if off then nothing else click } [
+        Ui.text text,
+      ]))
+
+button : String -> String -> Bool -> Action -> Ui
+let button label sign off click = idle off [("title", label), ("aria-label", label)] click sign
 
 say : String -> String -> Ui
 let say class_name text =

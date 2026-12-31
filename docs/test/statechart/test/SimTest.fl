@@ -3,6 +3,7 @@
 module SimTest
 
 import Index
+import Review exposing (question)
 import Run
 import Sim exposing (Goal(..), Sim)
 import Test
@@ -43,10 +44,10 @@ let reply steps stopped =
 told : List (String, String) -> String -> Sim -> Sim
 let told steps stopped s =
   let asked = Sim.asking s
-  Sim.answer asked.asked (Run.read (reply steps stopped)) asked
+  Sim.answer asked.asked (Review.read (reply steps stopped)) asked
 
 knock : Run.Choice
-let knock = { of = None; input = "{\"con\":\"Knock\"}" }
+let knock = { of = None; free = false; input = "{\"con\":\"Knock\"}" }
 
 opened : Sim
 let opened = told [] "" (Sim.toggle true Sim.first)
@@ -115,7 +116,7 @@ suite "a run" {
 
   test "an answer to an earlier question is worth nothing" {
     let asked = Sim.asking (Sim.asking opened)
-    let late = Sim.answer (asked.asked - 1) (Run.read (reply [("accepted", "Shut")] "")) asked
+    let late = Sim.answer (asked.asked - 1) (Review.read (reply [("accepted", "Shut")] "")) asked
     Test.check (Test.equal ("Open", true) (phase late, late.waiting))
     let failed = Sim.answer asked.asked (Err "no server") (Sim.give knock asked)
     Test.check (Test.equal (Some "no server", [0]) (failed.problem, counts failed))
@@ -171,7 +172,7 @@ suite "filling in an input" {
     Test.check (Test.equal "2" (Index.find "" "Push/sides" (told [] "" filled).drafts))
     let other = String.replace_all "\"least\":\"0\"" "\"least\":\"1\"" (reply [] "")
     let asked = Sim.asking filled
-    let retyped = Sim.answer asked.asked (Run.read other) asked
+    let retyped = Sim.answer asked.asked (Review.read other) asked
     Test.check (Test.equal "" (Index.find "" "Push/sides" retyped.drafts))
   }
 
@@ -182,10 +183,11 @@ suite "filling in an input" {
 
   test "an outcome names its command" {
     let outcome = Sim.aim (Some { step = 2; place = 1 }) "Done" opened
-    let choices = Sim.json outcome |> Option.map (Sim.give _ outcome) |> Option.map Sim.choices
-    let question = Option.map (Run.question "Main" "Door$machine") choices
+    let given = Sim.json outcome |> Option.map (Sim.give _ outcome)
+    let door = { module_name = "Main"; name = "Door$machine" }
+    let asked = Option.map (fun s -> question door (Sim.asked s)) given
     let wanted =
       "{\"module\":\"Main\",\"name\":\"Door$machine\",\"choices\":[{\"of\":{\"step\":2,\"place\":1},\"input\":{\"con\":\"Done\",\"fields\":[]}}]}"
-    Test.check (Test.equal (Some wanted) question)
+    Test.check (Test.equal (Some wanted) asked)
   }
 }

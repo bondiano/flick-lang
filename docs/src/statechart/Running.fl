@@ -1,0 +1,192 @@
+/// A running program that the reader follows: where it answers, its machines,
+/// and which of them the simulator goes through.
+module Running exposing (follower, now)
+
+import Act exposing (Handle)
+import Bits exposing (box, given, toggle)
+import Follow exposing (Follow, Machine, Trouble(..))
+import List
+import Machine.Trace exposing (Said(..))
+import Model exposing (Model)
+import Sim
+import Told exposing (coded, head, line)
+import Ui exposing (InputType(..), Ui(..))
+import Ui.Event exposing (Action)
+import Words exposing (tr)
+
+/// A button that names what it does.
+act : String -> Action -> Ui
+let act label click =
+  Ui.with_host
+    { ...Ui.host; class_name = Some "fc-button" }
+    (Ui.button { disabled = false; on_click = fun _ -> click } [Ui.text label])
+
+type alias Entry = { id : String; label : String; value : String; of : InputType }
+
+entry : Handle -> Entry -> (String -> Follow -> Follow) -> Ui
+let entry handle { id; label; value; of } change =
+  box "fc-field" [
+    Ui.tag "label" [("for", id)] [Ui.text label],
+    Ui.with_host
+      { ...Ui.host; id = Some id; class_name = Some "fc-entry"; input_type = Some of }
+      (Ui.input {
+        value
+        placeholder = ""
+        on_input = fun one -> Act.set_follow handle (change one.value)
+      }),
+  ]
+
+trouble : Bool -> Trouble -> String
+let trouble ru one =
+  match one with
+  | Shut ->
+    tr
+      ru
+      "The program lets nobody read with this key."
+      "С этим ключом программа ничего не показывает."
+  | Strange ->
+    tr
+      ru
+      "What answers there is no `Machine.Live` of this version."
+      "Там отвечает не `Machine.Live` этой версии."
+  | Silent why -> tr ru "The program does not answer: \{why}" "Программа не отвечает: \{why}"
+
+/// Where a machine is by its own word, which needs none of the lines.
+place : Bool -> Machine -> String
+let place ru one =
+  match (one.ended, one.now) with
+  | (true, _) -> tr ru "has ended" "завершён"
+  | (_, Some (Shown view)) -> "`\{view}`"
+  | (_, Some (Redacted _)) -> tr ru "its state is not shown" "состояние скрыто"
+  | (_, None) -> tr ru "has not changed yet" "ещё не менялся"
+
+machines : Handle -> Model -> Ui
+let machines handle m =
+  let ru = m.ru
+  let live = Sim.live m.sim
+  let one of =
+    let missed = Follow.not_taken of
+    Ui.keyed
+      of.key
+      (Ui.item [
+        box "fc-moves" [
+          toggle of.name (live == Some of.key) (Act.open_live handle of),
+          Ui.span
+            { class_name = "" }
+            (coded (tr ru "turns \{of.turns}, \{place ru of}" "ходов \{of.turns}, \{place ru of}")),
+        ],
+        given
+          (missed > 0)
+          (line
+            (tr
+              ru
+              "Lines that are not taken, since a view keeps no more: \{missed}."
+              "Строк не взято, больше вид не хранит: \{missed}.")),
+      ])
+  Ui.list (List.filter (Option.is_none _.gone) m.follow.machines |> List.map one)
+
+/// What comes of the questions to the program.
+status : Model -> Ui
+let status m =
+  let ru = m.ru
+  let f = m.follow
+  let text =
+    match f.trouble with
+    | Some one -> trouble ru one
+    | None ->
+      if not f.on then
+        ""
+      else if not f.answers then
+        tr ru "Asking the program…" "Запрос к программе…"
+      else if f.machines == [] then
+        tr
+          ru
+          "The program follows no machine yet."
+          "Программа пока не следит ни за одним автоматом."
+      else
+        tr ru "The program answers." "Программа отвечает."
+  let bad = Option.is_some f.trouble
+  Ui.fragment [
+    given
+      (text != "")
+      (Ui.tag
+        "p"
+        [("class", if bad then "fc-wrong" else "fc-standing"), ("role", "status")]
+        (coded text)),
+    given
+      f.again
+      (line
+        (tr
+          ru
+          "The program was started again. The machines of the start before are only in the runs that are open."
+          "Программу запустили заново. Автоматы прошлого запуска остались только в открытых прогонах.")),
+    given
+      (f.left_out > 0)
+      (line
+        (tr
+          ru
+          "Machines without a place in the list of the program: \{f.left_out}."
+          "Автоматов, которым не хватило места в списке программы: \{f.left_out}.")),
+  ]
+
+/// The form for the program, and what it has told.
+follower : Handle -> Model -> Ui
+let follower handle m =
+  let ru = m.ru
+  let f = m.follow
+  let title = tr ru "Running program" "Работающая программа"
+  if not f.open_ then
+    act
+      (tr ru "Follow a running program…" "Следить за программой…")
+      (Act.set_follow handle (Follow.shown true))
+  else
+    let form =
+      if f.on then
+        [
+          line "`\{f.address}`",
+          act (tr ru "Stop following" "Перестать следить") (Act.follow handle false),
+        ]
+      else
+        let address = {
+          id = "fc-w-address"
+          label = tr ru "Address" "Адрес"
+          value = f.address
+          of = TextInput
+        }
+        let key = { id = "fc-w-key"; label = tr ru "Key" "Ключ"; value = f.key; of = PasswordInput }
+        [
+          entry handle address Follow.at,
+          entry handle key Follow.reach,
+          box "fc-moves" [
+            act (tr ru "Follow" "Следить") (Act.follow handle true),
+            act (tr ru "Close" "Закрыть") (Act.set_follow handle (Follow.shown false)),
+          ],
+        ]
+    Ui.tag
+      "section"
+      [("class", "fc-found fc-running"), ("aria-label", title)]
+      (List.concat [[head title], form, [status m, machines handle m]])
+
+/// Whether the reader looks at the newest step of a machine that still runs,
+/// and the way back there.
+now : Handle -> Model -> Ui
+let now handle m =
+  let ru = m.ru
+  match (Sim.newer m.sim, Sim.file m.sim) with
+  | (Some count, Some text) ->
+    let place =
+      if count > 0 then
+        act
+          (tr ru "To the newest step, \{count} on" "К последнему шагу, ещё \{count}")
+          (Act.lead handle Sim.to_newest)
+      else
+        given
+          (Model.goes_on m)
+          (Ui.span { class_name = "fc-standing" } [
+            Ui.text (tr ru "New steps are shown as they come." "Новые шаги видны сразу."),
+          ])
+    box "fc-moves" [
+      place,
+      act (tr ru "Copy the record" "Скопировать запись") (Act.copy handle text),
+    ]
+  | _ -> Ui.empty

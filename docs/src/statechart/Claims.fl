@@ -1,0 +1,254 @@
+/// What a file says of a machine as a whole, in words: the claim with its
+/// bounds, what it takes as given, and whether it is so of this program.
+module Claims exposing (assumed, claimed, counted, fair, goes_on, is_trace, part, standing)
+
+import Review exposing (Facts, Fair, Review, Seen, Standing)
+import Words exposing (tr)
+
+/// Whether a program wrote the steps. Else a search made them up.
+is_trace : Facts -> Bool
+let is_trace facts = List.contains facts.shape ["trace", "partial-trace", "divergence"]
+
+changed : Bool -> String -> String
+let changed ru what =
+  let russian =
+    match what with
+    | "the machine" -> "автомат"
+    | "the system" -> "система"
+    | "the property" -> "условие"
+    | "the fairness" -> "справедливость"
+    | "the assumptions" -> "допущения"
+    | "the meaning of a description" -> "смысл описаний"
+    | other -> other
+  tr
+    ru
+    "This is not about the program in the editor: \{what} is another one now. The machine only shows what it does with the same inputs."
+    "Это не о программе в редакторе: с тех пор изменилось вот что — \{russian}. Автомат лишь показывает, что он делает с теми же входами."
+
+/// How much of a trace was compared.
+held_up_to : Bool -> Facts -> String
+let held_up_to ru facts =
+  match (facts.shape, facts.line) with
+  | ("divergence", _) ->
+    tr
+      ru
+      "The file was held against this machine again, up to the first difference."
+      "Файл сверен с этим автоматом заново до первого расхождения."
+  | (_, Some line) ->
+    tr
+      ru
+      "The file was held against this machine again, up to line \{line}."
+      "Файл сверен с этим автоматом заново до строки \{line}."
+  | _ ->
+    tr
+      ru
+      "The whole file was held against this machine again."
+      "Весь файл сверен с этим автоматом заново."
+
+/// Whether what the file says is so of this program, and whether that is good.
+standing : Bool -> Facts -> Standing -> (Bool, String)
+let standing ru facts one =
+  match (one.is, one.why) with
+  | ("again", _) when is_trace facts -> (true, held_up_to ru facts)
+  | ("again", _) -> (
+    true,
+    tr
+      ru
+      "The same steps lead this program to the same end."
+      "Те же шаги приводят эту программу к тому же концу.",
+  )
+  | ("search", _) -> (
+    true,
+    tr
+      ru
+      "It is about this program. The file only says so: `flick spec verify` searches again."
+      "Это об этой программе, но пока лишь со слов файла: заново ищет `flick spec verify`.",
+  )
+  | ("run", _) -> (
+    true,
+    tr
+      ru
+      "It is about this machine. The file only says so: open the recorded run to check it."
+      "Это об этом автомате, но пока лишь со слов файла: для проверки откройте сам записанный прогон.",
+  )
+  | ("changed", Some what) -> (false, changed ru what)
+  | ("no-condition", _) -> (
+    false,
+    tr ru "The spec has no such condition now." "Такого условия в spec больше нет.",
+  )
+  | ("lost", _) -> (
+    false,
+    tr
+      ru
+      "Its steps do not lead to where the condition does not hold."
+      "Его шаги не приводят туда, где условие нарушено.",
+  )
+  | (_, why) ->
+    let why = Option.with_default "" why
+    (
+      false,
+      tr ru "It cannot be checked with this program: \{why}" "Сверить с программой нельзя: \{why}",
+    )
+
+/// What the file claims, with its bounds.
+claimed : Bool -> Facts -> String
+let claimed ru facts = if is_trace facts then of_run ru facts else of_search ru facts
+
+of_search : Bool -> Facts -> String
+let of_search ru facts =
+  let why = Option.with_default "" facts.why
+  let size =
+    match facts.graph with
+    | Some { states; steps; depth } ->
+      tr
+        ru
+        "\{states} states, \{steps} steps, up to \{depth} inputs deep"
+        "состояний \{states}, шагов \{steps}, глубина до \{depth}"
+    | None -> ""
+  match facts.shape with
+  | "finite-graph" ->
+    tr
+      ru
+      "It holds in every state that can be reached: \{size}."
+      "Верно в каждом достижимом состоянии: \{size}."
+  | "bounded-search" ->
+    let least =
+      match facts.max_depth with
+      | Some depth ->
+        tr
+          ru
+          " No run of more than \{depth} inputs was tried."
+          " Прогоны длиннее \{depth} входов не проверялись."
+      | None -> ""
+    tr
+      ru
+      "Nothing against it was found in a part of the runs: \{size}.\{least}"
+      "В части прогонов возражений не нашлось: \{size}.\{least}"
+  | "counterexample" ->
+    tr ru "It does not hold after these steps." "После этих шагов условие не выполнено."
+  | "lasso" ->
+    tr ru "A run never comes where it has to." "Прогон никогда не приходит туда, куда должен."
+  | "unsettled" ->
+    tr
+      ru
+      "The machine comes to no answer to the last input."
+      "На последний вход автомат не находит ответа."
+  | "vacuous" ->
+    tr
+      ru
+      "Nothing was checked: no state that was reached is one that it starts in (\{size})."
+      "Ничего не проверено: ни в одном достигнутом состоянии условие не начинается (\{size})."
+  | _ -> tr ru "There is no answer: \{why}." "Ответа нет: \{why}."
+
+of_run : Bool -> Facts -> String
+let of_run ru facts =
+  match (facts.shape, facts.why) with
+  | ("divergence", _) ->
+    tr ru "The program did something else than the machine." "Программа сделала не то, что автомат."
+  | ("partial-trace", Some why) ->
+    let line = Option.with_default 1 facts.line
+    tr
+      ru
+      "Until line \{line}, where the check ends, the record agrees with the machine, but that is not all of the run: \{why}."
+      "До строки \{line}, где сверка заканчивается, запись совпадает с автоматом, но это не весь прогон: \{why}."
+  | (_, Some why) ->
+    tr
+      ru
+      "The recorded run of a program, but not all of it: \{why}."
+      "Записанный прогон программы, но не весь: \{why}."
+  | ("trace", _) when Option.is_some facts.seen ->
+    tr
+      ru
+      "In this run the program did what the machine does."
+      "В этом прогоне программа делала то же, что автомат."
+  | _ -> tr ru "The recorded run of a program." "Записанный прогон программы."
+
+/// How much of a run is recorded. A command that was asked for is not one that
+/// was sent, and one that was sent is not one that succeeded.
+counted : Bool -> Seen -> String
+let counted ru { turns; rejected; commands; sent; late; undone; redacted; open } =
+  let waiting =
+    if open == [] then
+      ""
+    else
+      let names = String.join ", " open
+      tr ru " No recorded outcome settles \{names}." " Исхода нет в записи: \{names}."
+  let lost =
+    if undone == 0 then
+      ""
+    else
+      tr ru " Decisions that were not kept: \{undone}." " Решений, которые не сохранены: \{undone}."
+  tr
+    ru
+    "Turns \{turns}, refused \{rejected}; commands \{commands}, sent \{sent}; late outcomes \{late}; values left out \{redacted}.\{lost}\{waiting}"
+    "Ходов \{turns}, отказов \{rejected}; команд \{commands}, отправлено \{sent}; опоздавших исходов \{late}; опущено значений \{redacted}.\{lost}\{waiting}"
+
+assumed : Bool -> String -> String
+let assumed ru one =
+  match one with
+  | "any-completion-any-time" ->
+    tr
+      ru
+      "Any outcome of any command may come in any state, once or more often."
+      "Любой исход любой команды может прийти в любом состоянии, один раз или чаще."
+  | "actions-tell-all" ->
+    tr
+      ru
+      "The actions of the system are all that its parts and what is around them can do."
+      "Действия системы — это всё, что могут её части и то, что вокруг них."
+  | "adapter-tells-all" ->
+    tr
+      ru
+      "The adapter wrote what the program did, in that order, and marked what it left out."
+      "Адаптер записал то, что делала программа, в том же порядке и отметил всё, что опустил."
+  | other -> other
+
+/// Why a run without an end does all that is fair.
+fair : Bool -> Fair -> String
+let fair ru { action; is; step } =
+  let step = Option.with_default 0 step
+  match is with
+  | "taken" -> tr ru "`\{action}` is step \{step}." "`\{action}` — это шаг \{step}."
+  | "not-after" ->
+    tr
+      ru
+      "`\{action}` cannot happen after step \{step}."
+      "`\{action}` невозможно после шага \{step}."
+  | _ ->
+    tr
+      ru
+      "`\{action}` cannot happen in any of these states."
+      "`\{action}` невозможно ни в одном из этих состояний."
+
+/// How a run without an end goes on. A wait is no step.
+goes_on : Bool -> Review -> String
+let goes_on ru review =
+  match review.again with
+  | Some { is = "from"; step = Some step } ->
+    let last = List.length review.recorded - 1
+    tr
+      ru
+      "Steps \{step} to \{last} are repeated for ever."
+      "Шаги с \{step} по \{last} повторяются без конца."
+  | Some _ ->
+    tr
+      ru
+      "After the last step nothing more happens. This wait is no step."
+      "После последнего шага ничего больше не происходит. Это ожидание — не шаг."
+  | None -> ""
+
+/// What of a step a check has compared. A decision that the program did not
+/// keep has its parts as well.
+part : Bool -> String -> String
+let part ru what =
+  let of = String.replace_all ", not kept" "" what
+  let name =
+    match of with
+    | "the new state" -> "новое состояние"
+    | "the decision" -> "решение"
+    | "the reason" -> "причина отказа"
+    | "the number of commands" -> "число команд"
+    | "an outcome" -> "исход"
+    | "a command" -> "команда"
+    | other -> other
+  tr ru what (if of == what then name else "\{name} (решение не сохранено)")

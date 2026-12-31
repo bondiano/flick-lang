@@ -8,6 +8,7 @@ module Machine.Trace exposing (
   Line(..),
   Said(..),
   Start,
+  decided,
   line,
   line_codec,
   start,
@@ -15,6 +16,8 @@ module Machine.Trace exposing (
 
 import Codec
 import Json
+import List
+import Machine exposing (Decision(..))
 import Schema
 
 /// A value as `show` writes it, or why it is left out of the file.
@@ -32,15 +35,18 @@ type Decided = Took { view : Said; commands : List Said } | Refused Said
 
 /// One thing that happened, in the order it did.
 ///
-/// `Turn` is an input that the program decided on, counted from 1. `Sent` is
-/// written before a command runs: the turn that asked for it, its place among
-/// the commands from 1, and a name for this try that no other has. `Late` is
-/// an outcome that the program kept from the machine, which waits for no more
-/// of that attempt. `Gap` says why something is missing here, and `End` how
-/// many turns and lines there were, without the first line and its own. A file
-/// without `End` was cut off.
+/// `Turn` is an input that the program decided on, counted from 1. A program
+/// that stores its state writes it when that is done, and `Undone` for a
+/// decision that it did not store: `after` is the last turn that it knew of
+/// when it decided, or 0. `Sent` is written before a command runs: the turn
+/// that asked for it, its place among the commands from 1, and a name for this
+/// try that no other has. `Late` is an outcome that the program kept from the
+/// machine, which waits for no more of that attempt. `Gap` says why something
+/// is missing here, and `End` how many turns and lines there were, without the
+/// first line and its own. A file without `End` was cut off.
 type Line =
   | Turn { turn : Int; input : Input; decided : Decided }
+  | Undone { after : Int; input : Input; decided : Decided; why : String }
   | Sent { turn : Int; command : Int; attempt : String }
   | Late { attempt : String; outcome : Said }
   | Gap String
@@ -56,6 +62,21 @@ type alias Start = {
   machine : { name : String; digest : String }
   adapter : { name : String; version : String }
 } deriving Schema
+
+/// What `step` or `complete` decided, for a program that runs the machine
+/// itself. The record of such a program cannot differ from the rules in what it
+/// decided, but in what it did with that.
+decided :
+  (Show view, Show command, Show reason) =>
+  (state -> view) -> Decision state command reason -> Decided
+let decided observe decision =
+  match decision with
+  | Accepted next commands ->
+    Took {
+      view = Shown (show (observe next))
+      commands = List.map (fun command -> Shown (show command)) commands
+    }
+  | Rejected why -> Refused (Shown (show why))
 
 text : PureCodec Json a -> a -> String
 let text codec value =

@@ -42,6 +42,16 @@ export const PROGRAMS = [
     budget: 12,
     effectFree: true,
   },
+  // a state machine keeps its rules and not what the tools read of it: no trace,
+  // no explanation of a decision, no spec
+  {
+    name: "machine-rt",
+    source: "tests/run/machine/upload.fl",
+    rt: true,
+    budget: 9,
+    effectFree: true,
+    unused: ["Machine/Inspect.js", "Machine/Live.js", "Machine/Spec.js", "Machine/System.js", "Machine/Trace.js"],
+  },
   // a browser client of a procedure keeps no Node server
   {
     name: "rpc",

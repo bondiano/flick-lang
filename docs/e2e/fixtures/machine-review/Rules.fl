@@ -1,0 +1,16 @@
+/// What must hold of the upload of the browser tests. The second one does not.
+module Rules exposing (Bounds)
+
+import Machine.Spec exposing (plugin spec)
+import Main as Upload
+
+spec Bounds for Upload {
+  invariant "byte budget" on state = state.bytes <= 4
+
+  invariant "never in doubt" on state = state.phase != Upload.Uncertain
+
+  explore bounded {
+    max_depth 6
+    event_domain Append.count = [1, 2]
+  }
+}

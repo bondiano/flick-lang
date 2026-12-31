@@ -17,14 +17,14 @@ const IO: Duration = Duration::from_secs(10);
 
 /// A response as the targets must agree on it; framing headers aside.
 #[derive(Debug, PartialEq, Eq)]
-struct Answer {
+pub struct Answer {
     status: u16,
     content_type: Option<String>,
     marker: Option<String>,
-    body: String,
+    pub body: String,
 }
 
-fn ask(address: &str, method: &str, path: &str, headers: &str, body: &str) -> Answer {
+pub fn ask(address: &str, method: &str, path: &str, headers: &str, body: &str) -> Answer {
     let mut stream = TcpStream::connect(address).expect("connect");
     stream.set_read_timeout(Some(IO)).expect("read timeout");
     write!(
@@ -104,7 +104,7 @@ fn built(project: &str) -> PathBuf {
 }
 
 /// The command of `entry` built for `target`.
-fn command(dir: &Path, target: &str, entry: &str) -> Command {
+pub fn command(dir: &Path, target: &str, entry: &str) -> Command {
     let mut cmd = match target {
         "js" => {
             let mut cmd = Command::new("node");
