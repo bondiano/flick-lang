@@ -7,16 +7,20 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
+use flick_core::implicit_packages::STD;
 use flick_core::project::{
     self, CachedModule, Compilation, Fresh, Host, ModuleCache, PackageCache, Project,
     TargetOverride, store,
 };
 use flick_core::source::SourceMap;
+use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
-use crate::{builtins, saved, toolchain};
+use crate::cache::files_under;
+use crate::{builtins, fetch, saved, toolchain};
 use graphs::Graphs;
 
 mod graphs;
@@ -46,17 +50,18 @@ const KEPT_OBJECTS: usize = 1024;
 /// `run` with the modules of packages saved so far, if any, saving the
 /// ones it gives back.
 pub fn with_saved<R>(run: impl FnOnce(Option<&PackageCache>) -> (R, Vec<Fresh>)) -> R {
-    with_saved_at(None, run)
+    with_saved_from(|path| fs::read(path), None, run)
 }
 
-fn with_saved_at<R>(
+fn with_saved_from<R>(
+    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
     current: Option<&dyn Fn() -> bool>,
     run: impl FnOnce(Option<&PackageCache>) -> (R, Vec<Fresh>),
 ) -> R {
     let Some(saved) = Saved::new() else {
         return run(None).0;
     };
-    let (result, fresh) = saved.with(|cache| run(Some(cache)));
+    let (result, fresh) = saved.with(read, |cache| run(Some(cache)));
     if !fresh.is_empty() && current.is_none_or(|valid| valid()) {
         saved.save(fresh);
     }
@@ -77,8 +82,8 @@ pub fn compile_for(
     compile_at(host, sources, project, roots, target, kept, None)
 }
 
-/// [`compile_for`], publishing newly checked cache records only while the
-/// snapshot of the sources is `current`.
+/// Use the build's pinned source bytes for package identity and publish its
+/// newly checked cache records only while that snapshot remains current.
 pub(crate) fn compile_at(
     host: &dyn Host,
     sources: &mut SourceMap,
@@ -89,11 +94,15 @@ pub(crate) fn compile_at(
     current: Option<&dyn Fn() -> bool>,
 ) -> (Vec<Diagnostic>, Compilation) {
     with_modules_at(kept, current, |kept| {
-        with_saved_at(current, |saved| {
-            let (diagnostics, compilation, fresh) =
-                project::compile_for(host, sources, project, roots, saved, target, kept);
-            ((diagnostics, compilation), fresh)
-        })
+        with_saved_from(
+            |path| host.read(path),
+            current,
+            |saved| {
+                let (diagnostics, compilation, fresh) =
+                    project::compile_for(host, sources, project, roots, saved, target, kept);
+                ((diagnostics, compilation), fresh)
+            },
+        )
     })
 }
 
@@ -170,22 +179,23 @@ impl Saved {
     }
 
     /// `f` with the modules saved so far.
-    fn with<R>(&self, f: impl FnOnce(&PackageCache) -> R) -> R {
+    fn with<R>(
+        &self,
+        read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+        f: impl FnOnce(&PackageCache) -> R,
+    ) -> R {
         let saved = |key: &str| -> Option<Vec<CachedModule>> {
             let index = self.path(key);
             let dir = self.dir.with_file_name("package-objects");
             objects::load(&index, &dir, key).or_else(|| REMOTE.get()?.load(&index, &dir, key))
         };
         let store = store::store_dir().map(|dir| project::normalize(&dir));
-        // a package pinned in the store never changes there; an override may
-        // put a directory of the user in its place
-        let identity = |dir: &Path, checksum: Option<&str>| {
-            let pinned = store.as_ref().is_some_and(|store| dir.starts_with(store));
-            checksum.filter(|_| pinned).map(str::to_owned)
-        };
         f(&PackageCache {
             salt: &self.salt,
-            identity: &identity,
+            identity: &|name, dir, checksum| {
+                let pinned = store.as_ref().is_some_and(|store| dir.starts_with(store));
+                identity(name, dir, checksum.filter(|_| pinned), &read)
+            },
             saved: &saved,
         })
     }
@@ -207,4 +217,35 @@ impl Saved {
     fn path(&self, key: &str) -> PathBuf {
         self.dir.join(format!("{}{key}.json", self.binary))
     }
+}
+
+/// A fetched package by the checksum `flick.lock` pins, which names its
+/// directory in the package store, where it never changes; `std`, which any of
+/// them may use, by the names and texts of the modules under its source
+/// directory `dir`. The modules of another package may change one by one.
+fn identity(
+    name: &str,
+    dir: &Path,
+    checksum: Option<&str>,
+    read: &dyn Fn(&Path) -> io::Result<Vec<u8>>,
+) -> Option<String> {
+    if let Some(checksum) = checksum {
+        return Some(checksum.to_owned());
+    }
+    if name != STD {
+        return None;
+    }
+    let mut files = Vec::new();
+    files_under(dir, &mut files);
+    let mut hasher = Sha256::new();
+    for file in files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "fl"))
+    {
+        hasher.update(file.strip_prefix(dir).ok()?.to_string_lossy().as_bytes());
+        hasher.update([0]);
+        hasher.update(read(file).ok()?);
+        hasher.update([0]);
+    }
+    Some(fetch::hex(&hasher.finalize()))
 }

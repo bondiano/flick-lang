@@ -98,7 +98,7 @@ fn run(sources: bool, component: &'static str, saved: &Saved) -> Result<Saved, S
         .expect("a project");
     let cache = PackageCache {
         salt: "one",
-        identity: &|dir, _| Some(dir.display().to_string()),
+        identity: &|_, dir, _| Some(dir.display().to_string()),
         saved: &|key| saved.get(key).cloned(),
     };
     let roots = [PathBuf::from("/project/src/App/Main.fl")];

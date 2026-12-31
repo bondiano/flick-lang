@@ -261,7 +261,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
         );
         (output, sources)
     };
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
     let empty = PackageCache {
         salt: "target-preflight",
         identity: &identity,

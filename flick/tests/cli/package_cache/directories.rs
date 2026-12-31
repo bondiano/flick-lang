@@ -37,7 +37,7 @@ fn an_edit_of_a_library_checks_only_what_it_reaches() {
     let none: [&str; 0] = [];
     assert_eq!(checked("app").len(), 3, "the first check");
     assert_eq!(checked("app"), none, "nothing changed");
-    let own = ["App.Main: source"];
+    let own = ["App.Main: no earlier entry"];
     assert_eq!(checked("web"), own, "the library as `app` checked it");
 
     fs::write(&shift, SHIFT.replace("1.0", "2.0")).expect("write");

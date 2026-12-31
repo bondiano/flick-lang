@@ -74,11 +74,10 @@ pub struct PackageCache<'a> {
     /// What checking any package depends on besides its sources and the
     /// project: the compiler and its `std`, as the host identifies them.
     pub salt: &'a str,
-    /// What identifies the sources of the package in a source directory: the
-    /// checksum `flick.lock` pins for a fetched one. A package without an
-    /// identity is not saved whole: its modules change one by one, as those of
-    /// the project do.
-    pub identity: &'a dyn Fn(&Path, Option<&str>) -> Option<String>,
+    /// What identifies the sources of a package of a name, a source directory
+    /// and the checksum `flick.lock` pins, if any. One that nothing does is not
+    /// saved whole: its modules change one by one, as those of the project do.
+    pub identity: &'a dyn Fn(&str, &Path, Option<&str>) -> Option<String>,
     /// The modules an earlier run saved under a key.
     pub saved: &'a dyn Fn(&str) -> Option<Vec<CachedModule>>,
 }
@@ -295,7 +294,7 @@ fn key_of(
     }
     key.add(
         "sources",
-        (cache.identity)(dir, library.checksum.as_deref())?,
+        (cache.identity)(name, dir, library.checksum.as_deref())?,
     );
     for declared in library.declares.iter().map(String::as_str).chain([name]) {
         if let Some(plugin) = plugins.get(declared) {
