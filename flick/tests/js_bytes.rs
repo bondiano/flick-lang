@@ -244,17 +244,17 @@ main : Unit ->{IO} Unit
 let main () = ()
 ";
 
-#[test]
-fn both_runtimes_refuse_what_is_no_loan() {
+/// The codes of the errors in `main`, on each runtime.
+fn refuses(name: &str, main: &str, expected: &[&str]) {
     for runtime in ["rt", "effect"] {
         let root = project(
-            &format!("js_loans_refused_{runtime}"),
+            &format!("{name}_{runtime}"),
             &[
                 (
                     "flick.toml",
                     &format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n"),
                 ),
-                ("src/App/Main.fl", REFUSED),
+                ("src/App/Main.fl", main),
             ],
         );
         let checked = flick_in(&root, &["check", "--diagnostics", "json"]);
@@ -265,14 +265,50 @@ fn both_runtimes_refuse_what_is_no_loan() {
             .filter(|d| d["severity"] == "error")
             .map(|d| d["code"].as_str().expect("a code").to_owned())
             .collect();
-        let expected = [
-            "FLICK-F001",
-            "FLICK-F001",
-            "FLICK-F001",
-            // `kept` says nothing of its retention
-            "FLICK-F002",
-            "FLICK-T106",
-        ];
         assert_eq!(codes, expected, "{runtime}:\n{err}");
     }
+}
+
+#[test]
+fn both_runtimes_refuse_what_is_no_loan() {
+    let expected = [
+        "FLICK-F001",
+        "FLICK-F001",
+        "FLICK-F001",
+        // `kept` says nothing of its retention
+        "FLICK-F002",
+        "FLICK-T106",
+    ];
+    refuses("js_loans_refused", REFUSED, &expected);
+}
+
+/// Storage that belongs to the fibers of one worker. A message would copy it,
+/// and the two copies would go on apart.
+const OF_ONE_WORKER: &str = "\
+module App.Main exposing (..)
+
+import AtomicRef exposing (AtomicRef)
+import Js.Shared exposing (SharedError)
+
+type alias Hits = { atomic count : Int }
+
+snapshot : JsValue ->{IO, State; SharedError} Unit
+let snapshot worker = Js.Shared.post worker (AtomicRef.make [1])
+
+record : JsValue -> Hits ->{IO; SharedError} Unit
+let record worker hits =
+  Js.Shared.post worker hits
+  ignore hits
+
+past_the_module : Hits ->{IO} Unit
+foreign past_the_module from \"./host.mjs\" \"f\"
+
+main : Unit ->{IO} Unit
+let main () = ()
+";
+
+#[test]
+fn only_cells_go_to_a_worker() {
+    let expected = ["FLICK-T003", "FLICK-T003", "FLICK-F002"];
+    refuses("js_shared_refused", OF_ONE_WORKER, &expected);
 }
