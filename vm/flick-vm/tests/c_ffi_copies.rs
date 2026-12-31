@@ -129,3 +129,26 @@ let main () =
     assert_int_on_all_tiers(&lowered, expected);
     assert_eq!(engine_run(&lowered).0, expected);
 }
+
+/// C gets the address of the first byte of a slice, inside the bytes it is of.
+#[test]
+fn a_slice_is_lent_where_it_lies() {
+    let lowered = compile_sample_source(&format!(
+        r"{BINDINGS}
+summed : Bytes -> Int
+let summed bs = sample_sum_bytes bs (Bytes.length bs)
+
+main : Unit ->{{IO}} Int
+let main () =
+  match Bytes.from_list [100, 1, 2, 3, 100] with
+    | Err _ -> -1
+    | Ok whole ->
+      match Bytes.slice 1 4 whole with
+      | Some part -> summed part * 1000 + summed whole
+      | None -> -2
+"
+    ));
+    assert_int_on_all_tiers(&lowered, 6206);
+    let (result, counters) = engine_run(&lowered);
+    assert_eq!((result, counters.ffi_copies), (6206, 0), "{counters:?}");
+}

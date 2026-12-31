@@ -1,4 +1,3 @@
-use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,6 +26,7 @@ crate::wit_conversions!(bindings::flick::backend::types);
 
 mod generation;
 mod image;
+mod units;
 
 use image::Image;
 
@@ -189,8 +189,9 @@ impl bindings::flick::backend::inputs::Host for State {
     }
 }
 
-/// A pinned component, compiled by content hash. Calls always instantiate
-/// a fresh store and instance; only immutable compiled code is retained.
+/// A pinned component, compiled by content hash. A call gets a fresh store and
+/// instance and only immutable compiled code is retained, except for the calls
+/// in units of one build (see [`Self::for_build`]).
 pub struct WasmBackend {
     pin: BackendPin,
     descriptor: Descriptor,
@@ -200,6 +201,7 @@ pub struct WasmBackend {
     cancellation: Cancellation,
     /// Where the last `check_target` or `generate` spent its time.
     last_call: Mutex<Option<CallTimings>>,
+    idle: units::Idle,
 }
 
 impl WasmBackend {
@@ -241,6 +243,7 @@ impl WasmBackend {
         let image = Image::load(engine, &pin.sha256, bytes)?;
         let descriptor =
             image.resolve_descriptor(&pin, cached_descriptor, budget, &cancellation)?;
+        units::check(&descriptor, image.units.is_some())?;
         Ok((
             Self {
                 pin,
@@ -250,6 +253,7 @@ impl WasmBackend {
                 generation_fuel: budget.fuel,
                 cancellation,
                 last_call: Mutex::new(None),
+                idle: units::Idle::default(),
             },
             digest_took,
         ))
@@ -257,21 +261,6 @@ impl WasmBackend {
 
     pub fn cancellation(&self) -> Cancellation {
         self.cancellation.clone()
-    }
-
-    /// Share the verified image without changing the backend cached by pin.
-    /// Only `generate` and its determinism replay use the new fuel limit.
-    #[must_use]
-    pub fn with_generation_fuel(&self, fuel: NonZeroU64) -> Self {
-        Self {
-            pin: self.pin.clone(),
-            descriptor: self.descriptor.clone(),
-            image: Arc::clone(&self.image),
-            budget: self.budget,
-            generation_fuel: fuel.get(),
-            cancellation: self.cancellation.clone(),
-            last_call: Mutex::new(None),
-        }
     }
 
     /// Project templates the component provides, surfacing component errors.

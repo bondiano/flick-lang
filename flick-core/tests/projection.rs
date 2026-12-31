@@ -114,7 +114,7 @@ fn projection_and_executable_share_the_analysis() {
         let lookup = |m: &str| {
             analysis
                 .module(m)
-                .map(|a| a.interface.clone())
+                .map(|a| a.interface.as_ref().clone())
                 .or_else(|| builtins().iter().find(|i| i.module == m).cloned())
         };
         for module in &analysis.modules {

@@ -370,3 +370,39 @@ fn a_sweep_removes_only_the_staging_files_of_killed_writers() {
     assert_eq!(names(shard), [".staging-fresh", &*object]);
     assert_eq!(store.get(kept.id()).ok().flatten(), Some(kept));
 }
+
+/// Past its size a store loses the objects written first, and none while a
+/// reader holds a lease.
+#[test]
+fn a_store_past_its_size_loses_the_objects_written_first() {
+    let root = TempDir::new("trim");
+    let store = ContentStore::new(DirectoryHost::new(&root.0));
+    let objects: Vec<_> = (1..=4u8).map(|n| type_object(&[n; 40])).collect();
+    let start = SystemTime::now() - Duration::from_hours(1);
+    for (n, object) in (0..).zip(&objects) {
+        store.put(object).expect("a put");
+        File::options()
+            .write(true)
+            .open(store.host().path(object.id()))
+            .and_then(|file| file.set_modified(start + Duration::from_secs(n)))
+            .expect("a time of writing");
+    }
+    let size = fs::metadata(store.host().path(objects[0].id())).map_or(0, |meta| meta.len());
+    let kept = || -> Vec<bool> {
+        (objects.iter())
+            .map(|object| store.host().path(object.id()).exists())
+            .collect()
+    };
+    let reader = DirectoryHost::new(&root.0).leased();
+    store.host().trim(2 * size);
+    assert_eq!(
+        kept(),
+        [true; 4],
+        "a reader may be on its way to any of them"
+    );
+    drop(reader);
+    store.host().trim(4 * size);
+    assert_eq!(kept(), [true; 4], "they fit");
+    store.host().trim(2 * size);
+    assert_eq!(kept(), [false, false, true, true]);
+}

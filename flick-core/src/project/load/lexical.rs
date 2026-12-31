@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{LexicalScope, Loaded, Loader, StaticCapture, Virtual};
+use super::{LexicalScope, Loaded, Loader, StaticCapture, Tree, Virtual};
 use crate::resolve::{self, Import, Item, ItemKind};
 use crate::source::Span;
 use crate::syntax::{
@@ -72,10 +72,10 @@ pub(super) fn scope_unit(
         file: parent.file,
         root: parent.root.clone(),
         name: parent.name.clone(),
-        parse: Arc::new(Parse {
+        parse: Arc::new(Tree::from(Parse {
             tree,
             diagnostics: Vec::new(),
-        }),
+        })),
         syntax: parent.syntax.clone(),
         expansion: None,
         editing: Vec::new(),

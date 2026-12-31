@@ -140,7 +140,7 @@ impl<'a> Descriptions<'a> {
     #[cfg(feature = "ide")]
     pub(super) fn shows(&self, module: &str, ty: &str) -> bool {
         let own = self.modules.iter().find(|m| m.ir.name == module);
-        let own = own.map(|m| &m.interface);
+        let own = own.map(|m| &*m.interface);
         let library = || builtins_of(false).iter().find(|i| i.module == module);
         own.or_else(library).is_some_and(|interface| {
             (interface.exports.iter()).any(|export| {

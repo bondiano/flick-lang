@@ -9,8 +9,10 @@ pub mod host;
 mod inputs;
 mod request;
 mod storage;
+pub mod units;
 pub use storage::{
-    check_storage, location_requirements_view, storage_requirements, storage_requirements_view,
+    check_storage, check_unit_storage, location_requirements_view, storage_requirements,
+    storage_requirements_view,
 };
 mod validate;
 mod value_abi;
@@ -18,8 +20,8 @@ mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{
-    CallTimings, CheckCall, Checked, GenerateCall, StageTimings, generate_program_with_timings,
-    generate_with_timings,
+    CallTimings, CheckCall, Checked, GenerateCall, StageTimings, UnitCounts, UnitStore,
+    emits_units, generate_program_with_timings, generate_units, generate_with_timings,
 };
 pub use driver::{Failure, Generated, generate, generate_program};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};

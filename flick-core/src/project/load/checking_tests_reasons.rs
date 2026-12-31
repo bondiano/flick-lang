@@ -1,6 +1,3 @@
-#[cfg(feature = "native-project")]
-use super::checking::changed_inputs;
-
 /// The three modules of a step, as `/p/src/A/{Base,Mid,Use}.fl`, with
 /// `extra` as `/p/src/A/Extra.fl` when given.
 fn three(base: &str, mid: &str, last: &str, extra: Option<&str>) -> Memory {
@@ -76,15 +73,14 @@ fn a_kept_cache_says_why_each_module_was_checked_again() {
 }
 
 /// The same edits, each run a process of its own with a store: an
-/// interface edit names the chain, a module added names the set of the
-/// project's modules for every module whose key lists them.
+/// interface edit names the chain, a module added is nothing to those that
+/// do not import it.
 #[cfg(feature = "native-project")]
 #[test]
 fn a_store_says_why_each_module_was_checked_again() {
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     let step = |host: &Memory| {
-        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
-        cache.explain(true);
+        let mut cache = ModuleCache::of_process("one", &saved);
         reasons_of(host, &mut cache, |_| {})
     };
     let start = three(R_BASE, R_MID, R_USE, None);
@@ -107,47 +103,16 @@ fn a_store_says_why_each_module_was_checked_again() {
     assert_eq!(
         step(&three(R_EXPORT, R_MID, R_USE_EXTRA, Some(R_EXTRA))),
         [
-            "A.Base: project modules",
+            "A.Base: taken from the store",
             "A.Extra: no earlier entry",
-            "A.Mid: project modules",
-            "A.Use: import A.Extra; project modules; source",
+            "A.Mid: taken from the store",
+            "A.Use: source",
         ]
     );
-    // without the added module the keys are those saved before it
     assert_eq!(
         step(&three(R_EXPORT, R_MID, R_USE, Some(R_EXTRA))),
-        ["A.Base: taken from the store", "A.Mid: taken from the store", "A.Use: taken from the store"]
-    );
-}
-
-/// The saved and current parts of a store key, named as a person reads
-/// them: the compiler, the plugins' inputs and each import by its module.
-#[cfg(feature = "native-project")]
-#[test]
-fn the_parts_of_a_store_key_are_named_without_their_values() {
-    let parts = |parts: &[(&str, &str)]| -> Vec<(String, String)> {
-        (parts.iter())
-            .map(|(label, digest)| ((*label).to_owned(), (*digest).to_owned()))
-            .collect()
-    };
-    let saved = parts(&[
-        ("salt", "1"),
-        ("config", "1"),
-        ("text", "1"),
-        ("watching 0 plugin", "1"),
-        ("import 1", "1"),
-    ]);
-    let now = parts(&[
-        ("salt", "2"),
-        ("config", "1"),
-        ("text", "2"),
-        ("watching 0 plugin", "2"),
-        ("used 0", "1"),
-        ("import 1", "2"),
-    ]);
-    assert_eq!(
-        changed_inputs(&saved, &now, &["A.Mid", "A.Extra"]),
-        ["compiler", "import A.Extra", "plugin inputs", "plugin output"]
+        ["A.Base: taken from the store", "A.Mid: taken from the store", "A.Use: taken from the store"],
+        "the text of before the last edit"
     );
 }
 

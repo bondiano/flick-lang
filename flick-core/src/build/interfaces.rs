@@ -24,7 +24,7 @@ pub fn published_interfaces<'a>(
         modules
             .iter()
             .find(|module| module.name == name)
-            .map(|module| module.interface.clone())
+            .map(|module| (*module.interface).clone())
     };
     #[cfg(target_arch = "wasm32")]
     let _ = package;
@@ -40,7 +40,7 @@ pub fn published_interfaces<'a>(
             &checked_interfaces,
         );
         #[cfg(target_arch = "wasm32")]
-        let mut published = module.interface.clone();
+        let mut published = (*module.interface).clone();
         if let Some(targets) = targets {
             published.targets = targets.to_vec();
         }

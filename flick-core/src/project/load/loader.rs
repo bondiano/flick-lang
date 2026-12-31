@@ -2,17 +2,14 @@ use std::mem;
 use std::sync::Arc;
 
 use super::{
-    Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
-    expected_name, io, module_path,
+    Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, Tree,
+    codes, expected_name, io, module_path, tree,
 };
-use crate::clock::{micros, timed};
 use crate::implicit_packages::STD;
 use crate::project::{COMPANION, COMPANIONS, PackageSelection, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
-use crate::syntax::{self, Parse};
 use crate::types::{self, STD_PRELUDE};
-use tracing::debug;
 
 impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
@@ -50,27 +47,21 @@ impl Loader<'_> {
     }
 
     /// The parse of a module, from an earlier run while its text and head catalog stay the same.
-    pub(super) fn parsed(&mut self, path: &Path, file: FileId) -> (Arc<Parse>, Arc<ModuleSyntax>) {
+    pub(super) fn parsed(&mut self, path: &Path, file: FileId) -> (Arc<Tree>, Arc<ModuleSyntax>) {
         let text = &self.sources.get(file).text;
-        if let Some(found) = self
-            .cache
-            .as_ref()
-            .and_then(|c| c.parsed(path, file, text, &self.head_catalog))
+        let root = self.project.map(|project| project.root.as_path());
+        if let Some(found) = (self.cache.as_mut())
+            .and_then(|cache| cache.parsed(path, file, text, &self.head_catalog, root))
         {
             return found;
         }
-        let ((parse, module), elapsed) = timed(|| {
-            let parse =
-                Arc::new(syntax::parse_with_catalog(text, file, &self.head_catalog).into_module());
-            let module = Arc::new(resolve::module_syntax(&parse.tree, text, file));
-            (parse, module)
-        });
-        debug!(micros = micros(elapsed), "frontend parse");
+        let tree = Arc::new(Tree::from(tree::parse(text, file, &self.head_catalog)));
+        let module = Arc::new(resolve::module_syntax(&tree.tree, text, file));
         if let Some(cache) = &mut self.cache {
-            let parsed = (parse.clone(), module.clone());
+            let parsed = (tree.clone(), module.clone());
             cache.keep_parsed(path, file, text, Arc::clone(&self.head_catalog), parsed);
         }
-        (parse, module)
+        (tree, module)
     }
 
     /// The directory a module of `root` names itself from.
@@ -90,10 +81,11 @@ impl Loader<'_> {
 
     /// Loads and registers a module file once; `Ok(None)` if it is already loaded.
     pub(super) fn load(&mut self, path: &Path) -> io::Result<Option<usize>> {
-        if self.modules.iter().any(|m| m.path == path) {
+        if self.paths.contains(path) {
             return Ok(None);
         }
         let bytes = self.host.read(path)?;
+        self.paths.insert(path.to_path_buf());
         // a map kept across runs gives an unchanged module its id again, which
         // the module cache needs to reuse it
         let (file, utf8) = self.sources.intern_bytes(self.host.display(path), bytes);

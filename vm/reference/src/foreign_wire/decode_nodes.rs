@@ -84,7 +84,7 @@ fn decode_scalar_node(
             let bytes = BASE64
                 .decode(b64)
                 .map_err(|e| Error::HostBridge(format!("invalid base64 bytes: {e}")))?;
-            heap.allocate(Data::Bytes(bytes))
+            heap.allocate(Data::Bytes(bytes.into()))
         }
         "dec" => {
             let text = node

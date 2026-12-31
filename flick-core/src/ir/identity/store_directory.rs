@@ -191,6 +191,29 @@ impl DirectoryHost {
         }
     }
 
+    /// Removes the objects written first until the rest take `limit` bytes,
+    /// in a store that only saves work: whoever misses one makes it again.
+    /// Leaves the store as it is while anyone holds a lease.
+    pub fn trim(&self, limit: u64) {
+        let Ok(Some(_alone)) = self.alone() else {
+            return;
+        };
+        let mut kept: Vec<_> = (files(&self.objects).into_iter().flatten())
+            .filter_map(|path| {
+                let meta = fs::metadata(&path).ok()?;
+                Some((meta.modified().ok()?, meta.len(), path))
+            })
+            .collect();
+        kept.sort_by(|a, b| b.cmp(a));
+        let mut size = 0;
+        for (_, bytes, path) in kept {
+            size += bytes;
+            if size > limit {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
     /// Where reads set aside bad bytes.
     pub fn quarantine_dir(&self) -> &Path {
         &self.quarantine

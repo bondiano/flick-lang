@@ -13,6 +13,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
   With `refused` it stops only at refusals.
+- A debug build for JS emits again only the modules an edit reaches, and writes
+  the files a clean build writes. After an edit of one function in a project of
+  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
+  [do the same](docs/backends/contract.md#optional-emission-in-units).
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
@@ -25,6 +29,14 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
+- An edit in a large project checks less. A module is checked again only when
+  something its check read has changed, so a new module or an edit of
+  `flick.toml` that no check reads leaves the rest alone, and an undone edit
+  takes its earlier result. In a project of 22k lines `flick check` after an
+  edit in a function body takes about 70 ms, not 160.
+  [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
+  read that differs. The old `modules/` directory of the user cache is no longer
+  used and can be deleted.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
@@ -51,6 +63,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
 - `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
+- `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
+  read and change at once, each operation in one step for all of them.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
