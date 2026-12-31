@@ -6,7 +6,7 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 
 - A debug build for JS emits again only the modules an edit reaches, and writes
   the files a clean build writes. After an edit of one function in a project of
-  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
+  22,000 lines it takes 0.4 to 0.5 s, not 0.9. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
 - An edit in a large project checks less. A module is checked again only when
   something its check read has changed, so a new module or an edit of

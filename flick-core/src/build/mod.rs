@@ -44,7 +44,7 @@ pub use javascript::{
 #[cfg(feature = "native-project")]
 pub use javascript::{
     map_dir as javascript_map_dir, source_path as javascript_source_path,
-    source_path_in as javascript_source_path_in,
+    source_paths as javascript_source_paths,
 };
 pub use no_alloc::{unconfirmed_host_stack, unconfirmed_no_alloc};
 

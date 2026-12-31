@@ -10,7 +10,6 @@ use flick_backend::{
 use flick_core::build::{self, Backend, EntryFacts, Settings};
 use flick_core::iface::Interface;
 use flick_core::project::Compilation;
-use flick_core::source::FileId;
 use flick_core::{codegen, types};
 
 use super::Prepared;
@@ -20,23 +19,19 @@ use super::Prepared;
 /// files written to one directory share their table.
 #[derive(Default)]
 struct SourcePaths {
-    tables: Vec<Vec<String>>,
+    dirs: Vec<PathBuf>,
     of_dir: HashMap<PathBuf, u32>,
 }
 
 impl SourcePaths {
     /// The index of the table of the source map of `output`.
-    fn table(&mut self, settings: &Settings<'_>, files: &[FileId], output: &str) -> u32 {
+    fn table(&mut self, settings: &Settings<'_>, output: &str) -> u32 {
         let dir = build::javascript_map_dir(settings, output);
         if let Some(&index) = self.of_dir.get(&dir) {
             return index;
         }
-        let index = u32::try_from(self.tables.len()).expect("source map directories fit u32");
-        (self.tables).push(
-            (files.iter())
-                .map(|&file| build::javascript_source_path_in(settings, &dir, file))
-                .collect(),
-        );
+        let index = u32::try_from(self.dirs.len()).expect("source map directories fit u32");
+        self.dirs.push(dir.clone());
         self.of_dir.insert(dir, index);
         index
     }
@@ -59,7 +54,6 @@ impl Prepared {
         let builtin_interfaces: HashMap<&str, &Interface> = (types::builtins_of(rt).iter())
             .map(|interface| (interface.module.as_str(), interface))
             .collect();
-        let files = self.files.clone();
         let mut paths = SourcePaths::default();
         for meta in self.request.modules.clone() {
             let interface = interfaces
@@ -101,7 +95,7 @@ impl Prepared {
                     .into_iter()
                     .map(|module| {
                         let output = path(&module);
-                        let source_paths = paths.table(settings, &files, &output);
+                        let source_paths = paths.table(settings, &output);
                         JavascriptFile {
                             module,
                             output,
@@ -127,7 +121,7 @@ impl Prepared {
             });
         }
         let tables = JavascriptSourcePaths {
-            tables: paths.tables,
+            tables: build::javascript_source_paths(settings, &paths.dirs, &self.files),
         };
         let mut bytes = Vec::new();
         ciborium::into_writer(&tables, &mut bytes).expect("plain JS source paths");
