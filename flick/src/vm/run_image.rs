@@ -20,10 +20,12 @@ use flick_vm::image::{
 };
 use flick_vm::plugins::Linked;
 use flick_vm::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
+use flick_vm::runner::log_memory;
 use flick_vm::runtime::Service;
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 
+use super::descriptor::exec_tier;
 use super::signals::{finish_signalled, interruptible};
 use super::{VmTier, extensions};
 use crate::args::{GlobalArguments, ProfileArgument, RunArguments};
@@ -77,6 +79,7 @@ pub(super) fn run_image(
         Ok(image) => run_loaded(
             &image,
             &path.display().to_string(),
+            Some(path),
             execution,
             capabilities,
             options,
@@ -120,6 +123,7 @@ pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> Ex
                 return run_loaded(
                     &image,
                     &label,
+                    None,
                     execution,
                     capabilities,
                     options,
@@ -136,9 +140,11 @@ pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> Ex
     report::exit_code(&diagnostics)
 }
 
+#[expect(clippy::too_many_arguments, reason = "standalone VM image execution")]
 fn run_loaded(
     image: &VmImage,
     label: &str,
+    file: Option<&Path>,
     execution: super::Execution,
     capabilities: CapabilitySet,
     options: &RunArguments,
@@ -197,6 +203,7 @@ fn run_loaded(
     execute_image_tier(
         tier,
         image,
+        file,
         &entry,
         sandbox.as_ref(),
         linked.as_ref(),
@@ -210,6 +217,7 @@ fn run_loaded(
 fn execute_image_tier(
     tier: VmTier,
     image: &VmImage,
+    file: Option<&Path>,
     entry: &MemoryName,
     sandbox: Option<&SandboxConfig>,
     plugins: Option<&Linked>,
@@ -248,7 +256,11 @@ fn execute_image_tier(
             return ExitCode::from(1);
         }
     };
-    finish_signalled(&mut heap, report, signal)
+    let exit = finish_signalled(&mut heap, report, signal);
+    if let Some(file) = file {
+        log_memory(file, exec_tier(tier), &heap);
+    }
+    exit
 }
 
 #[expect(clippy::too_many_arguments, reason = "plugin VM image runner")]

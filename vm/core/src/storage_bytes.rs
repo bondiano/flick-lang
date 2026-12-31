@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+/// The environment variable that names the file a run writes its memory log to.
+pub const MEMORY_LOG: &str = "FLICK_MEMORY";
+
 /// The most bytes each part of a VM's storage had at once. Two parts need not
 /// have been at their most at the same time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

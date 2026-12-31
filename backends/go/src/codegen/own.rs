@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 
 use flick_backend_support::Known;
+use serde::{Deserialize, Serialize};
 
 use super::arith::Native;
 use super::go_type::TypeDecls;
@@ -28,7 +29,7 @@ use crate::inline::uses_package_ident;
 use flick_ir::{Constructor, Module, Rep};
 
 /// How a value of a constructor with a Go type of its own holds its fields.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Held {
     /// No fields: a zero-size value `T{}`.
     Zero,

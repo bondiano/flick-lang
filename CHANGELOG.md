@@ -13,6 +13,10 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- `:break machine Shop.Upload` in the REPL
+  [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
+  before a rule decides it, with the state and the event, and at the decision.
+  With `refused` it stops only at refusals.
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does

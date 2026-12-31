@@ -6,7 +6,7 @@ use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::ir::memory::{Name, Program};
+use flick_core::ir::memory::{MemorySpan, Name, Program};
 use flick_core::repl::debug_command::{BreakTarget, DebugCommand, Resume};
 use flick_core::repl::{PrintLimits, TypePrintContext};
 use flick_core::types::Type;
@@ -149,12 +149,14 @@ impl ReplHostDebugger {
         let place = top.and_then(|frame| self.place(frame));
         self.location = top.map(|frame| report::location(frame, place.as_ref()));
         let number = match stop {
-            StopReason::Breakpoint(vm) => self.breakpoints.number(*vm),
-            _ => 0,
+            StopReason::Breakpoint(vm) | StopReason::Machine { breakpoint: vm, .. } => {
+                self.breakpoints.number(*vm)
+            }
+            StopReason::Step | StopReason::Failure { .. } => 0,
         };
         let finish_ty = self.finish_ty.take();
-        let text =
-            report::stop_report(stop, number, snapshot, place.as_ref(), finish_ty.as_deref());
+        let place = |span| self.place_of(span);
+        let text = report::stop_report(stop, number, snapshot, place, finish_ty.as_deref());
         StopReport {
             report: text,
             location: self.location.clone(),
@@ -163,7 +165,10 @@ impl ReplHostDebugger {
     }
 
     fn place(&self, frame: &DebugFrame) -> Option<Place> {
-        let span = frame.span?;
+        self.place_of(frame.span?)
+    }
+
+    fn place_of(&self, span: MemorySpan) -> Option<Place> {
         let source = self.sources.get(&span.file)?;
         let Some(input) = &source.input else {
             return report::shown_place(source.path.clone(), line_of(&source.starts, span.start));
@@ -207,6 +212,10 @@ pub fn resolve_qualified_break_target(
             op: op.clone(),
         })),
         BreakTarget::Line { file, .. } => Err(format!("no loaded module was read from `{file}`")),
+        BreakTarget::Machine { module, refused } => Ok(Some(BreakpointSpec::Machine {
+            module: module.clone(),
+            refused: *refused,
+        })),
     }
 }
 

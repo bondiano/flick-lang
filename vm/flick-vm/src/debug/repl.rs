@@ -55,6 +55,10 @@ pub fn arm(
         }
         (BreakpointSpec::Operation { effect, op }, _) => format!("on {effect}.{op}"),
         (BreakpointSpec::Line { file, line, .. }, _) => format!("at file {file}:{line}"),
+        (BreakpointSpec::Machine { module, refused }, _) => {
+            let what = if *refused { "refusals" } else { "steps" };
+            format!("on {what} of machine {module}")
+        }
     };
     Ok((Some(breakpoint.id), label))
 }
