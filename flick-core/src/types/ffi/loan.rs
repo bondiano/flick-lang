@@ -3,6 +3,7 @@
 
 use super::PendingForeign;
 use crate::types::kinds::Kind;
+use crate::types::lang::Lang;
 use crate::types::local_storage::{STATE, state_region};
 use crate::types::ty::{Binder, Stage, Type};
 use crate::types::{Checker, Elem};
@@ -32,6 +33,18 @@ fn reaches(ty: &Type, binders: &[Binder]) -> bool {
 }
 
 impl Checker<'_> {
+    /// Whether the host may write the bytes in place that a `param` gives it;
+    /// `None` for any other parameter.
+    pub(super) fn lent_bytes(&self, param: &Type) -> Option<bool> {
+        let param = self.whnf_captured(param).0;
+        let (_, element) = range_parts(&param)?;
+        let writes = matches!(param.spine().0, Type::Con { name, .. } if name == "Writer");
+        self.whnf_captured(element)
+            .0
+            .is_lang(Lang::UInt8)
+            .then_some(writes)
+    }
+
     /// Why `pending` cannot run what its arrows say: a sync call of the host
     /// is a loan, and so is every call that takes a `Range` or a `Writer`,
     /// since a wider row could be narrowed to the row of the loan.

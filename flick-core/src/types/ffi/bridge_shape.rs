@@ -1,4 +1,5 @@
-//! The part of a foreign signature that the bridge to Effect converts.
+//! The part of a foreign signature that the bridge to Effect converts, and
+//! the bytes a host outside the runtime has in an array of its own.
 
 use flick_ir::Shape;
 
@@ -8,6 +9,28 @@ use crate::types::ty::{Stage, Type, fun_stage};
 
 /// Past this depth a type counts as data: deep enough for any signature of std.
 const MAX_DEPTH: usize = 8;
+
+/// Where the walk over a type is.
+#[derive(Clone, Copy)]
+pub(super) struct Walk {
+    depth: usize,
+    /// Whether the function is one of the runtime, which takes `Bytes` and
+    /// ranges as they are.
+    trusted: bool,
+}
+
+impl Walk {
+    pub(super) fn new(trusted: bool) -> Self {
+        Self { depth: 0, trusted }
+    }
+
+    fn deeper(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+}
 
 /// `inner` in `wrap`, or data when there is nothing in it to convert.
 fn around(inner: Shape, wrap: fn(Box<Shape>) -> Shape) -> Shape {
@@ -21,7 +44,7 @@ fn around(inner: Shape, wrap: fn(Box<Shape>) -> Shape) -> Shape {
 impl Checker<'_> {
     /// The shapes of the first `arity` parameters; a type variable that an
     /// `Api` or a `Group` beside it also has is the record of handlers they need.
-    pub(super) fn param_shapes(&self, params: &[Type], arity: usize) -> Vec<Shape> {
+    pub(super) fn param_shapes(&self, params: &[Type], arity: usize, walk: Walk) -> Vec<Shape> {
         let hidden = |param: &Type| {
             let Type::Var(var) = self.whnf_captured(param).0 else {
                 return false;
@@ -41,26 +64,28 @@ impl Checker<'_> {
             .map(|param| {
                 if hidden(param) {
                     Shape::Handlers
+                } else if let Some(writes) = self.lent_bytes(param).filter(|_| !walk.trusted) {
+                    Shape::Lent { writes }
                 } else {
-                    self.shape(param, 0)
+                    self.shape(param, walk)
                 }
             })
             .collect()
     }
 
     /// The part of `ty` the bridge to Effect converts, from the signature.
-    pub(super) fn shape(&self, ty: &Type, depth: usize) -> Shape {
-        if depth > MAX_DEPTH {
+    pub(super) fn shape(&self, ty: &Type, walk: Walk) -> Shape {
+        if walk.depth > MAX_DEPTH {
             return Shape::Data;
         }
         let ty = self.whnf_captured(ty).0;
         match &ty {
-            Type::Forall { body, .. } => self.shape(body, depth + 1),
-            Type::Fun { .. } => self.fun_shape(ty.clone(), depth),
+            Type::Forall { body, .. } => self.shape(body, walk.deeper()),
+            Type::Fun { .. } => self.fun_shape(ty.clone(), walk),
             Type::Tuple(items) => {
                 let shapes: Vec<Shape> = items
                     .iter()
-                    .map(|item| self.shape(item, depth + 1))
+                    .map(|item| self.shape(item, walk.deeper()))
                     .collect();
                 if shapes.iter().all(Shape::is_data) {
                     Shape::Data
@@ -72,7 +97,7 @@ impl Checker<'_> {
                 let fields: Vec<(String, Shape)> = row
                     .entries
                     .iter()
-                    .map(|(name, field)| (name.to_string(), self.shape(field, depth + 1)))
+                    .map(|(name, field)| (name.to_string(), self.shape(field, walk.deeper())))
                     .collect();
                 if fields.iter().all(|(_, field)| field.is_data()) {
                     Shape::Data
@@ -80,12 +105,12 @@ impl Checker<'_> {
                     Shape::Record(fields)
                 }
             }
-            _ => self.named_shape(&ty, depth),
+            _ => self.named_shape(&ty, walk),
         }
     }
 
     /// The pure arrows of `ty` up to and including the first runtime one.
-    fn fun_shape(&self, ty: Type, depth: usize) -> Shape {
+    fn fun_shape(&self, ty: Type, walk: Walk) -> Shape {
         let mut args = Vec::new();
         let mut rest = ty;
         while let Type::Fun {
@@ -96,18 +121,18 @@ impl Checker<'_> {
             ..
         } = self.whnf_captured(&rest).0
         {
-            args.push(self.shape(&param, depth + 1));
+            args.push(self.shape(&param, walk.deeper()));
             if fun_stage(effects.as_deref(), stage) != Stage::Pure {
                 return Shape::Fun {
                     args,
-                    result: Box::new(self.shape(&result, depth + 1)),
+                    result: Box::new(self.shape(&result, walk.deeper())),
                     runtime: true,
                     sync: effects.as_deref().is_some_and(|e| e.sync),
                 };
             }
             rest = *result;
         }
-        let result = self.shape(&rest, depth + 1);
+        let result = self.shape(&rest, walk.deeper());
         if result.is_data() && args.iter().all(Shape::is_data) {
             return Shape::Data;
         }
@@ -120,12 +145,12 @@ impl Checker<'_> {
     }
 
     /// An `Eff`, a type the language names, or data.
-    fn named_shape(&self, ty: &Type, depth: usize) -> Shape {
+    fn named_shape(&self, ty: &Type, walk: Walk) -> Shape {
         if let Some((_, _, value)) = self.known_eff_parts(ty) {
-            return Shape::Eff(Box::new(self.shape(&value, depth + 1)));
+            return Shape::Eff(Box::new(self.shape(&value, walk.deeper())));
         }
         let (head, args) = ty.spine();
-        let inner = |item: &Type| self.shape(item, depth + 1);
+        let inner = |item: &Type| self.shape(item, walk.deeper());
         match args[..] {
             _ if head.is_lang(Lang::Layer) => Shape::Layer,
             _ if matches!(head, Type::Con { module, name } if module == "Fiber" && name == "Fiber") => {
@@ -150,8 +175,9 @@ impl Checker<'_> {
             _ if head.is_lang(Lang::PureCodec) || head.is_lang(Lang::Codec) => Shape::Codec,
             _ if head.is_lang(Lang::Exit) => Shape::Exit,
             _ if head.is_lang(Lang::Failure) => Shape::Failure,
+            _ if head.is_lang(Lang::Bytes) && !walk.trusted => Shape::Bytes,
             // a `FuncRef` is the function it refers to
-            [f] if head.is_lang(Lang::FuncRef) => self.shape(f, depth),
+            [f] if head.is_lang(Lang::FuncRef) => self.shape(f, walk),
             [item] if head.is_lang(Lang::List) => around(inner(item), Shape::List),
             [item] if head.is_lang(Lang::Option) => Shape::Option(Box::new(inner(item))),
             [error, success] if head.is_lang(Lang::Result) => {
@@ -208,17 +234,17 @@ mod tests {
             };
             let wrapped = |value| Type::app(Type::con("Probe", "Chain200"), value);
             assert_eq!(
-                checker.shape(&wrapped(task(Type::lang(Lang::Int))), 0),
+                checker.shape(&wrapped(task(Type::lang(Lang::Int))), Walk::new(true)),
                 Shape::Eff(Box::new(Shape::Data)),
                 "epsilon aliases do not turn a task into data"
             );
             assert_eq!(
-                checker.shape(&task(wrapped(task(Type::lang(Lang::Int)))), 0),
+                checker.shape(&task(wrapped(task(Type::lang(Lang::Int)))), Walk::new(true)),
                 Shape::Eff(Box::new(Shape::Eff(Box::new(Shape::Data)))),
                 "the result mapper must convert the next host Effect into a native task"
             );
             assert_eq!(
-                checker.shape(&wrapped(Type::lang(Lang::Int)), 0),
+                checker.shape(&wrapped(Type::lang(Lang::Int)), Walk::new(true)),
                 Shape::Data
             );
             checker.env.define_type(
@@ -244,7 +270,7 @@ mod tests {
             assert_eq!(
                 checker.shape(
                     &Type::app(Type::con("Probe", "Loop"), Type::lang(Lang::Int)),
-                    0
+                    Walk::new(true)
                 ),
                 Shape::Data,
                 "an unproductive epsilon cycle does not acquire a task representation"
@@ -280,7 +306,10 @@ mod tests {
                 );
                 body = Type::con("Probe", &name);
             }
-            assert_eq!(checker.shape(&body, 0), Shape::Eff(Box::new(Shape::Data)));
+            assert_eq!(
+                checker.shape(&body, Walk::new(true)),
+                Shape::Eff(Box::new(Shape::Data))
+            );
         });
     }
 }

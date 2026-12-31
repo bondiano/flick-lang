@@ -16,15 +16,21 @@ export const awaitEff = (task: () => unknown): unknown => task();
 
 causeHooks.equals = equals;
 
-/** A foreign `effect` with `catch`: a throw of its factory becomes the mapped error. */
-export function* foreignEffect(make: () => unknown, mapping: (error: unknown) => unknown): Run {
+/** A foreign `effect` with `catch`: a throw of its factory, or of `read` with its result, becomes the mapped error. */
+export function* foreignEffect(make: () => unknown, mapping: (error: unknown) => unknown, read?: (value: unknown) => unknown): Run {
   let made: unknown;
   try {
     made = make();
   } catch (error) {
     return raise(fail(mapping(error)));
   }
-  return yield made;
+  const value: unknown = yield made;
+  if (read === undefined) return value;
+  try {
+    return read(value);
+  } catch (error) {
+    return raise(fail(mapping(error)));
+  }
 }
 
 export const succeed =

@@ -346,14 +346,18 @@ export const foreignAsync = <A, E = never>(
 export const foreignSync = <A, E>(run: () => A, mapping: (error: unknown) => E): Effect.Effect<A, E> =>
   Effect.try({ try: run, catch: (error) => mapping(error) });
 
-/** A foreign `effect` with `catch`: a throw of the factory becomes the mapped error. */
+/** A foreign `effect` with `catch`: a throw of the factory, or of `read` with its result, becomes the mapped error. */
 export const foreignEffect = <A, E, R, E2>(
   make: () => Effect.Effect<A, E, R>,
   mapping: (error: unknown) => E2,
+  read?: (value: A) => A,
 ): Effect.Effect<A, E | E2, R> =>
   Effect.suspend((): Effect.Effect<A, E | E2, R> => {
     try {
-      return make();
+      const made = make();
+      return read === undefined
+        ? made
+        : Effect.flatMap(made, (value) => Effect.try({ try: () => read(value), catch: mapping }));
     } catch (error) {
       return Effect.fail(mapping(error));
     }
