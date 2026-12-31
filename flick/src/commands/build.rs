@@ -20,6 +20,7 @@ use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::resolve_root;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::backends::{self, Selected};
+use crate::cache;
 use crate::command::{Command, Outcome};
 use crate::memory_report::Report;
 use crate::package_cache;
@@ -307,7 +308,16 @@ impl BuildCommand {
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none() && resolved.get("store").is_none())
             .and_then(|((p, output), key)| {
-                self.cached(host, p, &roots, output, &progress, key, &current)
+                self.cached(
+                    host,
+                    &mut sources,
+                    p,
+                    &roots,
+                    output,
+                    &progress,
+                    key,
+                    &current,
+                )
             });
         if let Some(diagnostics) = cached {
             if !diagnostics.is_empty()
@@ -397,7 +407,7 @@ impl BuildCommand {
                 _ => Vec::new(),
             }
         };
-        let mut output = self.plan(
+        let output = self.plan(
             host,
             project.as_ref(),
             entries,
@@ -407,8 +417,6 @@ impl BuildCommand {
             &resolved,
             stages_by_class,
         );
-        // only a clean build is stored
-        output.cacheable &= diagnostics.is_empty();
         progress.stage("Emitting backend output");
         let emit_project = if standalone_no_js_manifest && output.target == "js" {
             None
@@ -434,19 +442,18 @@ impl BuildCommand {
             &current,
         );
         drop_apart(compilation);
-        let clean = diagnostics.is_empty() && emitted.diagnostics.is_empty();
         diagnostics.extend(emitted.diagnostics);
-        if !clean && let Err(error) = current() {
+        if !diagnostics.is_empty()
+            && let Err(error) = current()
+        {
             return self.stale(&error);
         }
-        if let Some(p) = cache_project
-            && clean
+        if let Some((p, key)) = cache_project.zip(initial_key.as_ref())
             && self.options.emit_ir.is_none()
+            && let Some(said) = cache::Said::new(&sources, &diagnostics)
         {
             progress.stage("Saving build cache");
-            if let Some(before) = &initial_key {
-                self.store_cache(host, p, &roots, &output, before, &emitted.artifacts);
-            }
+            self.store_cache(host, p, &roots, &output, key, (&emitted.artifacts, &said));
         }
         Outcome {
             sources,

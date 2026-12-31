@@ -19,7 +19,7 @@ use crate::simulate::{
     Answer, Choice, Command, Held, Moment, Simulated, Step, halt, moment, texts,
 };
 use crate::steps::Step as Taken;
-use crate::trace::{Decided, FORMAT, Input, Line, Said, Trace, Verdict};
+use crate::trace::{Checked, Decided, FORMAT, Input, Line, Said, Trace, Verdict};
 use crate::value::{refusal, shown};
 
 pub use facts::{Facts, Fair};
@@ -181,8 +181,12 @@ impl Reviewed {
         reviewed
     }
 
-    /// The lines of a trace.
-    pub fn of_trace(inputs: Inputs<'_>, trace: &Trace) -> Reviewed {
+    /// The lines of a trace, and how the check of it ended if there was one.
+    pub fn of_trace(inputs: Inputs<'_>, trace: &Trace, checked: Option<&Checked>) -> Reviewed {
+        let ended = match checked.map(|checked| &checked.verdict) {
+            Some(Verdict::Incomplete { line, .. }) => Some(line),
+            _ => None,
+        };
         let inputs = inputs.open();
         let mut reviewed = Reviewed {
             recorded: vec![Recorded::default()],
@@ -204,12 +208,16 @@ impl Reviewed {
                     last = *turn;
                     Told::of(input, Some(decided))
                 }
-                Line::Late { attempt, outcome } => Told {
-                    channel: Channel::Completion,
-                    attempt: Some(attempt),
-                    said: outcome,
-                    decided: None,
-                },
+                Line::Late { attempt, outcome } => {
+                    // the check cannot say whether the machine would have it
+                    known &= ended != Some(number);
+                    Told {
+                        channel: Channel::Completion,
+                        attempt: Some(attempt),
+                        said: outcome,
+                        decided: None,
+                    }
+                }
                 Line::Undone {
                     after,
                     input,
@@ -286,13 +294,13 @@ impl Reviewed {
 
     /// Marks where the model does something else. The check of a trace, if there
     /// was one, knows more of the lines that it came to, and nothing of others.
-    pub fn compare(&mut self, inputs: Inputs<'_>, run: &Simulated, checked: Option<&Verdict>) {
+    pub fn compare(&mut self, inputs: Inputs<'_>, run: &Simulated, checked: Option<&Checked>) {
         let inputs = inputs.open();
-        let (same, first) = match checked {
-            None | Some(Verdict::Broken { .. }) => (0, None),
-            Some(Verdict::Conforms) => return,
-            Some(Verdict::Incomplete { line, .. }) => (self.step_of(*line) + 1, None),
-            Some(Verdict::Differs(it)) => {
+        let (same, first) = match checked.map(|checked| (&checked.verdict, checked.agreed)) {
+            None | Some((Verdict::Broken { .. }, _)) => (0, None),
+            Some((Verdict::Conforms, _)) => return,
+            Some((Verdict::Incomplete { .. }, agreed)) => (self.step_of(agreed) + 1, None),
+            Some((Verdict::Differs(it), _)) => {
                 let first = self.differs_in(it.line);
                 (first, Some(first))
             }
@@ -455,7 +463,9 @@ impl Recorded {
             // never see it
             (None, _)
             | (Some(Answer::Late { .. }), Answer::Late { .. } | Answer::Rejected { .. }) => true,
-            (Some(Answer::Rejected { why }), Answer::Rejected { .. }) if why.is_empty() => true,
+            (Some(Answer::Rejected { why }), answer) => {
+                (answer.refusal()).is_some_and(|own| why.is_empty() || own == why)
+            }
             (Some(recorded), answer) => recorded == *answer,
         };
         let count = match self.answer {

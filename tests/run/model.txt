@@ -31,6 +31,7 @@ codegen/local_array_packed
 stdlib/map_proven
 stdlib/mutable_array
 stdlib/buffer_conversions
+stdlib/frozen_array
 stdlib/index_proven
 stdlib/adaptive_index
 stdlib/binary_search_proven

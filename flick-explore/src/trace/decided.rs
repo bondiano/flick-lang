@@ -3,7 +3,7 @@
 use flick_ir::TypeRef;
 use flick_spec::{Channel, Decision, Term};
 
-use super::{Answer, Checker, Decided, Difference, Input, Occurrence, Said, Verdict};
+use super::{Answer, Checker, Decided, Difference, Input, Occurrence, Said, Verdict, pay};
 use crate::value::{alike, refusal, refused, shown};
 
 impl Checker<'_> {
@@ -91,7 +91,7 @@ impl Checker<'_> {
         };
         let shown = before.1.clone();
         let (answer, state, view) = self.decide(line, channel, before, &value)?;
-        self.pay(&state, &answer);
+        pay(&mut self.left, &state, answer.commands());
         self.seen.undone += 1;
         let compared = self.compare(line, &answer, &view, decided);
         compared.map_err(|verdict| {

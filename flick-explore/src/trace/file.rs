@@ -98,6 +98,11 @@ pub struct Trace {
 /// Why a file without a last line does not say all.
 pub(super) const NO_END: &str = "the file has no end, so the run may have gone on";
 
+/// Nor one without so many of the values.
+pub(super) fn left_out(values: usize) -> String {
+    format!("the adapter left out {values} of the values")
+}
+
 impl Line {
     /// What is not in the file right before this line, after so many turns and
     /// lines.
@@ -112,6 +117,23 @@ impl Line {
             )),
             _ => None,
         }
+    }
+
+    /// How many of its values the adapter left out.
+    fn redacted(&self) -> usize {
+        let (first, others) = match self {
+            Line::Turn { input, decided, .. } | Line::Undone { input, decided, .. } => {
+                let (Input::Event(input) | Input::Outcome { was: input, .. }) = input;
+                match decided {
+                    Decided::Took { view, commands } => ([Some(input), Some(view)], &commands[..]),
+                    Decided::Refused(why) => ([Some(input), Some(why)], &[][..]),
+                }
+            }
+            Line::Late { outcome, .. } => ([Some(outcome), None], &[][..]),
+            _ => return 0,
+        };
+        let all = first.into_iter().flatten().chain(others);
+        all.filter(|said| matches!(said, Said::Redacted(_))).count()
     }
 }
 
@@ -146,7 +168,7 @@ impl Trace {
         Ok(())
     }
 
-    /// Whether the file has all lines of one run, whatever the machine does.
+    /// Whether the file has all of one run, whatever the machine does.
     pub fn whole(&self) -> Result<(), Verdict> {
         self.in_order()?;
         let mut last = 0;
@@ -156,13 +178,14 @@ impl Trace {
             }
             last += usize::from(matches!(of, Line::Turn { .. }));
         }
-        match self.lines.last() {
-            Some((_, Line::End { .. })) => Ok(()),
-            last => Err(Verdict::Incomplete {
-                line: last.map_or(1, |(line, _)| *line),
-                why: NO_END.into(),
-            }),
-        }
+        let last = self.lines.last();
+        let why = match self.lines.iter().map(|(_, line)| line.redacted()).sum() {
+            _ if !matches!(last, Some((_, Line::End { .. }))) => NO_END.into(),
+            0 => return Ok(()),
+            values => left_out(values),
+        };
+        let line = last.map_or(1, |(line, _)| *line);
+        Err(Verdict::Incomplete { line, why })
     }
 
     /// Reads a file. An error says why it is no trace of this version. A last

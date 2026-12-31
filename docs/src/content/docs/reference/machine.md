@@ -621,10 +621,11 @@ the editor gets the inputs of the file, and the panel shows:
   their attempts as the file has them, beside those of the machine now.
 
 A record that has a gap, no end or values left out is never called whole, and
-the panel names the line up to which it was compared. After a gap nobody knows
-the state, so the machine is not led further, and only the file tells of the
-rest. A record that is too long for a run in the panel is compared up to there,
-while `flick spec trace` checks all of it.
+the panel names the line where the check ends. After a gap nobody knows the
+state, so the machine is not led further, and only the file tells of the rest. A
+record that is too long for a run in the panel, or whose states are too large
+for it, is compared up to there, while `flick spec trace` checks all of it.
+`flick spec replay` does the same for a result whose states are too large.
 
 The file has to be about a machine of the file in the editor or of a module that
 it imports. A value of a type that hides its constructors is compared like any

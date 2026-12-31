@@ -143,7 +143,7 @@ fn binary_metadata_remains_opaque_to_text_emit_hooks() {
 #[cfg(unix)]
 #[test]
 fn cached_executable_artifacts_can_be_launched_after_restoration() {
-    use crate::cache::{Signed, load, store};
+    use crate::cache::{Said, Signed, load, store};
     use flick_core::project::cache::Key;
     use std::io::ErrorKind;
     use std::process::Command;
@@ -162,9 +162,9 @@ fn cached_executable_artifacts_can_be_launched_after_restoration() {
         }
         .into(),
     ];
-    store(root, &key, &files);
+    store(root, &key, (&files, &Said::default()));
     let mut emitted = Emission {
-        artifacts: load(root, &key).expect("cached executable"),
+        artifacts: load(root, &key).expect("cached executable").0,
         diagnostics: vec![],
     };
     write_artifacts(&output, &mut emitted, &Progress::new(Mode::Hidden));

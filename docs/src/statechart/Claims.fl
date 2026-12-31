@@ -149,8 +149,8 @@ let of_run ru facts =
     let line = Option.with_default 1 facts.line
     tr
       ru
-      "Up to line \{line} the record agrees with the machine, but that is not all of the run: \{why}."
-      "До строки \{line} запись совпадает с автоматом, но это не весь прогон: \{why}."
+      "Until line \{line}, where the check ends, the record agrees with the machine, but that is not all of the run: \{why}."
+      "До строки \{line}, где сверка заканчивается, запись совпадает с автоматом, но это не весь прогон: \{why}."
   | (_, Some why) ->
     tr
       ru

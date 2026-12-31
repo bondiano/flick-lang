@@ -1,6 +1,7 @@
 use crate::artifact::{Artifact, validate_destination_paths};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{self, Host, Project};
+use flick_core::source::SourceMap;
 use tracing::debug;
 
 use super::{BuildCommand, BuildPlan, Emission};
@@ -110,7 +111,8 @@ impl BuildCommand {
     }
 
     /// The artifacts of an earlier build with the same key (or trivia-invariant
-    /// token digest fallback on comment-only edits), written again.
+    /// token digest fallback on comment-only edits), written again; what that
+    /// build said, with its files in `sources`.
     #[expect(
         clippy::too_many_arguments,
         reason = "restores cached build artifacts with trivia-invariant fallback lookup"
@@ -118,6 +120,7 @@ impl BuildCommand {
     pub(super) fn cached(
         &self,
         host: &FsHost,
+        sources: &mut SourceMap,
         project: &Project,
         roots: &[PathBuf],
         output: &BuildPlan,
@@ -127,14 +130,14 @@ impl BuildCommand {
     ) -> Option<Vec<Diagnostic>> {
         progress.stage("Checking build cache");
         let state = state_root(project);
-        let artifacts = match cache::load(&state, key) {
-            Some(files) => Some(files),
+        let built = match cache::load(&state, key) {
+            Some(built) => Some(built),
             None if !cache::entry_exists(&state, key) => self
                 .trivia_key(host, project, roots, output)
                 .and_then(|tk| cache::load_trivia(&state, &tk)),
             None => None,
         };
-        let Some(artifacts) = artifacts else {
+        let Some((artifacts, said)) = built else {
             debug!(miss = %cache::missed(&state, key));
             return None;
         };
@@ -148,9 +151,11 @@ impl BuildCommand {
         progress.stage("Restoring cached artifacts");
         self.record(output, None, &output.entries, &artifacts);
         if current && !self.generation {
+            let mut diagnostics = said.restore(sources);
             let too_large = self.check_memory(output, &artifacts);
             if !too_large.is_empty() {
-                return Some(too_large);
+                diagnostics.extend(too_large);
+                return Some(diagnostics);
             }
             if !cache::outputs_current(&state, &output.out_dir, &paths) {
                 progress.stage("Recording build outputs");
@@ -166,13 +171,13 @@ impl BuildCommand {
                 }
             }
             return Some(match validate() {
-                Ok(()) => Vec::new(),
+                Ok(()) => diagnostics,
                 Err(error) => vec![super::stale_diagnostic(&error)],
             });
         }
         let mut emitted = Emission {
             artifacts,
-            diagnostics: Vec::new(),
+            diagnostics: said.restore(sources),
         };
         self.publish(
             Some(project),
@@ -185,8 +190,8 @@ impl BuildCommand {
         Some(emitted.diagnostics)
     }
 
-    /// Saves a clean build's artifacts under its exact key and, when eligible,
-    /// its trivia-invariant fallback key (`#2550`).
+    /// Saves a build under its exact key and, when eligible, its
+    /// trivia-invariant fallback key (`#2550`).
     pub(super) fn store_cache(
         &self,
         host: &FsHost,
@@ -194,12 +199,12 @@ impl BuildCommand {
         roots: &[PathBuf],
         output: &BuildPlan,
         key: &cache::Signed,
-        artifacts: &[Artifact],
+        built: (&[Artifact], &cache::Said),
     ) {
         let root = state_root(project);
-        cache::store(&root, key, artifacts);
+        cache::store(&root, key, built);
         if let Some(tk) = self.trivia_key(host, project, roots, output) {
-            cache::store_trivia(&root, &tk, artifacts);
+            cache::store_trivia(&root, &tk, built);
         }
     }
 

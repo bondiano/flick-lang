@@ -24,7 +24,7 @@ pub struct Facts {
     /// Where a program did something else than the machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub difference: Option<Difference>,
-    /// The line up to which a file was compared that does not say all.
+    /// The line that the check of a file ended at that does not say all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]

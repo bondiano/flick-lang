@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: "e583cc8690ffa432"
+source_hash: "cc69080ef491dd36"
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -125,7 +125,7 @@ Wasm-бэкенд поддерживает `storage.local` для регионо
 | `flick/native` (`linux-x86_64`, `linux-aarch64`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `storage.atomic`, `storage.publication`, `storage.publication.rc`, `memory.no-alloc` | Нативный пул потоков с work-stealing (и режим `Sequential` / `Workers 1`) | Необъявленные возможности и неподдерживаемое приватное хранилище |
 | `flick/native` (`wasm32*`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `memory.no-alloc` | Допустимый последовательный вариант, совпадающий с оракулом | `storage.atomic`, `storage.publication`, `storage.publication.rc` |
 | `flick/wasm` | `storage.local`, `memory.no-alloc` | Допустимый последовательный вариант, совпадающий с оракулом | `storage.atomic`, `storage.transfer`, `storage.publication` |
-| `flick/js`, `flick/go` | Представления целевой среды (`storage.local` там, где поддерживается средой) | Допустимый последовательный вариант, совпадающий с оракулом | Необъявленные/неподдерживаемые низкоуровневые возможности хранилища |
+| `flick/js`, `flick/go` | Представления целевой среды (`storage.local` там, где поддерживается средой); у `flick/js` ещё `storage.reuse` | Допустимый последовательный вариант, совпадающий с оракулом | Необъявленные/неподдерживаемые низкоуровневые возможности хранилища |
 | Внешний Lua (`bondiano/flick-lua`) и сторонние компоненты | Согласуются строго по закреплённым возможностям `describe` / `check-target` каждого компонента (внешние перспективные профили) | Допустимый последовательный вариант для чистых комбинаторов | Любая достижимая возможность хранилища, отсутствующая в `describe` / `check-target` |
 
 Изменение возможностей меняет дескриптор бэкенда и SHA-256 компонента, сбрасывая кэшированные артефакты. Недостижимый встроенный код не требует возможностей хранилища, а старые программы без операций хранилища остаются валидными для компонентов с пустым списком возможностей.

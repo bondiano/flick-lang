@@ -1,19 +1,21 @@
+use std::borrow::Cow;
 use std::cmp::{Ordering, Reverse};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::source::Span;
 
 use super::{Code, codes};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
     Error,
     Warning,
     Note,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Its serialized form is what a cache keeps, not what `render` prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub code: Code,
     pub severity: Severity,
@@ -26,13 +28,13 @@ pub struct Diagnostic {
     pub fixes: Vec<Fix>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Related {
     pub span: Span,
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fix {
     pub message: String,
     pub edits: Vec<Edit>,
@@ -44,10 +46,10 @@ pub struct Fix {
 
 /// What a canonical rewrite records so that every caller, `flick check
 /// --fix`, `flick fmt` and the editor, can check it before making it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rewrite {
     /// The stable id of the rule, such as `canonical.operator-section`.
-    pub rule: &'static str,
+    pub rule: Cow<'static, str>,
     pub safety: Safety,
     /// The cost of the written form and of its replacement; the second is
     /// strictly less.
@@ -59,7 +61,7 @@ pub struct Rewrite {
 
 /// Why a rewrite keeps the program's meaning. The first two may be made
 /// without asking; the last two only on a user's request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Safety {
     /// Both forms desugar to the same function.
@@ -79,7 +81,7 @@ impl Safety {
 
 /// A form's cost: its tokens, then the rank of its family, compared in
 /// that order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Cost {
     pub tokens: u32,
     pub rank: u8,
@@ -100,7 +102,7 @@ impl Fix {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edit {
     pub span: Span,
     pub replacement: String,
@@ -184,6 +186,15 @@ impl Diagnostic {
     /// Whether the checker relied on an error type while forming it.
     pub fn incomplete(&self) -> bool {
         self.incomplete
+    }
+
+    /// `f` of every span it holds, for a cache that names files its own way.
+    pub fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
+        self.span.iter_mut().for_each(&mut *f);
+        self.related.iter_mut().for_each(|r| f(&mut r.span));
+        for fix in &mut self.fixes {
+            fix.edits.iter_mut().for_each(|e| f(&mut e.span));
+        }
     }
 
     /// Builds a suggested fix only when diagnostic fixes are enabled.
@@ -312,6 +323,41 @@ mod tests {
         assert!(!diagnostic.fixes[0].safe);
         assert_eq!(diagnostic.fixes[1].edits[0].replacement, "");
         assert!(diagnostic.fixes[1].safe);
+    }
+
+    #[test]
+    fn a_cache_gives_back_the_diagnostic_it_kept() {
+        let span = Span::new(FileId::new(3), 1, 4);
+        let edit = Edit {
+            span,
+            replacement: "f".into(),
+        };
+        let rewrite = Rewrite {
+            rule: "canonical.reference".into(),
+            safety: Safety::ProvenSafe,
+            costs: [Cost { tokens: 3, rank: 1 }, Cost { tokens: 1, rank: 0 }],
+            before: "fun".into(),
+        };
+        let plugin = codes::plugin("some-plugin", "L001").expect("a plugin's code");
+        for code in (codes::REGISTRY.iter().map(|info| info.code)).chain([plugin]) {
+            let mut kept = Diagnostic::new(code, Severity::Warning, "said")
+                .with_span(span)
+                .with_related(span, "here")
+                .with_incomplete(true)
+                .with_rewrite("write `f`".into(), edit.clone(), rewrite.clone());
+            let json = serde_json::to_string(&kept).expect("a diagnostic to keep");
+            let mut back: Diagnostic = serde_json::from_str(&json).expect("a kept diagnostic");
+            assert_eq!(back, kept);
+            let mut places = 0;
+            for d in [&mut kept, &mut back] {
+                d.each_span_mut(&mut |span| {
+                    places += 1;
+                    span.file = FileId::default();
+                });
+            }
+            assert_eq!(places, 6);
+            assert!(!format!("{back:?}").contains("FileId(3)"));
+        }
     }
 
     #[test]

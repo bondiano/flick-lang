@@ -79,6 +79,18 @@ suite "a file" {
     Test.check (Test.equal (None, None) (Option.map .steps s.run, Sim.first_other s))
   }
 
+  test "that cannot be read right after an edit leaves no run of the text before it" {
+    let edited = Sim.asking (Sim.edited (opened true))
+    let two = Sim.asking (Sim.open_file "b" edited)
+    let s = Sim.answer two.asked (Review.read "{\"refused\":\"no file\"}") two
+    Test.check (Test.equal ([false, true], 1) (files s, s.line))
+    Test.check (Test.equal (None, None) (Option.map .steps s.run, Sim.first_other s))
+    // an answer about the text as it is now makes it known again
+    let known = told "{\{run ["Ajar", "Ajar", "Shut"]},\{review true}}" s
+    let bad = told "{\"refused\":\"no file\"}" (Sim.open_file "b" known)
+    Test.check (Test.equal (Some 2) (Sim.first_other bad))
+  }
+
   test "opened before the answer about another one goes back to what was good" {
     let two = Sim.asking (Sim.open_file "a" started) |> Sim.open_file "b" |> Sim.asking
     let s = Sim.answer two.asked (Review.read "{\"refused\":\"no file\"}") two

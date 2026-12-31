@@ -482,3 +482,44 @@ fn a_fault_is_the_last_step() {
         .expect("a fault");
     insta::assert_snapshot!(told(&opened(&modules, asked(&file, unsettled, None))));
 }
+
+/// A program writes a fault by its name only.
+#[test]
+fn a_recorded_fault_is_that_of_the_machine() {
+    let faults = [
+        (
+            "-> stay emit Notified",
+            "-> stay raise Notify",
+            "StepsExceeded",
+        ),
+        (
+            "raise Save raise Notify",
+            "raise Save raise Notify raise Notify",
+            "QueueFull",
+        ),
+        ("microsteps = 4", "microsteps = 2", "StepsExceeded"),
+        (
+            "  on Open + Notify -> stay emit Notified\n",
+            "",
+            "EventRefused",
+        ),
+    ];
+    for (from, to, why) in faults {
+        let machine = changed(DESK, from, to);
+        let marks = |why: &str| {
+            let lines = vec![
+                run().remove(0),
+                turn(1, &event("Close { force = false }"), &refused(why)),
+                end(1, 1),
+            ];
+            let mut lines = of(&machine, lines);
+            // so only the view compares, and no check does
+            lines[0]["machine"]["digest"] = json!("another");
+            let found = opened(&[("Upload", &machine)], asked(&text(&lines), 0, None));
+            marked(&found)
+        };
+        assert_eq!(marks(why), [0; 0], "{why}");
+        assert_eq!(marks(&format!("Denied (Unsettled {why})")), [0; 0], "{why}");
+        assert_eq!(marks("Unhandled"), [1], "{why}");
+    }
+}

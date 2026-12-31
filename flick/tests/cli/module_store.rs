@@ -96,6 +96,30 @@ fn a_saved_module_serves_the_next_process_until_what_it_read_changes() {
     check("every saved module unreadable", 0, 2);
 }
 
+/// A module with a warning is saved with it: the next process checks
+/// nothing and says the same, at the same place.
+#[test]
+fn a_saved_module_says_its_warnings_again() {
+    let root = app("module-store-warnings");
+    let base = root.join("app/src/App/Base.fl");
+    fs::write(&base, format!("{BASE}\nlet unused = 1\n")).expect("write");
+    let said = |strict: bool| {
+        let args = ["check", "--warnings-as-errors"];
+        let (code, out, checked) = flick(&root, &args[..=usize::from(strict)]);
+        let report = out.split("Timings").next().unwrap_or("").to_owned();
+        (code, report, checked)
+    };
+    let (code, first, checked) = said(false);
+    assert_eq!((code, checked), (Some(0), 2), "{first}");
+    assert!(
+        first.contains("unused") && first.contains("Base.fl:"),
+        "{first}"
+    );
+    assert_eq!(said(false), (Some(0), first, 0));
+    let (code, strict, checked) = said(true);
+    assert_eq!((code, checked), (Some(1), 0), "{strict}");
+}
+
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn a_build_takes_the_modules_saved_with_their_ir() {

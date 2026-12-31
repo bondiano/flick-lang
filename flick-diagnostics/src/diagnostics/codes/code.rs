@@ -1,5 +1,7 @@
 //! Diagnostic code identity, formatting and plugin interning.
 use super::{REGISTRY, named};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fmt, str};
 
@@ -257,6 +259,21 @@ pub fn plugin(package: &str, code: &str) -> Option<Code> {
         area: Area::Plugin,
         number,
     })
+}
+
+/// As its spelling: the number of a plugin's code is of one process.
+impl Serialize for Code {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Code {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spelling = String::deserialize(deserializer)?;
+        (spelling.parse())
+            .map_err(|()| D::Error::custom(format_args!("no diagnostic code `{spelling}`")))
+    }
 }
 
 impl str::FromStr for Code {

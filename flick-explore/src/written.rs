@@ -63,9 +63,7 @@ pub fn written(
                 let why = given.refused.as_ref().filter(|why| writes(why));
                 Some(why.map_or_else(String::new, reason))
             }
-            Answer::QueueFull { .. } => Some(stopped("QueueFull")),
-            Answer::EventRefused { .. } => Some(stopped("EventRefused")),
-            Answer::StepsExceeded { .. } | Answer::Cycle { .. } => Some(stopped("StepsExceeded")),
+            fault => fault.refusal().map(stopped),
         };
         if let Some(why) = refused {
             line.push_str(" expect rejected");

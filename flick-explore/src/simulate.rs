@@ -31,12 +31,13 @@ pub const LONGEST: usize = 5_000;
 /// Nor is an input after steps that already have this many bytes of JSON.
 const LARGEST: usize = 4_000_000;
 
-/// Nor one after states and commands of so many parts, counted again in each
-/// step: a view may see nothing of them.
-pub(crate) const PARTS: usize = 400_000;
+/// Nor one after states and commands that take this much memory, counted again
+/// in each step: a view may see nothing of them.
+pub(crate) const HELD: usize = 40_000_000;
 
-pub(crate) fn parts_of(state: &Term, commands: &[Term]) -> usize {
-    state.size() + commands.iter().map(Term::size).sum::<usize>()
+/// How much of it a step takes.
+pub(crate) fn held(state: &Term, commands: &[Term]) -> usize {
+    state.bytes() + commands.iter().map(Term::bytes).sum::<usize>()
 }
 
 /// Runs the choices from the start of the model, up to the first that it
@@ -61,12 +62,12 @@ pub fn simulate(
         awaited: Vec::new(),
         steps: Vec::new(),
         size: 0,
-        parts: 0,
+        held: 0,
     };
     run.asks(0, &commands);
     let stopped = choices.iter().enumerate().find_map(|(i, choice)| match i {
         LONGEST.. => Some(Stopped::TooLong),
-        _ if run.size > LARGEST || run.parts >= PARTS => Some(Stopped::TooLong),
+        _ if run.size > LARGEST || run.held >= HELD => Some(Stopped::TooLong),
         _ => run.take(choice).err(),
     });
     let entered = match model {
@@ -102,8 +103,8 @@ struct Run<'m, 'r, 'a> {
     steps: Vec<Step>,
     /// How many bytes the steps have for whoever asked.
     size: usize,
-    /// How many parts their states and commands have.
-    parts: usize,
+    /// How much memory their states and commands take.
+    held: usize,
 }
 
 impl Run<'_, '_, '_> {
@@ -156,8 +157,8 @@ impl Run<'_, '_, '_> {
                 self.settle(of, &step.own.commands);
                 self.asks(self.steps.len() + 1, &step.own.commands);
             }
-            self.parts += parts_of(&self.state, &step.own.commands);
         }
+        self.held += held(&self.state, &step.own.commands);
         step.commands = texts(inputs, &step.own.commands);
         self.size += size(&step);
         self.steps.push(step);

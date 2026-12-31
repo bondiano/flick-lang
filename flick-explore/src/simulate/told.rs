@@ -130,6 +130,20 @@ pub enum Answer {
     },
 }
 
+impl Answer {
+    /// Why the machine did not take the input, as a program writes it: of a
+    /// fault it has only the name. None where there is nothing to write.
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        match self {
+            Answer::Accepted | Answer::Late { .. } => None,
+            Answer::Rejected { why } => Some(why),
+            Answer::QueueFull { .. } => Some("QueueFull"),
+            Answer::EventRefused { .. } => Some("EventRefused"),
+            Answer::StepsExceeded { .. } | Answer::Cycle { .. } => Some("StepsExceeded"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Inner {
     pub channel: Channel,

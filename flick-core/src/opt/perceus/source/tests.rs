@@ -519,7 +519,7 @@ fn memory_preflight_ignores_unused_builtins_and_rejects_reachable_requests_at_th
     let error = lower([&app, &device], &memory::Name::new("Device", "answer"))
         .expect_err("the VM cannot supply external RAM");
     assert!(
-        matches!(error, super::LowerError::Unsupported { form, span: at }
-        if form.contains("memory.external-ram") && at == span)
+        matches!(error, super::LowerError::Capability { name: "memory.external-ram", span: at }
+        if at == span)
     );
 }

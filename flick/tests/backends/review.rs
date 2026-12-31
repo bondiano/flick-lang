@@ -86,7 +86,7 @@ fn a_warning_only_refusal_is_fatal_and_preserves_old_files() {
 
 #[test]
 #[ignore = "requires just wasm-backends"]
-fn successful_component_test_diagnostics_do_not_skip_assertions_or_enter_the_cache() {
+fn successful_component_test_diagnostics_are_repeated_and_do_not_skip_assertions() {
     for case in ["Fixture.Warning", "Fixture.Note"] {
         let root = fixture(&format!("backend_test_{case}"), case);
         fs::create_dir_all(root.join("test")).expect("tests");
@@ -102,8 +102,8 @@ fn successful_component_test_diagnostics_do_not_skip_assertions_or_enter_the_cac
             );
             assert_eq!(
                 fs::read_dir(root.join(".flick/cache")).map_or(0, Iterator::count),
-                0,
-                "diagnostic results stay uncached"
+                1,
+                "the build is cached with what it said"
             );
         }
         let result = flick_in(
