@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use super::{Found, Scope};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::defs::Def;
-use crate::resolve::syntax::{Item, ItemKind};
 use crate::resolve::{Decl, Entity, Export, Hidden, Interface, Namespace};
+use crate::resolve::{Item, ItemKind};
 
 impl Scope<'_> {
     /// The interface the module's `exposing` list describes.

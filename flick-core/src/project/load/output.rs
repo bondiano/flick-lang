@@ -8,6 +8,8 @@ use std::sync::Arc;
 use flick_ir::{Exports, Initialization};
 use flick_plugin::ProjectionFact;
 
+#[cfg(not(slim))]
+use super::Tree;
 use super::{Loaded, Lowered};
 use crate::ir;
 #[cfg(feature = "native-project")]
@@ -26,8 +28,6 @@ use crate::resolve::ModuleSyntax;
 use crate::source::FileId;
 #[cfg(not(slim))]
 use crate::source::SourceMap;
-#[cfg(not(slim))]
-use crate::syntax::Parse;
 #[cfg(not(slim))]
 use crate::types::NativeOverrideEnv;
 
@@ -61,7 +61,7 @@ impl Root {
 pub(super) fn compiled(
     m: &Loaded,
     (ir, declarations, _, projections): Lowered,
-    interface: Interface,
+    interface: Arc<Interface>,
 ) -> Compiled {
     Compiled {
         name: m.name.clone(),
@@ -144,14 +144,14 @@ pub struct Compiled {
     pub ir: Arc<ir::Module>,
     /// Every top-level entity with its type, for the reference model.
     pub declarations: Arc<Interface>,
-    pub interface: Interface,
+    pub interface: Arc<Interface>,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
     /// Versioned target-facing facts projected by plugins for this module.
     pub projections: Vec<ProjectionFact>,
     /// The parsed tree of the unexpanded module, reused by target preflight.
     #[cfg(not(slim))]
-    pub(crate) parse: Option<Arc<Parse>>,
+    pub(crate) parse: Option<Arc<Tree>>,
     /// The module's header and import syntax, reused by target preflight.
     #[cfg(not(slim))]
     pub(crate) syntax: Option<Arc<ModuleSyntax>>,
@@ -160,7 +160,7 @@ pub struct Compiled {
 pub(super) fn collect_compiled(
     lowered: Option<Vec<Option<Lowered>>>,
     failed: bool,
-    interfaces: Vec<Option<Interface>>,
+    interfaces: Vec<Option<Arc<Interface>>>,
     modules: &[Loaded],
 ) -> Vec<Compiled> {
     match lowered {
@@ -188,7 +188,7 @@ pub(super) fn collect_compiled(
                             package: None,
                             exports: Exports::default(),
                         }),
-                        Arc::new(interface.clone()),
+                        Arc::clone(&interface),
                         Vec::new(),
                         Vec::new(),
                     ))

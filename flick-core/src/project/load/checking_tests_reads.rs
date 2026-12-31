@@ -1,7 +1,7 @@
 #[test]
-fn importers_share_the_cached_package_interface_across_edits() {
+fn an_unchanged_package_interface_serves_its_importers_across_edits() {
     let mut cache = ModuleCache::default();
-    let mut previous = None;
+    cache.explain(true);
     for items in ["1", "1, 2"] {
         let base = format!(
             "module A.Base exposing (x)\nimport List exposing (..)\nx : Int\nlet x = length [{items}]\n"
@@ -12,14 +12,13 @@ fn importers_share_the_cached_package_interface_across_edits() {
         );
         let (_, diagnostics) = analyzed(&host, Some(&mut cache));
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let imports = cache.cached_imports("List");
-        assert_eq!(imports.len(), 2);
-        assert!(Arc::ptr_eq(imports[0], imports[1]));
-        if let Some(kept) = &previous {
-            assert!(Arc::ptr_eq(kept, imports[0]));
+        for reader in ["Base", "Use"] {
+            let read = cache.interfaces_read(&format!("/p/src/A/{reader}.fl"));
+            assert!(read.contains(&"List".to_owned()), "{read:?}");
         }
-        previous = Some(Arc::clone(imports[0]));
     }
+    let checked = cache.reasons();
+    assert!(checked.contains(&("A.Use".into(), "reused".into())), "{checked:?}");
 }
 
 /// Lowering reads the implementation while the consumer of the imported
@@ -204,7 +203,7 @@ fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
     let mut cache = ModuleCache::default();
     cache.explain(true);
     #[cfg(feature = "native-project")]
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     for (other_type, other_value, hit) in [("Int", "1", false), ("String", "\"one\"", true)] {
         let base = format!(
             "module A.Base exposing (read, spare)\nread : Int\nlet read = 9\nspare : {other_type}\nlet spare = {other_value}\n"
@@ -217,8 +216,7 @@ fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
         assert_eq!(reused, hit, "{:?}", cache.reasons());
         #[cfg(feature = "native-project")]
         {
-            let mut store = ModuleCache::stored(memory_store("T06", &saved, &taken));
-            store.explain(true);
+            let mut store = ModuleCache::of_process("T06", &saved);
             assert_eq!(said(&host, Mode::Compile, Some(&mut store)), clean);
             assert_eq!(
                 store
@@ -252,9 +250,8 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         }
     }
 
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     let roots = [PathBuf::from("/p/src/Use.fl")];
-    let mut store_entries = Vec::new();
     for (selected, value, restored) in [("A", 1, false), ("B", 2, false), ("B", 2, true)] {
         let host = BranchHost {
             files: Memory(BTreeMap::from([
@@ -275,8 +272,7 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         };
         let mut sources = SourceMap::default();
         let project = library(&mut sources);
-        let mut cache = ModuleCache::stored(memory_store("T27", &saved, &taken));
-        cache.explain(true);
+        let mut cache = ModuleCache::of_process("T27", &saved);
         let warm = run(
             &host,
             &mut sources,
@@ -293,25 +289,10 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
                 .contains(&("Use".into(), "taken from the store".into())),
             restored
         );
-        let objects = saved.lock().expect("module store");
-        let mut selected_trace = false;
-        for (key, bytes) in objects.iter().filter(|(k, _)| k.ends_with("-i")) {
-            let obj: serde_json::Value = serde_json::from_slice(bytes).expect("stored module JSON");
-            if obj["interface"]["module"] != "Use" || store_entries.contains(key) {
-                continue;
-            }
-            let trace = obj["reads"].as_array().expect("ordered interface reads");
-            let modules: Vec<_> = trace
-                .iter()
-                .map(|record| record[0]["module"].as_str().expect("module name"))
-                .collect();
-            assert!(modules.contains(&selected), "{modules:?}");
-            let inactive = if selected == "A" { "B" } else { "A" };
-            assert!(!modules.contains(&inactive), "{modules:?}");
-            store_entries.push(key.clone());
-            selected_trace = true;
-        }
-        assert_eq!(selected_trace, !restored);
+        let modules = cache.interfaces_read("/p/src/Use.fl");
+        assert!(modules.contains(&selected.to_owned()), "{modules:?}");
+        let inactive = if selected == "A" { "B" } else { "A" };
+        assert!(!modules.contains(&inactive.to_owned()), "{modules:?}");
     }
 }
 

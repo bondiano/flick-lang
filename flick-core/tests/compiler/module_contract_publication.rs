@@ -141,7 +141,7 @@ fn late_solutions_reach_public_private_nested_and_parameterized_contracts() {
             .find(|module| module.name == "Probe")
             .expect("checked provider");
         for (interface, declarations) in [
-            (&module.interface, false),
+            (module.interface.as_ref(), false),
             (module.declarations.as_ref(), true),
         ] {
             let Form::ModuleContract { requirements } = &definition(interface, "S").form else {

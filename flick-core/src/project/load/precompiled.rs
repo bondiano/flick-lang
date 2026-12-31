@@ -19,9 +19,11 @@ use std::sync::Arc;
 use flick_plugin::ProjectionFact;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "native-project")]
+use super::checking::exported_digest;
 use super::{Compiled, Loader};
 #[cfg(feature = "native-project")]
-use super::{Loaded, Root, Virtual, module_path};
+use super::{Loaded, Root, Shared, Tree, Virtual, module_path};
 #[cfg(feature = "native-project")]
 use crate::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "native-project")]
@@ -33,15 +35,12 @@ use crate::project::cache::Key;
 use crate::project::packages::{Library, Packages};
 #[cfg(feature = "native-project")]
 use crate::project::{Host, Project};
+use crate::query::Fingerprint;
 use crate::resolve::Interface;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
 #[cfg(feature = "native-project")]
 use crate::source::{FileId, SourceMap};
-#[cfg(feature = "native-project")]
-use crate::syntax::cst::Node;
-#[cfg(feature = "native-project")]
-use crate::syntax::kind::SyntaxKind as K;
 #[cfg(feature = "native-project")]
 use crate::{resolve, syntax};
 
@@ -52,7 +51,9 @@ pub struct CachedModule {
     /// Its path under the source directory of its package.
     pub path: PathBuf,
     pub imports: Vec<String>,
-    pub interface: Interface,
+    pub interface: Arc<Interface>,
+    /// The digest of what importers read of the interface.
+    digest: Fingerprint,
     /// Every top-level entity with its type, for the reference model.
     declarations: Arc<Interface>,
     /// The IR with its spans in file 0; a run moves them to the module's file.
@@ -158,6 +159,12 @@ impl Precompiled {
         out
     }
 
+    /// The digest of the interface of the saved module `name`.
+    #[cfg(feature = "native-project")]
+    pub(super) fn digest_of(&self, name: &str) -> Option<Fingerprint> {
+        self.saved.get(name).map(|(_, module)| module.digest)
+    }
+
     /// The package of the saved module `name`.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn package_of(&self, name: &str) -> Option<&str> {
@@ -176,15 +183,6 @@ impl Precompiled {
         let (package, module) = self.saved.get(name)?;
         let (_, dir) = self.packages.get(package)?;
         Some(dir.join(&module.path))
-    }
-
-    /// The key of the package of the saved module `name`, which covers
-    /// everything its interface was checked from.
-    #[cfg(feature = "native-project")]
-    pub(super) fn key_of_saved(&self, name: &str) -> Option<&str> {
-        (self.saved.get(name))
-            .and_then(|(package, _)| self.packages.get(package))
-            .map(|(key, _)| key.as_str())
     }
 
     /// Whether the saved module `name` belongs to the package in `dir`.
@@ -328,6 +326,7 @@ fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
         name: compiled.name.clone(),
         path: compiled.path.strip_prefix(dir).ok()?.to_path_buf(),
         imports: compiled.imports.clone(),
+        digest: exported_digest(&compiled.interface),
         interface: compiled.interface.clone(),
         declarations: compiled.declarations.clone(),
         ir,
@@ -366,8 +365,8 @@ impl Loader<'_> {
         }
         let (_, module) = &self.precompiled.saved[name];
         let imports = module.imports.clone();
-        self.from_packages
-            .insert(name.to_owned(), module.interface.clone());
+        let interface = Shared::Counted(Arc::clone(&module.interface));
+        self.from_packages.insert(name.to_owned(), interface);
         self.precompiled.used.push(name.to_owned());
         for import in imports {
             self.find_in_packages(&import);
@@ -391,7 +390,7 @@ impl Loader<'_> {
             && !self.from_packages.contains_key(name)
             && let Some(builtin) = self.built_in_interface(name)
         {
-            self.from_packages.insert(name.to_owned(), builtin.clone());
+            (self.from_packages).insert(name.to_owned(), Shared::BuiltIn(builtin));
         }
     }
 
@@ -423,7 +422,7 @@ impl Loader<'_> {
                     .filter(|(m, name)| {
                         m.loader.is_some()
                             || self.precompiled.telling.contains(*name)
-                            || has_native_override(&m.parse.tree)
+                            || m.has_native_override()
                     })
                     .map(|(_, name)| name.as_str())
                     .collect();
@@ -500,17 +499,6 @@ impl Loader<'_> {
             });
         }
         out
-    }
-}
-
-#[cfg(feature = "native-project")]
-fn has_native_override(node: &Node) -> bool {
-    match node.kind {
-        K::NativeOverride => true,
-        K::SourceFile | K::InlineModuleDecl | K::RecGroup | K::Members | K::LetDecl => {
-            node.nodes().any(has_native_override)
-        }
-        _ => false,
     }
 }
 

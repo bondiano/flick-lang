@@ -1,0 +1,501 @@
+//! The check of a module as queries: what each finds is kept with what it
+//! read, so a later run checks only the modules whose reads are others.
+
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::super::shared::Shared;
+use super::facts::{
+    Before, CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting,
+    Shape, Site, Source, Untold, WORLD, alike, exported_digest,
+};
+use super::look::{Look, Owner};
+#[cfg(feature = "native-project")]
+use super::stored;
+use super::{
+    Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view,
+    reads as narrow,
+};
+use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
+
+type Read<'r, 'a> = Reads<'r, Checking<'a>>;
+
+/// The queries that say whether a run checked and lowered a module.
+pub(super) const CHECKED: &str = <Module as Query<Checking<'static>>>::NAME;
+pub(super) const LOWERED: &str = <Lowering as Query<Checking<'static>>>::NAME;
+
+/// Whether the keys of `query` are paths of modules.
+pub(super) fn by_path(query: &str) -> bool {
+    matches!(
+        query,
+        "source" | "file" | "shape" | "module" | "said" | "lowered"
+    )
+}
+
+pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
+    (Providers::new()
+        .with::<Source>()
+        .with::<File>()
+        .with::<Shape>())
+    .with::<Setting>()
+    .with::<Foreign>()
+    .with::<Owned>()
+    .with::<Site>()
+    .with::<Before>()
+    .with::<Outside>()
+    .with::<Item>()
+    .with::<Lemmas>()
+    .with::<Untold>()
+    .with::<Module>()
+    .with::<Said>()
+    .with::<Exported>()
+    .with::<Private>()
+    .with::<Named>()
+    .with::<Lowering>()
+}
+
+/// The check of the module at a path. What others read of it are queries of
+/// their own, so its answer only says whether it was checked again.
+pub(super) struct Module;
+
+impl<'a> Query<Checking<'a>> for Module {
+    type Value = Output;
+    const NAME: &'static str = "module";
+    const VERSION: u32 = 1;
+
+    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Output, Stopped> {
+        checked(reads, path)
+    }
+
+    fn fingerprint(_: &Output) -> Option<Fingerprint> {
+        None
+    }
+}
+
+/// Checks the module at `path`, reading what is around it through `reads`.
+fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
+    let checking = reads.context;
+    let loaded = checking.at(path);
+    reads.fingerprint::<Source>(path)?;
+    if !checking.stores() {
+        reads.fingerprint::<File>(path)?;
+    }
+    for label in [CONFIG, WORLD, MODE, PLUGINS] {
+        reads.fingerprint::<Setting>(label)?;
+    }
+    reads.fingerprint::<Foreign>(&checking.condition(loaded))?;
+    reads.fingerprint::<Shape>(path)?;
+    if checking.untold(loaded) {
+        reads.fingerprint::<Untold>("")?;
+    }
+    let look = Tracked {
+        reads,
+        path,
+        loaded,
+        named: narrow::value_names(loaded, checking.text_of(loaded)).is_some(),
+        stopped: Cell::new(None),
+    };
+    let output = checking.module(loaded, &look);
+    look.stopped.take().map_or(Ok(output), Err)
+}
+
+/// The answers of the graph, each of which it records as a read of the
+/// module that asks.
+struct Tracked<'r, 'a> {
+    reads: &'r Read<'r, 'a>,
+    path: &'r str,
+    loaded: &'r Loaded,
+    /// The module names all it takes of its imports.
+    named: bool,
+    /// The first request that got no answer, after which the check only
+    /// runs to its end.
+    stopped: Cell<Option<Stopped>>,
+}
+
+impl Tracked<'_, '_> {
+    fn or_stop<T>(&self, answer: Result<T, Stopped>) -> Option<T> {
+        match answer {
+            Ok(answer) => Some(answer),
+            Err(stopped) => {
+                self.stopped
+                    .set(Some(self.stopped.take().unwrap_or(stopped)));
+                None
+            }
+        }
+    }
+
+    fn imports(&self, name: &str) -> bool {
+        let syntax = &self.loaded.syntax;
+        (syntax.imports.iter())
+            .chain(&syntax.inline_imports)
+            .chain(&syntax.implicit)
+            .any(|import| import.module == name)
+    }
+
+    /// Whether the module `name` is checked by now, for one that does not
+    /// import it.
+    fn is_before(&self, name: &str) -> Result<bool, Stopped> {
+        if self.imports(name) {
+            return Ok(true);
+        }
+        let key = format!("{name}{SEP}{}", self.path);
+        Ok(*self.reads.get::<Before>(&key)?)
+    }
+
+    fn interface(&self, name: &str) -> Result<Option<Shared>, Stopped> {
+        if !self.is_before(name)? {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        if self.reads.context.cache.is_some_and(|cache| cache.stale) {
+            return Ok((*self.reads.peek::<Exported>(name)?).clone());
+        }
+        if self.named && self.imports(name) {
+            self.reads
+                .get::<Named>(&format!("{}{SEP}{name}", self.path))?;
+            // the docs and places in it are not of the time it was compared
+            return Ok((*self.reads.peek::<Exported>(name)?).clone());
+        }
+        Ok((*self.reads.get::<Exported>(name)?).clone())
+    }
+}
+
+impl Look for Tracked<'_, '_> {
+    fn exported(&self, name: &str) -> Option<Shared> {
+        let interface = self.or_stop(self.interface(name)).flatten()?;
+        Some(self.reads.context.placed_export(interface, &|owner| {
+            let owner = self.reads.peek::<Exported>(owner);
+            self.or_stop(owner)
+                .and_then(|interface| (*interface).clone())
+        }))
+    }
+
+    fn private(&self, name: &str) -> Option<Shared> {
+        let view = self.or_stop(self.reads.get::<Private>(name))?;
+        view.as_ref().clone().map(Shared::Counted)
+    }
+
+    fn owner(&self, name: &str) -> Option<Owner> {
+        (*self.or_stop(self.reads.get::<Owned>(name))?).clone()
+    }
+
+    fn loaded(&self, name: &str) -> Option<usize> {
+        let path = self.or_stop(self.reads.get::<Site>(name))?;
+        Some(self.reads.context.known.by_path[path.as_ref().as_ref()?])
+    }
+
+    fn source(&self, name: &str) -> Option<usize> {
+        let path = self.or_stop(self.reads.get::<Site>(name))?;
+        let path = path.as_ref().as_ref()?;
+        self.or_stop(self.reads.fingerprint::<Source>(path))?;
+        self.or_stop(self.reads.fingerprint::<File>(path))?;
+        Some(self.reads.context.known.by_path[path])
+    }
+
+    fn proof_item(&self, kind: ir::ProofLookup, module: &str, name: &str) {
+        let kind = match kind {
+            ir::ProofLookup::Value => "value",
+            ir::ProofLookup::Instance => "instance",
+        };
+        let key = format!("{kind}{SEP}{module}{SEP}{name}");
+        self.or_stop(self.reads.fingerprint::<Item>(&key));
+    }
+
+    fn proof_module(&self, name: &str) {
+        self.or_stop(self.reads.fingerprint::<Lemmas>(name));
+    }
+
+    fn untracked(&self) {
+        self.or_stop(self.reads.fingerprint::<Untold>(""));
+    }
+}
+
+/// What a check reported of its module, apart from why it was not lowered.
+pub(super) struct Said;
+
+pub(super) struct Report {
+    pub(super) diagnostics: Vec<Diagnostic>,
+    /// The file of the module, when another process may take the report.
+    #[cfg_attr(not(feature = "native-project"), expect(dead_code))]
+    kept: Option<FileId>,
+}
+
+impl<'a> Query<Checking<'a>> for Said {
+    type Value = Report;
+    const NAME: &'static str = "said";
+    const VERSION: u32 = 1;
+    const INLINE: bool = true;
+
+    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Report, Stopped> {
+        let output = reads.get::<Module>(path)?;
+        let diagnostics = output.diagnostics.clone();
+        let fails = diagnostics.iter().any(|d| d.severity == Severity::Error);
+        Ok(Report {
+            diagnostics,
+            kept: (!fails && output.refused.is_empty()).then(|| reads.context.at(path).file),
+        })
+    }
+
+    fn fingerprint(_: &Report) -> Option<Fingerprint> {
+        None
+    }
+
+    #[cfg(feature = "native-project")]
+    fn encode(value: &Report) -> Option<Vec<u8>> {
+        stored::encode_warnings(value.kept?, &value.diagnostics)
+    }
+
+    #[cfg(feature = "native-project")]
+    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Report> {
+        let file = checking.at(path).file;
+        Some(Report {
+            diagnostics: stored::decode_warnings(file, bytes)?,
+            kept: Some(file),
+        })
+    }
+}
+
+/// What importers see of a module, by its name.
+pub(super) struct Exported;
+
+impl<'a> Query<Checking<'a>> for Exported {
+    type Value = Option<Shared>;
+    const NAME: &'static str = "exported";
+    const VERSION: u32 = 1;
+    const COMPARED: bool = true;
+
+    fn run(reads: &Read<'_, 'a>, name: &str) -> Result<Option<Shared>, Stopped> {
+        match reads.get::<Site>(name)?.as_ref() {
+            Some(path) => {
+                let output = reads.get::<Module>(path)?;
+                Ok(Some(Shared::Counted(Arc::clone(&output.exported))))
+            }
+            None => Ok(reads.get::<Outside>(name)?.interface.clone()),
+        }
+    }
+
+    fn same(before: &Option<Shared>, now: &Option<Shared>) -> bool {
+        alike(before.as_ref(), now.as_ref())
+    }
+
+    fn fingerprint(value: &Option<Shared>) -> Option<Fingerprint> {
+        Some(match value {
+            None => Fingerprint::of(b"absent"),
+            Some(Shared::BuiltIn(_)) => Fingerprint::of(b"built-in"),
+            Some(Shared::Counted(interface)) => exported_digest(interface),
+        })
+    }
+
+    #[cfg(feature = "native-project")]
+    fn encode(value: &Option<Shared>) -> Option<Vec<u8>> {
+        match value {
+            Some(Shared::Counted(interface)) => serde_json::to_vec(&**interface).ok(),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "native-project")]
+    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Shared>> {
+        serde_json::from_slice::<Interface>(bytes)
+            .ok()
+            .map(|interface| Some(interface.into()))
+    }
+}
+
+/// All that a module declares, for its test companion and for a REPL that
+/// works inside it.
+pub(super) struct Private;
+
+impl<'a> Query<Checking<'a>> for Private {
+    type Value = Option<Arc<Interface>>;
+    const NAME: &'static str = "private";
+    const VERSION: u32 = 1;
+    const COMPARED: bool = true;
+
+    fn run(reads: &Read<'_, 'a>, name: &str) -> Result<Option<Arc<Interface>>, Stopped> {
+        match reads.get::<Site>(name)?.as_ref() {
+            Some(path) => {
+                let output = reads.get::<Module>(path)?;
+                Ok(Some(Arc::new(private_view(&output))))
+            }
+            None => Ok(reads.get::<Outside>(name)?.private.clone()),
+        }
+    }
+
+    fn same(before: &Option<Arc<Interface>>, now: &Option<Arc<Interface>>) -> bool {
+        let shared = |view: &Option<Arc<Interface>>| view.clone().map(Shared::Counted);
+        alike(shared(before).as_ref(), shared(now).as_ref())
+    }
+
+    fn fingerprint(value: &Option<Arc<Interface>>) -> Option<Fingerprint> {
+        Some(match value {
+            None => Fingerprint::of(b"absent"),
+            Some(view) => exported_digest(view),
+        })
+    }
+
+    #[cfg(feature = "native-project")]
+    fn encode(value: &Option<Arc<Interface>>) -> Option<Vec<u8>> {
+        serde_json::to_vec(value.as_deref()?).ok()
+    }
+
+    #[cfg(feature = "native-project")]
+    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Arc<Interface>>> {
+        serde_json::from_slice(bytes).ok().map(Some)
+    }
+}
+
+/// [`Exported`] for a module that names all it takes of it, by the path of
+/// that module and the name of the import: the types of other values do not
+/// tell two answers apart.
+pub(super) struct Named;
+
+impl<'a> Query<Checking<'a>> for Named {
+    type Value = Option<Shared>;
+    const NAME: &'static str = "named";
+    const VERSION: u32 = 1;
+    const COMPARED: bool = true;
+
+    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<Option<Shared>, Stopped> {
+        let (path, name) = key.split_once(SEP).expect("a path and a name");
+        reads.fingerprint::<Source>(path)?;
+        reads.fingerprint::<Shape>(path)?;
+        let whole = (*reads.get::<Exported>(name)?).clone();
+        let loaded = reads.context.at(path);
+        let names = narrow::value_names(loaded, reads.context.text_of(loaded));
+        let narrow = (whole.as_ref().zip(names.as_ref()))
+            .and_then(|(whole, names)| narrow::project(whole, names))
+            .map(Shared::from);
+        Ok(narrow.or(whole))
+    }
+
+    fn same(before: &Option<Shared>, now: &Option<Shared>) -> bool {
+        alike(before.as_ref(), now.as_ref())
+    }
+
+    fn fingerprint(value: &Option<Shared>) -> Option<Fingerprint> {
+        Some(match value {
+            None => Fingerprint::of(b"absent"),
+            Some(interface) => exported_digest(interface),
+        })
+    }
+}
+
+/// The IR of a module, where both the graph and the run that finishes it
+/// find it: the run takes it out to change it, and puts it back.
+#[derive(Default)]
+pub(in crate::project::load) struct Kept(Mutex<Option<Arc<ir::Module>>>);
+
+impl Kept {
+    pub(super) fn new(ir: Option<Arc<ir::Module>>) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(ir)))
+    }
+
+    pub(super) fn get(&self) -> Option<Arc<ir::Module>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn put(&self, ir: Option<Arc<ir::Module>>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ir;
+    }
+
+    /// Applies `edit` to `ir`, the IR of a run. When `kept` holds that same
+    /// IR, it is edited in place, not copied, and `kept` holds the edited
+    /// one; `edit` must then leave IR it already edited as it is, so a later
+    /// run that reuses it sees the same IR.
+    pub(in crate::project::load) fn edit(
+        kept: Option<&Self>,
+        ir: &mut Arc<ir::Module>,
+        edit: impl FnOnce(&mut ir::Module),
+    ) {
+        let same = |kept: &&Self| kept.get().is_some_and(|kept| Arc::ptr_eq(&kept, ir));
+        let Some(kept) = kept.filter(same) else {
+            return edit(Arc::make_mut(ir));
+        };
+        // the reference of the graph goes first, so `make_mut` finds `ir` unshared
+        kept.put(None);
+        edit(Arc::make_mut(ir));
+        kept.put(Some(Arc::clone(ir)));
+    }
+}
+
+/// The module at a path, lowered. A run asks for it only while no error
+/// stops it from lowering.
+pub(super) struct Lowering;
+
+pub(super) struct Body {
+    #[cfg_attr(not(feature = "native-project"), expect(dead_code))]
+    pub(super) file: FileId,
+    pub(super) ir: Arc<Kept>,
+    /// Every top-level entity with its type, for the reference model.
+    pub(super) declarations: Arc<Interface>,
+    /// The proofs it declares, which a proof of an importer replays.
+    pub(super) proofs: Vec<ir::Proven>,
+    pub(super) projections: Vec<flick_plugin::ProjectionFact>,
+    /// Why it was not lowered.
+    pub(super) refused: Vec<Diagnostic>,
+}
+
+impl Body {
+    pub(super) fn of(file: FileId, output: &Output) -> Self {
+        Self {
+            file,
+            ir: Arc::clone(&output.kept),
+            declarations: Arc::clone(&output.declarations),
+            proofs: output.proofs.clone(),
+            projections: output.projections.clone(),
+            refused: output.refused.clone(),
+        }
+    }
+}
+
+impl<'a> Query<Checking<'a>> for Lowering {
+    type Value = Body;
+    const NAME: &'static str = "lowered";
+    const VERSION: u32 = 1;
+
+    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Body, Stopped> {
+        let file = reads.context.at(path).file;
+        let output = reads.get::<Module>(path)?;
+        if output.lowering {
+            return Ok(Body::of(file, &output));
+        }
+        // it was checked by a run that did not lower
+        checked(reads, path).map(|output| Body::of(file, &output))
+    }
+
+    fn fingerprint(_: &Body) -> Option<Fingerprint> {
+        None
+    }
+
+    #[cfg(feature = "native-project")]
+    fn encode(value: &Body) -> Option<Vec<u8>> {
+        stored::encode_body(value)
+    }
+
+    #[cfg(feature = "native-project")]
+    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Body> {
+        stored::decode_body(checking.at(path).file, bytes)
+    }
+}
+
+impl Checking<'_> {
+    /// The IR this run has of a module, its own or one checked before.
+    pub(super) fn lowered(&self, name: &str) -> Option<&ir::Module> {
+        (self.by_name.get(name))
+            .and_then(|&i| self.known.ir[i].get().map(|ir| &**ir))
+            .or_else(|| self.precompiled.ir(name))
+    }
+
+    /// The proofs of a module this run lowered.
+    pub(super) fn proofs_of(&self, name: &str) -> Option<&[ir::Proven]> {
+        let &i = self.by_name.get(name)?;
+        self.known.ir[i].get()?;
+        self.known.outputs[i]
+            .get()
+            .map(|output| output.proofs.as_slice())
+    }
+}

@@ -25,6 +25,14 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
+- An edit in a large project checks less. A module is checked again only when
+  something its check read has changed, so a new module or an edit of
+  `flick.toml` that no check reads leaves the rest alone, and an undone edit
+  takes its earlier result. In a project of 22k lines `flick check` after an
+  edit in a function body takes about 70 ms, not 160.
+  [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
+  read that differs. The old `modules/` directory of the user cache is no longer
+  used and can be deleted.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
@@ -51,6 +59,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
 - `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
+- `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
+  read and change at once, each operation in one step for all of them.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.

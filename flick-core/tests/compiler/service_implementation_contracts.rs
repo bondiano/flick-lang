@@ -64,7 +64,7 @@ fn private_service_implementation_contract_round_trips_without_an_error_marker()
         let encoded = iface::write(interface).expect("publishable interface");
         assert_eq!(
             iface::read(encoded.as_bytes(), "Probe"),
-            Ok(interface.clone())
+            Ok(interface.as_ref().clone())
         );
     }
 }
@@ -129,7 +129,7 @@ fn implementation_headers_preserve_service_parameter_kinds_and_alias_saturation(
         let encoded = iface::write(&module.interface).expect("publishable interface");
         assert_eq!(
             iface::read(encoded.as_bytes(), &module.name),
-            Ok(module.interface)
+            Ok(module.interface.as_ref().clone())
         );
     }
     // The argument's kind is correct here: only the real alias saturation

@@ -70,7 +70,7 @@ fn check_file_with(
         path: PathBuf::from(&sources.get(file).path),
         file,
         root: Root::Other(None),
-        parse: Arc::new(parse),
+        parse: Arc::new(parse.into()),
         syntax,
         name: name.clone(),
         expansion: expansion.map(Arc::new),
@@ -118,6 +118,7 @@ fn check_file_with(
     let plugin_attributes: Arc<[types::PluginAttribute]> = Arc::from([]);
     #[cfg(not(slim))]
     let package_when = BTreeMap::new();
+    let known = Known::new(&modules, &[vec![0]], HashSet::new(), HashSet::new());
     let checking = Checking {
         modules: &modules,
         sources,
@@ -131,7 +132,8 @@ fn check_file_with(
         #[cfg(not(slim))]
         own_package_when: None,
         lower: false,
-        lowered: &[],
+        lower_failed: false,
+        whole: Whole::Proving,
         #[cfg(all(feature = "ide", not(slim)))]
         observe_proofs: false,
         proving: prove_contracts,
@@ -139,10 +141,9 @@ fn check_file_with(
         selected: None,
         all_contracted: &all_contracted,
         keeps_verdicts: false,
-        checked_contracts: &[],
         cached_ir: CachedIr::Dropped,
         lower_packages_only: false,
-        unloaded: &HashSet::new(),
+        known: &known,
         precompiled: &precompiled,
         cache: None,
         watching: &watching,
@@ -163,8 +164,9 @@ fn check_file_with(
             })
             .cloned()
     };
-    let output = checking.check(&modules[0], &builtin, &builtin);
+    let output = checking.check(&modules[0], &Plain(&checking), &builtin, &builtin);
     let mut diagnostics = output.diagnostics;
+    diagnostics.extend(output.refused);
     super::unknown::official_qualifiers(
         &modules[0].parse.tree,
         file,
