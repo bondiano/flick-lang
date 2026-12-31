@@ -6,6 +6,7 @@ use std::iter;
 use flick_backend_support::Known;
 use flick_ir::{IrType, Lang, Stage};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{call, closure, signature};
@@ -14,7 +15,7 @@ use super::layout::{call, closure, signature};
 /// type: parameters taken together (always one per stage from `FunRepr::of_depth`
 /// so curried stage evaluation order and defects are preserved), whether the
 /// final stage of this group runs effects, and the optional typed Go return type.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct FunRepr {
     pub(super) params: Vec<Option<GoType>>,
     pub(super) effectful: bool,

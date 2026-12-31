@@ -96,8 +96,9 @@ impl BackendUnits for Javascript {
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>> {
-        plan::plan(request, summaries)
+        plan::plan(request, summaries, inputs)
     }
 
     fn emit(
@@ -181,7 +182,11 @@ fn emit(
         }
     }
     known_paths(&needs, &data.paths)?;
-    Ok(EmittedUnit { artifacts, needs })
+    Ok(EmittedUnit {
+        artifacts,
+        needs,
+        report: Vec::new(),
+    })
 }
 
 /// The path of a module the facts leave out would be a guess.

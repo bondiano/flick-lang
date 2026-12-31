@@ -39,3 +39,4 @@ impl Guest for Component {
 export_component!(Component);
 flick_backend::export_commands!(Component, Go);
 flick_backend::export_session!(Component, Go);
+flick_backend::export_units!(Component, Go, Imports);

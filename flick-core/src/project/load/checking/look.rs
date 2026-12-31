@@ -201,13 +201,15 @@ impl Checking<'_> {
         seen.then_some(raw)
     }
 
-    /// What the module exports, as [`Checking::placed`], once for its readers.
+    /// What the module `name` exports, as [`placed`], once for its readers. The
+    /// interface of a lexical scope calls itself as the module it is a part of.
     pub(super) fn placed_export(
         &self,
+        name: &str,
         interface: Shared,
         exported: &dyn Fn(&str) -> Option<Shared>,
     ) -> Shared {
-        match self.by_name.get(&interface.module) {
+        match self.by_name.get(name) {
             Some(&i) if re_exports(&interface) => Shared::Counted(Arc::clone(
                 self.known.placed[i].get_or_init(|| placed(interface.into_counted(), exported)),
             )),

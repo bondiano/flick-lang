@@ -3,6 +3,7 @@
 use std::slice;
 
 use flick_core::ir::memory::Name;
+use flick_vm_alloc::note_loaded;
 
 use super::load::restore_standalone_persistent;
 use super::{ImageError, VmImage};
@@ -295,6 +296,7 @@ fn prepare_image_bytecode(
     };
     verify_bytecode(&bytecode)
         .map_err(|err| ImageError::Sandbox(SandboxError::BytecodeVerification(err)))?;
+    note_loaded();
     Ok(bytecode)
 }
 

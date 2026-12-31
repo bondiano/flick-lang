@@ -21,7 +21,7 @@ use flick_vm_core::causes::StepFailure;
 use flick_vm_core::charge_fuel_u64 as charge;
 use flick_vm_core::debug::{
     DebugContinuation, DebugFrame, DebugHandler, DebugRun, DebugSnapshot, DebugValue, FrameNames,
-    Site, StopReason, preview,
+    FrameValue, Site, StopReason, preview,
 };
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
@@ -49,7 +49,7 @@ use flick_vm_stdlib::ffi_abi::{
 use flick_vm_stdlib::foreign_bridge::ForeignBridge;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_vm_stdlib::foreign_bridge::default_host_runtime;
-use flick_vm_stdlib::format::render_value;
+use flick_vm_stdlib::format::{render_value, view_value};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::runtime::coop::{HOST_CTX_KEY, MEMO_REF_KEY};
 use flick_vm_stdlib::runtime::{coop as std_coop, layers as std_layers};
