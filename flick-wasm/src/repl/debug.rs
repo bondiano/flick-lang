@@ -26,7 +26,7 @@ fn result_type(ty: &Type) -> Option<&Type> {
 #[wasm_bindgen]
 impl ReplSession {
     /// Parses `input` as a debugger command for the VM and names the module
-    /// of a function `:break` names: `null` when it is another command,
+    /// of a function or a machine `:break` names: `null` when it is another command,
     /// `{ ok: true, input }` with the command the VM runs, or `{ ok: false,
     /// message }`.
     #[must_use]
@@ -41,6 +41,11 @@ impl ReplSession {
                 let module = (self.session.value_module(&name))
                     .ok_or_else(|| format!("no function `{name}` in scope"))?;
                 Ok(format!(":break {module}.{name}"))
+            }
+            DebugCommand::Break(BreakTarget::Machine { module, refused }) => {
+                let module = self.session.resolve_module_name(&module);
+                let refused = if refused { " refused" } else { "" };
+                Ok(format!(":break machine {module}{refused}"))
             }
             // The browser loads no files, so no line has code.
             DebugCommand::Break(BreakTarget::Line { file, .. }) => {

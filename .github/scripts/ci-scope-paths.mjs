@@ -54,6 +54,7 @@ export const CORE_FEATURE_CRATES = new Set([
 ]);
 
 export const VM_FEATURE_CRATES = new Set([
+  "flick-vm-alloc",
   "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-stdlib",
@@ -161,6 +162,7 @@ const PLUGIN_EXTRA_CRATES = new Set([
 
 const MEMORY_CRATES = new Set([
   "flick-ir",
+  "flick-vm-alloc",
   "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-engine",
