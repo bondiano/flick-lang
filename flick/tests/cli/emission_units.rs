@@ -9,7 +9,7 @@ mod go;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use common::project;
 
@@ -65,7 +65,8 @@ fn app(name: &str) -> PathBuf {
 }
 
 /// What `--timings` counted of the emission, by the end of its label, and how
-/// often the build read the whole built-in library.
+/// often the build read the whole built-in library and generated the whole
+/// program.
 type Counts = BTreeMap<String, u64>;
 
 type Files = BTreeMap<PathBuf, Vec<u8>>;
@@ -83,17 +84,20 @@ fn build(root: &Path, cache: &str) -> (Files, Counts) {
     build_with(root, cache, &[])
 }
 
-fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
-    let app = root.join("app");
-    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+fn run(root: &Path, cache: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(["build", "--profile", "debug", "--timings"])
         .args(args)
         .args(["--diagnostics", "json"])
-        .current_dir(&app)
+        .current_dir(root.join("app"))
         .env("XDG_CACHE_HOME", root.join(cache))
         .env_remove("FLICK_STORE")
         .output()
-        .expect("flick runs");
+        .expect("flick runs")
+}
+
+fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
+    let out = run(root, cache, args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     let timings: serde_json::Value = (stderr.lines())
@@ -106,11 +110,21 @@ fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
             Some((label.to_owned(), c["count"].as_u64()?))
         })
         .collect();
-    let whole = (timings["phases"].as_array().into_iter().flatten())
-        .filter(|p| p["label"] == "built-in modules read from indexed cache");
-    counts.insert("library reads".into(), whole.count() as u64);
+    let phases = |label: &str| {
+        let all = timings["phases"].as_array().into_iter().flatten();
+        let named = all.filter(|p| p["label"].as_str().is_some_and(|l| l.starts_with(label)));
+        named.count() as u64
+    };
+    let reads = phases("built-in modules read from indexed cache");
+    counts.insert("library reads".into(), reads);
+    counts.insert("generations".into(), phases("backend generate #1 ("));
+    (written(root), counts)
+}
+
+/// The files of the last build of `root/app`.
+fn written(root: &Path) -> Files {
     let mut files = BTreeMap::new();
-    let mut dirs = vec![app.join("dist")];
+    let mut dirs = vec![root.join("app/dist")];
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(&dir).expect("the output") {
             let path = entry.expect("an entry").path();
@@ -122,7 +136,7 @@ fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
             }
         }
     }
-    (files, counts)
+    files
 }
 
 #[test]
@@ -186,6 +200,61 @@ fn a_damaged_pack_is_made_again() {
     assert_eq!(again, cold);
     assert_eq!(
         differing(&files, &build(&root, "clean").0),
+        Vec::<PathBuf>::new()
+    );
+}
+
+#[test]
+fn an_edit_is_one_unit_for_one_backend_and_the_program_for_another() {
+    let root = app("emission-units-two-sizes");
+    let write = |file: &str, text: &str| {
+        fs::write(root.join("app/src/App").join(file), text).expect("write");
+    };
+    let base = BASE.replace("Float", "Int").replace(".0", "");
+    write("Base.fl", &base);
+    let main = MAIN.split("import App.Other").next().expect("the start");
+    write(
+        "Main.fl",
+        &format!("{main}\nmain : Unit -> Unit\nlet main () =\n  let _ = twice x\n  ()\n"),
+    );
+    // how many units and how many whole programs a build emitted
+    let emitted = |target: &str, cache: &str| {
+        let (files, counts) = build_with(&root, cache, &["--target", target]);
+        let units = counts.get("units emitted").copied();
+        (files, (units, counts["generations"]))
+    };
+    let (_, (units, whole)) = emitted("js", "cache");
+    assert!(units.is_some_and(|units| units > 1) && whole == 0);
+    // another target has actions of its own, and leaves those of the first
+    assert_eq!(emitted("wasm", "cache").1, (None, 1));
+    assert_eq!(emitted("js", "cache").1, (None, 0));
+
+    write("Base.fl", &base.replace("n * 2", "n * 3"));
+    for (target, ran) in [("js", (Some(1), 0)), ("wasm", (None, 1))] {
+        let (files, counted) = emitted(target, "cache");
+        assert_eq!(counted, ran, "{target}");
+        let (clean, _) = emitted(target, "clean");
+        assert_eq!(differing(&files, &clean), Vec::<PathBuf>::new());
+    }
+}
+
+#[test]
+fn a_unit_that_fails_leaves_the_build_before_it() {
+    let root = app("emission-units-failing");
+    let (before, _) = build(&root, "cache");
+    let base = root.join("app/src/App/Base.fl");
+    fs::write(&base, BASE.replace("n * 2.0", "n * 3.0")).expect("write");
+    // the other units are kept, so only the edited one has work to run out of
+    let out = run(&root, "cache", &["--backend-fuel", "1"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("ran out of its fuel"), "{stderr}");
+    assert_eq!(differing(&written(&root), &before), Vec::<PathBuf>::new());
+
+    let (after, counts) = build(&root, "cache");
+    assert_eq!(counts["units emitted"], 1);
+    assert_eq!(
+        differing(&after, &build(&root, "clean").0),
         Vec::<PathBuf>::new()
     );
 }
