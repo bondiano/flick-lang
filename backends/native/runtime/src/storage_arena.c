@@ -381,6 +381,7 @@ static flick_par_bufpool_t *make_bufpool_on(
     p->slots = (flick_par_abuf_t **)calloc((size_t)slot_count, sizeof(flick_par_abuf_t *));
     p->holders = (void **)calloc((size_t)slot_count, sizeof(void *));
     p->zero_on_return = (uint8_t *)calloc((size_t)slot_count, sizeof(uint8_t));
+    if (p->slots == NULL || p->holders == NULL || p->zero_on_return == NULL) abort();
     FLICK_RECORD_TAKEN(bufpool_bytes(p));
     for (int32_t k = 0; k < slot_count; ++k) {
         flick_par_abuf_t *sl = arena_buffer_in_locked(a, spec, elem_count, fill_bits);
