@@ -41,7 +41,9 @@ use crate::plugin::{first_party, metadata as plugin_metadata};
 use crate::project::builtins::builtin_modules_of;
 use crate::project::config::Checked;
 use crate::project::{COMPANIONS, Project, ReplSchemes, companion_of};
-use crate::query::{Graph, Ran};
+#[cfg(feature = "native-project")]
+use crate::query::Values;
+use crate::query::{Gave, Graph, Ran};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
 use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
@@ -55,12 +57,16 @@ include!("checking_file.rs");
 
 #[cfg(test)]
 mod declaration_reference_tests;
+#[cfg(feature = "native-project")]
+mod deps;
 mod facts;
 mod graph;
 mod look;
 mod order;
 mod queries;
 mod reads;
+#[cfg(feature = "native-project")]
+mod report;
 mod run;
 #[cfg(feature = "native-project")]
 mod shared_packages;
@@ -69,15 +75,19 @@ mod stored;
 mod world;
 
 #[cfg(feature = "native-project")]
+pub use deps::{Asked, Dependencies, dependencies};
+#[cfg(feature = "native-project")]
 pub(super) use facts::exported_digest;
 pub(super) use graph::levels;
 use look::{Known, Look, Plain};
 pub(super) use queries::Kept;
-use run::Whole;
 #[cfg(feature = "native-project")]
-pub use stored::ModuleStore;
+pub use report::{CheckReport, InterfaceChange, QueryCount, Question, Renewed};
+use run::Whole;
 #[cfg(all(test, feature = "native-project"))]
 pub(super) use stored::Saved;
+#[cfg(feature = "native-project")]
+pub use stored::{ModuleStore, graphs_of};
 
 /// The output of checking each module in earlier runs, reused while the
 /// module's text, the interfaces of its imports and the configuration stay
@@ -107,6 +117,8 @@ pub struct ModuleCache {
     /// explain: comparing a whole key again on each miss is no work an
     /// editor's run should do for nothing.
     reasons: Vec<(String, Reason)>,
+    #[cfg(feature = "native-project")]
+    report: Option<CheckReport>,
     explain: bool,
     /// Set while a run works, it ends that run early.
     stop: Option<Arc<AtomicBool>>,

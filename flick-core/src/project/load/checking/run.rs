@@ -10,7 +10,7 @@ use super::look::{self, Known, Look, Plain};
 use super::queries::{self, Body};
 #[cfg(feature = "native-project")]
 use super::shared_packages::{self, SharedPackages};
-use super::{CachedIr, Checking, Output, private_view, reasons, viewed};
+use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::parallel::parallel;
@@ -42,6 +42,10 @@ impl Loader<'_> {
             .collect();
         let viewed = viewed(&self.modules, &self.repl_private_access);
         let known = Known::new(&self.modules, &levels, unloaded, viewed);
+        #[cfg(feature = "native-project")]
+        if let Some(cache) = &mut self.cache {
+            cache.report = None;
+        }
         // the graph of a program has no circles, and one search is no question
         // another run asks
         let mut graph = (self.cache.as_deref_mut())
@@ -62,6 +66,10 @@ impl Loader<'_> {
                 first = Some(shared);
                 graph
             });
+        }
+        #[cfg(feature = "native-project")]
+        if let Some(graph) = &mut graph {
+            graph.explains = self.cache.as_deref().is_some_and(|cache| cache.explain);
         }
         let engine = graph
             .as_mut()
@@ -109,18 +117,14 @@ impl Loader<'_> {
         if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
             #[cfg(feature = "native-project")]
             if let (Some(store), Some(name)) = (&cache.store, name)
-                && graph.answered()
+                && (first.is_some() || graph.answered())
             {
                 (store.save)(&name, &graph.save());
                 if let Some(shared) = first {
                     shared.tell(store, &name);
                 }
             }
-            cache.reasons = if cache.explain {
-                reasons(&graph, &self.modules, cache.stores())
-            } else {
-                Vec::new()
-            };
+            cache.tell(&graph, &self.modules);
             cache.graph = graph;
         }
         Resolved { exported, entry }

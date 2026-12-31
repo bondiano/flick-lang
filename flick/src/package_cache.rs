@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
-use crate::{builtins, fetch, saved, toolchain};
+use crate::{builtins, fetch, saved, timings, toolchain};
 use graphs::Graphs;
 
 mod graphs;
@@ -142,11 +142,20 @@ fn with_modules_at<R>(
     result
 }
 
+/// What the last run on the project at `root` recorded of its checks.
+pub fn last_graph(root: &Path) -> Option<Vec<u8>> {
+    let saved = Saved::new()?;
+    Graphs::new(&saved.root, &saved.fingerprint).last_of(root)
+}
+
 /// Says for `--timings` what the run did with each module of the project;
 /// a cache records that only while someone listens.
 fn explain(cache: &ModuleCache) {
     for (module, reason) in cache.reasons() {
         debug!(module = %module, reason = %reason, "module cache");
+    }
+    if let Some(report) = cache.report() {
+        timings::check(report.clone());
     }
 }
 

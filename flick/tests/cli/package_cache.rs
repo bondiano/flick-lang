@@ -441,7 +441,7 @@ fn the_declarations_of_a_saved_library_keep_its_docs() {
 }
 
 /// The files under `dir` with their contents, by relative path.
-fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(at) = pending.pop() {

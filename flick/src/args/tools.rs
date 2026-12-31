@@ -472,6 +472,9 @@ pub enum Representation {
     /// The state machine of the module as JSON: its graph, its digest and its
     /// rules, with the code no checker reads.
     Machine,
+    /// What the last check of the module read, and what reads it, as JSON.
+    /// Checks nothing.
+    Deps,
     Variance,
     Mapping,
     /// Inspect a recorded CBOR `flick.vm-profile` v1 file as deterministic JSON.
