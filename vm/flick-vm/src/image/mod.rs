@@ -13,6 +13,7 @@ pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 mod plugins;
+mod prepared;
 mod save;
 mod services;
 #[cfg(test)]
@@ -50,6 +51,7 @@ pub use plugins::{
     execute_sandboxed_image_main_native_with_plugins, execute_sandboxed_image_main_with_plugins,
     link_image_plugins, load_image_plugins,
 };
+pub use prepared::{PREPARED_MAGIC, PreparedImage};
 pub(crate) use save::prepare_counted;
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
@@ -57,6 +59,7 @@ pub use save::{
 };
 pub use tier_run::{
     execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
+    execute_prepared_image, execute_prepared_image_measured,
     execute_sandboxed_image_main_engine_with_sink,
     execute_sandboxed_image_main_engine_with_sink_measured,
     execute_sandboxed_image_main_native_with_sink,

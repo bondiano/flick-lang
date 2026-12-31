@@ -44,11 +44,16 @@ pub(super) const fn is_covered_op(op: BinOp) -> bool {
     matches!(op, BinOp::Arith(_, Num::BigInt))
 }
 
+/// Whether `text` is a number. A file may hold code that no checker read.
+pub(super) fn is_number(text: &str) -> bool {
+    bigint_text(text).is_ok()
+}
+
 /// Whether `instr` makes a `BigInt` or the text of one.
-pub(super) const fn makes_big(instr: &Instr) -> bool {
+pub(super) fn makes_big(instr: &Instr) -> bool {
     match instr {
-        Instr::BigInt { .. }
-        | Instr::Neg {
+        Instr::BigInt { value, .. } => is_number(value),
+        Instr::Neg {
             num: Num::BigInt, ..
         } => true,
         Instr::Binary { op, .. } | Instr::Compute { op, .. } => is_covered_op(*op),
@@ -91,7 +96,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 }
 
 fn literal(text: &str) -> String {
-    bigint_text(text).expect("the checker read the digits")
+    bigint_text(text).expect("a covered literal is a number")
 }
 
 /// Leaves what `arith` gives for the numbers in `s_i64_0` and `s_i64_1`.

@@ -16,7 +16,7 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 | - | - |
 | `flick run --target vm [--runtime <name>] [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). In `dev`, links [VM plugins](#vm-plugins) from dependencies or bundled inside `.fvm` images (including with `--attach`). Capability flags restrict both source and `.fvm` runs. |
 | `flick test --target vm [--runtime <name>] [--vm-tier <tier>] [--native on\|off] [test flags]` | Executes project tests (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process, linking one instance of each package [VM plugin](#vm-plugins) per test run under the configured capability flags, and checks for zero leaked heap slots and host handles after every suite. |
-| `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`) embedding any verified `[package] vm-plugin` components in `dev`, or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
+| `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [--prepared] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`) embedding any verified `[package] vm-plugin` components in `dev`, with `--prepared` also a [prepared image](#prepared-images-fvb) of each, or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
 | `flick doctor --target vm` | Reports built-in VM availability and the default tier without checking Node.js or Go. |
 | `flick repl [--runtime <name>] [--vm-tier reference]` | Runs an interactive session on the in-process VM (on Reference, the only tier the REPL runs) or attaches to a running VM process with `--attach [addr]`. |
 
@@ -157,6 +157,7 @@ runtime = "dev"
 tier = "engine"
 native = true
 exe = false
+prepared = false
 capabilities = "all"
 allow-capability = []
 deny-capability = []
@@ -173,6 +174,7 @@ deny-capability = []
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` in `repl`) |
 | `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `false` for `mobile`, otherwise `true` with `native-regions` and `false` without it |
 | `exe` | `--exe` (`build`) | boolean | `false` |
+| `prepared` | `--prepared` (`build`) | boolean; has no effect with `exe` | `false` |
 | `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
 | `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
 | `deny-capability` | `--deny-capability` (`build`, `run`, repeatable) | list of capability names above | `[]` |
@@ -430,6 +432,46 @@ All three runtimes share format v2. Rebuild v1 applications. Saved v1 sessions c
 - **Warm `.fvm` execution on every tier:** images carrying pre-initialized globals and live heap objects (such as migrated `Ref` state saved with `:image save`) boot directly on Reference and on the Engine, with or without native code. Engine preparation disables compile-time folding of pre-initialized globals and keeps warm HTTP callbacks on the owner VM so restored state is always observed.
 - **Host resources are never serialized:** live OS resources — TCP listeners (`Http.Server.listener`), accepted client sockets, open OS files (`$vm_file`, `$vm_fs_file`), child processes (`$vm_process`), timers, native/foreign handles, and transient fibers, continuations, arenas, frame vars, or sequence iterators — belong to the kernel process table and cannot be written into `.fvm` bytes. Saving a global that reaches one fails with `ImageError::UnserializableHostResource { global, path, kind }` naming the root global and exact field/index path (while REPL and `--attach` `:image save` omit active host resources, report them in the save summary, and reopen them when `main` runs on restart).
 
+### Prepared images (`.fvb`)
+
+Each start of a `.fvm` image checks its ownership IR and prepares the Engine's bytecode from it. `flick build --target vm --prepared` does this once, on the machine that builds, and writes the result as `<entry>.fvb` next to `<entry>.fvm`:
+
+```sh
+flick build --target vm --prepared
+flick-vm run dist/main.fvb
+```
+
+The program does the same as from its `.fvm` image: output, exit code, steps of fuel, allocations. The file has no IR, interfaces or state, so it is smaller, and a start reads and verifies it instead of preparing it. Only `flick-vm run` starts one, on the Engine with or without native code.
+
+A program has a prepared image when it starts with `main` and the Engine runs all of it. The build fails with `FLICK-P012` for a library, a program with VM plugins, C functions or C structs, and a program that calls JavaScript. `--vm-tier reference` and an `--entry` other than the one it was prepared for are errors: the first needs the IR, the second its own preparation.
+
+A prepared image fits only the version of Flick that built it, on any processor and with pointers of any width. Integers in the header, the directory and the section `functions` are unsigned, 32 bits wide and little-endian:
+
+| Offset | Value | Role |
+| - | - | - |
+| `0..4` | `b"FLKB"` | How such a file starts |
+| `4..8` | `1` | Version of the layout in these tables |
+| `8..12` | `1` | Version of what the sections hold |
+| `12..16` | length of the file | |
+| `16..20` | `5` | Number of sections |
+| `20..32` | zeros | |
+| `32..64` | `compiler_hash` | As in a `.fvm` image |
+| `64..144` | 5 entries of 16 bytes | Tag, offset in the file, length and alignment (`8`) of each section |
+
+| Tag | Section | Contents |
+| - | - | - |
+| `1` | `manifest` | The entry, the capabilities and services it needs, each with the first place that does, and the sizes of static areas |
+| `2` | `tables` | Registers of each function, globals, tags, names of fields and operations, constant dictionaries |
+| `3` | `functions` | 20 bytes for each function: offset and length of its code in `code`, the same for `positions`, and the number of its instructions |
+| `4` | `code` | Instructions |
+| `5` | `positions` | Places in the source for error messages, once for each run of instructions with the same place |
+
+The sections come in this order, each at the first aligned offset after the one before, with zeros between them, and functions follow each other in the same way. So a file has one form: nothing overlaps, and no byte is left unread. All sections are read-only. What a run changes is in the heap, frames and registers of the VM.
+
+A file may come from anywhere, so nothing in it is trusted. Before `main`, the loader checks the header and the bounds of every section, function and instruction, and runs `verify_bytecode` over all code. What follows from the code is not in the file and is derived again: the lengths of blocks, the lookup tables, which objects end with their frame, and the stack and the proof of each [`@no_alloc`](#functions-that-do-not-allocate) function. The manifest lets a host refuse a program by its capabilities and services early; an image whose code uses one that the manifest leaves out is corrupt. A file may have at most 64 MiB, 2,000,000 values and 4,096 functions under `@no_alloc`, values may nest 256 deep, and a function may have 8 registers for each byte of its code.
+
+`flick_vm::image::image_parts` gives the sections of either kind of image with their sizes, and [`--memory-report`](../cli/#memory-profile-and-report) shows them.
+
 ## Hot swap and migrations
 
 Live `VmSession` instances (used by REPL `:redef`, `:migrate`, `:reload`, `--watch`, and `--attach`) swap definitions and evolve state in place without restarting the process.
@@ -521,7 +563,7 @@ Violations produce structured typed outcomes rather than panics: `SandboxError::
 Release distributions ship `flick-vm` beside `flick` without the compiler, parser, checker, or backend components:
 
 ```sh
-flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm> [-- <args>...]
+flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm|app.fvb> [-- <args>...]
 ```
 
 - Executes verified `.fvm` images (cold or warm) with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing hash mismatches with both 64-hex digests on stderr.

@@ -1,6 +1,6 @@
 //! Standalone Flick VM runtime executable (`flick-vm`).
 //!
-//! Runs `.fvm` binary images without the compiler (`flick-vm run app.fvm`) and
+//! Runs `.fvm` and `.fvb` images without the compiler (`flick-vm run app.fvm`) and
 //! executes directly when an application image has been appended via
 //! `flick build --target vm --exe` (Quickbin trailer `FLKQ`).
 
@@ -17,12 +17,12 @@ mod cli {
     use std::path::Path;
     use std::process::ExitCode;
 
-    use flick_vm::image::VmImage;
+    use flick_vm::image::{PreparedImage, VmImage};
     use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
-    use flick_vm::runner::{StatsTarget, run_standalone_image_with_stats};
+    use flick_vm::runner::{StatsTarget, run_prepared_image, run_standalone_image_with_stats};
     use flick_vm::runtime::{Distribution, Runtime};
     use flick_vm::sandbox::{Capability, SandboxConfig};
     use flick_vm_alloc::{Counting, start_counting};
@@ -43,7 +43,7 @@ Usage:
   flick-vm --help
 
 Commands:
-  run   Run a compiled Flick VM image (`.fvm`)
+  run   Run a compiled Flick VM image (`.fvm`, or `.fvb` prepared for the Engine)
 
 Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
@@ -277,6 +277,32 @@ Options for `run`:
                 return ExitCode::from(1);
             }
         };
+        let stats_target = stats_json.map(|raw| {
+            if raw == "-" {
+                StatsTarget::Stderr
+            } else {
+                StatsTarget::File(Path::new(raw))
+            }
+        });
+        if PreparedImage::is_one(&bytes) {
+            let image = match PreparedImage::decode(&bytes) {
+                Ok(image) => image,
+                Err(err) => {
+                    eprintln!("error: invalid prepared VM image `{path}`: {err}");
+                    return ExitCode::from(1);
+                }
+            };
+            drop(bytes);
+            if entry_override.is_some_and(|module| module != image.entry().module) {
+                eprintln!(
+                    "error: `{path}` was prepared for the `main` of `{}`",
+                    image.entry().module
+                );
+                return ExitCode::from(1);
+            }
+            let file = Path::new(path);
+            return run_prepared_image(image, tier, &sandbox, program_args, stats_target, file);
+        }
         let image = match VmImage::decode(&bytes) {
             Ok(image) => image,
             Err(err) => {
@@ -286,13 +312,6 @@ Options for `run`:
         };
         drop(bytes);
 
-        let stats_target = stats_json.map(|raw| {
-            if raw == "-" {
-                StatsTarget::Stderr
-            } else {
-                StatsTarget::File(Path::new(raw))
-            }
-        });
         run_standalone_image_with_stats(
             &image,
             entry_override,

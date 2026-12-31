@@ -18,6 +18,7 @@ pub use flick_vm_core::sandbox::{
     required_capability_for_effect, required_capability_for_foreign_call,
     required_capability_for_host_primitive, required_capability_for_host_service,
 };
+pub(crate) use flick_vm_core::sandbox::{needed_capabilities, note_capabilities};
 pub use flick_vm_engine::bytecode_fuzz;
 pub use flick_vm_engine::verify_bytecode::{self, BytecodeVerifyError, verify_bytecode};
 pub(crate) use verify_image::verify_image_contents;
