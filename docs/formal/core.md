@@ -843,7 +843,7 @@ Hypotheses:
 
 - **G1 (FFI).** A `foreign pure` call is a `→ₚ` step: it does not change `μ`, does not look up services, does not produce `raise`, but may produce `die`. A `foreign` call with a runtime arrow stays within that arrow's rows. Values:
   - a value the binding returns (and one the foreign code passes to a callback) has the declared type; `Never` in the result means the call does not return;
-  - a trusted binding (`@flick-lang/runtime`) does not modify or retain the Flick data it receives. An untrusted one receives and returns them as copies, so for it the code generator ensures this ([Flick data copied at the foreign boundary](ts-holes.md#31-flick-data-is-copied-at-the-foreign-boundary)).
+  - a trusted binding (`@flick-lang/runtime`) does not modify or retain the Flick data it receives. An untrusted one receives and returns them as copies, so for it the code generator ensures this ([Flick data copied at the foreign boundary](ts-holes.md#31-flick-data-is-copied-at-the-foreign-boundary)), except for the elements of a loan, which a reviewed binding borrows in place (`regions.md` G4).
 
   What else at the TypeScript boundary rests on this hypothesis is listed in `ts-holes.md` §3.
 - **G2 (code generation).** The generated JS and Go implement the steps of §3, and the `Lift` node in them is the identity of the model. This is checked by differential tests, not by proof.

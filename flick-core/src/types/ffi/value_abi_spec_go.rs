@@ -70,6 +70,30 @@ const GO_ENTRIES: &[(&str, &str, &str, AbiConversion, AbiDirection, &str)] = &[
         AbiDirection::Both,
         "Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption",
     ),
+    (
+        "range",
+        "Range u UInt8",
+        "[]byte",
+        AbiConversion::View,
+        AbiDirection::In,
+        "The bytes in place, to read until the call returns; the slice has no room after them, so an append copies",
+    ),
+    (
+        "writer",
+        "Writer u UInt8",
+        "[]byte",
+        AbiConversion::View,
+        AbiDirection::In,
+        "The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts",
+    ),
+    (
+        "lease",
+        "Lease t m n UInt8",
+        "[]byte or []byte, func()",
+        AbiConversion::View,
+        AbiDirection::In,
+        "The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it",
+    ),
 ];
 
 const GO_UNSUPPORTED: &[(&str, &str)] = &[
