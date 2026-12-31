@@ -9,6 +9,10 @@ break programs.
 What changes in the VM, in its native code and for Rust hosts that embed it is
 in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 
+- A debug build for JS emits again only the modules an edit reaches, and writes
+  the files a clean build writes. After an edit of one function in a project of
+  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
+  [do the same](docs/backends/contract.md#optional-emission-in-units).
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does

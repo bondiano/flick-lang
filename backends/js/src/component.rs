@@ -12,10 +12,12 @@ mod library;
 mod manifest;
 mod mapper;
 mod optimize;
+mod options;
 mod pack;
 mod packages;
 mod session;
 mod templates;
+mod units;
 mod value_abi;
 
 use flick_backend::{
@@ -190,6 +192,12 @@ fn storage_capabilities() -> Vec<flick_backend::Capability> {
         .collect()
 }
 
+fn capabilities() -> Vec<flick_backend::Capability> {
+    let mut all = storage_capabilities();
+    all.extend(units::capabilities());
+    all
+}
+
 impl Backend for Javascript {
     fn package_files(&self) -> Vec<String> {
         packages::files()
@@ -312,7 +320,7 @@ impl Backend for Javascript {
             ],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::PerModule, Mode::WholeProgram],
-            capabilities: storage_capabilities(),
+            capabilities: capabilities(),
             options: options(),
             launch_runtimes: vec!["node".into()],
             host_tools: vec!["node".into(), "pnpm".into()],

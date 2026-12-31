@@ -9,8 +9,8 @@ selects and drives components.
 
 ## Rules
 
-- `wit/backend.wit` is the source of truth: `src/lib.rs` generates the
-  native records from it. Keep `VERSION` equal to its package version.
+- `wit/` is the source of truth: `src/lib.rs` generates the native records
+  from it. Keep `VERSION` equal to its package version.
 - The ABI and record schemas are snapshots in `tests/snapshots/`. Review
   their diff as a contract change and update the
   [contract](../docs/backends/contract.md).

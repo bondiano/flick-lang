@@ -71,7 +71,6 @@ pub(crate) fn validate_request_program_sized(
     inputs: &mut dyn Inputs,
     limits: Limits,
 ) -> Result<(), String> {
-    validate_header(request)?;
     validate_request_program_body(request, program, inputs, limits)
 }
 
@@ -81,11 +80,47 @@ fn validate_request_program_body(
     inputs: &mut dyn Inputs,
     limits: Limits,
 ) -> Result<(), String> {
+    validate_around(request, program, inputs, limits, |modules, texts| {
+        if let Some(reason) = storage::undeclared_view(request, program) {
+            return Err(reason);
+        }
+        let external = |name: &str| {
+            modules
+                .get(name)
+                .is_some_and(|m| m.role == ModuleRole::External && m.interface.is_some())
+        };
+        let problems = flick_ir::validate_view(program, &external, &program_files(program)?);
+        if !problems.is_empty() {
+            return Err(invalid_ir(&problems));
+        }
+        validate_source_spans_view(program, texts)
+    })
+}
+
+pub(crate) fn invalid_ir(problems: &[String]) -> String {
+    format!("invalid backend IR: {}", problems.join("; "))
+}
+
+/// The files the spans of `program` may name.
+pub(crate) fn program_files(program: &ProgramView<'_>) -> Result<BTreeSet<FileId>, String> {
+    (0..program.files.len())
+        .map(|i| u32::try_from(i).map(FileId::new))
+        .collect::<Result<_, _>>()
+        .map_err(|_| "too many program source files".into())
+}
+
+/// Validates everything of a request but the code of its modules, which it
+/// leaves to `code` with the metadata of the modules and the source texts.
+pub(crate) fn validate_around(
+    request: &BuildRequest,
+    program: &ProgramView<'_>,
+    inputs: &mut dyn Inputs,
+    limits: Limits,
+    code: impl FnOnce(&BTreeMap<&str, &ModuleInput>, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    validate_header(request)?;
     if request.target.ir_version != program.ir_version {
         return Err("request IR version differs from its program".into());
-    }
-    if let Some(reason) = storage::undeclared_view(request, program) {
-        return Err(reason);
     }
     let mut ids = BTreeSet::new();
     let mut manifest = BTreeMap::new();
@@ -109,23 +144,7 @@ fn validate_request_program_body(
         owned_texts.iter().map(|s| s.as_str()).collect()
     };
     let modules = graph::modules(request, program, &manifest, limits)?;
-    let files: Result<BTreeSet<_>, _> = (0..program.files.len())
-        .map(|i| u32::try_from(i).map(FileId::new))
-        .collect();
-    let files = files.map_err(|_| "too many program source files")?;
-    let problems = flick_ir::validate_view(
-        program,
-        &|name| {
-            modules
-                .get(name)
-                .is_some_and(|m| m.role == ModuleRole::External && m.interface.is_some())
-        },
-        &files,
-    );
-    if !problems.is_empty() {
-        return Err(format!("invalid backend IR: {}", problems.join("; ")));
-    }
-    validate_source_spans_view(program, &text_refs)?;
+    code(&modules, &text_refs)?;
     sources::validate_inline_spans(request, &text_refs)?;
     sources::validate_export_spans(request, &text_refs)?;
     match (&request.target.mode, &request.module_root) {
