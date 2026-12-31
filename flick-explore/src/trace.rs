@@ -184,7 +184,7 @@ impl Checked {
                     adapter,
                     seen,
                     difference: difference.clone(),
-                    steps: walk(Explored::Machine(machine), &mut Reader::new([]), &way)
+                    steps: walk(Explored::Machine(machine), &mut Reader::new(|_| None), &way)
                         .map_or_else(Vec::new, |walk| walk.steps),
                 }
             }

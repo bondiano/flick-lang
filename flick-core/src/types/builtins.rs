@@ -118,11 +118,12 @@ pub fn builtins_of(stages_by_class: bool) -> &'static [Interface] {
 }
 
 fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
-    #[cfg(slim)]
+    // a browser gets modules that a release has checked
+    #[cfg(target_arch = "wasm32")]
     {
         Vec::leak(check_builtins_interface_only(stages_by_class))
     }
-    #[cfg(not(slim))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         // on one core the pass without bodies would only add to the full check
         if parallel::cores() == 1 {

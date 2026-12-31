@@ -1,8 +1,8 @@
 //! The state machines of a compilation and their specs: what each machine
 //! does, read from the typed IR, and the digest of its behavior.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
 use flick_spec::{
@@ -11,11 +11,13 @@ use flick_spec::{
 };
 use sha2::{Digest, Sha256};
 
-use super::builtins::builtin_bundle_of;
 use super::load::Compiled;
 use crate::iface::{Interface, MachineModel, Namespace};
+use crate::ir::builtins::builtin_module_of;
 use crate::ir::identity::{CodeRef, ValueId, closed_code};
-use crate::types::NativeOverrideEnv;
+use crate::source::FileId;
+use crate::types::{NativeOverrideEnv, builtin_sources};
+use crate::world::PerWorld;
 
 /// A value that a package marks with a label, as a `machine` block gives one.
 #[derive(Debug, Clone)]
@@ -84,35 +86,50 @@ fn marked<'a>(modules: &'a [Compiled], kind: &'a str) -> impl Iterator<Item = Ma
     })
 }
 
-/// The code that machines and specs are read from: the modules of a
-/// compilation over the library, where each function has its body in Flick
-/// and no clause for a target.
-pub struct Descriptions<'a> {
-    modules: &'a [Compiled],
-    builtins: Vec<Cow<'static, Module>>,
-}
-
-impl<'a> Descriptions<'a> {
-    pub fn new(modules: &'a [Compiled]) -> Self {
-        // a pure function has the same code whichever way the runtime takes stages
-        let bundle = builtin_bundle_of(false);
+/// The built-in module `name` with the body of each function in Flick and no
+/// clause for a target. Most of the library is never asked for.
+fn library(name: &str) -> Option<&'static Module> {
+    static MODULES: PerWorld<HashMap<&'static str, OnceLock<Option<Module>>>> = PerWorld::new();
+    let modules = MODULES.get_or_init(|| {
+        let names = builtin_sources().iter().map(|(name, _)| *name);
+        names.map(|name| (name, OnceLock::new())).collect()
+    });
+    let lower = || {
         let bodies = NativeOverrideEnv {
             disable_native_overrides: true,
             ..NativeOverrideEnv::builtins().clone()
         };
-        let builtins = (0..bundle.modules.len())
-            .map(|i| bundle.module_for_cow(i, Some(&bodies)))
-            .collect();
-        Self { modules, builtins }
+        // a pure function has the same code whichever way the runtime takes stages
+        let mut module = builtin_module_of(name, false)?.module_for(Some(&bodies));
+        // no file of a project has this place
+        module.each_span_mut(&mut |span| span.file = FileId::new(u32::MAX));
+        Some(module)
+    };
+    modules.get(name)?.get_or_init(lower).as_ref()
+}
+
+/// The code that machines and specs are read from: the modules of a
+/// compilation over the library.
+pub struct Descriptions<'a> {
+    modules: &'a [Compiled],
+    own: HashMap<&'a str, &'a Module>,
+}
+
+impl<'a> Descriptions<'a> {
+    pub fn new(modules: &'a [Compiled]) -> Self {
+        let own = modules.iter().map(|m| (m.ir.name.as_str(), &*m.ir));
+        Self {
+            modules,
+            own: own.collect(),
+        }
     }
 
-    fn code(&self) -> impl Iterator<Item = &Module> {
-        let own = self.modules.iter().map(|m| &*m.ir);
-        own.chain(self.builtins.iter().map(|m| &**m))
+    fn module(&self, name: &str) -> Option<&'a Module> {
+        self.own.get(name).copied().or_else(|| library(name))
     }
 
     pub fn reader(&self) -> Reader<'_> {
-        Reader::new(self.code())
+        Reader::new(|name| self.module(name))
     }
 
     pub fn machines(&self) -> Vec<FoundMachine> {
@@ -208,20 +225,20 @@ impl<'a> Descriptions<'a> {
     /// The modules named by `from` and all that their code refers to: an
     /// address is of the code that a value reaches, and most of the library
     /// is not.
-    fn reached<'b>(&'b self, from: impl Iterator<Item = &'b str>) -> Vec<&'b Module> {
-        let modules: HashMap<&str, &Module> = self.code().map(|m| (m.name.as_str(), m)).collect();
-        let mut names: BTreeSet<&str> = from.collect();
-        let mut waiting: Vec<&str> = names.iter().copied().collect();
+    fn reached<'b>(&self, from: impl Iterator<Item = &'b str>) -> Vec<&'a Module> {
+        let mut names: BTreeSet<String> = from.map(str::to_owned).collect();
+        let mut waiting: Vec<String> = names.iter().cloned().collect();
         let mut code = Vec::new();
-        while let Some(module) = waiting.pop().and_then(|name| modules.get(name)) {
+        while let Some(name) = waiting.pop() {
+            let Some(module) = self.module(&name) else {
+                continue;
+            };
             module.each_referenced_module(&mut |name| {
-                if let Some((&name, _)) = modules.get_key_value(name)
-                    && names.insert(name)
-                {
-                    waiting.push(name);
+                if names.insert(name.to_owned()) {
+                    waiting.push(name.to_owned());
                 }
             });
-            code.push(*module);
+            code.push(module);
         }
         code
     }
@@ -234,7 +251,8 @@ impl<'a> Descriptions<'a> {
             Some(package) => package.to_owned(),
             None => "workspace".to_owned(),
         };
-        let builtins = (self.builtins.iter()).map(|m| (m.name.clone(), "std".to_owned()));
+        let library = builtin_sources().iter();
+        let builtins = library.map(|(name, _)| ((*name).to_owned(), "std".to_owned()));
         let modules = (self.modules.iter()).map(|m| (m.ir.name.clone(), of(m)));
         builtins.chain(modules).collect()
     }
