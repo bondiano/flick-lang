@@ -28,8 +28,21 @@ fn nowhere() -> Span {
 
 #[test]
 fn code_that_is_read_gives_what_the_program_prints() {
-    let module = include_str!("../../../tests/run/effect/handled_pure.fl");
-    let printed = include_str!("../../../tests/run/effect/handled_pure.stdout");
+    gives(
+        include_str!("../../../tests/run/effect/handled_pure.fl"),
+        include_str!("../../../tests/run/effect/handled_pure.stdout"),
+    );
+}
+
+#[test]
+fn local_state_is_read_as_the_program_writes_it() {
+    gives(
+        include_str!("../../../tests/run/effect/handled_state.fl"),
+        include_str!("../../../tests/run/effect/handled_state.stdout"),
+    );
+}
+
+fn gives(module: &str, printed: &str) {
     let module = module.replace("module Main", "module App.Calls");
     let shown = read(&module, |reader, _| {
         reader.global("App.Calls", "shown", nowhere())
@@ -94,6 +107,28 @@ inside : Int
 let inside =
   try Fail.fail (Lost (try Wire.receive () with | Wire.receive () -> host 2)) with
   | Lost _ -> 3
+
+type alias Held = { mut n : Int }
+
+written : Bool -> Int
+let written once = mut {
+  let held : Local s Held = { n = 1 }
+  if once then held.n = 2
+  let of_its_own = mut {
+    let other : Local t Held = { n = 1 }
+    if once then other.n = 2 else other.n = 3
+    other.n
+  }
+  held.n + of_its_own
+}
+
+picked : Bool -> Int
+let picked first = mut {
+  let left : Local s Held = { n = 1 }
+  let right : Local s Held = { n = 2 }
+  let held = if first then left else right
+  held.n
+}
 ";
 
 #[test]
@@ -118,6 +153,8 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
             said("received", Some(Term::Tuple(Vec::new()))),
             said("late", None),
             said("inside", None),
+            said("written", state()),
+            said("picked", state()),
         ]
     });
     let one_branch = "an error that only one branch raises | ";
@@ -128,6 +165,8 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
         "received: `App.Calls.received`, which has `App.Calls.Wire.receive`, which nothing here answers | ",
         "late: `App.Calls.host`, code of the host | ignore (host 1)",
         "inside: `App.Calls.host`, code of the host | try Fail.fail (Lost (try Wire.receive () with | Wire.receive () -> host 2)) with",
+        "written: `App.Calls.written`, which has a write that only one branch makes | ",
+        "picked: `App.Calls.picked`, which has local state that one branch chooses | ",
     ];
     assert_eq!(said, expected);
 }

@@ -180,6 +180,7 @@ runtime/ref_legacy
 runtime/ref_migration
 effect/result_blocks
 effect/handled_pure
+effect/handled_state
 schema/prove
 schema/prove_imported
 codegen/bounded_eval

@@ -93,7 +93,6 @@ pub(super) fn noun(kind: &ExprKind) -> &'static str {
         }
         ExprKind::Var(_) => "a variable that changes",
         ExprKind::Unwrap(_) => "a `?` that leaves the function",
-        ExprKind::Storage(_) => "an operation on memory",
         _ => "a call with an effect",
     }
 }
