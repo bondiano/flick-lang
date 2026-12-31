@@ -9,6 +9,10 @@ break programs.
 What changes in the VM, in its native code and for Rust hosts that embed it is
 in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 
+- `flick spec export` writes a `spec` as
+  [a module of TLA+](docs/src/content/docs/reference/machine-spec.md#checking-a-spec-with-tlc),
+  so that TLC checks its conditions too. `flick inspect --emit system` prints
+  what a spec is checked on.
 - A debug build for JS emits again only the modules an edit reaches, and writes
   the files a clean build writes. After an edit of one function in a project of
   22,000 lines it takes 0.64 s, not 0.89. A backend of your own can

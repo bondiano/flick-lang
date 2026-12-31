@@ -21,6 +21,10 @@ pub mod counted_bigint_conversion;
 pub mod counted_int_string_adapters;
 pub mod counted_scalar_adapters;
 #[cfg(feature = "native-project")]
+pub mod described;
+#[cfg(feature = "native-project")]
+pub mod exported;
+#[cfg(feature = "native-project")]
 pub mod handled;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;

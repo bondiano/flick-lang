@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flick-lang.dev/schemas/system-v1.json",
+  "title": "What `flick inspect --emit system` prints of a spec, and `flick spec export` writes beside a module",
+  "description": "What a spec is checked on, without the source: the first state, the inputs, the operations that the code calls and what is asked. A change of the fields has a new version.",
+  "type": "object",
+  "required": ["format", "version", "digest", "system", "source"],
+  "properties": {
+    "format": { "const": "flick-system" },
+    "version": { "const": 1 },
+    "digest": {
+      "description": "SHA-256 of `system`. An edit that moves the source and does nothing else keeps it.",
+      "type": "string"
+    },
+    "system": { "$ref": "#/$defs/system" },
+    "source": { "$ref": "#/$defs/source" }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "digest": {
+      "description": "null when the code has no address: the claim is then about no other build.",
+      "type": ["string", "null"]
+    },
+    "subject": {
+      "type": "object",
+      "required": ["module", "name", "digest"],
+      "properties": {
+        "module": { "type": "string" },
+        "name": { "type": "string" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "system": {
+      "type": "object",
+      "required": [
+        "spec",
+        "machine",
+        "system",
+        "semantics",
+        "types",
+        "state",
+        "view",
+        "command",
+        "initial",
+        "shown",
+        "commands",
+        "models",
+        "inputs",
+        "domains",
+        "untried",
+        "calls",
+        "max_depth",
+        "max_states",
+        "properties",
+        "fairness",
+        "unsupported"
+      ],
+      "properties": {
+        "spec": { "$ref": "#/$defs/subject" },
+        "machine": { "$ref": "#/$defs/subject" },
+        "system": {
+          "description": "What the machine is checked in as a part, null when it is checked alone.",
+          "oneOf": [{ "$ref": "#/$defs/subject" }, { "type": "null" }]
+        },
+        "semantics": {
+          "description": "The version of what a description of a machine means.",
+          "$ref": "#/$defs/count"
+        },
+        "types": {
+          "description": "The declarations of the types of the values, each with its module, as `flick inspect --emit typed-ir` has them.",
+          "type": "array",
+          "items": { "type": "array", "prefixItems": [{ "type": "string" }, { "type": "object" }] }
+        },
+        "state": { "$ref": "#/$defs/type" },
+        "view": { "description": "Of what a condition sees of a state.", "$ref": "#/$defs/type" },
+        "command": { "$ref": "#/$defs/type" },
+        "initial": {
+          "description": "The first state with all that later steps depend on.",
+          "$ref": "#/$defs/value"
+        },
+        "shown": { "description": "What a condition sees of it.", "$ref": "#/$defs/value" },
+        "commands": {
+          "description": "What is asked for at the start.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/value" }
+        },
+        "models": {
+          "description": "The models of services, by the fields that the system takes them in.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "choices"],
+            "properties": {
+              "name": { "type": "string" },
+              "choices": {
+                "description": "The names of its choices, as `deliver`.",
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "inputs": {
+          "description": "What a search gives in each state.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "channel", "model", "values"],
+            "properties": {
+              "id": {
+                "description": "`Publish`, and `Wire.Deliver` for a choice of a model.",
+                "type": "string"
+              },
+              "channel": { "enum": ["event", "completion"] },
+              "model": { "description": "The model whose choice it is.", "type": ["string", "null"] },
+              "values": {
+                "description": "How many there are, by the values that they hold.",
+                "$ref": "#/$defs/count"
+              }
+            }
+          }
+        },
+        "domains": {
+          "description": "The fields whose values the spec gives.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "values", "complete"],
+            "properties": {
+              "field": { "description": "As `Append.count`.", "type": "string" },
+              "values": { "type": "array", "items": { "$ref": "#/$defs/value" } },
+              "complete": {
+                "description": "Whether the type of the field has no other value.",
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "untried": {
+          "description": "The inputs that no search gives, since their values cannot be listed.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "calls": {
+          "description": "The operations that the code calls, that of the library too. Each has an answer.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "max_depth": { "type": ["integer", "null"] },
+        "max_states": { "type": ["integer", "null"] },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["module", "spec", "name", "form", "digest"],
+            "properties": {
+              "module": { "type": "string" },
+              "spec": { "type": "string" },
+              "name": { "type": "string" },
+              "form": {
+                "enum": [
+                  "every-state",
+                  "every-step",
+                  "eventually",
+                  "leads-to",
+                  "no-deadlock",
+                  "settles"
+                ]
+              },
+              "digest": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "fairness": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "strong", "digest"],
+            "properties": {
+              "action": { "type": "string" },
+              "strong": { "type": "boolean" },
+              "digest": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "unsupported": {
+          "description": "Code of the machine that no term says. A property is unknown where a search comes to it.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "type": {
+      "description": "A type, as `flick inspect --emit typed-ir` has it.",
+      "type": ["object", "string"]
+    },
+    "source": {
+      "description": "Where the source has what `system` names.",
+      "type": "object",
+      "required": ["files", "places"],
+      "properties": {
+        "files": {
+          "description": "The SHA-256 of the text of each file, by its name. In another text the places say nothing.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "file", "range"],
+            "properties": {
+              "kind": {
+                "enum": ["spec", "machine", "system", "rule", "call", "property", "fairness"]
+              },
+              "name": { "type": "string" },
+              "file": { "type": "string" },
+              "range": {
+                "type": "object",
+                "required": ["start", "end"],
+                "properties": {
+                  "start": { "$ref": "#/$defs/position" },
+                  "end": { "$ref": "#/$defs/position" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "position": {
+      "description": "Both count from 0, a character in units of UTF-16.",
+      "type": "object",
+      "required": ["line", "character"],
+      "properties": { "line": { "$ref": "#/$defs/count" }, "character": { "$ref": "#/$defs/count" } }
+    },
+    "value": {
+      "description": "A value of Flick, by the one field that it has.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["lit"],
+          "properties": { "lit": { "$ref": "#/$defs/literal" } }
+        },
+        {
+          "description": "A constructor and what it holds.",
+          "type": "object",
+          "required": ["con"],
+          "properties": {
+            "con": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "required": ["module", "type", "name"],
+                  "properties": {
+                    "module": { "type": "string" },
+                    "type": { "type": "string" },
+                    "name": { "type": "string" }
+                  }
+                },
+                { "type": "array", "items": { "$ref": "#/$defs/value" } }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["tuple"],
+          "properties": { "tuple": { "type": "array", "items": { "$ref": "#/$defs/value" } } }
+        },
+        {
+          "type": "object",
+          "required": ["list"],
+          "properties": { "list": { "type": "array", "items": { "$ref": "#/$defs/value" } } }
+        },
+        {
+          "description": "The fields in the order of their labels.",
+          "type": "object",
+          "required": ["record"],
+          "properties": {
+            "record": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [{ "type": "string" }, { "$ref": "#/$defs/value" }]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "literal": {
+      "description": "By its type. Int64 and UInt64 are JSON integers, which a reader that keeps numbers as doubles rounds.",
+      "oneOf": [
+        { "const": "Unit" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "properties": {
+            "Int": { "type": "integer" },
+            "Int8": { "type": "integer" },
+            "Int16": { "type": "integer" },
+            "Int64": { "type": "integer" },
+            "UInt8": { "type": "integer" },
+            "UInt16": { "type": "integer" },
+            "UInt32": { "type": "integer" },
+            "UInt64": { "type": "integer" },
+            "Float": { "type": ["number", "string"] },
+            "Float32": { "type": ["number", "string"] },
+            "BigInt": { "type": "string" },
+            "String": { "type": "string" },
+            "Bool": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  }
+}

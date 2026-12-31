@@ -2,6 +2,7 @@
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
 mod evidence;
+mod export;
 mod policy;
 mod trace;
 
@@ -42,6 +43,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
     let names = match command {
         SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names[..],
         SpecCommand::Verify(options) => &options.specs.names,
+        SpecCommand::Export(options) => &options.specs.names,
         SpecCommand::Trace(_) | SpecCommand::Replay { .. } => &[],
     };
     let report = Report::new(&compilation, &sources, names);
@@ -52,7 +54,11 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         });
     }
     let good = match command {
-        SpecCommand::Check(_) | SpecCommand::Test(_) if report.specs.is_empty() => Ok(no_specs()),
+        SpecCommand::Check(_) | SpecCommand::Test(_) | SpecCommand::Export(_)
+            if report.specs.is_empty() =>
+        {
+            Ok(no_specs())
+        }
         SpecCommand::Check(_) => Ok(report.check()),
         SpecCommand::Test(_) => Ok(report.test()),
         SpecCommand::Verify(options) => Policy::read(&options.needs).map(|policy| {
@@ -62,6 +68,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
                 report.verify(policy)
             }
         }),
+        SpecCommand::Export(options) => report.export(&options.out),
         SpecCommand::Trace(options) => report.trace(&options.file, options.json),
         SpecCommand::Replay { file, needs } => {
             Policy::read(needs).and_then(|policy| Ok(report.replay(&evidence::read(file)?, policy)))

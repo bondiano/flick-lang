@@ -1017,6 +1017,7 @@ the machine has added past the largest `Int`.
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
 | `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so and is enough to pass |
+| `flick spec export [names] --out <dir>` | writes each spec as [a module of TLA+](#checking-a-spec-with-tlc) |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -1130,6 +1131,59 @@ flick spec replay evidence.json --policy spec-policy.toml
 
 `replay` and `trace` run nothing of the program, and neither do the other
 commands.
+
+## Checking a spec with TLC
+
+`flick spec verify` needs nothing but Flick. To have its answers checked by a
+program written apart from it, export the spec to
+[TLA+](https://lamport.azurewebsites.net/tla/tla.html) and run TLC, its model
+checker:
+
+```sh
+flick spec export UploadSafety --out tla
+cd tla
+java -cp tla2tools.jar tlc2.TLC UploadSafety
+```
+
+TLC needs Java and a file of
+[its release](https://github.com/tlaplus/tlaplus/releases). Flick neither
+installs nor runs them. The command writes four files for each spec:
+
+| File | Holds |
+| - | - |
+| `UploadSafety.tla` | the states, the steps between them and what the spec asks of them |
+| `UploadSafety.cfg` | which of the definitions TLC checks |
+| `UploadSafety.map.json` | which input each action of the module is, and which condition each `Asked_1` |
+| `UploadSafety.system.json` | what the spec is checked on: the first state, the inputs, the services that the code calls, the conditions and their places in the source |
+
+Flick goes through the states and writes down the graph. So TLC finds a mistake
+in how the conditions and `fairness` are checked. It does not find one in how
+the states were made: it gets them ready.
+
+- An action has the name of the event or of the choice of a model, as
+  `Do_Publish` or `Do_Wire_Deliver`, and TLC prints it at each step. Its
+  parameter is the number of the input in the map.
+- `state` has everything that later steps depend on, `shown` what a condition
+  sees, and `at` the number of the state. Two inputs that lead to the same state
+  are two steps. A step that leaves the state as it is and gives commands is a
+  step for `fairness` too.
+- A condition is a formula that TLC computes. Where TLA+ has no word for a part
+  of it, as for a remainder or a fraction, the module lists the states that Flick
+  found it to hold for, and the map says why under `listed`.
+- What a module cannot ask is under `left` in the map, and the command prints it.
+- A search that stopped at `max_depth`, or gave only some values of a field, makes
+  a module of a part of the runs. `max_depth` and `sampled` in the map say which
+  part. TLC knows nothing of the rest, so "no error" is not said of it.
+- A spec has no module when the search stops at `max_states`, when code of the
+  machine cannot be checked, when a value has a fraction or a letter outside
+  ASCII, and when there are more than 100,000 steps. The command says so and its
+  exit code is 1.
+
+`flick inspect App.Rules --emit system` prints the description of each spec of a
+module. Its digest changes with the machine, the client, the models and the
+conditions, and stays when the source is only laid out anew. JSON Schemas
+describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
+[the description](https://flick-lang.dev/schemas/system-v1.json).
 
 ## Comparing a recorded run
 
