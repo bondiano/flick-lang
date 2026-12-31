@@ -9,3 +9,4 @@ error ["quota: expected a finite number, got null"]
 error ["extra: an unknown key"]
 ok { missing = None, nullable = None, nullish = None, quota = 103, required = "r", tagged = None }
 {"required":"r","nullable":null,"nullish":null,"tagged":{"_tag":"Some","value":1},"quota":2}
+["1", "{\"a\":[true]}", "\"b\""]
