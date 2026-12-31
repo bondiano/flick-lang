@@ -1,6 +1,7 @@
 //! Native development adapter for the JavaScript emitter and the Go baseline.
 //! Shared frontend projections stay in this crate; the public plugin ABI is WIT.
 
+pub(crate) mod abi;
 #[cfg(feature = "native-project")]
 pub mod go;
 #[cfg(feature = "native-project")]

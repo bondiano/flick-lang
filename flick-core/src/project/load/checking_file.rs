@@ -126,6 +126,7 @@ fn check_file_with(
         from_packages: &from_packages,
         project: None,
         stages_by_class: false,
+        own_package: None,
         env_ctx: &env_ctx,
         #[cfg(not(slim))]
         package_when: &package_when,

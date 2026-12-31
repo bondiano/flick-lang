@@ -21,6 +21,7 @@ use flick_core::implicit_packages::is_official_package;
 use flick_core::ir;
 use flick_core::source::Span;
 use flick_core::{build, codegen, types};
+use flick_ir::ModuleRef;
 
 impl Prepared {
     pub(super) fn javascript(
@@ -241,22 +242,23 @@ impl Prepared {
             .filter(|m| !m.package.as_deref().is_some_and(is_official_package))
             .map(|m| m.name.as_str())
             .collect();
-        let own = compilation.modules.iter().map(|m| &*m.ir);
-        for module in own.chain(build::builtin_modules_of(rt)) {
-            if !seen.insert(module.name.clone()) {
+        let own = (compilation.modules.iter()).map(|m| ModuleRef::Lazy(&m.ir));
+        for module in own.chain(build::builtin_modules_of(rt).iter().map(ModuleRef::from)) {
+            let name = module.name();
+            if !seen.insert(name.to_owned()) {
                 continue;
             }
-            if settings.typescript && self.program.contains(&module.name) {
+            if settings.typescript && self.program.contains(name) {
                 projected
                     .typescript
-                    .push((module.name.clone(), typescript(module, &typing)));
+                    .push((name.to_owned(), typescript(module.read(), &typing)));
             }
-            let own = own_roots.contains(module.name.as_str());
+            let own = own_roots.contains(name);
             if (emit_module_dts || (own && settings.extras.promise_facade))
-                && let Some(interface) = (typing.interface)(&module.name)
+                && let Some(interface) = (typing.interface)(name)
             {
                 let (files, issues) = build::javascript_shared_files(
-                    &module.name,
+                    name,
                     &interface,
                     &typing,
                     emit_module_dts,

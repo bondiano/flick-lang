@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str;
+use std::sync::OnceLock;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -21,8 +22,10 @@ pub(super) struct Unit {
     pub name: String,
     /// The place of the module in the program.
     pub module: usize,
+    /// Without its program, which [`Self::call`] adds.
     pub request: BuildRequest,
     pub key: String,
+    called: OnceLock<BuildRequest>,
     files: FileMap,
     contents: BTreeMap<String, Content>,
 }
@@ -35,6 +38,15 @@ enum Content {
 }
 
 impl Unit {
+    /// The request with its program, a part of `whole`, for the calls. A unit
+    /// whose answers are kept never needs it.
+    pub fn call(&self, whole: &ProgramView<'_>) -> &BuildRequest {
+        self.called.get_or_init(|| BuildRequest {
+            program: self.program(whole).to_cbor(),
+            ..self.request.clone()
+        })
+    }
+
     /// The program of the unit's request, a part of `whole`.
     pub fn program<'a>(&self, whole: &ProgramView<'a>) -> ProgramView<'a> {
         let view = &whole.modules[self.module];
@@ -80,6 +92,8 @@ pub(super) struct Split<'a> {
     modules: HashMap<&'a str, usize>,
     said: HashMap<&'a str, Said<'a>>,
     source_paths: JavascriptSourcePaths,
+    /// A digest of what the programs of all units share.
+    shared_program: String,
 }
 
 impl<'a> Split<'a> {
@@ -117,10 +131,11 @@ impl<'a> Split<'a> {
             contents,
             manifest: request.inputs.iter().map(|i| (i.id.as_str(), i)).collect(),
             modules: (program.modules.iter().enumerate())
-                .map(|(at, view)| (view.module.name.as_str(), at))
+                .map(|(at, view)| (view.module.name(), at))
                 .collect(),
             said,
             source_paths,
+            shared_program: sha256(&without_code(program).to_cbor()),
         })
     }
 
@@ -165,6 +180,7 @@ impl<'a> Split<'a> {
                 headers: None,
             },
             key: String::new(),
+            called: OnceLock::new(),
             files,
             contents: BTreeMap::new(),
         };
@@ -184,9 +200,28 @@ impl<'a> Split<'a> {
         if let Some(said) = self.said.get(meta.name.as_str()) {
             self.add(&mut unit, said, &sources)?;
         }
-        unit.request.program = unit.program(self.program).to_cbor();
-        unit.key = cache_key(&unit.request);
+        unit.key = self.key(&unit);
         Ok(Some(unit))
+    }
+
+    /// The key of all the calls for `unit` are given. A digest of the code
+    /// that came with it stands for the program, which is not made then: its
+    /// spans are all in the one source the request names.
+    fn key(&self, unit: &Unit) -> String {
+        let view = &self.program.modules[unit.module];
+        let own = !matches!(unit.files, FileMap::Map(_));
+        let Some(code) = view.module.digest().filter(|_| own) else {
+            return cache_key(unit.call(self.program));
+        };
+        let mut key = format!(
+            "{}\n{}\n{}\n",
+            cache_key(&unit.request),
+            self.shared_program,
+            view.builtin
+        )
+        .into_bytes();
+        key.extend(code);
+        sha256(&key)
     }
 
     /// The files the spans of a module name, numbered anew: the map of its
@@ -195,8 +230,11 @@ impl<'a> Split<'a> {
         if let FileMap::Constant(file) = &view.files {
             return Ok((FileMap::Constant(FileId::new(0)), vec![file.index()]));
         }
+        if view.module.facts().is_some_and(|facts| !facts.spans) {
+            return Ok((FileMap::Identity, vec![]));
+        }
         let mut named = BTreeSet::new();
-        view.module.each_span(&mut |span| {
+        view.module.read().each_span(&mut |span| {
             named.insert(span.file);
         });
         let mut files: Vec<_> = named.iter().map(|&f| view.files.map(f).index()).collect();
@@ -308,13 +346,6 @@ impl<'a> Split<'a> {
     /// The request of the plan: the program's without any code, or anything
     /// that names a place in it.
     pub fn plan(&self) -> BuildRequest {
-        let empty = ProgramView {
-            ir_version: self.program.ir_version.clone(),
-            compiler: self.program.compiler.clone(),
-            files: vec![],
-            modules: vec![],
-            lang: self.program.lang.clone(),
-        };
         let nowhere = Span {
             file: 0,
             start: 0,
@@ -331,7 +362,7 @@ impl<'a> Split<'a> {
         BuildRequest {
             target: self.request.target.clone(),
             backend: self.request.backend.clone(),
-            program: empty.to_cbor(),
+            program: without_code(self.program).to_cbor(),
             module_root: self.request.module_root.clone(),
             modules,
             sources: vec![],
@@ -349,6 +380,16 @@ impl<'a> Split<'a> {
             exports,
             headers: self.request.headers.clone(),
         }
+    }
+}
+
+fn without_code<'a>(program: &ProgramView<'a>) -> ProgramView<'a> {
+    ProgramView {
+        ir_version: program.ir_version.clone(),
+        compiler: program.compiler.clone(),
+        files: vec![],
+        modules: vec![],
+        lang: program.lang.clone(),
     }
 }
 

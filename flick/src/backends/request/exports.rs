@@ -32,15 +32,15 @@ pub(crate) fn collect_host_exports(
     let mut out = Vec::new();
     for view in &program.modules {
         let module = view.module;
-        if !own_modules.contains(module.name.as_str()) {
+        if !own_modules.contains(module.name()) {
             continue;
         }
-        for export in &module.exports.host {
+        for export in &module.exports().host {
             let mapped = view.files.map_span(export.span);
             out.push(HostExport {
                 name: export.export_name.clone(),
                 symbol: Symbol {
-                    module: module.name.clone(),
+                    module: module.name().to_owned(),
                     name: export.name.clone(),
                 },
                 span: Span {

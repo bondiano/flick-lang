@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::mem;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use flick_ir::{Initialization, Item, ItemKind, Module};
 
@@ -62,7 +61,7 @@ impl Session {
             }
             present.insert(compiled.name.as_str());
             let old = self.loaded_modules.get(&compiled.name).map(|s| &s.ir);
-            if old.is_some_and(|old| Arc::ptr_eq(old, &compiled.ir)) {
+            if old.is_some_and(|old| old.ptr_eq(&compiled.ir)) {
                 continue;
             }
             let (new_defs, new_rest) = split(&compiled.ir);

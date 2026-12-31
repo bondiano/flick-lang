@@ -7,16 +7,15 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 
 use flick_backend::{Descriptor, Entry, Environment, Symbol};
 use flick_core::build::{self, LoweredBuiltin};
 use flick_core::iface::{self, Interface};
 use flick_core::parallel::parallel;
-use flick_core::project::{Compilation, Project};
+use flick_core::project::{Compilation, ModuleIr, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::{ir, types};
-use flick_ir::{FileMap, LangItem, ModuleView, ProgramView, VERSION};
+use flick_ir::{FileMap, LangItem, ModuleRef, ModuleView, ProgramView, VERSION};
 
 use super::edges::{
     cached_builtin_edges_of, collect_builtin_edges, decode_builtins, named_builtins,
@@ -28,7 +27,7 @@ use crate::commands::build::BuildPlan;
 use crate::toolchain;
 
 enum ModuleStorage {
-    Own(Arc<ir::Module>),
+    Own(ModuleIr),
     BuiltinBorrowed(&'static ir::Module),
     BuiltinOwned(Box<ir::Module>),
 }
@@ -41,11 +40,11 @@ impl ModuleStorage {
         }
     }
 
-    fn as_module(&self) -> &ir::Module {
+    fn module(&self) -> ModuleRef<'_> {
         match self {
-            Self::Own(module) => module,
-            Self::BuiltinBorrowed(module) => module,
-            Self::BuiltinOwned(module) => module,
+            Self::Own(module) => ModuleRef::Lazy(module),
+            Self::BuiltinBorrowed(module) => ModuleRef::Ready(module),
+            Self::BuiltinOwned(module) => ModuleRef::Ready(module),
         }
     }
 }
@@ -59,7 +58,7 @@ pub(in crate::backends) struct PreparedModule {
 impl PreparedModule {
     fn as_view(&self) -> ModuleView<'_> {
         ModuleView {
-            module: self.storage.as_module(),
+            module: self.storage.module(),
             builtin: self.builtin,
             files: self.files.clone(),
         }
@@ -92,16 +91,19 @@ impl PreparedProgram {
     }
 
     /// Each module, with whether it is a built-in one.
-    pub(super) fn modules(&self) -> impl Iterator<Item = (&ir::Module, bool)> {
-        (self.modules.iter()).map(|m| (m.storage.as_module(), m.builtin))
+    pub(super) fn modules(&self) -> impl Iterator<Item = (ModuleRef<'_>, bool)> {
+        (self.modules.iter()).map(|m| (m.storage.module(), m.builtin))
     }
 
     /// Keeps of each built-in module only the items `kept` has by module and
     /// item index, and of the claims on its exports only those about them.
     pub(super) fn keep_builtin_items(&mut self, kept: &HashSet<(usize, usize)>) {
         for (m, prepared) in self.modules.iter_mut().enumerate() {
-            let module = prepared.storage.as_module();
-            if prepared.builtin && !(0..module.items.len()).all(|i| kept.contains(&(m, i))) {
+            if !prepared.builtin {
+                continue;
+            }
+            let module = prepared.storage.module().read();
+            if !(0..module.items.len()).all(|i| kept.contains(&(m, i))) {
                 let pruned = with_items(module, |i| kept.contains(&(m, i)));
                 prepared.storage = ModuleStorage::BuiltinOwned(Box::new(pruned));
             }
@@ -112,7 +114,7 @@ impl PreparedProgram {
     pub(super) fn module_names(&self) -> Vec<&str> {
         self.modules
             .iter()
-            .map(|m| m.storage.as_module().name.as_str())
+            .map(|m| m.storage.module().name())
             .collect()
     }
 }
@@ -281,17 +283,6 @@ fn module_has_spans(module: &ir::Module) -> bool {
     !module.items.is_empty() || !module.preambles.is_empty() || !module.exports.host.is_empty()
 }
 
-/// The files the spans of `module` name, each where it is first met.
-fn files_of(module: &ir::Module) -> Vec<FileId> {
-    let mut files = Vec::new();
-    module.each_span(&mut |span| {
-        if files.last() != Some(&span.file) && !files.contains(&span.file) {
-            files.push(span.file);
-        }
-    });
-    files
-}
-
 /// Builds a borrowed [`PreparedProgram`] containing own modules and the
 /// reachable built-in modules selected by `reachability`, remapping spans to
 /// `Program.files` without cloning module IR.
@@ -312,9 +303,9 @@ pub(super) fn build_program(
     );
     let mut names: HashSet<String> = HashSet::with_capacity(modules.capacity());
 
-    // Own modules: borrow via `Arc::clone` and map spans in first-seen file order.
+    // Own modules: share each and map spans in first-seen file order.
     let own: Vec<usize> = (0..compilation.modules.len()).collect();
-    let spans = parallel(&own, |at| files_of(&compilation.modules[at].ir));
+    let spans = parallel(&own, |at| compilation.modules[at].ir.files());
     for (own, files) in compilation.modules.iter().zip(spans) {
         let mut local_map: BTreeMap<FileId, FileId> = BTreeMap::new();
         for file in files {
@@ -335,7 +326,7 @@ pub(super) fn build_program(
         };
         names.insert(own.name.clone());
         modules.push(PreparedModule {
-            storage: ModuleStorage::Own(Arc::clone(&own.ir)),
+            storage: ModuleStorage::Own(own.ir.clone()),
             builtin: false,
             files,
         });

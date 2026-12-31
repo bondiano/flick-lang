@@ -297,8 +297,8 @@ impl Prepared {
                 role: ModuleRole::Own,
                 package: module
                     .ir
-                    .package
-                    .clone()
+                    .package()
+                    .map(str::to_owned)
                     .or_else(|| module.package.clone())
                     .or_else(|| package.map(str::to_owned)),
                 output: path(&module.name),
@@ -355,9 +355,8 @@ impl Prepared {
     fn generic_foreign_bindings(&mut self, compilation: &Compilation, abi: &Abi) {
         let mut seen = HashSet::new();
         for module in &compilation.modules {
-            for item in &module.ir.items {
-                if let flick_ir::ItemKind::Foreign(foreign) = &item.kind
-                    && let flick_ir::Binding::Module { from, .. } = &foreign.binding
+            for (_, foreign) in module.ir.foreign_items() {
+                if let flick_ir::Binding::Module { from, .. } = &foreign.binding
                     && !from.starts_with("flick:")
                     && seen.insert((module.name.as_str(), from.as_str()))
                 {

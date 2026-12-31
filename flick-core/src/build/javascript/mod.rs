@@ -21,7 +21,7 @@ use super::{
 };
 use crate::codegen::{self, Resolved};
 use crate::diagnostics::{Diagnostic, codes};
-use crate::project::{Compilation, normalize};
+use crate::project::{Compilation, ModuleIr, normalize};
 use crate::source::SourceMap;
 use crate::{ir, types};
 
@@ -32,14 +32,18 @@ pub fn preflight(
     settings: &Settings,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let modules: Vec<_> = compilation.modules.iter().map(|m| m.ir.as_ref()).collect();
+    let modules = || compilation.modules.iter().map(|m| &m.ir);
     // without a built-in module among them every item runs
-    let reached = if modules.iter().any(|m| m.builtin) {
+    let reached = modules().any(ModuleIr::builtin).then(|| {
+        let modules: Vec<_> = modules().map(AsRef::as_ref).collect();
         flick_ir::Program::reached_items_from(&modules, [], [])
-    } else {
-        (modules.iter().map(|m| vec![true; m.items.len()])).collect()
-    };
-    for (module, items) in modules.into_iter().zip(reached) {
+    });
+    let demanding = modules().enumerate().filter(|(_, m)| m.demands_storage());
+    for (at, module) in demanding {
+        let items = match &reached {
+            Some(reached) => reached[at].clone(),
+            None => vec![true; module.items.len()],
+        };
         let mut stacks = Vec::new();
         module.each_storage_requirement_in(&items, |name, span| {
             if name == flick_ir::HOST_STACK_CAPABILITY && !stacks.contains(&span) {
@@ -111,25 +115,29 @@ pub fn foreign_inputs(
             foreign_specifier(settings, &path, module, spec)
         }
     };
-    let own = compilation.modules.iter().map(|m| &*m.ir);
+    let own = (compilation.modules.iter())
+        .flat_map(|m| m.ir.foreign_items().map(|(_, f)| (m.ir.name(), f)));
     let builtin = (types::builtin_sources().iter().enumerate())
         .filter(|(_, (name, _))| used(name))
         .filter_map(|(at, _)| builtin_module_at(at, settings.backend == Backend::Rt))
-        .map(|lowered| &lowered.module);
+        .flat_map(|lowered| {
+            let module = &lowered.module;
+            (module.items.iter()).filter_map(|item| match &item.kind {
+                ir::ItemKind::Foreign(f) => Some((module.name.as_str(), f)),
+                _ => None,
+            })
+        });
     let mut seen = HashSet::new();
     let mut out: Vec<Resolved> = Vec::new();
-    for module in own.chain(builtin) {
-        for item in &module.items {
-            if let ir::ItemKind::Foreign(f) = &item.kind
-                && let Some(spec) = f.binding.from()
-                && seen.insert((module.name.as_str(), spec))
-            {
-                out.push(Resolved {
-                    module: module.name.clone(),
-                    spec: spec.to_owned(),
-                    specifier: foreign(&module.name, spec),
-                });
-            }
+    for (module, f) in own.chain(builtin) {
+        if let Some(spec) = f.binding.from()
+            && seen.insert((module, spec))
+        {
+            out.push(Resolved {
+                module: module.to_owned(),
+                spec: spec.to_owned(),
+                specifier: foreign(module, spec),
+            });
         }
     }
     out

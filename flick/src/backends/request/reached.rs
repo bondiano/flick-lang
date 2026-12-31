@@ -9,7 +9,7 @@ use flick_backend::BuildRequest;
 use flick_backend_support::opt::CALLED_BY_REWRITES;
 use flick_backend_support::reach::{self, Key};
 use flick_core::project::Compiled;
-use flick_ir::{Item, ItemKind, Module};
+use flick_ir::{Item, ItemKind, Module, ModuleRef, default_method};
 
 use super::Prepared;
 use super::program::PreparedProgram;
@@ -34,11 +34,14 @@ impl Prepared {
     pub(in crate::backends) fn static_areas(&self, compiled: &[Compiled]) -> StaticAreas {
         let loads = self.request.backend.identity.id.as_str() == OFFICIAL_JS;
         let declared: Vec<_> = static_areas::declared(compiled).collect();
-        let modules: Vec<&Module> = self.program.modules().map(|(module, _)| module).collect();
-        let index = if declared.is_empty() || loads {
-            HashMap::new()
+        let (modules, index) = if declared.is_empty() || loads {
+            (Vec::new(), HashMap::new())
         } else {
-            reach::index(&modules)
+            let modules: Vec<_> = (self.program.modules())
+                .map(|(module, _)| module.read())
+                .collect();
+            let index = reach::index(&modules);
+            (modules, index)
         };
         let entries = self.request.entries.iter().map(|entry| {
             let main = (entry.symbol.module.clone(), entry.symbol.name.clone());
@@ -69,13 +72,18 @@ fn emits_only_reached(request: &BuildRequest, output: &BuildPlan) -> bool {
         && !output.options.flag("declarations")
 }
 
-/// The items to keep, by module and item index: those of the project's
-/// modules, of entry runners and of modules with an initialization order,
-/// every constructor and service, the lang items and the other functions the
+/// The items of built-in modules to keep, by module and item index: those of
+/// entry runners and of modules with an initialization order, every
+/// constructor and service, the lang items and the other functions the
 /// optimizer can call by itself, exports and root handlers, and what any of
-/// them names.
+/// them or the project's modules name.
 fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(usize, usize)> {
-    let modules: Vec<&Module> = program.modules().map(|(module, _)| module).collect();
+    // all of the project's modules stays, so only the others are looked into
+    let builtins: Vec<(usize, &Module)> = (program.modules().enumerate())
+        .filter(|(_, (_, builtin))| *builtin)
+        .map(|(m, (module, _))| (m, module.read()))
+        .collect();
+    let modules: Vec<&Module> = builtins.iter().map(|(_, module)| *module).collect();
     let index = reach::index(&modules);
     let runners: HashSet<&str> = (request.entries.iter())
         .filter_map(|entry| entry.runner.as_deref())
@@ -89,10 +97,17 @@ fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(
     roots.extend(
         (exports.chain(handlers)).map(|symbol| (symbol.module.clone(), symbol.name.clone())),
     );
+    let own = program.modules().filter(|(_, builtin)| !builtin);
+    for (module, _) in own {
+        let reexports = module.exports().reexports.iter();
+        roots.extend(reexports.map(|r| (r.module.clone(), r.name.clone())));
+        uses_of(module, &mut roots);
+    }
+    let names: HashSet<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    roots.retain(|(module, _)| names.contains(module.as_str()));
     let mut kept = HashSet::new();
-    for (m, (module, builtin)) in program.modules().enumerate() {
-        let whole =
-            !builtin || !module.initialization.is_empty() || runners.contains(module.name.as_str());
+    for (at, module) in modules.iter().enumerate() {
+        let whole = !module.initialization.is_empty() || runners.contains(module.name.as_str());
         if whole {
             let reexports = module.exports.reexports.iter();
             roots.extend(reexports.map(|r| (r.module.clone(), r.name.clone())));
@@ -103,13 +118,28 @@ fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(
                 ItemKind::Constructor(_) | ItemKind::Service { .. }
             );
             if whole || named_apart {
-                kept.insert((m, i));
+                kept.insert((at, i));
                 reach::uses(item, &mut roots);
             }
         }
     }
     kept.extend(reach::reachable(&modules, &index, &roots).0);
-    kept
+    (kept.into_iter())
+        .map(|(at, i)| (builtins[at].0, i))
+        .collect()
+}
+
+/// The top-level names all of `module` refers to.
+pub(super) fn uses_of(module: ModuleRef<'_>, out: &mut Vec<Key>) {
+    let Some(facts) = module.facts() else {
+        let items = module.read().items.iter();
+        return items.for_each(|item| reach::uses(item, out));
+    };
+    out.extend(facts.globals.iter().cloned());
+    let defaults = facts.defaults.iter();
+    out.extend(
+        defaults.map(|(module, class, method)| (module.clone(), default_method(class, method))),
+    );
 }
 
 /// `module` with the items `keep` has by index. An export stays by name,

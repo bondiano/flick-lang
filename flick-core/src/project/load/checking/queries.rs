@@ -8,15 +8,18 @@ use super::super::shared::Shared;
 #[cfg(test)]
 use super::Shown;
 use super::facts::{
-    CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting, Shape, Site,
-    Source, Untold, WORLD, alike, exported_digest,
+    CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PACKAGE, PLUGINS, SEP, Setting,
+    Shape, Site, Source, Untold, WORLD, alike, exported_digest,
 };
 use super::look::{Look, Owner};
 use super::order::{Before, imports};
 #[cfg(feature = "native-project")]
 use super::stored;
 use super::world::World;
-use super::{Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view};
+use super::{
+    Checking, Diagnostic, FileId, Interface, Loaded, Output, Root, Severity, ir, private_view,
+};
+use crate::project::ModuleIr;
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 #[cfg(test)]
 use crate::types::named::pruned;
@@ -464,44 +467,28 @@ impl<'a> Query<Checking<'a>> for Named {
     }
 }
 
-/// The IR of a module, where both the graph and the run that finishes it
-/// find it: the run takes it out to change it, and puts it back.
+/// The IR of a module, which a run that is not kept takes out.
 #[derive(Default)]
-pub(in crate::project::load) struct Kept(Mutex<Option<Arc<ir::Module>>>);
+pub(in crate::project::load) struct Kept(Mutex<Option<ModuleIr>>);
 
 impl Kept {
-    pub(super) fn new(ir: Option<Arc<ir::Module>>) -> Arc<Self> {
+    pub(super) fn new(ir: Option<ModuleIr>) -> Arc<Self> {
         Arc::new(Self(Mutex::new(ir)))
     }
 
-    pub(super) fn get(&self) -> Option<Arc<ir::Module>> {
+    pub(super) fn get(&self) -> Option<ModuleIr> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub(super) fn put(&self, ir: Option<Arc<ir::Module>>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ir;
+    pub(super) fn take(&self) -> Option<ModuleIr> {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).take()
     }
 
-    /// Applies `edit` to `ir`, the IR of a run. When `kept` holds that same
-    /// IR, it is edited in place, not copied, and `kept` holds the edited
-    /// one; `edit` must then leave IR it already edited as it is, so a later
-    /// run that reuses it sees the same IR.
-    pub(in crate::project::load) fn edit(
-        kept: Option<&Self>,
-        ir: &mut Arc<ir::Module>,
-        edit: impl FnOnce(&mut ir::Module),
-    ) {
-        let same = |kept: &&Self| kept.get().is_some_and(|kept| Arc::ptr_eq(&kept, ir));
-        let Some(kept) = kept.filter(same) else {
-            return edit(Arc::make_mut(ir));
-        };
-        // the reference of the graph goes first, so `make_mut` finds `ir` unshared
-        kept.put(None);
-        edit(Arc::make_mut(ir));
-        kept.put(Some(Arc::clone(ir)));
+    pub(super) fn put(&self, ir: Option<ModuleIr>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ir;
     }
 }
 
@@ -523,9 +510,20 @@ pub(super) struct Body {
 }
 
 impl Body {
-    pub(super) fn of(file: FileId, output: &Output) -> Self {
+    /// What `checking` found of `loaded`, its IR with what a build adds.
+    pub(super) fn of(checking: &Checking<'_>, loaded: &Loaded, output: &Output) -> Self {
+        if let Some(mut ir) = output.kept.take() {
+            let module = ir.make_mut();
+            ir::fill_exports(module, &output.exported);
+            module.package = checking.package_of(loaded).map(str::to_owned);
+            #[cfg(not(slim))]
+            if checking.stores() {
+                ir.abi(&output.exported);
+            }
+            output.kept.put(Some(ir));
+        }
         Self {
-            file,
+            file: loaded.file,
             ir: Arc::clone(&output.kept),
             declarations: Arc::clone(&output.declarations),
             proofs: output.proofs.clone(),
@@ -538,16 +536,20 @@ impl Body {
 impl<'a> Query<Checking<'a>> for Lowering {
     type Value = Body;
     const NAME: &'static str = "lowered";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 
     fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Body, Stopped> {
-        let file = reads.context.at(path).file;
-        let output = reads.get::<Module>(path)?;
-        if output.lowering {
-            return Ok(Body::of(file, &output));
+        let mut output = reads.get::<Module>(path)?;
+        if !output.lowering {
+            // it was checked by a run that did not lower
+            output = Arc::new(checked(reads, path)?);
         }
-        // it was checked by a run that did not lower
-        checked(reads, path).map(|output| Body::of(file, &output))
+        let checking = reads.context;
+        let loaded = checking.at(path);
+        if !matches!(loaded.root, Root::Package(_)) {
+            reads.fingerprint::<Setting>(PACKAGE)?;
+        }
+        Ok(Body::of(checking, loaded, &output))
     }
 
     fn fingerprint(_: &Body) -> Option<Fingerprint> {

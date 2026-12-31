@@ -28,8 +28,10 @@ use crate::{FileId, LangItem, Module};
 
 mod reached;
 mod reached_items;
+mod source;
 mod view;
 
+pub use source::{LazyModule, ModuleFacts, ModuleRef};
 pub use view::{ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.

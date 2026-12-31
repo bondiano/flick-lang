@@ -190,7 +190,8 @@ impl Units<'_> {
             self.answer(&unit.name, &key(&["summary", &unit.key]), || {
                 let inputs = self.split.inputs(unit).map_err(protocol)?;
                 check(unit, &inputs).map_err(protocol)?;
-                self.call(|backend| backend.summarize(&unit.request, &mut inputs.clone()))
+                let request = unit.call(self.program);
+                self.call(|backend| backend.summarize(request, &mut inputs.clone()))
             })
         });
         summaries.into_iter().collect()
@@ -240,7 +241,8 @@ impl Units<'_> {
             let key = key(&["emission", &unit.key, &sha256(&given.facts)]);
             let answered: Result<Answered<EmittedUnit>, _> = self.answer(&unit.name, &key, || {
                 let inputs = self.split.inputs(unit).map_err(protocol)?;
-                self.call(|backend| backend.emit(&unit.request, &given.facts, &mut inputs.clone()))
+                let request = unit.call(self.program);
+                self.call(|backend| backend.emit(request, &given.facts, &mut inputs.clone()))
             });
             let needs = (answered.iter())
                 .flat_map(|unit| &unit.value.needs)

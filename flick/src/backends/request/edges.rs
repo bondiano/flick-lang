@@ -81,11 +81,10 @@ pub(super) fn named_builtins(
 ) -> Vec<HashSet<usize>> {
     let modules: Vec<usize> = (0..compilation.modules.len()).collect();
     parallel(&modules, |at| {
-        let mut named = HashSet::new();
-        (compilation.modules[at].ir).each_referenced_module(&mut |name| {
-            named.extend(builtin_index.get(name));
-        });
-        named
+        let names = compilation.modules[at].ir.facts().names.iter();
+        names
+            .filter_map(|name| builtin_index.get(name.as_str()).copied())
+            .collect()
     })
 }
 

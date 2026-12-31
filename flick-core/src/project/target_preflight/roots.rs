@@ -33,7 +33,7 @@ impl Preflight<'_> {
             .filter(|m| m.package.is_none() && !m.test)
             .filter(|m| self.module_unavailable(&m.name).is_none())
             .flat_map(|m| {
-                m.ir.exports
+                m.ir.exports()
                     .host
                     .iter()
                     .map(|e| (m.name.clone(), e.name.clone(), e.span))

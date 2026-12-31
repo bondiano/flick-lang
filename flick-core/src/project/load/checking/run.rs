@@ -183,6 +183,7 @@ impl Loader<'_> {
             plugin_attributes: &self.plugin_attributes,
             stages_by_class: self.stages_by_class,
             env_ctx: self.env_ctx,
+            own_package: self.own_package.as_deref(),
             #[cfg(not(slim))]
             package_when: self.package_when,
             #[cfg(not(slim))]
@@ -244,8 +245,8 @@ impl Loader<'_> {
         said.append(diagnostics);
     }
 
-    /// Takes what the run needs of module `i` once all are checked. A cache
-    /// in memory `kept` the IR too, which finishing the run edits.
+    /// Takes what the run needs of module `i` once all are checked, the IR
+    /// too unless a cache in memory `kept` it.
     fn take(&mut self, i: usize, found: Found, kept: bool) {
         if let Some(view) = found.private {
             self.privates.insert(self.modules[i].name.clone(), view);
@@ -258,9 +259,7 @@ impl Loader<'_> {
         if let (Some(lowered), Some(body)) = (&mut self.lowered, found.body)
             && let Some(ir) = body.ir.get()
         {
-            if kept {
-                self.kept_ir.insert(i, Arc::clone(&body.ir));
-            } else {
+            if !kept {
                 body.ir.put(None);
             }
             lowered[i] = Some((
@@ -379,7 +378,7 @@ impl Checking<'_> {
                 diagnostics: output.reported(),
                 body: output
                     .lowering
-                    .then(|| Arc::new(Body::of(loaded.file, &output))),
+                    .then(|| Arc::new(Body::of(self, loaded, &output))),
                 private: viewed.then(|| Arc::new(private_view(&output))),
                 whole: Some(output),
             });

@@ -52,7 +52,6 @@ mod target;
 mod tree;
 mod unknown;
 
-use checking::Kept;
 pub use checking::ModuleCache;
 pub(crate) use checking::check_file;
 #[cfg(feature = "contracts")]
@@ -73,6 +72,7 @@ pub use ide::{
     Analysis, Analyzed, SourceTree, analysis_fingerprint, analyze, analyze_rt,
     analyze_rt_editor_with, analyze_rt_with, analyze_with,
 };
+use output::finish_exports;
 pub use output::{Compilation, Compiled};
 pub use precompiled::CachedModule;
 pub use saved_packages::{Fresh, PackageCache};
@@ -90,7 +90,6 @@ use crate::iface::{
     StaticCapture, StaticMember,
 };
 use crate::ir;
-use crate::parallel::parallel;
 use crate::plugin::expansion::Expansion;
 use crate::plugin::{EditorBlock, Expander};
 use crate::resolve::{Interface, ModuleSyntax};
@@ -124,6 +123,8 @@ struct Loader<'a> {
     package_when: &'a BTreeMap<String, String>,
     #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
+    /// The name of the project in the ecosystem of its backend.
+    own_package: Option<String>,
     #[cfg(feature = "native-project")]
     packages: Packages,
     modules: Vec<Loaded>,
@@ -174,13 +175,11 @@ struct Loader<'a> {
     all_contracted: HashSet<(String, String)>,
     /// The contracts checked per module during this run.
     checked_contracts: Vec<Vec<ir::CheckedContract>>,
-    /// The IR a cache in memory keeps of the modules the run lowered.
-    kept_ir: BTreeMap<usize, Arc<Kept>>,
 }
 
 /// A module's IR, model declarations, proofs, and plugin-projected target facts.
 type Lowered = (
-    Arc<ir::Module>,
+    super::ModuleIr,
     Arc<Interface>,
     Vec<ir::Proven>,
     Vec<ProjectionFact>,
@@ -298,6 +297,10 @@ fn run_in(
         #[cfg(not(slim))]
         own_package_when: own_package_when.as_ref().map(|(_, cond)| cond.as_str()),
         #[cfg(feature = "native-project")]
+        own_package: project.and_then(|p| project_name(host, p)),
+        #[cfg(not(feature = "native-project"))]
+        own_package: None,
+        #[cfg(feature = "native-project")]
         packages,
         modules: Vec::new(),
         paths: HashSet::new(),
@@ -331,7 +334,6 @@ fn run_in(
         selected_roots: HashSet::new(),
         all_contracted: HashSet::new(),
         checked_contracts: Vec::new(),
-        kept_ir: BTreeMap::new(),
     };
     loader.init_plugin_metadata();
     let mut roots: Vec<(Root, PathBuf)> = roots
@@ -401,45 +403,7 @@ fn run_in(
         !check_only || environment_preflight,
         saved.is_some() && !failed,
     );
-    #[cfg(not(slim))]
-    checking::relocate_inline_importers(&mut compiled);
-    let privates = &loader.privates;
-    let places: Vec<usize> = (0..compiled.len()).collect();
-    let exported = parallel(&places, |i| {
-        let c = &compiled[i];
-        // the code of a module with a loaded test companion exports to it all
-        // it declares; a build never loads a companion, nor makes this code
-        let view = privates.get(&c.name).unwrap_or(&c.interface);
-        let mut exports = ir::exports(&c.ir, view);
-        exports.host.clone_from(&c.ir.exports.host);
-        exports.no_alloc.clone_from(&c.ir.exports.no_alloc);
-        #[cfg(not(slim))]
-        ir::keep_lowered_evidence(&mut exports, &c.ir);
-        exports
-    });
-    let kept: BTreeMap<&Path, &Kept> = (loader.kept_ir.iter())
-        .map(|(&i, kept)| (loader.modules[i].path.as_path(), &**kept))
-        .collect();
-    for (c, exports) in compiled.iter_mut().zip(exported) {
-        if exports != c.ir.exports {
-            let kept = kept.get(c.path.as_path()).copied();
-            Kept::edit(kept, &mut c.ir, |ir| ir.exports = exports);
-        }
-    }
-    // a module's package names the tags of its constructors: its source
-    // package, else the project's
-    #[cfg(feature = "native-project")]
-    {
-        let own = project.filter(|_| !compiled.is_empty());
-        let own = own.and_then(|p| project_name(host, p));
-        for c in &mut compiled {
-            let package = c.package.clone().or_else(|| own.clone());
-            if package != c.ir.package {
-                let kept = kept.get(c.path.as_path()).copied();
-                Kept::edit(kept, &mut c.ir, |ir| ir.package = package);
-            }
-        }
-    }
+    finish_exports(&mut compiled, &loader.privates);
     let mut diagnostics = loader.reported();
     #[cfg(feature = "contracts")]
     let contracts = mem::take(&mut loader.checked_contracts);

@@ -305,7 +305,7 @@ let main () =
             test: false,
             package: None,
             imports: vec![],
-            ir: Arc::new(ir),
+            ir: ir.into(),
             declarations: Arc::new(interface.clone()),
             interface: Arc::new(interface),
             expansion: None,

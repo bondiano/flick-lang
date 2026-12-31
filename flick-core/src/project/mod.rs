@@ -28,6 +28,7 @@ mod machine_source;
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
+mod module_ir;
 #[cfg(feature = "native-project")]
 mod package_manifests;
 #[cfg(feature = "native-project")]
@@ -98,6 +99,7 @@ pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,
     published as published_machine,
 };
+pub use module_ir::ModuleIr;
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

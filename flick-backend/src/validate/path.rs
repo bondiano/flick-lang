@@ -15,7 +15,7 @@ fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
         || path
             .chars()
             .any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
-        || !path.nfc().eq(path.chars())
+        || !path.is_ascii() && !path.nfc().eq(path.chars())
     {
         return Err(format!("invalid backend output path `{path}`"));
     }
@@ -58,6 +58,9 @@ fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
         {
             return Err(format!("invalid backend output path `{path}`"));
         }
+    }
+    if path.is_ascii() {
+        return Ok(path.to_ascii_lowercase());
     }
     // Conservatively combine Unicode caseless matching with Windows'
     // uppercase aliases (including dotless i). Normalize after folding too.

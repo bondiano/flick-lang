@@ -2,15 +2,17 @@
 //! loading.
 
 use std::collections::BTreeMap;
+#[cfg(slim)]
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_ir::{Exports, Initialization};
 use flick_plugin::ProjectionFact;
 
-#[cfg(not(slim))]
-use super::Tree;
 use super::{Loaded, Lowered};
+#[cfg(not(slim))]
+use super::{Tree, checking};
 use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::ir::identity::ModuleRecord;
@@ -21,7 +23,7 @@ use crate::project::environment::ResolvedEnvironment;
 use crate::project::target;
 #[cfg(not(slim))]
 use crate::project::target_preflight;
-use crate::project::{companion_of, normalize};
+use crate::project::{ModuleIr, companion_of, normalize};
 use crate::resolve::Interface;
 #[cfg(not(slim))]
 use crate::resolve::ModuleSyntax;
@@ -161,7 +163,7 @@ pub struct Compiled {
     pub package: Option<String>,
     /// The modules it imports.
     pub imports: Vec<String>,
-    pub ir: Arc<ir::Module>,
+    pub ir: ModuleIr,
     /// Every top-level entity with its type, for the reference model.
     pub declarations: Arc<Interface>,
     pub interface: Arc<Interface>,
@@ -196,7 +198,7 @@ pub(super) fn collect_compiled(
                 let lowered = lowered.or_else(|| {
                     interface.parameterized.as_ref()?;
                     Some((
-                        Arc::new(ir::Module {
+                        ModuleIr::from(ir::Module {
                             builtin: false,
                             name: m.name.clone(),
                             items: Vec::new(),
@@ -279,5 +281,35 @@ impl Compilation {
         let source = self.modules.iter().find(|m| m.name == module)?;
         let path = normalize(&source.path.parent()?.join(spec));
         path.starts_with(dir).then_some(path)
+    }
+}
+
+/// Fills the exports again of the modules whose code names more of others, or
+/// exports more, than their own check found.
+pub(super) fn finish_exports(
+    compiled: &mut [Compiled],
+    privates: &BTreeMap<String, Arc<Interface>>,
+) {
+    #[cfg(not(slim))]
+    let moved = checking::relocate_inline_importers(compiled);
+    #[cfg(slim)]
+    let moved = HashSet::<usize>::new();
+    for (at, c) in compiled.iter_mut().enumerate() {
+        // the code of a module with a loaded test companion exports to it all
+        // it declares; a build never loads a companion, nor makes this code
+        let private = privates.get(&c.name);
+        if private.is_some() || moved.contains(&at) {
+            ir::fill_exports(c.ir.make_mut(), private.unwrap_or(&c.interface));
+        } else {
+            debug_assert!(
+                !c.ir.is_read() || {
+                    let mut filled = (*c.ir).clone();
+                    ir::fill_exports(&mut filled, &c.interface);
+                    filled == *c.ir
+                },
+                "`{}` exports other than its check found",
+                c.name
+            );
+        }
     }
 }

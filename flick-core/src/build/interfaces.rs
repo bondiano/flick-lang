@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::abi::interface_without_dependencies;
+use crate::codegen::abi::{self, with_abi};
 #[cfg(feature = "native-project")]
 use crate::iface;
 use crate::iface::{Interface, Target};
@@ -28,6 +28,9 @@ pub fn published_interfaces<'a>(
         .collect();
     #[cfg(not(target_arch = "wasm32"))]
     let checked_interfaces = |name: &str| by_name.get(name).copied().cloned();
+    // an interface built before has an ABI, which its readers take over
+    #[cfg(not(target_arch = "wasm32"))]
+    let alone = modules.iter().all(|module| module.interface.abi.is_none());
     #[cfg(target_arch = "wasm32")]
     let _ = package;
     // `extend`, not `collect`: collecting compiles a sort of these large
@@ -37,12 +40,15 @@ pub fn published_interfaces<'a>(
     published_interfaces.extend(parallel(&all, |at| {
         let module = &modules[at];
         #[cfg(not(target_arch = "wasm32"))]
-        let mut published = interface_without_dependencies(
-            &module.ir,
-            &module.interface,
-            module.package.as_deref().or(package),
-            &checked_interfaces,
-        );
+        let mut published = {
+            let package = module.package.as_deref().or(package);
+            if alone && module.ir.package() == package {
+                with_abi(&module.interface, module.ir.abi(&module.interface).clone())
+            } else {
+                let abi = abi::of(&module.ir, &module.interface, package, &checked_interfaces);
+                with_abi(&module.interface, abi)
+            }
+        };
         #[cfg(target_arch = "wasm32")]
         let mut published = (*module.interface).clone();
         if let Some(targets) = targets {

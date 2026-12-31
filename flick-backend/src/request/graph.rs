@@ -32,14 +32,14 @@ pub(super) fn modules<'r>(
     let mut ir_names = BTreeSet::new();
     for view in &program.modules {
         let module = view.module;
-        ir_names.insert(module.name.as_str());
+        ir_names.insert(module.name());
         let metadata = modules
-            .get(module.name.as_str())
+            .get(module.name())
             .ok_or("request module metadata differs from its IR graph")?;
-        if metadata.package != module.package {
+        if metadata.package.as_deref() != module.package() {
             return Err(format!(
                 "module package ownership differs from its IR for `{}`",
-                module.name
+                module.name()
             ));
         }
     }

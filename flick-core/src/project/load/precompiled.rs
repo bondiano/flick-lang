@@ -300,9 +300,6 @@ fn key_of(
 /// another file.
 fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
     let mut ir = (*compiled.ir).clone();
-    // saved as lowered: a module a cache kept has its exports and package
-    // filled by the run before, which every run that loads it fills again
-    (ir.exports.values, ir.exports.reexports, ir.package) = Default::default();
     let mut own = true;
     ir.each_span_mut(&mut |span| {
         own &= span.file == compiled.file;
@@ -425,6 +422,9 @@ impl Loader<'_> {
                 let saved = self.saved_compiled();
                 compiled.extend(saved);
             }
+            // One order whether a package was checked or taken as saved: a
+            // program and the keys of its units follow it.
+            compiled.sort_by_cached_key(|m| m.package.as_ref().map(|_| m.name.clone()));
             fresh
         }
     }
@@ -476,7 +476,7 @@ impl Loader<'_> {
                 test: false,
                 package: Some(package.clone()),
                 imports: module.imports.clone(),
-                ir: Arc::new(ir),
+                ir: ir.into(),
                 declarations: module.declarations.clone(),
                 interface: module.interface.clone(),
                 expansion: None,

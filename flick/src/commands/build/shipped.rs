@@ -11,7 +11,6 @@ use std::path::Path;
 
 use flick_core::build::{Artifact, js_ships as ships};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ir::ItemKind;
 use flick_core::project::Compilation;
 use flick_core::syntax::ts_mark::{self, Origin};
 
@@ -41,10 +40,7 @@ pub(crate) fn foreign_files(
         if named && let Some((name, dir)) = compilation.library_of(&module.name) {
             libraries.insert(name, dir);
         }
-        for item in &module.ir.items {
-            let ItemKind::Foreign(foreign) = &item.kind else {
-                continue;
-            };
+        for (item, foreign) in module.ir.foreign_items() {
             let Some(spec) = foreign.binding.from() else {
                 continue;
             };

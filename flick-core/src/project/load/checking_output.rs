@@ -12,6 +12,8 @@ struct Checking<'a> {
     package_when: &'a BTreeMap<String, String>,
     #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
+    /// The name of the project in the ecosystem of its backend.
+    own_package: Option<&'a str>,
     /// The run lowers its modules, after an error too with `lower_failed`.
     lower: bool,
     lower_failed: bool,
@@ -63,6 +65,15 @@ impl Checking<'_> {
     fn proves_contracts(&self, _: &Loaded) -> bool {
         let _ = (self.prove_contracts, self.selected);
         false
+    }
+
+    /// The package of a module, which names the tags of its constructors: its
+    /// source package, else the project's.
+    fn package_of<'l>(&'l self, loaded: &'l Loaded) -> Option<&'l str> {
+        match &loaded.root {
+            Root::Package(name) => Some(name),
+            _ => self.own_package,
+        }
     }
 
     fn lowers(&self, loaded: &Loaded) -> bool {

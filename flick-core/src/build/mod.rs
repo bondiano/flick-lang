@@ -2,7 +2,6 @@
 //! with source maps and `.iface` files, the built-in modules they use, and
 //! for an app the runner that starts `main`.
 
-mod abi;
 mod bridge_select;
 pub use crate::project::builtins::{
     BuiltinModules, BuiltinSource, BuiltinStore, LoweredBuiltin, builtin_bundle_of,
@@ -28,8 +27,8 @@ mod shadowed_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod target_preflight;
 
+pub use crate::codegen::abi::interface;
 pub use crate::effects;
-pub use abi::interface;
 pub use bridge_select::select as javascript_effect_bridge;
 pub use interfaces::published_interfaces;
 #[cfg(feature = "native-js")]

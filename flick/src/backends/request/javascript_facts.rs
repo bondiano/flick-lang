@@ -67,6 +67,7 @@ impl Prepared {
                 physical.extend(
                     module
                         .ir
+                        .facts()
                         .initialization
                         .prefixes
                         .iter()

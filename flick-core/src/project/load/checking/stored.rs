@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use super::ModuleCache;
 use super::queries::{Body, Kept};
-use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface, ir};
+use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface};
+use crate::project::module_ir;
 use crate::query::{Fingerprint, Values};
 
 /// Where a host keeps what the checks of a project found, by names, and the
@@ -95,40 +96,40 @@ pub(super) fn decode_warnings(file: FileId, bytes: &[u8]) -> Option<Vec<Diagnost
 }
 
 #[derive(Serialize, Deserialize)]
-struct SavedBody<I, D> {
-    ir: Option<I>,
+struct SavedBody<D> {
     declarations: D,
     projections: Vec<ProjectionFact>,
 }
 
-/// A lowered module with its spans in file 0; `None` for one that says why
-/// it is not lowered, has proofs, or spans in another file.
+/// A lowered module with its spans in file 0: what goes with its IR, after
+/// the length of that, and the IR, if any. `None` for one that says why it is
+/// not lowered, has proofs, or spans in another file.
 pub(super) fn encode_body(body: &Body) -> Option<Vec<u8>> {
     if !body.refused.is_empty() || !body.proofs.is_empty() {
         return None;
     }
-    let mut ir = body.ir.get().as_deref().cloned();
-    let mut own = true;
-    if let Some(ir) = &mut ir {
-        ir.each_span_mut(&mut |span| {
-            own &= span.file == body.file;
-            span.file = FileId::default();
-        });
-    }
     let saved = SavedBody {
-        ir,
         declarations: &body.declarations,
         projections: body.projections.clone(),
     };
-    own.then(|| serde_json::to_vec(&saved).ok()).flatten()
+    let saved = serde_json::to_vec(&saved).ok()?;
+    let mut out = u32::try_from(saved.len()).ok()?.to_le_bytes().to_vec();
+    out.extend(saved);
+    if let Some(ir) = body.ir.get() {
+        out.extend(module_ir::encode(&ir, body.file)?);
+    }
+    Some(out)
 }
 
 pub(super) fn decode_body(file: FileId, bytes: &[u8]) -> Option<Body> {
-    let saved: SavedBody<ir::Module, Arc<Interface>> = serde_json::from_slice(bytes).ok()?;
-    let ir = saved.ir.map(|mut ir| {
-        ir.each_span_mut(&mut |span| span.file = file);
-        Arc::new(ir)
-    });
+    let (length, rest) = bytes.split_first_chunk()?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
+    let (saved, ir) = rest.split_at_checked(length)?;
+    let saved: SavedBody<Arc<Interface>> = serde_json::from_slice(saved).ok()?;
+    let ir = match ir {
+        [] => None,
+        ir => Some(module_ir::decode(ir, file)?),
+    };
     Some(Body {
         file,
         ir: Kept::new(ir),

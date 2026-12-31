@@ -1,7 +1,7 @@
 /// What a run in `mode` says that a person reads, an importer is checked
 /// against and a build emits: the diagnostics with their places, and each
 /// module's interface with the IR a compilation lowered it to.
-type Said = (Vec<String>, BTreeMap<String, (Interface, Option<Arc<ir::Module>>)>);
+type Said = (Vec<String>, BTreeMap<String, (Interface, Option<ModuleIr>)>);
 
 fn said(host: &Memory, mode: Mode, cache: Option<&mut ModuleCache>) -> Said {
     said_in(host, mode, cache, 0, |_| {})
@@ -192,9 +192,9 @@ fn reused_modules_share_their_finished_ir_with_the_cache() {
     assert_eq!(second, said(&host, Mode::Compile, None).1);
     for name in ["A.Base", "A.Use"] {
         let ir = |said: &BTreeMap<String, (_, Option<_>)>| said[name].1.clone().expect("lowered");
-        let (first, second): (Arc<ir::Module>, _) = (ir(&first), ir(&second));
+        let (first, second): (ModuleIr, _) = (ir(&first), ir(&second));
         assert!(!first.exports.values.is_empty(), "{name}: the run filled its exports");
-        assert!(Arc::ptr_eq(&first, &second), "{name}: one IR, not a copy");
+        assert!(first.ptr_eq(&second), "{name}: one IR, not a copy");
     }
 }
 

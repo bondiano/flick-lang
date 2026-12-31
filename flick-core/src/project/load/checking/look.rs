@@ -10,6 +10,7 @@ use super::{
     BTreeMap, Checking, FileId, Interface, Loaded, Output, Root, companion_of, ir, private_view,
 };
 use crate::iface::Export;
+use crate::project::ModuleIr;
 
 /// What a run has worked out so far. It fills up between the levels of the
 /// import graph, so all modules of one level see the same.
@@ -25,7 +26,7 @@ pub(super) struct Known {
     /// What the check of each module gave, in a run that needs it whole.
     pub(super) outputs: Vec<OnceLock<Arc<Output>>>,
     /// Their IR, which proofs read.
-    pub(super) ir: Vec<OnceLock<Arc<ir::Module>>>,
+    pub(super) ir: Vec<OnceLock<ModuleIr>>,
     /// Interfaces with their re-exports at the places of this run.
     placed: Vec<OnceLock<Arc<Interface>>>,
     /// The files whose loading found an error, as an import of a module
