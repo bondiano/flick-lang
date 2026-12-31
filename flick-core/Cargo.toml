@@ -26,7 +26,7 @@ native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml
 contracts = []
 # state machines read from the IR; with it the IR of a browser build has its
 # types, which are left out there for the size
-machines = ["dep:flick-spec", "dep:sha2", "flick-backend-support/typed-ir"]
+machines = ["dep:flick-explore", "dep:flick-spec", "dep:sha2", "flick-backend-support/typed-ir"]
 # std in the binary, for a host with no packages: the playground
 embedded-std = []
 # first-party contributed commands (`std`'s `schema export`); off in browser builds
@@ -60,6 +60,7 @@ flick-backend-go = { path = "../backends/go", optional = true }
 flick-backend-js = { path = "../backends/js", optional = true }
 flick-backend-support = { path = "../flick-backend-support", default-features = false, features = ["perceus"] }
 flick-diagnostics = { path = "../flick-diagnostics" }
+flick-explore = { path = "../flick-explore", optional = true }
 flick-ffi = { path = "../flick-ffi", default-features = false }
 flick-ir = { path = "../flick-ir" }
 flick-plugin = { path = "../flick-plugin" }

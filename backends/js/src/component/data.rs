@@ -44,6 +44,13 @@ pub(super) struct Data {
     pub bridge: EffectBridge,
 }
 
+/// The storage a program may demand of this backend.
+pub(super) fn supported_storage() -> Vec<&'static str> {
+    (flick_ir::PRIVATE_STORAGE_CAPABILITIES.into_iter())
+        .chain([flick_ir::STORAGE_REUSE_CAPABILITY])
+        .collect()
+}
+
 impl Data {
     pub fn read(request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<Self, Vec<Diagnostic>> {
         let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
@@ -187,11 +194,7 @@ impl Data {
     }
 
     pub fn check(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
-        flick_backend::check_storage(
-            request,
-            &self.program,
-            &flick_ir::PRIVATE_STORAGE_CAPABILITIES,
-        )?;
+        flick_backend::check_storage(request, &self.program, &supported_storage())?;
         self.check_modules(request)
     }
 

@@ -47,6 +47,16 @@ pub struct Unread {
     pub at: Option<Range>,
 }
 
+impl Unread {
+    pub(super) fn new(why: &Unsupported, viewed: FileId, sources: &SourceMap) -> Self {
+        let span = why.at.0.filter(|span| span.file == viewed);
+        Self {
+            what: why.what.clone(),
+            at: span.map(|span| Range::of(sources.get(span.file), span)),
+        }
+    }
+}
+
 /// The machines for a view of `file`, which has none when the program does
 /// not have it.
 pub fn drawings(analysis: &Analysis, sources: &SourceMap, file: Option<FileId>) -> Drawings {
@@ -70,13 +80,7 @@ fn of_module(modules: &[Compiled], sources: &SourceMap, module: &str) -> Vec<Dra
     let Some(viewed) = modules.iter().find(|m| m.name == module) else {
         return Vec::new();
     };
-    let unread = |why: &Unsupported| {
-        let span = why.at.0.filter(|span| span.file == viewed.file);
-        Unread {
-            what: why.what.clone(),
-            at: span.map(|span| Range::of(sources.get(span.file), span)),
-        }
-    };
+    let unread = |why: &Unsupported| Unread::new(why, viewed.file, sources);
     let found = machines(modules);
     let own = found.iter().filter(|found| found.value.module == module);
     let own = own.map(|found| {

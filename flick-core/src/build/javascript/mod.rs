@@ -47,7 +47,9 @@ pub fn preflight(
             }
             if name == flick_ir::NO_ALLOC_CAPABILITY {
                 diagnostics.push(unconfirmed_no_alloc("flick/js", span));
-            } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+            } else if name != flick_ir::STORAGE_REUSE_CAPABILITY
+                && !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name)
+            {
                 diagnostics.push(Diagnostic::error(
                     codes::P012,
                     format!("unsupported JavaScript storage capability `{name}`"),

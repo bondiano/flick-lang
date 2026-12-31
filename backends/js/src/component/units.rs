@@ -17,13 +17,13 @@ use flick_backend::{
     ArtifactKind, BuildRequest, Capability, Diagnostic, Inputs, Mode, ModuleRole, Profile,
     check_unit_storage,
 };
-use flick_ir::{Module, PRIVATE_STORAGE_CAPABILITIES};
+use flick_ir::Module;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::Javascript;
-use super::data::{BuildKind, Data};
+use super::data::{BuildKind, Data, supported_storage};
 use super::emit::{artifact, mapped};
 use super::failure;
 use crate::codegen::{self, Known, Options, RuntimeLayout};
@@ -87,7 +87,7 @@ impl BackendUnits for Javascript {
         let data = Data::read(request, inputs)?;
         supported(request, &data)?;
         let (module, _) = only(request, &data)?;
-        check_unit_storage(request, &data.program, &PRIVATE_STORAGE_CAPABILITIES)?;
+        check_unit_storage(request, &data.program, &supported_storage())?;
         data.check_modules(request)?;
         Ok(encode(&Summary::of(module, &data)))
     }

@@ -15,7 +15,7 @@ mod names;
 const DESK: &str = include_str!("charts/Desk.fl");
 
 /// The `Editor` of `tests/run/machine/editor.fl`, as a module.
-fn editor() -> String {
+pub fn editor() -> String {
     let fixture = include_str!("../../../tests/run/machine/editor.fl");
     let from = fixture.find("machine Editor {").expect("the block");
     let to = from + fixture[from..].find("\n}\n").expect("its end") + 3;
@@ -78,7 +78,7 @@ import Machine exposing (plugin machine)
     )
 }
 
-fn changed(source: &str, from: &str, to: &str) -> String {
+pub fn changed(source: &str, from: &str, to: &str) -> String {
     let changed = source.replacen(from, to, 1);
     assert_ne!(changed, source, "`{from}` is in the machine");
     changed
