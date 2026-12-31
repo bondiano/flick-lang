@@ -487,9 +487,10 @@ vm-release-verify profile="dev" extra="":
     node tools/release/vm-archives-verify.mjs --archives target/vm-release-archives --report target/vm-release-archives/verify-report.json {{extra}}
 
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
-# in debug and release profiles with empty PATH (no node or go spawned)
-vm-cases: e2e-cli
-    node vm/tools/cases/index.mjs {{flick}}
+# in debug and release profiles with empty PATH (no node or go spawned), then
+# as prepared images via `flick-vm run`
+vm-cases: e2e-compiler
+    node vm/tools/cases/index.mjs {{flick}} target/e2e/flick-vm
 
 # Build and run the Rust and C VM embedding examples (#993, #1335) and C99 ABI tests
 # Both hosts load .fvm images directly, without the standalone VM.

@@ -31,7 +31,7 @@ const LAYOUT_VERSION: u32 = 1;
 
 /// The version of the instructions and tables in the sections. A change of
 /// their types changes it.
-const BYTECODE_VERSION: u32 = 1;
+pub(super) const BYTECODE_VERSION: u32 = 1;
 
 const HEADER_BYTES: usize = 64;
 const ENTRY_BYTES: usize = 16;

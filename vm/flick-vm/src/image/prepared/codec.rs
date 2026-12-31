@@ -56,10 +56,13 @@ pub(super) fn write<T: Serialize>(value: &T, out: &mut Vec<u8>) -> Result<(), Co
     value.serialize(Writer { out })
 }
 
-/// Reads the one value that `bytes` are.
-pub(super) fn read<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError> {
-    let mut reader = Reader::new(bytes);
+/// Reads the one value that `bytes` are. A byte can stand for a value that takes
+/// a hundred in memory, so this lowers `budget` by the values it reads and fails
+/// when none is left.
+pub(super) fn read<T: DeserializeOwned>(bytes: &[u8], budget: &mut usize) -> Result<T, CodecError> {
+    let mut reader = Reader::new(bytes, *budget);
     let value = T::deserialize(&mut reader)?;
+    *budget = reader.budget;
     match reader.left() {
         0 => Ok(value),
         left => fail(&format!("{left} bytes follow the value")),

@@ -10,13 +10,22 @@ const DEPTH: usize = 256;
 pub(super) struct Reader<'de> {
     rest: &'de [u8],
     depth: usize,
+    /// How many more values it reads.
+    pub(super) budget: usize,
 }
 
+/// Tells the test that pins the format which names the numbers in it stand for.
+#[cfg(test)]
+use super::super::tests::note_names;
+#[cfg(not(test))]
+const fn note_names(_of: &'static str, _names: &'static [&'static str]) {}
+
 impl<'de> Reader<'de> {
-    pub(super) const fn new(bytes: &'de [u8]) -> Self {
+    pub(super) const fn new(bytes: &'de [u8], budget: usize) -> Self {
         Self {
             rest: bytes,
             depth: DEPTH,
+            budget,
         }
     }
 
@@ -33,7 +42,12 @@ impl<'de> Reader<'de> {
         Ok(taken)
     }
 
+    /// The integer that starts each value but a boolean and a float.
     fn number(&mut self) -> Result<u64, CodecError> {
+        self.budget = match self.budget.checked_sub(1) {
+            Some(left) => left,
+            None => return fail("more values than an image may have"),
+        };
         let mut x = 0;
         for shift in (0..64).step_by(7) {
             let byte = self.take(1)?[0];
@@ -228,20 +242,22 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
 
     fn deserialize_struct<V: Visitor<'de>>(
         self,
-        _name: &'static str,
+        name: &'static str,
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, CodecError> {
+        note_names(name, fields);
         let absent = self.number()?;
         self.fields(absent, fields.len(), visitor)
     }
 
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _name: &'static str,
-        _variants: &'static [&'static str],
+        name: &'static str,
+        variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, CodecError> {
+        note_names(name, variants);
         self.nested(|reader| {
             visitor.visit_enum(Variant {
                 reader,
@@ -406,6 +422,7 @@ impl<'de> de::VariantAccess<'de> for Variant<'_, 'de> {
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, CodecError> {
+        note_names("a variant", fields);
         self.reader.fields(self.left_out, fields.len(), visitor)
     }
 }

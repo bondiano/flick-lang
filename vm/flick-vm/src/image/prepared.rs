@@ -60,8 +60,8 @@ fn corrupt<T>(detail: impl Into<String>) -> Result<T, ImageError> {
     Err(ImageError::Corrupt(detail.into()))
 }
 
-fn read<T: DeserializeOwned>(bytes: &[u8], of: &str) -> Result<T, ImageError> {
-    codec::read(bytes).map_err(|err| ImageError::Corrupt(format!("{of}: {err}")))
+fn read<T: DeserializeOwned>(bytes: &[u8], of: &str, budget: &mut usize) -> Result<T, ImageError> {
+    codec::read(bytes, budget).map_err(|err| ImageError::Corrupt(format!("{of}: {err}")))
 }
 
 fn write<T: Serialize>(value: &T, out: &mut Vec<u8>) -> Result<(), ImageError> {
@@ -71,6 +71,9 @@ fn write<T: Serialize>(value: &T, out: &mut Vec<u8>) -> Result<(), ImageError> {
 /// A register takes memory in each frame, so a short file must not ask for many.
 /// Code names a register in a byte or two, but passes leave some without a use.
 const REGISTERS_PER_BYTE: usize = 8;
+
+/// How many values the sections may hold, as many as those of an ordinary image.
+const MAX_VALUES: usize = 2_000_000;
 
 /// The places of instructions in the source, once for each run of equal ones.
 type Runs = Vec<(usize, Option<MemorySpan>)>;
@@ -86,15 +89,17 @@ fn read_body(
     sections: &Sections<'_>,
     place: &FunctionPlace,
     signature: &Signature,
+    budget: &mut usize,
 ) -> Result<Body, ImageError> {
     let code = &sections.get(Section::Code)[place.code.clone()];
     if signature.slots > signature.params.len() + REGISTERS_PER_BYTE * code.len() {
         return corrupt("a function has more registers than its code can need");
     }
-    let instructions: Vec<Instr> = read(code, "code")?;
+    let instructions: Vec<Instr> = read(code, "code", budget)?;
     let runs: Runs = read(
         &sections.get(Section::Positions)[place.positions.clone()],
         "positions",
+        budget,
     )?;
     let mut spans = Vec::with_capacity(instructions.len());
     for (len, span) in runs {
@@ -186,14 +191,15 @@ impl PreparedImage {
     pub fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
         crate::ensure_host_installed();
         let sections = Sections::parse(bytes)?;
-        let manifest: Manifest = read(sections.get(Section::Manifest), "manifest")?;
-        let tables: Tables = read(sections.get(Section::Tables), "tables")?;
+        let mut budget = MAX_VALUES;
+        let manifest: Manifest = read(sections.get(Section::Manifest), "manifest", &mut budget)?;
+        let tables: Tables = read(sections.get(Section::Tables), "tables", &mut budget)?;
         let places = sections.places()?;
         if places.len() != tables.signatures.len() {
             return corrupt("functions without a signature");
         }
         let bodies = (places.iter().zip(&tables.signatures))
-            .map(|(place, signature)| read_body(&sections, place, signature))
+            .map(|(place, signature)| read_body(&sections, place, signature, &mut budget))
             .collect::<Result<Vec<Body>, _>>()?;
         let bytecode = tables
             .restore(bodies)

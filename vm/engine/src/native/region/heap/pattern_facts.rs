@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use flick_core::ir::{Lit, Pat, Rep};
 
+use super::bigs::is_number;
 use super::patterns::constant;
 use crate::opcode::{CompiledFunction, Instr};
 
@@ -16,11 +17,10 @@ fn is_tested(pattern: &Pat) -> bool {
     match pattern {
         Pat::Wild | Pat::Bind(_) => true,
         Pat::As(inner, _) => is_tested(inner),
+        Pat::Lit(Lit::BigInt(text)) => is_number(text),
         Pat::Lit(lit) => {
-            matches!(
-                lit,
-                Lit::String(_) | Lit::BigInt(_) | Lit::Int64(_) | Lit::UInt64(_)
-            ) || constant(lit).is_some()
+            matches!(lit, Lit::String(_) | Lit::Int64(_) | Lit::UInt64(_))
+                || constant(lit).is_some()
         }
         Pat::Or(items) | Pat::Tuple(items) => items.iter().all(is_tested),
         Pat::List(items, rest) => {
