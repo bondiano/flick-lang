@@ -104,7 +104,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
   where a picked rule is picked in the source as well, and
   [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
-  without carrying out a command.
+  without carrying out a command. They open
+  [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
+  too, and show where the machine does something else.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.

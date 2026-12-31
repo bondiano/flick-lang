@@ -8,8 +8,8 @@ use flick_explore::trace::{Checked, Seen, Trace, Verdict, check};
 use flick_explore::{Claim, Evidence, Record, digest};
 use flick_spec::{Machine, Place};
 
-use super::evidence::{print, subject};
-use super::{Report, count, open, steps};
+use super::evidence::print;
+use super::{Report, count, steps};
 
 /// A file, checked against the machine that the project has now.
 struct Read<'a> {
@@ -36,7 +36,7 @@ impl Read<'_> {
 
     fn of(&self, name: &str, evidence: Evidence) -> Record {
         let value = &self.found.value;
-        let machine = subject(&value.module, &value.name, self.found.digest.as_ref());
+        let machine = value.subject(self.found.digest.as_ref());
         Record {
             claim: Claim::of_trace(machine, name, self.digest.clone()),
             evidence,
@@ -54,7 +54,9 @@ impl Report<'_> {
         let found = (self.machines.iter())
             .find(|found| found.value.module == *module)
             .ok_or_else(|| format!("`{name}` is of a machine in {module}, which has none"))?;
-        let machine = open(found).map_err(|why| self.say(&why, &Place::default()))?;
+        let machine = found
+            .open()
+            .map_err(|why| self.say(&why, &Place::default()))?;
         Ok(Read {
             digest: digest(&text),
             trace,

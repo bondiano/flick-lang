@@ -6,10 +6,11 @@ use std::str::FromStr;
 
 use flick_ir::{IrType, Lit, TypeRef};
 use flick_spec::{Channel, Con, Machine, Term};
-use serde::Serialize;
+use serde::{Deserialize as _, Serialize};
 use serde_json::Value;
 
-use crate::inputs::made;
+use crate::explored::Explored;
+use crate::inputs::{fits, made};
 
 /// A type inside this many repeated names is taken for one that holds itself
 /// with ever larger arguments, and nobody fills in a value of it.
@@ -131,21 +132,31 @@ pub enum Why {
     Other,
 }
 
-/// What reads a machine's inputs: its types, and which of them hide their
+/// What reads the inputs of a model: its types, and which of them hide their
 /// constructors from the code that would send one.
 #[derive(Clone, Copy)]
 pub struct Inputs<'m> {
+    pub model: Explored<'m>,
+    /// The machine that is the model, or a part of it.
     pub machine: &'m Machine,
     pub hides: &'m dyn Fn(&str, &str) -> bool,
 }
 
-impl Inputs<'_> {
+impl<'m> Inputs<'m> {
+    fn ty(self, channel: Channel) -> Option<&'m TypeRef> {
+        let mut inputs = self.model.inputs().into_iter();
+        inputs.find_map(|(of, ty)| (of == channel).then_some(ty))
+    }
+
     pub fn forms(self) -> Forms {
         let mut forms = Forms::default();
         let mut waiting = Waiting::default();
-        let (event, completion) = (&self.machine.event, &self.machine.completion);
-        forms.events = self.made(event, &mut waiting);
-        forms.completions = self.made(completion, &mut waiting);
+        let mut made = |channel| {
+            let ty = self.ty(channel);
+            ty.map_or_else(Vec::new, |ty| self.made(ty, &mut waiting))
+        };
+        forms.events = made(Channel::Event);
+        forms.completions = made(Channel::Completion);
         while let Some((ty, around)) = waiting.types.pop() {
             waiting.around = around;
             let made = self.made(&ty, &mut waiting);
@@ -155,7 +166,7 @@ impl Inputs<'_> {
     }
 
     fn made(self, ty: &TypeRef, waiting: &mut Waiting) -> Vec<Made> {
-        let made = made(&self.machine.types, ty).unwrap_or_default();
+        let made = made(self.model.types(), ty).unwrap_or_default();
         made.into_iter()
             .map(|(con, fields)| Made {
                 fields: match fields {
@@ -213,12 +224,20 @@ impl Inputs<'_> {
     }
 
     fn choice(self, ty: &TypeRef, waiting: &mut Waiting) -> Form {
-        let some = made(&self.machine.types, ty).is_some_and(|made| !made.is_empty());
+        let some = made(self.model.types(), ty).is_some_and(|made| !made.is_empty());
         let named = ty.to_string();
         if some && waiting.takes(ty) {
             Form::Choice { ty: named }
         } else {
             Form::Closed { ty: named }
+        }
+    }
+
+    /// The same for whoever may know all.
+    pub(crate) fn open(self) -> Self {
+        Inputs {
+            hides: &|_, _| false,
+            ..self
         }
     }
 
@@ -252,15 +271,18 @@ impl Inputs<'_> {
         }
     }
 
-    /// The input that was filled in.
+    /// The input that was filled in, or the `term` that a file has.
     pub fn read(self, channel: Channel, filled: &Value) -> Result<Term, Unfit> {
-        let ty = match channel {
-            Channel::Completion => &self.machine.completion,
-            _ => &self.machine.event,
-        };
         let mut at = Vec::new();
-        self.constructor(ty, filled, &mut at)
-            .map_err(|why| Unfit { at, why })
+        let read = self.ty(channel).ok_or(Why::NoSuch);
+        let read = read.and_then(|ty| match filled.get("term") {
+            Some(term) => Term::deserialize(term)
+                .ok()
+                .filter(|term| fits(self.model.types(), ty, term))
+                .ok_or(Why::NoSuch),
+            None => self.constructor(ty, filled, &mut at),
+        });
+        read.map_err(|why| Unfit { at, why })
     }
 
     /// `at` stays at the place of what is wrong.
@@ -325,7 +347,7 @@ impl Inputs<'_> {
     fn constructor(self, ty: &TypeRef, filled: &Value, at: &mut Vec<String>) -> Result<Term, Why> {
         let name = filled.get("con").and_then(Value::as_str);
         let name = name.ok_or(Why::Missing)?;
-        let made = made(&self.machine.types, ty).ok_or(Why::Closed)?;
+        let made = made(self.model.types(), ty).ok_or(Why::Closed)?;
         let mut made = made.into_iter();
         let (con, types) = made.find(|(con, _)| con.name == name).ok_or(Why::NoSuch)?;
         let types = types.ok_or(Why::Closed)?;

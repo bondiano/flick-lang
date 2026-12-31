@@ -6,6 +6,8 @@
 //! evidence. A reader that did not make the file must still run it again on
 //! the machine and the spec, since a file can say anything.
 
+use std::fmt;
+
 use flick_spec::{Channel, Reader, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,8 +17,9 @@ use crate::claim::{Claim, Form};
 use crate::explored::Explored;
 use crate::inside::{Fault, Inner};
 use crate::search::{Finding, Met, Search, Stop, asked, waits};
+use crate::simulate::{HELD, held};
 use crate::spec::{Property, Rule, Spec, is_like};
-use crate::steps::{Step, walk};
+use crate::steps::{Step, walk, walk_while};
 use crate::trace::{Difference, Seen};
 
 pub const FORMAT: &str = "flick-evidence";
@@ -268,6 +271,29 @@ impl Evidence {
         }
     }
 
+    /// The steps that a replay makes again.
+    fn steps(&self) -> Option<&[Step]> {
+        match self {
+            Evidence::Counterexample { steps }
+            | Evidence::Lasso { steps, .. }
+            | Evidence::Unsettled { steps, .. } => Some(steps),
+            _ => None,
+        }
+    }
+
+    /// Whether the states of its steps take more memory than a view has for a
+    /// run. The file may show little of them.
+    pub fn is_large(&self, model: Explored<'_>, reader: &mut Reader<'_>) -> bool {
+        let steps = self.steps().unwrap_or_default();
+        let way: Vec<_> = steps.iter().map(Step::given).collect();
+        let mut taken = 0;
+        walk_while(model, reader, &way, |step, state| {
+            taken += held(state, &step.commands);
+            taken < HELD
+        });
+        taken >= HELD
+    }
+
     /// Whether a counterexample still leads to where `property` does not
     /// hold, by the same decisions. None for evidence that only another search
     /// can repeat: of another kind, or that nothing leads on from a state.
@@ -278,17 +304,15 @@ impl Evidence {
         spec: &Spec,
         property: &Property,
     ) -> Option<bool> {
-        let known = match self {
-            Evidence::Counterexample { .. } if matches!(property.rule, Rule::GoesOn) => {
-                return None;
-            }
-            Evidence::Counterexample { steps }
-            | Evidence::Lasso { steps, .. }
-            | Evidence::Unsettled { steps, .. } => steps,
-            _ => return None,
-        };
+        if matches!(self, Evidence::Counterexample { .. }) && matches!(property.rule, Rule::GoesOn)
+        {
+            return None;
+        }
+        let known = self.steps()?;
         let way: Vec<_> = known.iter().map(Step::given).collect();
-        let Some(walked) = walk(model, reader, &way).filter(|found| found.steps == *known) else {
+        // the first other step ends it, so the work grows with the file only
+        let same = |step: &Step, _: &Term| known.get(step.occurrence - 1) == Some(step);
+        let Some(walked) = walk_while(model, reader, &way, same) else {
             return Some(false);
         };
         if let Evidence::Unsettled {
@@ -333,6 +357,12 @@ impl Graph {
     fn flaw(&self) -> Option<&'static str> {
         let reached = self.depth < self.states && self.states <= self.steps.saturating_add(1);
         (!reached).then_some("more states than its steps can reach")
+    }
+}
+
+impl fmt::Display for Tool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.name, self.version)
     }
 }
 

@@ -832,7 +832,7 @@ wasm-machines:
     node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_machines_bg.wasm
     @wasm="docs/src/playground/wasm/flick_machines_bg.wasm"; gz=$(gzip -6c "$wasm" | wc -c); \
     echo "flick_machines_bg.wasm: $(wc -c < "$wasm") bytes, $gz gzipped"; \
-    test "$gz" -le 2450000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first
+    test "$gz" -le 2550000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first, 2,509,832 and 7,885,118 since it reads evidence and recorded runs and checks them against the machine
 
 # Build the latest tagged release's browser compiler + JS backend component into
 # `docs/public/compiler/release/` for the playground/tour compiler selector

@@ -1,0 +1,152 @@
+/// A file opened in the simulator, with a compiler played by hand: a record of
+/// three turns of a door, where the program does something else on the third
+/// and a gap comes after it.
+module ReviewTest
+
+import Fixture
+import statechart.Graph as Graph
+import Model
+import Review
+import Run exposing (Choice)
+import Sim exposing (Goal(..), Sim)
+import Test
+
+moment : String -> String
+let moment phase = "{\"phase\":\"\{phase}\",\"fields\":[]}"
+
+step : String -> String
+let step phase =
+  "{\"channel\":\"event\",\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[],\"inside\":[]}"
+
+run : List String -> String
+let run phases =
+  "\"run\":{\"forms\":{\"events\":[{\"name\":\"Push\"}],\"completions\":[],\"types\":{}},\"start\":\{moment "Open"},\"asked\":[],\"steps\":[\{String.join "," (List.map step phases)}],\"awaited\":[],\"scenario\":\"\"}"
+
+recorded : Int -> String -> Bool -> String
+let recorded line phase differs =
+  "{\"line\":\{line},\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[null,\"Creak\"],\"sent\":[{\"place\":1,\"attempt\":\"creak-1\"}],\"left_out\":[],\"differs\":\{differs},\{right}}"
+
+right : String
+let right = "\"wrong\":{\"answer\":false,\"fields\":[],\"commands\":[]}"
+
+nothing : String -> String
+let nothing left_out =
+  "{\"commands\":[],\"sent\":[],\"left_out\":[\{left_out}],\"differs\":false,\{right}}"
+
+review : Bool -> String
+let review differs =
+  String.join "" [
+    "\"review\":{\"titles\":[\"door.jsonl\",\"another\"],\"at\":0,",
+    "\"machine\":{\"module\":\"Main\",\"name\":\"Door$machine\"},",
+    "\"system\":{\"module\":\"Main\",\"name\":\"house\"},\"systems\":[{\"module\":\"Main\",\"name\":\"house\"}],",
+    "\"standing\":{\"is\":\"again\"},\"assumptions\":[\"adapter-tells-all\"],\"fairness\":[],",
+    "\"facts\":{\"kind\":\"divergence\",\"sampled\":[],\"fair\":[]},",
+    "\"choices\":[{\"input\":{\"con\":\"Push\"}},{\"input\":{\"con\":\"Push\"}},{\"input\":{\"con\":\"Push\"}}],",
+    "\"recorded\":[\{nothing ""},\{recorded 2 "Ajar" false},\{recorded 3 "Shut" differs},\{recorded 5 "Shut" differs},\{nothing "\"a gap\""}]}",
+  ]
+
+/// The state after the compiler has answered what is asked.
+told : String -> Sim -> Sim
+let told reply s =
+  let asked = Sim.asking s
+  Sim.answer asked.asked (Review.read reply) asked
+
+started : Sim
+let started = told "{\{run ["Ajar", "Ajar"]}}" (Sim.toggle true Sim.first)
+
+opened : Bool -> Sim
+let opened differs =
+  told "{\{run ["Ajar", "Ajar", "Shut"]},\{review differs}}" (Sim.open_file "a file" started)
+
+files : Sim -> List Bool
+let files s = List.map (Option.is_some _.file) s.lines
+
+knock : Choice
+let knock = { of = None; free = false; input = "{\"con\":\"Knock\"}" }
+
+suite "a file" {
+  test "opens beside the run by hand, at its first difference" {
+    let s = opened true
+    Test.check (Test.equal (1, [false, true]) (s.line, files s))
+    Test.check (Test.equal (2, Some 2) (s.at, Sim.first_other s))
+    Test.check (Test.equal (Some (Some 3)) (Sim.recorded s |> Option.map .line))
+  }
+
+  test "without a difference it opens at the end of what the machine did" {
+    Test.check (Test.equal (3, None) ((opened false).at, Sim.first_other (opened false)))
+  }
+
+  test "may tell of more than the machine was given" {
+    let end = Sim.look 9 (opened true)
+    Test.check (Test.equal (4, 4) (end.at, Sim.steps_told end))
+    Test.check (Test.equal None (Sim.stands end |> Option.map (fun (step, _) -> step.input)))
+    Test.check (Test.equal (Some ["a gap"]) (Sim.recorded end |> Option.map .left_out))
+  }
+
+  test "that cannot be read leaves what the reader had" {
+    let bad = told "{\"refused\":\"no such machine\"}" (Sim.open_file "x" (opened true))
+    Test.check (Test.equal (Some "no such machine", 1, 2) (bad.problem, bad.line, bad.at))
+    Test.check (Test.equal (Some 2) (Sim.first_other bad))
+  }
+
+  test "that does not fit any more leaves no run of what was there before" {
+    let asked = Sim.asking (Sim.edited (opened true))
+    let s = Sim.answer asked.asked (Review.read "{\"refused\":\"no such machine\"}") asked
+    Test.check (Test.equal (Some "no such machine") s.problem)
+    Test.check (Test.equal (None, None) (Option.map .steps s.run, Sim.first_other s))
+  }
+
+  test "that cannot be read right after an edit leaves no run of the text before it" {
+    let edited = Sim.asking (Sim.edited (opened true))
+    let two = Sim.asking (Sim.open_file "b" edited)
+    let s = Sim.answer two.asked (Review.read "{\"refused\":\"no file\"}") two
+    Test.check (Test.equal ([false, true], 1) (files s, s.line))
+    Test.check (Test.equal (None, None) (Option.map .steps s.run, Sim.first_other s))
+    // an answer about the text as it is now makes it known again
+    let known = told "{\{run ["Ajar", "Ajar", "Shut"]},\{review true}}" s
+    let bad = told "{\"refused\":\"no file\"}" (Sim.open_file "b" known)
+    Test.check (Test.equal (Some 2) (Sim.first_other bad))
+  }
+
+  test "opened before the answer about another one goes back to what was good" {
+    let two = Sim.asking (Sim.open_file "a" started) |> Sim.open_file "b" |> Sim.asking
+    let s = Sim.answer two.asked (Review.read "{\"refused\":\"no file\"}") two
+    Test.check (Test.equal ([false], 0) (files s, s.line))
+  }
+
+  test "that tells of more than the machine did has no way on that goes back" {
+    let end = Sim.look 4 (opened true)
+    Test.check (Test.equal 4 (Sim.run_on Refusal end).at)
+  }
+
+  test "about another machine leaves no runs of the one before" {
+    let upload =
+      Model.first false
+      |> Model.edited "Main.fl" Fixture.text
+      |> Model.answer Fixture.text (Graph.read Fixture.answer)
+      |> Model.choose "Store.Upload.State$machine"
+      |> Model.lead (fun _ -> Sim.open_file "a file" started |> Sim.asking)
+    let reply = Review.read "{\{run ["Ajar", "Ajar", "Shut"]},\{review true}}"
+    let door = Model.ran upload.sim.asked reply upload
+    Test.check (Test.equal ("Main.Door$machine", [true]) (door.chosen, files door.sim))
+  }
+
+  test "stays as it is when the reader goes on by hand from it" {
+    let s = opened true |> Sim.give knock
+    Test.check (Test.equal [false, true, false] (files s))
+    Test.check (Test.equal 3 (List.length (Sim.choices s)))
+    // the inputs of a system go to that system
+    let system = (Sim.asked s).system |> Option.map .name
+    Test.check (Test.equal (Some "house") system)
+  }
+
+  test "is asked about again after an edit, with the text that it had" {
+    let house = { module_name = "Main"; name = "other" }
+    let s = opened true |> Sim.run_with house |> Sim.edited
+    let { system; file } = Sim.asked s
+    Test.check (Test.equal (Some "a file", Some "other") (Option.map .text file, Option.map .name system))
+    // another record of it is of a system of its own
+    let { system; file } = Sim.asked (Sim.record 1 s)
+    Test.check (Test.equal (Some 1, None) (Option.map .at file, Option.map .name system))
+  }
+}

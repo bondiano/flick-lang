@@ -114,6 +114,7 @@
 .fc .fc-line-button.is-state { font-weight: 600; }
 .fc .fc-line-button:hover { background: var(--fc-card); }
 .fc .fc-line-button.is-picked { background: var(--fc-found); }
+.fc .is-picked .fc-wrong { color: inherit; font-weight: 700; }
 
 .fc-chart .is-running > .fc-box { stroke: var(--fc-answer); stroke-width: 2.5; }
 .fc-row.is-running > .fc-hit, .fc-title.is-running > .fc-hit { stroke: var(--fc-answer); stroke-width: 1.5; }
@@ -133,10 +134,16 @@
 .fc .fc-entry { min-height: 1.75rem; min-width: 0; padding: 0.125rem 0.5rem; border: 1px solid var(--fc-rule); border-radius: 4px; background: var(--fc-paper); color: inherit; font: inherit; }
 .fc .fc-entry[aria-invalid="true"], .fc .fc-select[aria-invalid="true"] { border-color: var(--fc-wrong); }
 .fc .fc-button.is-main { border-color: var(--fc-accent); font-weight: 600; }
-.fc .fc-button:disabled { opacity: 0.5; cursor: default; }
+.fc .fc-button:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 .fc .fc-held { margin: 0; border-collapse: collapse; font-family: var(--fc-mono); font-size: 0.75rem; }
 .fc .fc-held :is(th, td) { padding: 0.0625rem 0.75rem 0.0625rem 0; border: 0; background: none; font-weight: 400; text-align: left; vertical-align: top; }
 .fc-held .is-changed, .fc-inside .is-now { font-weight: 700; color: var(--fc-accent); }
+.fc-found, .fc-recorded { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; padding: 0.5rem; border: 1px dashed var(--fc-soft); border-radius: 4px; }
+.fc-found .fc-select { max-width: 100%; }
+.fc .fc-recorded .fc-held { width: 100%; }
+.fc .fc-recorded .fc-held .is-changed { color: var(--fc-wrong); }
+.fc-sim code { padding: 0; background: none; font: 0.75rem/1 var(--fc-mono); }
+.fc-recorded thead th { color: var(--fc-soft); }
 .fc-sim pre { max-height: 16rem; margin: 0.375rem 0; padding: 0.5rem; overflow: auto; border: 1px solid var(--fc-rule); border-radius: 4px; background: var(--fc-card); font: 0.75rem/1.45 var(--fc-mono); }
 .fc-sim :is(pre, summary):focus-visible { outline: 2px solid var(--fc-accent); outline-offset: 1px; }
 

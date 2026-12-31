@@ -22,7 +22,7 @@ export type Simulate = (source: string, run: string, signal: AbortSignal) => Pro
 export type Reveal = (source: string, start: Place, end: Place) => void;
 
 interface Update {
-  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "resized";
+  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "file" | "refused" | "resized";
   readonly number: number;
   readonly file: string;
   readonly text: string;
@@ -34,6 +34,9 @@ interface Update {
 type Viewport = typeof start;
 
 const nothing: Omit<Update, "about"> = { number: 0, file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
+
+/** No search and no run of a machine writes that much. */
+const LARGEST = 20_000_000;
 
 /** How far a pointer goes before a press is a drag. */
 const DRAG = 4;
@@ -134,6 +137,19 @@ export class Host {
     );
   }
 
+  chooseFile(): void {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file === undefined) return;
+      const refused = (why: string): void => this.#tell({ ...nothing, about: "refused", reply: why });
+      if (file.size > LARGEST) return refused(`${file.name} is larger than 20 MB`);
+      file.text().then((text) => this.#tell({ ...nothing, about: "file", text }), (error: unknown) => refused(String(error)));
+    });
+    input.click();
+  }
+
   showSource(source: string, start: Place, end: Place): void {
     this.#reveal(source, start, end);
   }
@@ -227,6 +243,7 @@ export class Host {
 export const next = (host: Host, signal: AbortSignal): Promise<Update> => host.next(signal);
 export const showSource = (host: Host, source: string, start: Place, end: Place): void => host.showSource(source, start, end);
 export const runMachine = (host: Host, source: string, number: number, run: string): void => host.runMachine(source, number, run);
+export const chooseFile = (host: Host): void => host.chooseFile();
 export const writeClipboard = (_: Host, text: string): void => void navigator.clipboard.writeText(text).catch(() => undefined);
 export const pane = (host: Host): { width: number; height: number } => host.pane();
 export const viewport = (host: Host): Viewport => host.view;
