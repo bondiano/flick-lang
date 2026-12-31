@@ -8,6 +8,7 @@ module Machine.Trace exposing (
   Line(..),
   Said(..),
   Start,
+  decided,
   line,
   line_codec,
   start,
@@ -15,6 +16,8 @@ module Machine.Trace exposing (
 
 import Codec
 import Json
+import List
+import Machine exposing (Decision(..))
 import Schema
 
 /// A value as `show` writes it, or why it is left out of the file.
@@ -59,6 +62,23 @@ type alias Start = {
   machine : { name : String; digest : String }
   adapter : { name : String; version : String }
 } deriving Schema
+
+/// What `step` or `complete` decided, for a program that runs the machine
+/// itself. The record of such a program cannot differ from the rules in what it
+/// decided, but in what it did with that.
+decided :
+  (Show view, Show command, Show reason) =>
+  (state -> view) ->
+  Decision state command reason ->
+  Decided
+let decided observe decision =
+  match decision with
+  | Accepted next commands ->
+    Took {
+      view = Shown (show (observe next))
+      commands = List.map (fun command -> Shown (show command)) commands
+    }
+  | Rejected why -> Refused (Shown (show why))
 
 text : PureCodec Json a -> a -> String
 let text codec value =

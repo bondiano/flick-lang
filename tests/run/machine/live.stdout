@@ -8,36 +8,39 @@ closed
 unread
 == the first page
 r1 up to 1, left out 0
-a at turn 1 of 1 lines { phase = Writing, bytes = 2 }
-b at turn 0 of 0 lines at the start
+a after 1 turns and 1 lines { phase = Writing, bytes = 2 }
+b after 0 turns and 0 lines at the start
   1 = 1.1 {"_tag":"Turn","_0":{"decided":{"_tag":"Took","_0":{"commands":[],"view":{"_tag":"Shown","_0":"{ phase = Writing, bytes = 2 }"}}},"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"turn":1}}
 == what came since
 r1 up to 4, left out 0
-a at turn 2 of 3 lines { phase = Sealed, bytes = 2 }
-b at turn 1 of 1 lines { phase = Writing, bytes = 1 }
+a after 2 turns and 3 lines { phase = Sealed, bytes = 2 }
+b after 1 turns and 1 lines { phase = Writing, bytes = 1 }
   3 = 1.2 {"_tag":"Turn","_0":{"decided":{"_tag":"Took","_0":{"commands":[],"view":{"_tag":"Shown","_0":"{ phase = Sealed, bytes = 2 }"}}},"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Seal"}},"turn":2}}
   4 = 1.3 {"_tag":"Undone","_0":{"after":2,"decided":{"_tag":"Refused","_0":{"_tag":"Shown","_0":"Unhandled"}},"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Publish"}},"why":"another one was first"}}
 == too late for some
 r1 up to 8, left out 0
-a at turn 3 of 7 lines { phase = Publishing, bytes = 2 } ended
-b at turn 1 of 1 lines { phase = Writing, bytes = 1 }
+a after 3 turns and 7 lines { phase = Publishing, bytes = 2 } ended
+b after 1 turns and 1 lines { phase = Writing, bytes = 1 }
   6 = 1.5 {"_tag":"Sent","_0":{"attempt":"a1","command":2,"turn":3}}
   7 = 1.6 {"_tag":"Late","_0":{"attempt":"a0","outcome":{"_tag":"Shown","_0":"CommitRejected"}}}
   8 = 1.7 {"_tag":"End","_0":{"lines":6,"turns":3}}
 == of an earlier run
 r1 up to 8, left out 0
-a at turn 3 of 7 lines { phase = Publishing, bytes = 2 } ended
-b at turn 1 of 1 lines { phase = Writing, bytes = 1 }
+a after 3 turns and 7 lines { phase = Publishing, bytes = 2 } ended
+b after 1 turns and 1 lines { phase = Writing, bytes = 1 }
   6 = 1.5 {"_tag":"Sent","_0":{"attempt":"a1","command":2,"turn":3}}
   7 = 1.6 {"_tag":"Late","_0":{"attempt":"a0","outcome":{"_tag":"Shown","_0":"CommitRejected"}}}
   8 = 1.7 {"_tag":"End","_0":{"lines":6,"turns":3}}
 == one makes room, and one is too many
 r1 up to 9, left out 1
-b at turn 1 of 1 lines { phase = Writing, bytes = 1 }
-c at turn 0 of 1 lines at the start
+b after 1 turns and 1 lines { phase = Writing, bytes = 1 }
+c after 0 turns and 1 lines at the start
   9 = 3.1 {"_tag":"Gap","_0":"the disk was full"}
 == the key of before
 closed
 == closed
 closed
-{"_tag":"Turn","_0":{"decided":{"_tag":"Took","_0":{"commands":[{"_tag":"Redacted","_0":"the program does not show values"}],"view":{"_tag":"Redacted","_0":"the program does not show values"}}},"input":{"_tag":"Event","_0":{"_tag":"Redacted","_0":"the program does not show values"}},"turn":1}}
+== without values
+r2 up to 1, left out 0
+e after 1 turns and 1 lines the program does not show values
+  1 = 1.1 {"_tag":"Turn","_0":{"decided":{"_tag":"Took","_0":{"commands":[{"_tag":"Redacted","_0":"the program does not show values"}],"view":{"_tag":"Redacted","_0":"the program does not show values"}}},"input":{"_tag":"Event","_0":{"_tag":"Redacted","_0":"the program does not show values"}},"turn":1}}

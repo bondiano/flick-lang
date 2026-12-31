@@ -1,0 +1,36 @@
+/// The values of an upload as a reader sees them: as `deriving Show` would
+/// write them, which a `machine` block does not do for its types.
+module Shop.Shown exposing ()
+
+import Shop.Upload exposing (Command(..), Completion(..), Event(..), Phase(..), Reason(..))
+
+instance Show Phase =
+  let show = fun
+    | Writing -> "Writing"
+    | Sealed -> "Sealed"
+    | Publishing -> "Publishing"
+    | Uncertain -> "Uncertain"
+    | Published -> "Published"
+
+instance Show Event =
+  let show = fun
+    | Append { count } -> "Append { count = \{count} }"
+    | Seal -> "Seal"
+    | Publish -> "Publish"
+
+instance Show Command =
+  let show = fun
+    | Audit -> "Audit"
+    | Commit bytes -> "Commit \{bytes}"
+
+instance Show Completion =
+  let show = fun
+    | Confirmed -> "Confirmed"
+    | Failed -> "Failed"
+    | Unknown -> "Unknown"
+    | FoundPublished -> "FoundPublished"
+    | FoundAbsent -> "FoundAbsent"
+
+instance Show Reason =
+  let show = fun
+    | Pending -> "Pending"

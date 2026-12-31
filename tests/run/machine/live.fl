@@ -45,7 +45,7 @@ let told answer =
           | Some (Shown view) -> view
           | Some (Redacted why) -> why
           | None -> "at the start"
-        "\{one.name} at turn \{show one.turn} of \{show one.lines} lines \{view}\{ended}"
+        "\{one.name} after \{show one.turns} turns and \{show one.lines} lines \{view}\{ended}"
       )
     let lines =
       page.lines
@@ -64,10 +64,10 @@ let ask what text feed =
 
 main : Unit ->{State, Host.Console} Unit
 let main () =
-  let feed = Live.make { run = "r1"; lines = 3; machines = 2; shown = identity }
+  let feed = Live.make { run = "r1"; lines = 3; machines = 2; values = true }
   let a = Live.follow { name = "a"; start } feed
   let b = Live.follow { name = "b"; start } feed
-  let tell line one = Live.tell line one
+  let tell = Live.tell
   a |> tell (took 1 "Append { count = 2 }" "{ phase = Writing, bytes = 2 }" [])
   ask "before it is open" (question "" None 0) feed
   Live.open_ (Redacted.make "k") feed
@@ -89,7 +89,7 @@ let main () =
   a |> tell (took 3 "Publish" "{ phase = Publishing, bytes = 2 }" ["Audit", "Commit 2"])
   a |> tell (Sent { turn = 3; command = 2; attempt = "a1" })
   a |> tell (Late { attempt = "a0"; outcome = Shown "CommitRejected" })
-  a |> tell (End { turns = 3; lines = 6 })
+  Live.finish a
   ask "too late for some" (question "k" (Some "r1") 1) feed
   ask "of an earlier run" (question "k" (Some "r0") 90) feed
   let c = Live.follow { name = "c"; start } feed
@@ -101,6 +101,8 @@ let main () =
   ask "the key of before" (question "k" (Some "r1") 8) feed
   Live.close feed
   ask "closed" (question "new" (Some "r1") 8) feed
-  Live.without_values (took 1 "Append { count = 2 }" "{ phase = Writing }" ["Audit"])
-  |> Trace.line
-  |> Platform.stdout_line
+  let private = Live.make { run = "r2"; lines = 3; machines = 1; values = false }
+  Live.open_ (Redacted.make "k") private
+  Live.follow { name = "e"; start } private
+  |> tell (took 1 "Append { count = 2 }" "{ phase = Writing }" ["Audit"])
+  ask "without values" (question "k" None 0) private

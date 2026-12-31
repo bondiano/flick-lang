@@ -21,20 +21,20 @@ module Machine.Live exposing (
   answer_codec,
   ask_codec,
   close,
+  finish,
   follow,
   make,
   open_,
   tell,
-  without_values,
 )
 
+import AtomicRef exposing (AtomicRef)
 import Chunk exposing (Chunk)
 import Codec
 import Json
 import List
 import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
 import Redacted
-import Ref
 import Result
 import Schema
 import String
@@ -43,19 +43,20 @@ import String
 /// lines begin again with it. The feed keeps the last `lines` lines, and follows
 /// up to `machines` at once.
 ///
-/// `shown` is what of a line others may see. It is asked before the feed keeps
-/// the line. `identity` gives all of it, and `without_values` no value.
-type alias Options = { run : String; lines : Int; machines : Int; shown : Line -> Line }
+/// Without `values` the feed keeps no value of a line: a reader sees the
+/// numbers, the names of the attempts and the reasons of a gap. A program that
+/// hides some of them alone tells those as `Redacted`.
+type alias Options = { run : String; lines : Int; machines : Int; values : Bool }
 
-/// One machine that is followed. `lines` is how many it told so far, and
-/// `turn` and `view` are of its last turn that was kept, so they say where it
-/// is although its lines may be gone. `start` is the first line of its file.
+/// One machine that is followed. It told so many `lines` and `turns` so far.
+/// `view` is what the last turn led to, so it says where the machine is
+/// although its lines may be gone. `start` is the first line of its file.
 type alias Watched = {
   id : Int
   name : String
   start : String
   lines : Int
-  turn : Int
+  turns : Int
   view : Option Said
   ended : Bool
 } deriving Schema
@@ -99,10 +100,11 @@ type alias Memory = {
   left_out : Int
 }
 
-type Feed = Feed { memory : Ref Memory; options : Options }
+/// Any fiber may tell it, and any may answer for it.
+opaque type Feed = Feed { memory : AtomicRef Memory; options : Options }
 
 /// A machine in a feed, or one too many.
-type Followed = Followed Feed Int
+opaque type Followed = Followed Feed Int
 
 /// A feed that nobody can read yet.
 make : Options ->{Alloc} Feed
@@ -110,7 +112,7 @@ let make options =
   Feed {
     options
     memory =
-      Ref.make {
+      AtomicRef.make {
         key = None
         last = 0
         lines = Chunk.empty
@@ -120,13 +122,16 @@ let make options =
       }
   }
 
+change : AtomicRef Memory -> (Memory -> Memory)^{} ->{State} Unit
+let change memory next = ignore (AtomicRef.update_retry next memory)
+
 /// Lets those read who have the key. A key given out before is good no more.
 open_ : Redacted String -> Feed ->{State} Unit
-let open_ key (Feed { memory }) = Ref.update memory (fun now -> { ...now; key = Some key })
+let open_ key (Feed { memory }) = change memory (fun now -> { ...now; key = Some key })
 
 /// Lets nobody read any more. The feed goes on, also for a later `open_`.
 close : Feed ->{State} Unit
-let close (Feed { memory }) = Ref.update memory (fun now -> { ...now; key = None })
+let close (Feed { memory }) = change memory (fun now -> { ...now; key = None })
 
 /// The machines with a place for one more: the first one that has ended makes
 /// room when there is none.
@@ -145,15 +150,15 @@ let with_room limit machines =
 follow : { name : String; start : String } -> Feed ->{State} Followed
 let follow { name; start } feed =
   let Feed { memory; options } = feed
-  let id =
-    Ref.modify memory (fun now ->
-      let id = now.next
-      let now = { ...now; next = id + 1 }
-      let one = { id; name; start; lines = 0; turn = 0; view = None; ended = false }
-      match with_room options.machines now.machines with
-      | Some others -> (id, { ...now; machines = List.append others [one] })
-      | None -> (id, { ...now; left_out = now.left_out + 1 })
-    )
+  let limit = options.machines
+  let placed now =
+    let id = now.next
+    let now = { ...now; next = id + 1 }
+    let one = { id; name; start; lines = 0; turns = 0; view = None; ended = false }
+    match with_room limit now.machines with
+    | Some others -> (id, { ...now; machines = List.append others [one] })
+    | None -> (id, { ...now; left_out = now.left_out + 1 })
+  let id = AtomicRef.modify_retry placed memory
   Followed feed id
 
 /// Where a machine is after one more of its lines.
@@ -161,12 +166,12 @@ moved : Line -> Watched -> Watched
 let moved line one =
   let one = { ...one; lines = one.lines + 1 }
   match line with
-  | Turn { turn; decided = Took { view } } -> { ...one; turn; view = Some view }
-  | Turn { turn } -> { ...one; turn }
+  | Turn { turn; decided = Took { view } } -> { ...one; turns = turn; view = Some view }
+  | Turn { turn } -> { ...one; turns = turn }
   | End _ -> { ...one; ended = true }
   | _ -> one
 
-kept : Int -> Int -> Line -> Memory -> Memory
+kept : Int -> Int -> Line -> (Memory -> Memory)^{}
 let kept limit id it now =
   match List.find (_.id == id) now.machines with
   | None -> now
@@ -183,8 +188,18 @@ let kept limit id it now =
 /// happened, as for a file.
 tell : Line -> Followed ->{State} Unit
 let tell line (Followed (Feed { memory; options }) id) =
-  let line = options.shown line
-  Ref.update memory (kept options.lines id line)
+  let limit = options.lines
+  let line = if options.values then line else without_values line
+  change memory (kept limit id line)
+
+/// Tells the feed that the record of the machine is whole. It may make room
+/// for another one then.
+finish : Followed ->{State} Unit
+let finish followed =
+  let Followed (Feed { memory }) id = followed
+  match List.find (_.id == id) (AtomicRef.get memory).machines with
+  | Some { turns; lines } -> tell (End { turns; lines }) followed
+  | None -> ()
 
 hidden : Said -> Said
 let hidden said =
@@ -204,8 +219,7 @@ let hidden_decision decided =
   | Took { view; commands } -> Took { view = hidden view; commands = List.map hidden commands }
   | Refused why -> Refused (hidden why)
 
-/// The line without what the machine was given, holds and asked for. The
-/// numbers, the names of the attempts and the reasons of a gap stay.
+/// The line without what the machine was given, holds and asked for.
 without_values : Line -> Line
 let without_values line =
   match line with
@@ -251,7 +265,7 @@ let answer_codec = Codec.json Answer.schema
 
 answered : String -> Feed ->{State} Answer
 let answered question (Feed { memory; options }) =
-  let now = Ref.get memory
+  let now = AtomicRef.get memory
   let asked = Json.parse question |> Result.bind (Codec.decode_result ask_codec)
   match (asked, now.key) with
   | (Err _, _) -> Unread
