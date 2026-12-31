@@ -13,7 +13,6 @@
 //! decoded on demand via O(1) positioned reads (`seek` + `read_exact`),
 //! verifying each section's SHA-256 and span bounds before returning it.
 
-use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 #[cfg(not(unix))]
@@ -26,21 +25,23 @@ use std::sync::{Arc, LazyLock};
 use flick_core::build::{BuiltinModules, BuiltinSource, LoweredBuiltin};
 use flick_core::iface::Interface;
 use flick_core::source::FileId;
-use flick_core::{ir, opt, types};
+use flick_core::types::BuiltinRead;
+use flick_core::{ir, types};
 use flick_ir::LangItem;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::debug;
 
 use super::bundle::on_threads;
+use super::bundle_write::Encoded;
 use crate::toolchain;
 
 #[cfg(test)]
 #[path = "bundle_index_tests.rs"]
 mod tests;
 
-const MAGIC: &[u8; 8] = b"FLKBIR02";
-const FORMAT_VERSION: u32 = 2;
+pub(super) const MAGIC: &[u8; 8] = b"FLKBIR02";
+pub(super) const FORMAT_VERSION: u32 = 2;
 const HEADER_DOMAIN: &[u8] = b"flick-builtin-ir-index-v2";
 const SECTION_DOMAIN: &[u8] = b"flick-builtin-ir-section-v2";
 const MAX_HEADER_BYTES: usize = 16 << 20;
@@ -74,6 +75,8 @@ pub(super) struct IndexedHeader {
     pub stages_by_class: bool,
     pub count: usize,
     pub names: Vec<String>,
+    /// What the check of each module read, or none when it was not said.
+    pub reads: Vec<BuiltinRead>,
     pub edges: Vec<Vec<usize>>,
     pub sections: Vec<ModuleSectionMeta>,
     pub opt_summaries: Vec<ModuleOptSummary>,
@@ -81,14 +84,14 @@ pub(super) struct IndexedHeader {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ModuleSection {
-    module: ir::Module,
-    source_name: String,
-    source_text: String,
-    alternatives: Vec<ir::NativeAlternative>,
+pub(super) struct ModuleSection {
+    pub module: ir::Module,
+    pub source_name: String,
+    pub source_text: String,
+    pub alternatives: Vec<ir::NativeAlternative>,
 }
 
-fn header_digest(action: &str, header_bytes: &[u8]) -> [u8; 32] {
+pub(super) fn header_digest(action: &str, header_bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(HEADER_DOMAIN);
     for part in [action.as_bytes(), header_bytes] {
@@ -98,7 +101,7 @@ fn header_digest(action: &str, header_bytes: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn section_digest(kind: &[u8], idx: usize, payload: &[u8]) -> [u8; 32] {
+pub(super) fn section_digest(kind: &[u8], idx: usize, payload: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(SECTION_DOMAIN);
     h.update(kind);
@@ -106,140 +109,6 @@ fn section_digest(kind: &[u8], idx: usize, payload: &[u8]) -> [u8; 32] {
     h.update((payload.len() as u64).to_le_bytes());
     h.update(payload);
     h.finalize().into()
-}
-
-fn cbor_bytes(value: &impl Serialize) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    ciborium::into_writer(value, &mut out).ok()?;
-    Some(out)
-}
-
-fn compute_edges(modules: &[ir::Module]) -> Vec<Vec<usize>> {
-    let places: HashMap<&str, usize> = modules
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.name.as_str(), i))
-        .collect();
-    modules
-        .iter()
-        .map(|module| {
-            let mut named = HashSet::new();
-            module.each_referenced_module(&mut |name| {
-                if let Some(&idx) = places.get(name) {
-                    named.insert(idx);
-                }
-            });
-            let mut out: Vec<usize> = named.into_iter().collect();
-            out.sort_unstable();
-            out
-        })
-        .collect()
-}
-
-fn compute_opt_summaries(modules: &[ir::Module]) -> Vec<ModuleOptSummary> {
-    modules
-        .iter()
-        .map(|m| {
-            let arities = m
-                .items
-                .iter()
-                .filter_map(opt::arity)
-                .map(|(n, a)| (n.to_owned(), a))
-                .collect();
-            let exported_values = m.exports.values.iter().map(|v| v.name.clone()).collect();
-            ModuleOptSummary {
-                arities,
-                exported_values,
-            }
-        })
-        .collect()
-}
-
-/// Encodes `bundle` into the `FLKBIR02` random-access indexed archive format.
-pub(super) fn encode_indexed(
-    bundle: &BuiltinModules,
-    std_hash: &str,
-    stages_by_class: bool,
-    action: &str,
-) -> Option<Vec<u8>> {
-    let count = bundle.modules.len();
-    let workers = count.clamp(1, super::READERS);
-    let encoded_parts = on_threads(workers, |worker| {
-        let mut out = Vec::new();
-        for idx in (worker..count).step_by(workers) {
-            let mut module = bundle.modules[idx].clone();
-            module.each_span_mut(&mut |span| span.file = FileId::new(0));
-            let mut alternatives = bundle.alternatives[idx].clone();
-            for alt in &mut alternatives {
-                alt.each_span_mut(&mut |span| span.file = FileId::new(0));
-            }
-            let ir_bytes = cbor_bytes(&ModuleSection {
-                module,
-                source_name: bundle.sources[idx].name.clone(),
-                source_text: bundle.sources[idx].text.clone(),
-                alternatives,
-            })?;
-            let decl_bytes = cbor_bytes(bundle.declarations[idx].as_ref())?;
-            out.push((idx, ir_bytes, decl_bytes));
-        }
-        Some(out)
-    })?;
-
-    let mut per_module: Vec<Option<(Vec<u8>, Vec<u8>)>> = (0..count).map(|_| None).collect();
-    for bucket in encoded_parts {
-        for (idx, ir_bytes, decl_bytes) in bucket {
-            per_module[idx] = Some((ir_bytes, decl_bytes));
-        }
-    }
-    let ordered: Vec<(Vec<u8>, Vec<u8>)> = per_module.into_iter().collect::<Option<_>>()?;
-
-    let mut sections = Vec::with_capacity(count);
-    let mut payload = Vec::new();
-    for (idx, (ir_bytes, decl_bytes)) in ordered.into_iter().enumerate() {
-        let ir_offset = u64::try_from(payload.len()).ok()?;
-        let ir_len = u32::try_from(ir_bytes.len()).ok()?;
-        let ir_sha256 = section_digest(b"ir", idx, &ir_bytes);
-        payload.extend_from_slice(&ir_bytes);
-
-        let decl_offset = u64::try_from(payload.len()).ok()?;
-        let decl_len = u32::try_from(decl_bytes.len()).ok()?;
-        let decl_sha256 = section_digest(b"decl", idx, &decl_bytes);
-        payload.extend_from_slice(&decl_bytes);
-
-        sections.push(ModuleSectionMeta {
-            ir_offset,
-            ir_len,
-            ir_sha256,
-            decl_offset,
-            decl_len,
-            decl_sha256,
-        });
-    }
-
-    let header = IndexedHeader {
-        format_version: FORMAT_VERSION,
-        ir_version: flick_ir::VERSION.to_owned(),
-        compiler: toolchain::COMPILER.to_owned(),
-        std_hash: std_hash.to_owned(),
-        stages_by_class,
-        count,
-        names: bundle.modules.iter().map(|m| m.name.clone()).collect(),
-        edges: compute_edges(&bundle.modules),
-        sections,
-        opt_summaries: compute_opt_summaries(&bundle.modules),
-        lang: ir::lang_items(),
-    };
-    let header_bytes = cbor_bytes(&header)?;
-    let header_len = u32::try_from(header_bytes.len()).ok()?;
-    let h_sha = header_digest(action, &header_bytes);
-
-    let mut out = Vec::with_capacity(8 + 4 + header_bytes.len() + 32 + payload.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&header_len.to_le_bytes());
-    out.extend_from_slice(&header_bytes);
-    out.extend_from_slice(&h_sha);
-    out.extend_from_slice(&payload);
-    Some(out)
 }
 
 /// Positioned random-access reader for an `FLKBIR02` indexed stdlib bundle.
@@ -254,11 +123,12 @@ pub(super) struct IndexedBundleReader {
 
 impl IndexedBundleReader {
     /// Opens `path` and verifies only the index header (~15–25 KiB).
-    /// Returns `None` on missing, truncated, corrupted, or mismatched files.
+    /// Returns `None` on missing, truncated, corrupted, or mismatched files:
+    /// without a `std_hash`, the modules may be those of another `std`.
     pub(super) fn open(
         path: &Path,
         action: &str,
-        expected_std_hash: &str,
+        std_hash: Option<&str>,
         expected_stages_by_class: bool,
     ) -> Option<Self> {
         let mut file = File::open(path).ok()?;
@@ -291,21 +161,19 @@ impl IndexedBundleReader {
             return None;
         }
         let header: IndexedHeader = flick_ir::from_cbor_slice(&header_bytes).ok()?;
-        let expected_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+        let this_world = |hash: &str| {
+            let names = types::builtin_sources().iter().map(|(name, _)| *name);
+            header.std_hash == hash && names.eq(header.names.iter().map(String::as_str))
+        };
         if header.format_version != FORMAT_VERSION
             || header.ir_version != flick_ir::VERSION
             || header.compiler != toolchain::COMPILER
-            || header.std_hash != expected_std_hash
+            || !std_hash.is_none_or(this_world)
             || header.stages_by_class != expected_stages_by_class
-            || header.count != expected_names.len()
             || header.sections.len() != header.count
             || header.edges.len() != header.count
             || header.names.len() != header.count
-            || header
-                .names
-                .iter()
-                .zip(&expected_names)
-                .any(|(a, b)| a != b)
+            || header.opt_summaries.len() != header.count
         {
             debug!(rejected = %format_args!("builtin-ir-v2 {}: header metadata mismatch", path.display()));
             return None;
@@ -319,6 +187,29 @@ impl IndexedBundleReader {
             payload_base,
             file_len,
             header,
+        })
+    }
+
+    /// What the check of each module read.
+    pub(super) fn reads(&self) -> &[BuiltinRead] {
+        &self.header.reads
+    }
+
+    /// Module `idx` as it is saved, verified.
+    pub(super) fn encoded(&self, idx: usize) -> Option<Encoded> {
+        let meta = self.header.sections.get(idx)?;
+        let ir = self.read_slice(meta.ir_offset, meta.ir_len)?;
+        if section_digest(b"ir", idx, &ir) != meta.ir_sha256 {
+            return None;
+        }
+        Some(Encoded {
+            name: self.header.names[idx].clone(),
+            edges: self.header.edges[idx].clone(),
+            opt: self.header.opt_summaries[idx].clone(),
+            ir_sha256: meta.ir_sha256,
+            ir,
+            decl_sha256: meta.decl_sha256,
+            decl: self.read_decl_bytes(idx)?,
         })
     }
 

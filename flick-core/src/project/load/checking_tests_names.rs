@@ -296,7 +296,7 @@ const PACKAGES: [&str; 8] = [
     "vm-host",
 ];
 
-fn repository() -> PathBuf {
+pub(super) fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 

@@ -7,14 +7,14 @@ use std::sync::OnceLock;
 pub use crate::ir::builtins::LoadOneBuiltin;
 #[cfg(not(slim))]
 use crate::ir::builtins::bundle_loaded;
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::ir::builtins::try_builtin_bundle;
 pub use crate::ir::builtins::{
     BuiltinModules, BuiltinSource, LoadBuiltinEdges, LoweredBuiltin, builtin_bundle_of,
     builtin_declarations, builtin_edges_cached, builtin_laws, builtin_module_at, builtin_module_of,
     builtin_modules, builtin_modules_of,
 };
 use crate::ir::builtins::{ModuleStore, keep_module_store};
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::ir::builtins::{lower_builtins_at, try_builtin_bundle};
 #[cfg(not(slim))]
 use crate::project::target_preflight::BuiltinPreflight;
 #[cfg(not(slim))]
