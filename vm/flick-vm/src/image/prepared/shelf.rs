@@ -81,6 +81,6 @@ impl Shelf for FileShelf {
 
     fn lost(&self) -> Option<&'static str> {
         (self.is_lost.load(Ordering::Relaxed))
-            .then_some("the file of the program changed while the program was in use")
+            .then_some("the file of the program changed or cannot be read any more")
     }
 }

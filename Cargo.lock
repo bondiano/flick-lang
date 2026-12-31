@@ -1658,7 +1658,6 @@ dependencies = [
  "flick-vm-core",
  "flick-vm-engine",
  "flick-vm-host",
- "flick-vm-map",
  "flick-vm-reference",
  "flick-vm-stdlib",
  "flick-wasmtime-host",
@@ -1750,13 +1749,6 @@ dependencies = [
  "flick-vm-core",
  "flick-vm-stdlib",
  "serde",
-]
-
-[[package]]
-name = "flick-vm-map"
-version = "0.5.0"
-dependencies = [
- "memmap2",
 ]
 
 [[package]]

@@ -55,7 +55,6 @@ export const CORE_FEATURE_CRATES = new Set([
 
 export const VM_FEATURE_CRATES = new Set([
   "flick-vm-alloc",
-  "flick-vm-map",
   "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-stdlib",

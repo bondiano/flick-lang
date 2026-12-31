@@ -16,8 +16,9 @@ mod cli {
     use std::hint::black_box;
     use std::path::Path;
     use std::process::ExitCode;
+    use std::sync::Arc;
 
-    use flick_vm::image::{ImageError, PreparedImage, VmImage};
+    use flick_vm::image::{ImageError, ImageFile, PreparedImage, VmImage};
     use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
@@ -48,7 +49,7 @@ Commands:
 Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
   --native <on|off>      Run the Engine with or without native code (on by default where built)
-  --mapped               Leave the code of a read-only `.fvb` image in its file until a call needs it
+  --lazy-code            Leave the code of a `.fvb` image in its file until a call needs it
   --entry <MODULE>       Override the module whose `main` runs
   --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
@@ -127,16 +128,10 @@ Options for `run`:
         })
     }
 
-    /// The prepared image in `file`, whose code stays there.
-    #[cfg(feature = "native-host")]
-    fn map_image(file: &Path) -> Result<PreparedImage, ImageError> {
-        PreparedImage::map(file)
-    }
-
-    #[cfg(not(feature = "native-host"))]
-    fn map_image(_: &Path) -> Result<PreparedImage, ImageError> {
-        let why = "this build of the VM cannot map a file";
-        Err(ImageError::Vm(why.to_owned()))
+    /// The prepared image in `file`, whose code stays there until a call needs it.
+    fn open_image(file: &Path) -> Result<PreparedImage, ImageError> {
+        let file = ImageFile::open(file).map_err(|err| ImageError::Vm(err.to_string()))?;
+        PreparedImage::open(Arc::new(file))
     }
 
     #[expect(
@@ -149,7 +144,7 @@ Options for `run`:
         let mut stats_json: Option<&str> = None;
         let mut tier_name: Option<&str> = None;
         let mut native: Option<bool> = None;
-        let mut is_mapped = false;
+        let mut is_lazy = false;
         let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
 
@@ -195,8 +190,8 @@ Options for `run`:
                 i += if arg.contains('=') { 1 } else { 2 };
                 continue;
             }
-            if arg == "--mapped" {
-                is_mapped = true;
+            if arg == "--lazy-code" {
+                is_lazy = true;
                 i += 1;
                 continue;
             }
@@ -274,11 +269,11 @@ Options for `run`:
             return ExitCode::from(2);
         }
 
-        if is_mapped && native == Some(true) {
-            eprintln!("error: native code needs all code in memory; use `--mapped` without it");
+        if is_lazy && native == Some(true) {
+            eprintln!("error: native code needs all code in memory; use `--lazy-code` without it");
             return ExitCode::from(2);
         }
-        let native = if is_mapped { Some(false) } else { native };
+        let native = if is_lazy { Some(false) } else { native };
         let tier = match tier_name {
             Some("reference") => VmExecTier::Reference,
             _ => native.map_or_else(VmExecTier::default_tier, VmExecTier::engine),
@@ -295,7 +290,7 @@ Options for `run`:
         };
 
         let file = Path::new(path);
-        let bytes = if is_mapped {
+        let bytes = if is_lazy {
             Vec::new()
         } else {
             match fs::read(file) {
@@ -313,9 +308,9 @@ Options for `run`:
                 StatsTarget::File(Path::new(raw))
             }
         });
-        if is_mapped || PreparedImage::is_one(&bytes) {
-            let read = if is_mapped {
-                map_image(file)
+        if is_lazy || PreparedImage::is_one(&bytes) {
+            let read = if is_lazy {
+                open_image(file)
             } else {
                 PreparedImage::decode(&bytes)
             };

@@ -81,7 +81,6 @@ impl Shelved {
         CompiledFunction::new(signature, self.shelf.read(code))
     }
 
-    #[cold]
     fn get(&self, code: usize) -> &CompiledFunction {
         self.functions[code]
             .read

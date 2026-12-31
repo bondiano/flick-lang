@@ -26,7 +26,6 @@ native-host = [
     "dep:base64",
     "dep:rustix",
     "dep:flick-vm-host",
-    "dep:flick-vm-map",
     "flick-vm-host?/native-host",
     "flick-vm-stdlib/native-host",
     "flick-vm-reference/native-host",
@@ -83,7 +82,6 @@ sha2 = "0.10.9"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 base64 = { version = "0.22.1", optional = true }
 flick-vm-host = { path = "../host", default-features = false, optional = true }
-flick-vm-map = { path = "../map", optional = true }
 flick-wasmtime-host = { path = "../../flick-wasmtime-host", optional = true }
 wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
 

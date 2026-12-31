@@ -2,12 +2,21 @@
 
 use std::borrow::Cow;
 use std::fmt;
+#[cfg(any(unix, windows))]
+use std::fs::File;
+#[cfg(windows)]
+use std::io::ErrorKind;
+#[cfg(any(unix, windows))]
+use std::io::Result as IoResult;
 use std::ops::Range;
+#[cfg(unix)]
+use std::os::unix::fs::FileExt as _;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt as _;
 use std::panic::{RefUnwindSafe, UnwindSafe};
+#[cfg(any(unix, windows))]
+use std::path::Path;
 use std::sync::Arc;
-
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_map::MappedFile;
 
 use crate::image::ImageError;
 
@@ -59,15 +68,54 @@ impl<S: ImageSource + ?Sized> ImageSource for Arc<S> {
     }
 }
 
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-impl ImageSource for MappedFile {
+/// An image in an open file. A file renamed over it changes nothing; one that
+/// is written in place does, and the reader finds that.
+#[cfg(any(unix, windows))]
+#[derive(Debug)]
+pub struct ImageFile {
+    file: File,
+    len: usize,
+}
+
+#[cfg(any(unix, windows))]
+impl ImageFile {
+    /// # Errors
+    /// When there is no file at `path` or it cannot be read.
+    pub fn open(path: &Path) -> IoResult<Self> {
+        let file = File::open(path)?;
+        let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+        Ok(Self { file, len })
+    }
+
+    #[cfg(unix)]
+    fn read_exact(&self, bytes: &mut [u8], at: u64) -> IoResult<()> {
+        self.file.read_exact_at(bytes, at)
+    }
+
+    #[cfg(windows)]
+    fn read_exact(&self, mut bytes: &mut [u8], mut at: u64) -> IoResult<()> {
+        while !bytes.is_empty() {
+            let n = self.file.seek_read(bytes, at)?;
+            if n == 0 {
+                return Err(ErrorKind::UnexpectedEof.into());
+            }
+            bytes = &mut bytes[n..];
+            at += n as u64;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl ImageSource for ImageFile {
     fn len(&self) -> usize {
-        self.len()
+        self.len
     }
 
     fn read(&self, at: Range<usize>) -> Result<Cow<'_, [u8]>, ImageError> {
-        self.copy(at)
-            .map(Cow::Owned)
-            .map_err(|err| ImageError::Truncated(err.to_string()))
+        let mut bytes = vec![0; at.len()];
+        self.read_exact(&mut bytes, at.start as u64)
+            .map_err(|err| ImageError::Truncated(err.to_string()))?;
+        Ok(Cow::Owned(bytes))
     }
 }

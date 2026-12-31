@@ -16,16 +16,12 @@
 //! any pointer width.
 
 use std::iter;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use std::path::Path;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{MemorySpan, Name};
 use flick_vm_engine::BytecodeVerifyError;
-use flick_vm_engine::functions::{Body, Shelf, Signature};
+use flick_vm_engine::functions::{Body, Signature};
 use flick_vm_engine::restore::Tables;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_map::MappedFile;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +40,8 @@ mod source;
 mod tests;
 
 pub use layout::PREPARED_MAGIC;
+#[cfg(any(unix, windows))]
+pub use source::ImageFile;
 pub use source::ImageSource;
 
 use layout::{FunctionPlace, Payloads, Section, Sections};
@@ -255,20 +253,10 @@ impl PreparedImage {
         let sections = Sections::parse(file)?;
         let front = Front::read(&sections)?;
         let (shelf, returns) = FileShelf::new(sections, front.places, front.budget)?;
-        let shelf: Arc<dyn Shelf> = Arc::new(shelf);
-        Self::verified(front.manifest, front.tables.restore_on(returns, &shelf))
-    }
-
-    /// Opens the prepared image at `path`, mapped into memory. The file has to be
-    /// read-only; a new version of the program is another file, renamed over it.
-    ///
-    /// # Errors
-    /// When the file cannot be mapped or is no whole prepared image of this
-    /// compiler.
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-    pub fn map(path: &Path) -> Result<Self, ImageError> {
-        let file = MappedFile::open(path).map_err(|err| ImageError::Vm(err.to_string()))?;
-        Self::open(Arc::new(file))
+        Self::verified(
+            front.manifest,
+            front.tables.restore_on(returns, Arc::new(shelf)),
+        )
     }
 
     fn verified(

@@ -1,16 +1,10 @@
-//! `flick-vm run --mapped`: a program whose code stays in its file, and what
+//! `flick-vm run --lazy-code`: a program whose code stays in its file, and what
 //! happens to it when somebody replaces or changes the file.
 
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt as _;
+use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::Output;
-#[cfg(unix)]
-use std::{
-    io::{BufRead as _, BufReader, Read as _},
-    process::{Child, ChildStdout, Command, Stdio},
-};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
 use crate::common::{APP, project};
 use crate::vm::{flick_no_path, stderr, stdout};
@@ -29,7 +23,6 @@ let main () = match Platform.args () with
 "#;
 
 /// Calls `late` for the first time once the file `go` is there.
-#[cfg(unix)]
 const WAITS: &str = r#"module App.Main exposing (main)
 
 import Duration
@@ -56,7 +49,7 @@ let main () = provide File.node {
 }
 "#;
 
-/// The project `name` with a read-only prepared image of `main`.
+/// The project `name` with a prepared image of `main`.
 fn app(name: &str, main: &str) -> PathBuf {
     let dir = project(name, &[("flick.toml", APP), ("src/App/Main.fl", main)]);
     build(&dir);
@@ -66,13 +59,6 @@ fn app(name: &str, main: &str) -> PathBuf {
 fn build(dir: &Path) {
     let out = flick_no_path(dir, &["build", "--target", "vm", "--prepared"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    set_readonly(&dir.join("dist/main.fvb"));
-}
-
-fn set_readonly(file: &Path) {
-    let mut rights = fs::metadata(file).expect("metadata").permissions();
-    rights.set_readonly(true);
-    fs::set_permissions(file, rights).expect("read-only");
 }
 
 fn vm(dir: &Path, args: &[&str]) -> Output {
@@ -80,8 +66,8 @@ fn vm(dir: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn a_mapped_program_does_the_same() {
-    let dir = app("vm_mapped_same", PLAIN);
+fn a_program_in_its_file_does_the_same() {
+    let dir = app("vm_lazy_same", PLAIN);
     for args in [
         &["dist/main.fvb"][..],
         &["dist/main.fvb", "--", "late"],
@@ -92,14 +78,13 @@ fn a_mapped_program_does_the_same() {
             let out = vm(&dir, &[&["run"], options, args].concat());
             (out.status.code(), stdout(&out), stderr(&out))
         };
-        assert_eq!(run(&["--mapped"]), run(&[]), "{args:?}");
+        assert_eq!(run(&["--lazy-code"]), run(&[]), "{args:?}");
     }
 }
 
 #[test]
-fn a_mapping_that_cannot_be_is_an_error() {
-    let dir = app("vm_mapped_errors", PLAIN);
-    set_readonly(&dir.join("dist/main.fvm"));
+fn code_that_cannot_stay_in_a_file_is_an_error() {
+    let dir = app("vm_lazy_errors", PLAIN);
     for (args, code, why) in [
         (
             &["--native", "on", "dist/main.fvb"][..],
@@ -112,10 +97,8 @@ fn a_mapping_that_cannot_be_is_an_error() {
             "does not start as a prepared image does",
         ),
         (&["dist/none.fvb"], 1, "dist/none.fvb"),
-        #[cfg(unix)]
-        (&["src/App/Main.fl"], 1, "has to be read-only"),
     ] {
-        let out = vm(&dir, &[&["run", "--mapped"], args].concat());
+        let out = vm(&dir, &[&["run", "--lazy-code"], args].concat());
         let err = stderr(&out);
         assert_eq!(
             (out.status.code(), &*stdout(&out)),
@@ -126,11 +109,10 @@ fn a_mapping_that_cannot_be_is_an_error() {
     }
 }
 
-/// A mapped run of `WAITS` that has begun and has not called `late`.
-#[cfg(unix)]
+/// A run of `WAITS` that has begun and has not called `late`.
 fn started(dir: &Path) -> (Child, BufReader<ChildStdout>) {
     let mut child = Command::new(ensure_flick_vm_bin())
-        .args(["run", "--mapped", "dist/main.fvb"])
+        .args(["run", "--lazy-code", "dist/main.fvb"])
         .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -144,7 +126,6 @@ fn started(dir: &Path) -> (Child, BufReader<ChildStdout>) {
 }
 
 /// Lets it go on: its success and what else it says.
-#[cfg(unix)]
 fn finished(
     dir: &Path,
     (child, mut out): (Child, BufReader<ChildStdout>),
@@ -158,10 +139,11 @@ fn finished(
 }
 
 /// A build renames its files into place, so what runs keeps the file it has.
+/// Windows does not remove a file that is open.
 #[cfg(unix)]
 #[test]
-fn a_new_build_leaves_a_mapped_program_alone() {
-    let dir = app("vm_mapped_replaced", WAITS);
+fn a_new_build_leaves_a_running_program_alone() {
+    let dir = app("vm_lazy_replaced", WAITS);
     let old = started(&dir);
     let next = WAITS.replace("late 1", "late 2");
     fs::write(dir.join("src/App/Main.fl"), next).expect("write");
@@ -173,21 +155,18 @@ fn a_new_build_leaves_a_mapped_program_alone() {
     assert_eq!(finished(&dir, new), says("2"));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_file_that_changes_in_place_ends_its_program() {
-    let dir = app("vm_mapped_changed", WAITS);
+    let dir = app("vm_lazy_changed", WAITS);
     let file = dir.join("dist/main.fvb");
     let whole = fs::read(&file).expect("the image");
     let flipped: Vec<u8> = whole.iter().map(|byte| byte ^ 1).collect();
     for bytes in [&flipped[..], &whole[..100]] {
         let run = started(&dir);
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("writable");
         fs::write(&file, bytes).expect("write");
         let (is_ok, out, err) = finished(&dir, run);
         assert_eq!((is_ok, &*out), (false, ""), "{err}");
         assert!(err.contains("the file of the program changed"), "{err}");
         fs::write(&file, &whole).expect("write");
-        set_readonly(&file);
     }
 }
