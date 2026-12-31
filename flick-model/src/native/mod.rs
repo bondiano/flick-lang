@@ -238,6 +238,8 @@ natives! {
     RT, "ownedArraySplitAt", 2 => owned_array::split_at;
     RT, "ownedArrayJoin", 2 => owned_array::join;
     RT, "ownedArrayIntoList", 1 => owned_array::into_list;
+    RT, "ownedArrayStorageLength", 1 => owned_array::storage_length;
+    RT, "ownedArrayShare", 1 => owned_array::into_list;
     RT, "ownedArrayAsSlice", 1 => owned_array::as_slice;
     RT, "ownedArraySliceLength", 1 => owned_array::slice_length;
     RT, "ownedArraySliceOffset", 1 => owned_array::slice_offset;

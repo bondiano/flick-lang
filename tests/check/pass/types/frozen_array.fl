@@ -1,0 +1,34 @@
+// A frozen array has one owner, so it can be thawed in place, and it moves to
+// another fiber as its elements do.
+module App.FrozenArray exposing (..)
+
+import OwnedArray exposing (FrozenArray, OwnedArray)
+
+round_trip : OwnedArray Int ->{State} OwnedArray Int
+let round_trip a =
+  let (_, frozen) = OwnedArray.frozen_get 0 (OwnedArray.freeze_unique a)
+  OwnedArray.thaw_unique frozen
+
+// what a `share` refuses comes back frozen, what `freeze_zero_copy` refuses
+// comes back writable
+published : FrozenArray String ->{State} Result (FrozenArray String) (List String)
+let published frozen = OwnedArray.share frozen
+
+or_copy : OwnedArray Int ->{State} List Int
+let or_copy a =
+  match OwnedArray.freeze_zero_copy a with
+  | Ok xs -> xs
+  | Err part -> OwnedArray.freeze part
+
+lengths : FrozenArray Int ->{State, Async} Int
+let lengths frozen =
+  scope s {
+    Fiber.join (
+      Fiber.spawn_once s (fun _ -> ()) (
+        task {
+          let (n, _) = OwnedArray.frozen_length frozen
+          n
+        }
+      ),
+    )
+  }

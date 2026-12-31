@@ -1057,6 +1057,55 @@ and the array of a `mut` block has none outside it, so there `snapshot` is the
 last step. None of these functions promises to reuse the storage or to copy
 deeply.
 
+### Reusing the storage
+
+Two more conversions of an `OwnedArray` never copy an element. A
+`FrozenArray a` (`affine type`) is an array nobody writes to for now. It has
+one owner, and that is the whole proof: `thaw_unique` can give the storage back
+to be written, on every target that has `OwnedArray`.
+
+```flick
+module App.Reuse exposing (..)
+
+import OwnedArray exposing (OwnedArray)
+
+/// Reads the first element of frozen contents and writes to them again. The
+/// storage is the same all the way.
+round_trip : OwnedArray Int ->{State} OwnedArray Int
+let round_trip a =
+  let frozen = OwnedArray.freeze_unique a
+  let (_, frozen) = OwnedArray.frozen_get 0 frozen
+  OwnedArray.thaw_unique frozen
+
+/// The storage as a list, or a copy of the part this owner has. JavaScript only.
+publish : OwnedArray Int ->{State} List Int
+let publish a =
+  match OwnedArray.freeze_zero_copy a with
+  | Ok xs -> xs
+  | Err part -> OwnedArray.freeze part
+```
+
+| Function | Takes | Gives |
+| - | - | - |
+| `freeze_unique` | an `OwnedArray`, consumed | a `FrozenArray` |
+| `frozen_length`, `frozen_get` | a `FrozenArray` | the answer and the `FrozenArray` |
+| `thaw_unique` | a `FrozenArray`, consumed | the `OwnedArray` |
+| `share` | a `FrozenArray`, consumed | `Ok` with a list, or `Err` with the `FrozenArray` |
+| `freeze_zero_copy` | an `OwnedArray`, consumed | `Ok` with a list, or `Err` with the `OwnedArray` |
+
+`share` and `freeze_zero_copy` turn the storage itself into an ordinary list.
+
+- They need a list and an array to look the same in memory (`storage.reuse`).
+  On other targets the build stops at the call with `FLICK-P012` or
+  `FLICK-P013`. They never copy instead.
+- The range has to cover the whole storage. A part of a split array comes back
+  in `Err`, unchanged: `join` the parts first, or use `freeze`.
+- An empty array is no exception: its empty storage becomes the empty list.
+- There is no way back. A list may have any number of holders, and nothing
+  counts them, so `thaw_unique` takes no list, and `thaw` copies it.
+- Whatever consumed the array has it for good. A later use of it, or one while
+  a slice of it is lent, is `FLICK-T106`.
+
 ## Deterministic parallel collections (`Parallel`)
 
 The `Parallel` module builds deterministic parallel collection operations over
@@ -1136,6 +1185,8 @@ prints the same lines on JS, Go and the VM. The tour runs
 | `atomic` fields, `AtomicRef` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
 | Work of `Workers n` runs at the same time | no: fibers take turns | yes: goroutines | no: fibers take turns | |
 | `OwnedArray.split_at` and `join` copy no elements | yes | yes | yes | |
+| `freeze_unique` and `thaw_unique` copy no elements | yes | yes | yes | |
+| `share` and `freeze_zero_copy` | yes | no: a list has typed elements | no: a list is another object | no |
 | Lock-free progress | no: cooperative | scalars; `AtomicRef.load` | no: cooperative | |
 
 The first four rows say that a program gives the same result, not that it runs
@@ -1144,11 +1195,11 @@ that. The [progress table](#progress-guarantees-per-operation-and-profile-atomic
 has each operation. The table describes the compiler of this version of the
 documentation; `Atomic.Progress` answers for the program that is running.
 
-Not available yet: hash maps, queues and builders on local storage, freezing a
-mutable buffer without a copy, and exporting a graph from an arena. A `mut`
-block is always written: the compiler offers it as a fix (`FLICK-E001`) and
-never adds one by itself. A spread `{ ...r; field = value }` of a mutable
-record makes a new record; nested mutable values stay shared.
+Not available yet: hash maps, queues and builders on local storage, and
+exporting a graph from an arena. A `mut` block is always written: the compiler
+offers it as a fix (`FLICK-E001`) and never adds one by itself. A spread
+`{ ...r; field = value }` of a mutable record makes a new record; nested
+mutable values stay shared.
 
 ## Foreign ownership contracts (FFI)
 

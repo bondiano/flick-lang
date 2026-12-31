@@ -1,0 +1,47 @@
+// An array that is frozen and thawed again keeps its storage on every target.
+module App.Main exposing (main)
+
+import Host
+import List
+import OwnedArray exposing (FrozenArray, OwnedArray)
+import Platform
+
+sum : Int -> Int -> FrozenArray Int ->{State} (Int, FrozenArray Int)
+let sum i total frozen =
+  let (item, frozen) = OwnedArray.frozen_get i frozen
+  match item with
+  | Ok x -> sum (i + 1) (total + x) frozen
+  | Err _ -> (total, frozen)
+
+write : Int -> Int -> OwnedArray Int ->{State} OwnedArray Int
+let write i x a =
+  match OwnedArray.set i x a with
+  | Ok a -> a
+  | Err (_, a) -> a
+
+round_trip : List Int ->{State} String
+let round_trip xs =
+  let (before, a) = OwnedArray.backing_id (OwnedArray.from_list xs)
+  let (total, frozen) = sum 0 0 (OwnedArray.freeze_unique a)
+  let (n, frozen) = OwnedArray.frozen_length frozen
+  let (after, a) = OwnedArray.backing_id (write 0 10 (OwnedArray.thaw_unique frozen))
+  show (OwnedArray.same_backing before after, total, n, xs, OwnedArray.freeze a)
+
+// A part is frozen while the other one is written, and both join again.
+part : Unit ->{State} String
+let part () =
+  match OwnedArray.split_at 1 (OwnedArray.from_list [1, 2, 3]) with
+  | Err (_, a) -> show (OwnedArray.freeze a)
+  | Ok (left, right) ->
+    let (total, frozen) = sum 0 0 (OwnedArray.freeze_unique right)
+    let left = write 0 10 left
+    let (again, frozen) = sum 0 0 frozen
+    match OwnedArray.join left (OwnedArray.thaw_unique frozen) with
+    | Ok a -> show (total, again, OwnedArray.freeze a)
+    | Err _ -> "no join"
+
+main : Unit ->{Host.Console, State} Unit
+let main () =
+  Platform.stdout_line (round_trip [1, 2, 3])
+  Platform.stdout_line (round_trip (List.range 0 0))
+  Platform.stdout_line (part ())

@@ -1,0 +1,75 @@
+// A `FrozenArray` is the proof of one owner: what took it has it for good.
+module App.FrozenArrayFail exposing (..)
+
+import OwnedArray exposing (FrozenArray, OwnedArray)
+
+type alias Cell = { mut value : Int }
+
+// 1. The array is gone after `freeze_unique`.
+write_after_freeze : OwnedArray Int ->{State} (FrozenArray Int, Int)
+let write_after_freeze a =
+  let frozen = OwnedArray.freeze_unique a
+  let (n, _) = OwnedArray.length a
+  (frozen, n)
+
+// 2. The list may have other holders after `share`, so nothing thaws it in
+// place any more.
+thaw_after_share :
+  FrozenArray Int ->{State} (Result (FrozenArray Int) (List Int), OwnedArray Int)
+let thaw_after_share frozen =
+  let shared = OwnedArray.share frozen
+  (shared, OwnedArray.thaw_unique frozen)
+
+thaw_the_list : FrozenArray Int ->{State} Result (FrozenArray Int) (OwnedArray Int)
+let thaw_the_list frozen =
+  match OwnedArray.share frozen with
+  | Ok xs -> Ok (OwnedArray.thaw_unique xs)
+  | Err frozen -> Err frozen
+
+// 3. Nobody reads the frozen contents once they can change again.
+read_after_thaw : FrozenArray Int -> (OwnedArray Int, Int)
+let read_after_thaw frozen =
+  let a = OwnedArray.thaw_unique frozen
+  let (n, _) = OwnedArray.frozen_length frozen
+  (a, n)
+
+// 4. The owner is not there while a slice of it is.
+hand_over_while_lent : OwnedArray Int ->{State} Unit
+let hand_over_while_lent a =
+  let (shared, a) = OwnedArray.borrow a (fun _ -> OwnedArray.freeze_zero_copy a)
+  ignore (shared, a)
+
+freeze_while_lent : OwnedArray Int ->{State} Unit
+let freeze_while_lent a =
+  let (frozen, a) = OwnedArray.borrow a (fun _ -> OwnedArray.freeze_unique a)
+  ignore (frozen, a)
+
+// 5. A slice is a loan and no owner.
+freeze_a_slice : OwnedArray Int ->{State} Unit
+let freeze_a_slice a =
+  let (n, a) =
+    OwnedArray.borrow a (fun slice ->
+      let (n, _) = OwnedArray.frozen_length (OwnedArray.freeze_unique slice)
+      n)
+  ignore (n, a)
+
+// 6. The whole is gone after a split.
+hand_over_after_split : OwnedArray Int ->{State} Unit
+let hand_over_after_split a =
+  let parts = OwnedArray.split_at 1 a
+  ignore (parts, OwnedArray.freeze_zero_copy a)
+
+// 7. A second task finds nothing to take.
+two_tasks : FrozenArray Int ->{State, Async} Unit
+let two_tasks frozen =
+  scope s {
+    ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.share frozen) }))
+    ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.thaw_unique frozen) }))
+  }
+
+// 8. Contents somebody can still write to are not frozen.
+freeze_cells : OwnedArray (Owned Cell) -> FrozenArray (Owned Cell)
+let freeze_cells a = OwnedArray.freeze_unique a
+
+share_cells : OwnedArray (Owned Cell) ->{State} Unit
+let share_cells a = ignore (OwnedArray.freeze_zero_copy a)
