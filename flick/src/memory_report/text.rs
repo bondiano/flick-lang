@@ -14,6 +14,9 @@ impl Display for Report {
         if let Some(firmware) = &self.firmware {
             write!(f, ", firmware {firmware}")?;
         }
+        for it in &self.runtime {
+            write!(f, ", {} {}", it.package, it.version)?;
+        }
         writeln!(f)?;
         self.programs.iter().try_for_each(|program| program.fmt(f))
     }
@@ -55,8 +58,18 @@ impl Display for Program {
             count,
             basis,
             source,
+            made,
         } = &self.allocations;
         line(f, "allocations", *count, *basis, source)?;
+        for (kind, count) in made {
+            line(
+                f,
+                kind,
+                Some(*count),
+                Basis::Measured,
+                "made by the runtime",
+            )?;
+        }
         self.regions.iter().try_for_each(|region| region.fmt(f))
     }
 }

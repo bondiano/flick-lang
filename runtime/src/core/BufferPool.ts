@@ -4,6 +4,7 @@
 import { item } from "../internal.ts";
 import { ArenaBuffer, type Items, type Placed, PlacedArena, SLOT_BYTES, fillItems, layoutOf } from "./Arena.ts";
 import { none, type Option, some } from "./data.ts";
+import { usage } from "../usage.ts";
 
 class Lease extends ArenaBuffer {
   readonly pool: BufferPool;
@@ -70,6 +71,7 @@ export class BufferPool implements Placed {
     const bits = item(this.#vacant, word);
     const slot = word * 32 + 31 - Math.clz32(bits & -bits);
     const lease = new Lease(items, this.#first + slot * this.#stride, this.#count, this, slot, holder, zeroed);
+    usage.leases += 1;
     if (zeroed) lease.zero(items);
     this.#vacant[word] = bits & (bits - 1);
     this.#leases[slot] = lease;
@@ -127,8 +129,7 @@ export const bufferPoolMake = (arena: PlacedArena, spec: number, shape: readonly
     const at = first + (k * stride) / width;
     fillItems(items, fill, at, at + elements);
   }
-  arena.offset = end;
-  arena.requests += count + 1;
+  arena.take(end, count + 1);
   const pool = new BufferPool(items, first, stride / width, elements, count);
   arena.adopt(pool);
   return some(pool);
@@ -149,7 +150,12 @@ export const bufferPoolRelease = (lease: ArenaBuffer): void => {
 export const staticArea = (spec: number, count: number, fill: unknown): BufferPool => {
   // the pool's record, then its slot's record and elements
   const bytes = 2 * SLOT_BYTES + count * (layoutOf(spec)?.width ?? 0);
+  const { open, buffers, taken, used } = usage;
+  const arenas = { open, buffers, taken, used };
   const pool = bufferPoolMake(new PlacedArena(new ArrayBuffer(bytes)), spec, [count, 1], fill);
   if (pool._tag === "None") throw new Error("a checked static area did not fit");
+  // the block counts as an area, not as an arena of the program
+  Object.assign(usage, arenas);
+  usage.static += bytes;
   return pool.value;
 };
