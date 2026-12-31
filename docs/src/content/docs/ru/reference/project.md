@@ -383,7 +383,7 @@ http = "0.5.0" # also brings `stream`
 | `rpc` | `Rpc`, `Server` и `Config` | `std`, `stream`, `http` |
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
-| `js` | `Js`, `Js.Array`, `Js.Buffer`, `JsError` | `std` |
+| `js` | `Js`, `Js.Array`, `Js.Buffer`, `Js.Shared`, `JsError` | `std` |
 | `machine` | `Machine` | `std` |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 

@@ -66,6 +66,7 @@ fn prints(name: &str, main: &str, host: &str, expected: &str) -> PathBuf {
                 .expect("node executes");
             let err = String::from_utf8_lossy(&run.stderr);
             assert!(run.status.success(), "{runtime} {profile}:\n{err}");
+            eprint!("{runtime} {profile}: {err}");
             assert_eq!(
                 String::from_utf8_lossy(&run.stdout),
                 expected,
@@ -134,6 +135,46 @@ fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
     assert!(
         types.contains("make: (arg: number) => $Effect.Effect<ArrayBuffer, never, never>;"),
         "{types}"
+    );
+}
+
+/// What workers do to cells they all have, after what is adopted and refused.
+const SHARED: &str = "\
+SharedArrayBuffer=3 cells, (0, 2147483647, -2147483647)
+part=1 cells, (0, 2147483647, -2147483647)
+growable=1 cells, (0, 2147483647, -2147483647)
+WebAssembly.Memory=16384 cells, (0, 2147483647, -2147483647)
+ArrayBuffer=UNSHARED
+Int32Array=UNSHARED
+Uint8Array=UNSHARED
+odd=TypeError: 6 bytes are no whole number of cells
+text=UNSHARED
+two=2 cells, [false, true, true, false]
+none=RangeError: there cannot be -1 cells
+nobody=TypeError: port.postMessage is not a function
+meetings=true
+added=40000, each once true
+taken back=0
+exchanged=40000
+tokens=true
+unordered=0
+stale=0
+split=0
+";
+
+const UNSHARED: &str =
+    "TypeError: only a `SharedArrayBuffer`, or an `Int32Array` over one, has cells that workers share";
+
+/// Four workers run the program itself on threads of their own, and hold them:
+/// a run on one thread would never get past the first meeting.
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn workers_have_the_same_cells() {
+    prints(
+        "js_shared",
+        include_str!("js_shared/Main.fl"),
+        include_str!("js_shared/host.mjs"),
+        &SHARED.replace("UNSHARED", UNSHARED),
     );
 }
 

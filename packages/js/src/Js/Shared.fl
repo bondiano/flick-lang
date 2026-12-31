@@ -1,0 +1,116 @@
+/// `Int` cells in memory that several JavaScript workers have at once.
+///
+/// A worker has a heap of its own, so an `atomic` field, an `AtomicRef` and any
+/// other value of a program stay with one of them. Only these cells do not.
+/// An operation on a cell is one step for every worker that has the memory, and
+/// all of them see the same order of steps.
+///
+/// No operation waits. A worker that repeats `load` until a cell changes holds
+/// its thread, so let other fibers run between two attempts.
+@when "js"
+module Js.Shared exposing (
+  Shared,
+  Cell,
+  SharedError(..),
+  make,
+  adopt,
+  post,
+  size,
+  cell,
+  load,
+  store,
+  swap,
+  fetch_add,
+  fetch_sub,
+  compare_exchange,
+)
+
+/// The cells. A host function gets an `Int32Array` over a `SharedArrayBuffer`.
+@ts "Int32Array<SharedArrayBuffer>"
+@capability Send
+@capability Share
+type Shared
+
+/// One cell, which exists.
+opaque type Cell = Cell Shared Int
+
+/// Why the host does not share this memory.
+type error SharedError = SharedError String
+  deriving Eq, Show
+
+refused : JsValue -> SharedError
+let refused why = SharedError (reason why)
+
+reason : JsValue -> String
+foreign pure reason from "flick:rt" "jsErrorMessage"
+
+/// `count` cells of zero. A host without shared memory refuses, as a browser
+/// does on a page that is not isolated from other origins.
+make : Int ->{IO; SharedError} Shared
+foreign make from "flick:rt" "jsSharedMake"
+  catch refused
+
+/// The cells of a message: what `post` sent, or a `SharedArrayBuffer`. Memory
+/// that is not shared is refused, as a write to it would reach nobody.
+adopt : JsValue ->{IO; SharedError} Shared
+foreign adopt from "flick:rt" "jsSharedAdopt"
+  catch refused
+
+/// Sends the memory to a `Worker` or a `MessagePort`. Both sides have it then.
+///
+/// A result says that the message left, and not that anyone got it. A host
+/// that may not have the memory gets the event `messageerror` in its place.
+post : JsValue -> Shared ->{IO; SharedError} Unit
+foreign post from "flick:rt" "jsSharedPost"
+  catch refused
+
+/// The number of cells.
+size : Shared -> Int
+foreign pure size from "flick:rt" "jsSharedSize"
+
+/// The cell at `index`, counted from zero.
+cell : Shared -> Int -> Option Cell
+let cell shared index =
+  if index >= 0 && index < size shared then Some (Cell shared index) else None
+
+raw_load : Shared -> Int ->{State} Int
+foreign raw_load from "flick:rt" "jsSharedLoad"
+
+raw_store : Shared -> Int -> Int ->{State} Unit
+foreign raw_store from "flick:rt" "jsSharedStore"
+
+raw_swap : Shared -> Int -> Int ->{State} Int
+foreign raw_swap from "flick:rt" "jsSharedSwap"
+
+raw_fetch_add : Shared -> Int -> Int ->{State} Int
+foreign raw_fetch_add from "flick:rt" "jsSharedFetchAdd"
+
+raw_compare_exchange : Shared -> Int -> Int -> Int ->{State} Int
+foreign raw_compare_exchange from "flick:rt" "jsSharedCompareExchange"
+
+/// What the cell has.
+load : Cell ->{State} Int
+let load (Cell shared index) = raw_load shared index
+
+/// Puts `value` in the cell.
+store : Int -> Cell ->{State} Unit
+let store value (Cell shared index) = raw_store shared index value
+
+/// Puts `value` in the cell and gives what was there.
+swap : Int -> Cell ->{State} Int
+let swap value (Cell shared index) = raw_swap shared index value
+
+/// Adds `delta`, as `Int` does, and gives what was there.
+fetch_add : Int -> Cell ->{State} Int
+let fetch_add delta (Cell shared index) = raw_fetch_add shared index delta
+
+/// Subtracts `delta`, as `Int` does, and gives what was there.
+fetch_sub : Int -> Cell ->{State} Int
+let fetch_sub delta (Cell shared index) = raw_fetch_add shared index (0 - delta)
+
+/// Puts `desired` in the cell when it has `expected`. `Ok` is what was there,
+/// and `Err` what another worker or fiber had put there before.
+compare_exchange : Int -> Int -> Cell ->{State} Result Int Int
+let compare_exchange expected desired (Cell shared index) =
+  let seen = raw_compare_exchange shared index expected desired
+  if seen == expected then Ok seen else Err seen
