@@ -72,13 +72,13 @@ impl Tables {
     pub fn restore_on(
         mut self,
         returns: Vec<usize>,
-        store: &Arc<dyn Shelf>,
+        store: Arc<dyn Shelf>,
     ) -> Result<Prepared, BytecodeVerifyError> {
         let signatures = mem::take(&mut self.signatures);
         if returns.len() != signatures.len() {
             return Err(BytecodeVerifyError::module("functions without a signature"));
         }
-        let functions = signatures.into_iter().zip(returns).collect();
+        let functions = signatures.into_iter().zip(returns);
         self.complete(Functions::shelved(functions, store))
     }
 

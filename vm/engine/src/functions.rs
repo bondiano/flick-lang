@@ -3,9 +3,9 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::{Index, IndexMut};
+use std::ops::{Index, IndexMut, Range};
 use std::panic::{RefUnwindSafe, UnwindSafe};
-use std::slice;
+use std::slice::IterMut;
 use std::sync::{Arc, OnceLock};
 
 use flick_core::ir::memory::MemorySpan;
@@ -50,79 +50,86 @@ impl CompiledFunction {
     }
 }
 
+/// The functions by index. A shelved one is read when it is first used and
+/// stays in memory from then on.
 #[derive(Debug, Clone)]
-enum Slot {
-    Here(CompiledFunction),
-    Shelved(Box<Shelved>),
+pub struct Functions(Home);
+
+#[derive(Debug, Clone)]
+enum Home {
+    Memory(Vec<CompiledFunction>),
+    Shelf(Shelved),
 }
 
 #[derive(Debug, Clone)]
 struct Shelved {
+    functions: Vec<ShelvedFunction>,
+    shelf: Arc<dyn Shelf>,
+}
+
+#[derive(Debug, Clone)]
+struct ShelvedFunction {
     signature: Signature,
     /// How many values it returns.
     returns: usize,
-    read: OnceLock<CompiledFunction>,
-    shelf: Arc<dyn Shelf>,
-    code: usize,
+    read: OnceLock<Box<CompiledFunction>>,
 }
 
 impl Shelved {
-    fn read(&self) -> CompiledFunction {
-        CompiledFunction::new(self.signature.clone(), self.shelf.read(self.code))
-    }
-}
-
-impl Slot {
-    #[inline]
-    fn get(&self) -> &CompiledFunction {
-        match self {
-            Self::Here(function) => function,
-            Self::Shelved(it) => it.read.get_or_init(|| it.read()),
-        }
+    fn read(&self, code: usize) -> CompiledFunction {
+        let signature = self.functions[code].signature.clone();
+        CompiledFunction::new(signature, self.shelf.read(code))
     }
 
-    fn get_mut(&mut self) -> &mut CompiledFunction {
-        if let Self::Shelved(it) = self {
-            let function = it.read.take().unwrap_or_else(|| it.read());
-            *self = Self::Here(function);
-        }
-        match self {
-            Self::Here(function) => function,
-            Self::Shelved(_) => unreachable!("in memory since the line above"),
+    #[cold]
+    fn get(&self, code: usize) -> &CompiledFunction {
+        self.functions[code]
+            .read
+            .get_or_init(|| Box::new(self.read(code)))
+    }
+
+    fn look(&self, code: usize) -> Cow<'_, CompiledFunction> {
+        match self.functions[code].read.get() {
+            Some(function) => Cow::Borrowed(function),
+            None => Cow::Owned(self.read(code)),
         }
     }
 }
 
-/// The functions by index. A shelved one is read when it is first used and
-/// stays in memory from then on.
-#[derive(Debug, Clone, Default)]
-pub struct Functions(Vec<Slot>);
+impl Default for Functions {
+    fn default() -> Self {
+        Self(Home::Memory(Vec::new()))
+    }
+}
 
 impl Functions {
     /// Functions whose bodies are on `shelf`, each with how many values it
     /// returns.
     #[must_use]
-    pub fn shelved(functions: Vec<(Signature, usize)>, shelf: &Arc<dyn Shelf>) -> Self {
-        let slot = |(code, (signature, returns))| {
-            Slot::Shelved(Box::new(Shelved {
-                signature,
-                returns,
-                read: OnceLock::new(),
-                shelf: Arc::clone(shelf),
-                code,
-            }))
+    pub fn shelved(
+        functions: impl IntoIterator<Item = (Signature, usize)>,
+        shelf: Arc<dyn Shelf>,
+    ) -> Self {
+        let function = |(signature, returns)| ShelvedFunction {
+            signature,
+            returns,
+            read: OnceLock::new(),
         };
-        Self(functions.into_iter().enumerate().map(slot).collect())
+        let functions = functions.into_iter().map(function).collect();
+        Self(Home::Shelf(Shelved { functions, shelf }))
     }
 
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Home::Memory(functions) => functions.len(),
+            Home::Shelf(it) => it.functions.len(),
+        }
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     #[must_use]
@@ -134,10 +141,10 @@ impl Functions {
     /// reading its code.
     #[must_use]
     pub fn params(&self, code: usize) -> Option<&[usize]> {
-        self.0.get(code).map(|slot| match slot {
-            Slot::Here(function) => function.params.as_slice(),
-            Slot::Shelved(it) => &it.signature.params,
-        })
+        match &self.0 {
+            Home::Memory(functions) => functions.get(code).map(|it| &*it.params),
+            Home::Shelf(it) => it.functions.get(code).map(|it| &*it.signature.params),
+        }
     }
 
     /// How many values function `code` returns, without reading its code.
@@ -146,54 +153,70 @@ impl Functions {
     /// When there is no such function.
     #[must_use]
     pub fn returns(&self, code: usize) -> usize {
-        match &self.0[code] {
-            Slot::Here(function) => function_return_arity(function),
-            Slot::Shelved(it) => it.returns,
+        match &self.0 {
+            Home::Memory(functions) => function_return_arity(&functions[code]),
+            Home::Shelf(it) => it.functions[code].returns,
         }
     }
 
     /// Why a function could not be read, once a use of it has failed.
     #[must_use]
     pub fn lost(&self) -> Option<&'static str> {
-        self.0.iter().find_map(|slot| match slot {
-            Slot::Shelved(it) => it.shelf.lost(),
-            Slot::Here(_) => None,
-        })
+        match &self.0 {
+            Home::Memory(_) => None,
+            Home::Shelf(it) => it.shelf.lost(),
+        }
     }
 
     /// All functions in order, `None` for one that no run has used yet.
     pub fn in_memory(&self) -> impl Iterator<Item = Option<&CompiledFunction>> {
-        self.0.iter().map(|slot| match slot {
-            Slot::Here(function) => Some(function),
-            Slot::Shelved(it) => it.read.get(),
+        (0..self.len()).map(|code| match &self.0 {
+            Home::Memory(functions) => Some(&functions[code]),
+            Home::Shelf(it) => it.functions[code].read.get().map(|it| &**it),
         })
-    }
-
-    pub fn push(&mut self, function: CompiledFunction) {
-        self.0.push(Slot::Here(function));
-    }
-
-    #[must_use]
-    pub fn iter(&self) -> Iter<'_> {
-        Iter(self.0.iter())
-    }
-
-    pub fn iter_mut(&mut self) -> IterMut<'_> {
-        IterMut(self.0.iter_mut())
     }
 
     /// Function `code` for one look, after which a shelved one is not in memory.
     #[must_use]
     pub fn look(&self, code: usize) -> Cow<'_, CompiledFunction> {
-        match &self.0[code] {
-            Slot::Shelved(it) if it.read.get().is_none() => Cow::Owned(it.read()),
-            _ => Cow::Borrowed(&self[code]),
+        match &self.0 {
+            Home::Memory(functions) => Cow::Borrowed(&functions[code]),
+            Home::Shelf(it) => it.look(code),
         }
     }
 
     /// All functions in order, each for one look.
     pub fn looks(&self) -> impl Iterator<Item = Cow<'_, CompiledFunction>> {
         (0..self.len()).map(|code| self.look(code))
+    }
+
+    #[must_use]
+    pub fn iter(&self) -> Iter<'_> {
+        let left = 0..self.len();
+        Iter {
+            functions: self,
+            left,
+        }
+    }
+
+    pub fn iter_mut(&mut self) -> IterMut<'_, CompiledFunction> {
+        self.all().iter_mut()
+    }
+
+    pub fn push(&mut self, function: CompiledFunction) {
+        self.all().push(function);
+    }
+
+    /// The functions with none on a shelf any more.
+    fn all(&mut self) -> &mut Vec<CompiledFunction> {
+        if let Home::Shelf(it) = &self.0 {
+            let functions = (0..it.functions.len()).map(|code| it.look(code).into_owned());
+            self.0 = Home::Memory(functions.collect());
+        }
+        match &mut self.0 {
+            Home::Memory(functions) => functions,
+            Home::Shelf(_) => unreachable!("in memory since the lines above"),
+        }
     }
 }
 
@@ -202,45 +225,48 @@ impl Index<usize> for Functions {
 
     #[inline]
     fn index(&self, code: usize) -> &CompiledFunction {
-        self.0[code].get()
+        match &self.0 {
+            Home::Memory(functions) => &functions[code],
+            Home::Shelf(it) => it.get(code),
+        }
     }
 }
 
 impl IndexMut<usize> for Functions {
     fn index_mut(&mut self, code: usize) -> &mut CompiledFunction {
-        self.0[code].get_mut()
+        if let Home::Shelf(it) = &self.0 {
+            it.get(code);
+        }
+        match &mut self.0 {
+            Home::Memory(functions) => &mut functions[code],
+            Home::Shelf(it) => {
+                let read = it.functions[code].read.get_mut();
+                read.expect("in memory since the lines above")
+            }
+        }
     }
 }
 
 /// All functions in order. Each one stays in memory.
 #[derive(Debug, Clone)]
-pub struct Iter<'a>(slice::Iter<'a, Slot>);
+pub struct Iter<'a> {
+    functions: &'a Functions,
+    left: Range<usize>,
+}
 
 impl<'a> Iterator for Iter<'a> {
     type Item = &'a CompiledFunction;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(Slot::get)
+        self.left.next().map(|code| &self.functions[code])
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
+        self.left.size_hint()
     }
 }
 
 impl ExactSizeIterator for Iter<'_> {}
-
-/// All functions in order, to change them.
-#[derive(Debug)]
-pub struct IterMut<'a>(slice::IterMut<'a, Slot>);
-
-impl<'a> Iterator for IterMut<'a> {
-    type Item = &'a mut CompiledFunction;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(Slot::get_mut)
-    }
-}
 
 impl<'a> IntoIterator for &'a Functions {
     type Item = &'a CompiledFunction;
@@ -253,28 +279,28 @@ impl<'a> IntoIterator for &'a Functions {
 
 impl<'a> IntoIterator for &'a mut Functions {
     type Item = &'a mut CompiledFunction;
-    type IntoIter = IterMut<'a>;
+    type IntoIter = IterMut<'a, CompiledFunction>;
 
-    fn into_iter(self) -> IterMut<'a> {
+    fn into_iter(self) -> IterMut<'a, CompiledFunction> {
         self.iter_mut()
     }
 }
 
 impl Extend<CompiledFunction> for Functions {
     fn extend<I: IntoIterator<Item = CompiledFunction>>(&mut self, functions: I) {
-        self.0.extend(functions.into_iter().map(Slot::Here));
+        self.all().extend(functions);
     }
 }
 
 impl FromIterator<CompiledFunction> for Functions {
     fn from_iter<I: IntoIterator<Item = CompiledFunction>>(functions: I) -> Self {
-        Self(functions.into_iter().map(Slot::Here).collect())
+        Self::from(Vec::from_iter(functions))
     }
 }
 
 impl From<Vec<CompiledFunction>> for Functions {
     fn from(functions: Vec<CompiledFunction>) -> Self {
-        functions.into_iter().collect()
+        Self(Home::Memory(functions))
     }
 }
 

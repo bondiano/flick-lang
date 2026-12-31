@@ -23,6 +23,7 @@ use flick_vm::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig};
 use flick_vm::session::render_value;
 use flick_vm::stdlib::ConsoleSink;
 
+use stored::TestFile;
 use support::{compiled, lowered};
 
 /// Records, closures, dictionaries, a handler, a scratch object and a promise.
@@ -214,7 +215,10 @@ fn a_changed_file_is_refused_or_stays_in_its_limits() {
         }
         let native = i % 4 == 0;
         let went = panic::catch_unwind(AssertUnwindSafe(|| {
-            let image = PreparedImage::decode(&bad).ok()?;
+            let image = PreparedImage::decode(&bad);
+            let stored = PreparedImage::open(TestFile::of(bad));
+            assert_eq!(image.is_ok(), stored.is_ok(), "one verdict on file {i}");
+            let image = if i % 4 == 1 { stored } else { image }.ok()?;
             let (sink, host) = (&mut NullSink, HostMode::Deterministic);
             let mut heap = Heap::new();
             let _ = execute_prepared_image_measured(
