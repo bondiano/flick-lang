@@ -13,6 +13,13 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
   With `refused` it stops only at refusals.
+- `flick repl --attach` takes the debugger commands:
+  [breakpoints and steps](docs/src/content/docs/reference/repl.md#stopping-a-running-program)
+  stop the attached program, all of it, and `:pause` stops it where it is. It
+  runs on by itself when the REPL leaves or is silent for five minutes. A Rust
+  host refuses that with `AttachConfig::with_control(false)`.
+- In a REPL focused on a module `:break` takes the name of its function, and a
+  breakpoint on a function replaced with `:redef` stops in the new code.
 - A debug build for JS emits again only the modules an edit reaches, and writes
   the files a clean build writes. After an edit of one function in a project of
   22,000 lines it takes 0.4 to 0.5 s, not 0.9. A backend of your own can

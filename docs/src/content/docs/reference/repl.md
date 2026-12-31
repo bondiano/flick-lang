@@ -486,6 +486,37 @@ whose code has no debug names, as after loading an image. The stops read the
 values of the paused frame and run no code: decisions, commands and output stay
 the same.
 
+### Stopping a running program
+
+In `flick repl --attach` the same commands stop the attached program instead of
+a phrase:
+
+```text
+flick> :break machine Shop.Upload
+this REPL now controls the program: a stop pauses all of it, and it runs on by itself after 300 s without a command
+breakpoint 1 on steps of machine Shop.Upload
+flick> :continue
+stopped at breakpoint 1 before a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+flick[Shop.Upload.step:20]> :next
+```
+
+- The first of these commands takes control of the program. From then on a stop
+  pauses all of it: no fiber runs and a server answers no request. The clock
+  goes on, so a sleep or a timeout may be over when the program runs again.
+- `:continue` lets the program run and waits for the next stop. A stop you have
+  not seen yet is shown first, not left. `Ctrl-C` ends the wait, and the program
+  runs on. `:pause` stops it where it is.
+- A phrase at a stop runs beside the program and does not see the values of the
+  paused frame; `:locals` prints them. `:redef` and `:migrate` work as in a
+  running program, and a function that you replaced has no lines to show.
+- The program runs on without breakpoints when the REPL leaves, when a pause
+  gets no command for five minutes, and when the program is asked to end. The
+  REPL says so at its next command, and that command takes control again.
+- `:abort` ends only phrases. A program started from an image has no line
+  breakpoints.
+
 ## Projects, live reload, hot-swap, persistence, and profiling
 
 Running `flick repl` inside a project (or with `--project <path>`) automatically
@@ -579,7 +610,8 @@ backends:
   `--attach-token-file <path>`). The client compiles phrases locally against the
   interfaces reported by the process and sends verified bytecode over
   `Content-Length` framed `flick-attach/0.1` messages (`describe`,
-  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`). Evaluations run
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`, and
+  `debug/…` to [stop the program](#stopping-a-running-program)). Evaluations run
   as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
   cancels only the attach task, never the host process), `:t`, `:browse`, and
   value printing inspect live globals, `:redef` and `:migrate` hot-swap

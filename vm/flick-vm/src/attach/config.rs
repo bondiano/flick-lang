@@ -5,6 +5,7 @@ use std::io::{self, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use flick_core::ir::memory::Name;
 
@@ -15,6 +16,9 @@ use super::AttachError;
 /// Default fuel limit applied to every phrase evaluated over REPL attach so a
 /// runaway loop ends cleanly without starving the attached VM process.
 pub const DEFAULT_ATTACH_FUEL: u64 = 5_000_000;
+
+/// How long a program stays paused without a command from its controller.
+pub const DEFAULT_PAUSE_LIMIT: Duration = Duration::from_mins(5);
 
 /// Transport endpoint requested for an [`super::AttachServer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +137,15 @@ pub enum AttachDiagnosticEvent {
     HotSwapCommitted {
         bindings: Vec<Name>,
     },
+    /// The client may now stop the program.
+    ControlTaken,
+    ControlEnded {
+        reason: String,
+    },
+    /// The whole program waits at `location`, `Module.fn:42`.
+    Paused {
+        location: Option<String>,
+    },
 }
 
 impl fmt::Display for AttachDiagnosticEvent {
@@ -162,6 +175,14 @@ impl fmt::Display for AttachDiagnosticEvent {
                     .collect();
                 write!(f, "[flick-attach] hot swap committed: {}", names.join(", "))
             }
+            Self::ControlTaken => f.write_str("[flick-attach] the client controls the program"),
+            Self::ControlEnded { reason } => {
+                write!(f, "[flick-attach] control ended: {reason}")
+            }
+            Self::Paused {
+                location: Some(location),
+            } => write!(f, "[flick-attach] paused at {location}"),
+            Self::Paused { location: None } => f.write_str("[flick-attach] paused"),
         }
     }
 }
@@ -182,6 +203,17 @@ impl AttachDiagnosticSink for StderrDiagnosticSink {
     }
 }
 
+/// A source file of the program, for breakpoints on its lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachSource {
+    pub module: String,
+    /// Its id in the spans of the program.
+    pub file: u32,
+    pub path: String,
+    /// The byte offsets where its lines start, ascending.
+    pub starts: Vec<u32>,
+}
+
 /// Explicit opt-in configuration for [`super::AttachServer`].
 #[derive(Clone)]
 pub struct AttachConfig {
@@ -189,6 +221,9 @@ pub struct AttachConfig {
     pub(super) sandbox: SandboxConfig,
     pub(super) allowed_uid: Option<u32>,
     pub(super) diagnostics: Arc<dyn AttachDiagnosticSink>,
+    pub(super) control: bool,
+    pause_limit: Duration,
+    sources: Vec<AttachSource>,
 }
 
 impl fmt::Debug for AttachConfig {
@@ -197,6 +232,8 @@ impl fmt::Debug for AttachConfig {
             .field("address", &self.address)
             .field("sandbox", &self.sandbox)
             .field("allowed_uid", &self.allowed_uid)
+            .field("control", &self.control)
+            .field("pause_limit", &self.pause_limit)
             .finish_non_exhaustive()
     }
 }
@@ -215,6 +252,9 @@ impl AttachConfig {
             sandbox,
             allowed_uid: None,
             diagnostics: Arc::new(StderrDiagnosticSink),
+            control: true,
+            pause_limit: DEFAULT_PAUSE_LIMIT,
+            sources: Vec::new(),
         }
     }
 
@@ -264,6 +304,38 @@ impl AttachConfig {
     pub fn with_diagnostics(mut self, sink: Arc<dyn AttachDiagnosticSink>) -> Self {
         self.diagnostics = sink;
         self
+    }
+
+    /// Whether the client may set breakpoints in `main` and pause it, which
+    /// it may by default. [`super::AttachServer::control_switch`] changes it later.
+    #[must_use]
+    pub const fn with_control(mut self, allowed: bool) -> Self {
+        self.control = allowed;
+        self
+    }
+
+    /// How long `main` stays paused without a command from the client,
+    /// [`DEFAULT_PAUSE_LIMIT`] by default; then it runs on by itself.
+    #[must_use]
+    pub const fn with_pause_limit(mut self, limit: Duration) -> Self {
+        self.pause_limit = limit;
+        self
+    }
+
+    /// The source files of the program, without which a client cannot stop
+    /// it at a line or see where it stopped.
+    #[must_use]
+    pub fn with_sources(mut self, sources: Vec<AttachSource>) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    pub(super) const fn pause_limit(&self) -> Duration {
+        self.pause_limit
+    }
+
+    pub(super) fn sources(&self) -> &[AttachSource] {
+        &self.sources
     }
 
     /// Returns the configured [`AttachAddress`].

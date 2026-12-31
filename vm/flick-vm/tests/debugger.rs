@@ -1,8 +1,10 @@
 //! The VM debugger core on every tier: line and function breakpoints,
 //! stepping through handlers, typed frames, break-on-failure before
-//! finalizers, native regions bailing out under a breakpoint, and the steps
-//! of `machine` blocks.
+//! finalizers, native regions bailing out under a breakpoint, the steps of
+//! `machine` blocks, and the control of a program over the attach protocol.
 
+#[path = "debugger/attached.rs"]
+mod attached;
 mod debugger_support;
 #[path = "debugger/fibers.rs"]
 mod fibers;

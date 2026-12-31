@@ -18,7 +18,7 @@ use super::auth::AuthToken;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use super::auth::verify_unix_peer_uid;
 use super::config::{AttachDiagnosticEvent, AttachDiagnosticSink};
-use super::server::{QueuedAttachWork, SharedFrameWriter};
+use super::server::{CLIENT_LEFT, QueuedAttachWork, SharedFrameWriter};
 use super::wire::AuthParams;
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -318,7 +318,8 @@ fn pump_authenticated_frames(
                     send_direct_ok(writer, &id, &json!({ "interrupted": true }));
                 }
             }
-            "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" | "saveImage" => {
+            "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" | "saveImage"
+            | "debug/claim" | "debug/release" | "debug/command" | "debug/state" => {
                 if matches!(method, "eval" | "showValue") {
                     eval_interrupt.store(false, Ordering::Release);
                 }
@@ -340,6 +341,13 @@ fn pump_authenticated_frames(
         }
     }
     eval_interrupt.store(true, Ordering::Release);
+    // Before another client is let in, so its requests come after this.
+    let _ = work_tx.send(QueuedAttachWork {
+        id: Value::Null,
+        method: CLIENT_LEFT.to_owned(),
+        params: Value::Null,
+        writer: Arc::clone(writer),
+    });
 }
 
 fn send_direct_ok(writer: &SharedFrameWriter, id: &Value, result: &Value) {

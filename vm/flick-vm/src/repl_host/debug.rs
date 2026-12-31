@@ -18,6 +18,8 @@ use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
 
 use super::ReplHost;
 
+const NOT_PAUSED: &str = "no phrase is paused";
+
 /// Source mapping for a generated phrase module back to its original phrase
 /// input file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +138,7 @@ impl ReplHostDebugger {
     }
 
     /// Records a debugger stop and builds its formatted [`StopReport`].
-    pub(super) fn record_stop(
+    pub(crate) fn record_stop(
         &mut self,
         stop: &StopReason,
         snapshot: &DebugSnapshot,
@@ -164,6 +166,76 @@ impl ReplHostDebugger {
         }
     }
 
+    /// Sets the breakpoint `spec` that `target` resolves to.
+    pub(crate) fn add(
+        &mut self,
+        session: &mut VmSession,
+        target: BreakTarget,
+        spec: Result<Option<BreakpointSpec>, String>,
+    ) -> Result<String, String> {
+        self.breakpoints.add(session, target, spec?)
+    }
+
+    pub(crate) fn delete(&mut self, session: &mut VmSession, id: u32) -> Result<String, String> {
+        self.breakpoints.delete(session, id)
+    }
+
+    /// Leaves the stop, whose innermost frame `top` reads, and returns the
+    /// mode in which the evaluation goes on.
+    pub(crate) fn leave(
+        &mut self,
+        resume: Resume,
+        top: impl FnOnce() -> Option<DebugSnapshot>,
+    ) -> StepMode {
+        let mode = match resume {
+            Resume::Continue => StepMode::Continue,
+            Resume::Step => StepMode::Into,
+            Resume::Next => StepMode::Over,
+            Resume::Finish => StepMode::Out,
+        };
+        self.finish_ty = (mode == StepMode::Out)
+            .then(top)
+            .flatten()
+            .and_then(|snapshot| snapshot.frames.into_iter().find(|f| !f.helper)?.result);
+        mode
+    }
+
+    /// What `:stack`, `:frame` or `:locals` prints of the paused `snapshot`.
+    pub(crate) fn view(
+        &mut self,
+        command: &DebugCommand,
+        snapshot: &DebugSnapshot,
+    ) -> Result<String, String> {
+        let frame = |index: usize| (snapshot.frames.get(index)).ok_or(format!("no frame {index}"));
+        match command {
+            DebugCommand::Stack { handlers } => {
+                let place = |frame: &DebugFrame| self.place(frame);
+                Ok(report::stack(snapshot, self.frame, *handlers, place))
+            }
+            DebugCommand::Frame(index) => {
+                let shown = frame(*index)?;
+                self.frame = *index;
+                Ok(report::frame_report(
+                    *index,
+                    shown,
+                    self.place(shown).as_ref(),
+                ))
+            }
+            _ => frame(self.frame).map(report::locals),
+        }
+    }
+
+    pub(crate) fn set_sources(
+        &mut self,
+        session: &mut VmSession,
+        sources: impl IntoIterator<Item = DebugSourceInfo>,
+    ) {
+        for source in sources {
+            session.set_source_lines(source.file, source.starts.clone());
+            self.sources.insert(source.file, source);
+        }
+    }
+
     fn place(&self, frame: &DebugFrame) -> Option<Place> {
         self.place_of(frame.span?)
     }
@@ -183,6 +255,36 @@ impl ReplHostDebugger {
             line_of(&phrase.starts, from + span.start - at)
         });
         report::shown_place(phrase.path.clone(), line)
+    }
+}
+
+/// What the control of an attached program needs besides.
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+impl ReplHostDebugger {
+    pub(crate) fn breakpoints(&self) -> &ReplBreakpoints {
+        &self.breakpoints
+    }
+
+    /// Ends every breakpoint, in `session` too.
+    pub(crate) fn clear(&mut self, session: &mut VmSession) {
+        for breakpoint in self.breakpoints.take() {
+            if let Some(id) = breakpoint.vm {
+                session.remove_breakpoint(id);
+            } else {
+                session.set_break_on_failure(false);
+            }
+        }
+        self.clear_phrase();
+    }
+
+    /// The selected frame, innermost first.
+    pub(crate) const fn frame(&self) -> usize {
+        self.frame
+    }
+
+    /// Where the last stop was.
+    pub(crate) fn location(&self) -> Option<&str> {
+        self.location.as_deref()
     }
 }
 
@@ -222,11 +324,7 @@ pub fn resolve_qualified_break_target(
 impl ReplHost {
     /// Registers source files for line stepping and frame location formatting.
     pub fn set_debug_sources(&mut self, sources: impl IntoIterator<Item = DebugSourceInfo>) {
-        for source in sources {
-            self.session
-                .set_source_lines(source.file, source.starts.clone());
-            self.debugger.sources.insert(source.file, source);
-        }
+        self.debugger.set_sources(&mut self.session, sources);
     }
 
     /// Returns `true` when any breakpoint or break-on-failure is armed.
@@ -258,75 +356,47 @@ impl ReplHost {
     pub fn debug_command(
         &mut self,
         command: DebugCommand,
-        mut resolve_target: impl FnMut(
+        resolve_target: impl FnOnce(
             &mut VmSession,
             &BreakTarget,
         ) -> Result<Option<BreakpointSpec>, String>,
     ) -> DebugCommandReply {
         let paused = self.is_paused();
         match command {
-            DebugCommand::Break(target) => {
-                let added = resolve_target(&mut self.session, &target).and_then(|spec| {
-                    self.debugger
-                        .breakpoints
-                        .add(&mut self.session, target, spec)
-                });
-                reply_from_result(added)
+            DebugCommand::Pause => DebugCommandReply::Error(
+                "`:pause` stops a program that `flick repl --attach` controls".to_owned(),
+            ),
+            DebugCommand::Resume(_) | DebugCommand::Abort if !paused => {
+                DebugCommandReply::Error(NOT_PAUSED.to_owned())
             }
-            DebugCommand::Breaks => DebugCommandReply::Output(self.debugger.breakpoints.list()),
-            DebugCommand::Delete(id) => {
-                reply_from_result(self.debugger.breakpoints.delete(&mut self.session, id))
-            }
-            _ if !paused => DebugCommandReply::Error("no phrase is paused".to_owned()),
             DebugCommand::Resume(resume) => {
                 self.arm_resume(resume);
                 DebugCommandReply::Resume
             }
             DebugCommand::Abort => DebugCommandReply::Abort,
-            DebugCommand::Stack { handlers } => {
-                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
-                    let place = |frame: &DebugFrame| debugger.place(frame);
-                    Ok(report::stack(snapshot, debugger.frame, handlers, place))
-                }))
+            DebugCommand::Break(target) => {
+                let spec = resolve_target(&mut self.session, &target);
+                reply_from_result(self.debugger.add(&mut self.session, target, spec))
             }
-            DebugCommand::Frame(index) => {
-                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
-                    let frame = snapshot
-                        .frames
-                        .get(index)
-                        .ok_or_else(|| format!("no frame {index}"))?;
-                    debugger.frame = index;
-                    Ok(report::frame_report(
-                        index,
-                        frame,
-                        debugger.place(frame).as_ref(),
-                    ))
-                }))
+            DebugCommand::Breaks => DebugCommandReply::Output(self.debugger.breakpoints.list()),
+            DebugCommand::Delete(id) => {
+                reply_from_result(self.debugger.delete(&mut self.session, id))
             }
-            DebugCommand::Locals => {
-                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
-                    let frame = snapshot
-                        .frames
-                        .get(debugger.frame)
-                        .ok_or_else(|| "no frame is selected".to_owned())?;
-                    Ok(report::locals(frame))
-                }))
+            DebugCommand::Stack { .. } | DebugCommand::Frame(_) | DebugCommand::Locals => {
+                let snapshot = self.session.active_debug_snapshot(self.debugger.frame);
+                reply_from_result(
+                    snapshot
+                        .ok_or_else(|| NOT_PAUSED.to_owned())
+                        .and_then(|snapshot| self.debugger.view(&command, &snapshot)),
+                )
             }
         }
     }
 
     /// Arms the paused cooperative evaluation to resume with `resume`.
     pub fn arm_resume(&mut self, resume: Resume) {
-        let mode = match resume {
-            Resume::Continue => StepMode::Continue,
-            Resume::Step => StepMode::Into,
-            Resume::Next => StepMode::Over,
-            Resume::Finish => StepMode::Out,
-        };
-        self.debugger.finish_ty = (mode == StepMode::Out)
-            .then(|| self.session.active_debug_snapshot(0))
-            .flatten()
-            .and_then(|snapshot| snapshot.frames.into_iter().find(|f| !f.helper)?.result);
+        let session = &self.session;
+        let mode = (self.debugger).leave(resume, || session.active_debug_snapshot(0));
         self.session.debug_active_eval(mode);
     }
 
@@ -350,7 +420,7 @@ impl ReplHost {
         let snapshot = self
             .session
             .active_debug_snapshot(self.debugger.frame)
-            .ok_or_else(|| "no phrase is paused".to_owned())?;
+            .ok_or_else(|| NOT_PAUSED.to_owned())?;
         let frame = snapshot
             .frames
             .get(self.debugger.frame)
@@ -421,17 +491,6 @@ impl ReplHost {
             }
         }
         dropped
-    }
-
-    fn with_paused_snapshot(
-        &mut self,
-        show: impl FnOnce(&mut ReplHostDebugger, &DebugSnapshot) -> Result<String, String>,
-    ) -> Result<String, String> {
-        let snapshot = self
-            .session
-            .active_debug_snapshot(self.debugger.frame)
-            .ok_or_else(|| "no phrase is paused".to_owned())?;
-        show(&mut self.debugger, &snapshot)
     }
 }
 

@@ -10,7 +10,7 @@ mod code;
 use flick_core::ir::memory::{MemorySpan, Name};
 use flick_core::repl::{PrintOptions, PrintableValue, format_printable};
 
-pub use code::MachineCode;
+pub use code::{MachineCode, machines};
 
 use super::{Armed, BreakpointId, Site, StopReason, preview};
 

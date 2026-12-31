@@ -67,6 +67,10 @@ impl BoundAttachEndpoint {
 
 pub(super) type SharedFrameWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
+/// The work a connection queues when its client has left. No client can ask
+/// for it: the connection lets only the methods of the protocol through.
+pub(super) const CLIENT_LEFT: &str = "$clientLeft";
+
 pub(super) struct QueuedAttachWork {
     pub(super) id: Value,
     pub(super) method: String,
@@ -107,6 +111,7 @@ pub struct AttachServer {
     config: AttachConfig,
     work_rx: Receiver<QueuedAttachWork>,
     eval_interrupt: Arc<AtomicBool>,
+    control: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     listener_thread: Option<JoinHandle<()>>,
     _cleanup: CleanupGuard,
@@ -132,6 +137,7 @@ impl AttachServer {
         let (work_tx, work_rx) = mpsc::channel();
         let eval_interrupt = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(AtomicBool::new(config.control));
 
         match &config.address {
             #[cfg(unix)]
@@ -162,6 +168,7 @@ impl AttachServer {
                     config,
                     work_rx,
                     eval_interrupt,
+                    control,
                     shutdown,
                     listener_thread: Some(handle),
                     _cleanup: cleanup,
@@ -211,6 +218,7 @@ impl AttachServer {
                     config,
                     work_rx,
                     eval_interrupt,
+                    control,
                     shutdown,
                     listener_thread: Some(handle),
                     _cleanup: cleanup,
@@ -229,6 +237,17 @@ impl AttachServer {
     #[must_use]
     pub const fn config(&self) -> &AttachConfig {
         &self.config
+    }
+
+    /// Whether a client may control `main`. Any thread of the host may change
+    /// it: `false` also ends the control a client has, and `main` runs on.
+    #[must_use]
+    pub fn control_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.control)
+    }
+
+    pub(super) fn control_allowed(&self) -> bool {
+        self.control.load(Ordering::Acquire)
     }
 
     pub(super) fn eval_interrupt(&self) -> &Arc<AtomicBool> {

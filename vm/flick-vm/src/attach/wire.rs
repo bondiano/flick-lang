@@ -10,6 +10,7 @@ use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
 };
 use flick_core::ir::{Lit, cbor};
+use flick_core::repl::debug_command::DebugCommand;
 use flick_core::repl::{PrintLimits, PrintableValue};
 use flick_core::types::Type;
 use serde::Serialize;
@@ -250,6 +251,43 @@ pub enum AttachEvalKind {
         binders: Vec<(Name, Option<String>)>,
         await_task: bool,
     },
+}
+
+/// Parameters of `"debug/command"`; its names are qualified.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AttachDebugRequest {
+    pub command: DebugCommand,
+}
+
+/// Whether the attached program runs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AttachRunState {
+    Running,
+    /// Every fiber waits until the controller lets the program run on.
+    Paused {
+        report: String,
+        /// `Module.fn:42`, for a prompt.
+        location: Option<String>,
+    },
+}
+
+/// Result of `"debug/command"`, `"debug/state"` and `"debug/release"`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AttachDebugReply {
+    /// What the command prints.
+    pub output: Option<String>,
+    pub state: AttachRunState,
+}
+
+/// Result of `"debug/claim"`: what the controller can stop on.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AttachClaimResult {
+    /// How long a pause lasts without a command before the program runs on.
+    pub pause_seconds: u64,
+    /// Whether the program knows the lines of its sources.
+    pub lines: bool,
+    /// The modules whose `machine` block has code to stop in.
+    pub machines: Vec<String>,
 }
 
 /// Verified bytecode & memory-IR evaluation request sent by `flick repl --attach`.

@@ -13,7 +13,7 @@ use flick_core::ir::memory::{Name as MemoryName, Program};
 use flick_core::project::{Compiled, Project};
 use flick_core::repl::Session as ReplSession;
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_vm::attach::{AttachAddress, AttachConfig, AttachServer};
+use flick_vm::attach::{AttachAddress, AttachConfig, AttachServer, AttachSource};
 use flick_vm::ffi::FfiLinkError;
 use flick_vm::image::VmImage;
 use flick_vm::runtime::{Service, requirements::requirements};
@@ -211,7 +211,16 @@ fn execute_with_attach(
         return ExitCode::from(1);
     }
 
-    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
+    let read = modules.iter().map(|compiled| {
+        let file = sources.get(compiled.file);
+        AttachSource {
+            module: compiled.name.clone(),
+            file: compiled.file.index(),
+            path: file.path.clone(),
+            starts: file.line_starts().to_vec(),
+        }
+    });
+    let server = match bind_attach_server(attach_raw, token_file, read.collect(), sources, global) {
         Ok(server) => server,
         Err(code) => return code,
     };
@@ -275,7 +284,7 @@ pub(super) fn execute_image_with_attach(
         Err(code) => return code,
     };
     session.set_tier(tier);
-    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
+    let server = match bind_attach_server(attach_raw, token_file, Vec::new(), sources, global) {
         Ok(server) => server,
         Err(code) => return code,
     };
@@ -291,6 +300,7 @@ pub(super) fn execute_image_with_attach(
 fn bind_attach_server(
     attach_raw: &str,
     token_file: Option<PathBuf>,
+    read: Vec<AttachSource>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> Result<AttachServer, ExitCode> {
@@ -302,7 +312,7 @@ fn bind_attach_server(
             return Err(ExitCode::from(2));
         }
     };
-    AttachServer::bind(AttachConfig::new(addr)).map_err(|err| {
+    AttachServer::bind(AttachConfig::new(addr).with_sources(read)).map_err(|err| {
         let diag = Diagnostic::new(codes::P015, Severity::Error, err.to_string());
         report::render(global, sources, &[diag]);
         ExitCode::from(1)

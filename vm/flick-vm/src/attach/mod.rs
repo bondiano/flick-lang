@@ -5,12 +5,16 @@
 //! kernel peer-UID credentials) or an explicit TCP socket authenticated with a 256-bit random
 //! token written to an owner-only `0600` file.
 //!
+//! The attached client may also claim control of `main`: it sets breakpoints, and `main` waits for
+//! it at a stop, but no longer than the client stays and [`AttachConfig::with_pause_limit`] allows.
+//!
 //! Incoming evaluations and hot swaps are framed with [`flick_core::repl::framing`], verified
 //! through `#992`'s CBOR budget, memory-IR, capability, and register-bytecode verifiers, and
 //! executed as cooperative tasks at VM safe points under bounded fuel limits.
 
 mod auth;
 mod config;
+mod control;
 mod handler;
 mod handler_swap;
 mod runner;
@@ -28,20 +32,22 @@ use std::{error, fmt, io};
 
 pub use auth::default_attach_runtime_dir;
 pub use config::{
-    AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink, DEFAULT_ATTACH_FUEL,
-    StderrDiagnosticSink,
+    AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink, AttachSource,
+    DEFAULT_ATTACH_FUEL, DEFAULT_PAUSE_LIMIT, StderrDiagnosticSink,
 };
+pub use control::ERR_NO_CONTROL;
 pub(crate) use runner::ActiveMainTask;
 pub use runner::{AttachBridge, AttachMainOutcome};
 pub use server::{AttachServer, BoundAttachEndpoint};
 pub use wire::{
-    AttachDescribeResult, AttachEvalKind, AttachEvalOutcomeWire, AttachEvalRequest,
-    AttachEvalResponse, AttachGlobalInfo, AttachHotSwapRequest, AttachHotSwapResponse,
-    AttachListGlobalsParams, AttachListGlobalsResult, AttachMigrationBatchPayload,
-    AttachModuleInfo, AttachSaveImageRequest, AttachSaveImageResponse, AttachShowValueRequest,
-    AttachShowValueResponse, AttachSkippedResource, AttachStateMigrationPayload, AttachSwapPayload,
-    PROTOCOL_VERSION, decode_bytes_b64, decode_cbor_b64, encode_bytes_b64, encode_cbor_b64,
-    hash_to_hex, prepare_client_bytecode,
+    AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachDescribeResult, AttachEvalKind,
+    AttachEvalOutcomeWire, AttachEvalRequest, AttachEvalResponse, AttachGlobalInfo,
+    AttachHotSwapRequest, AttachHotSwapResponse, AttachListGlobalsParams, AttachListGlobalsResult,
+    AttachMigrationBatchPayload, AttachModuleInfo, AttachRunState, AttachSaveImageRequest,
+    AttachSaveImageResponse, AttachShowValueRequest, AttachShowValueResponse,
+    AttachSkippedResource, AttachStateMigrationPayload, AttachSwapPayload, PROTOCOL_VERSION,
+    decode_bytes_b64, decode_cbor_b64, encode_bytes_b64, encode_cbor_b64, hash_to_hex,
+    prepare_client_bytecode,
 };
 
 /// Errors raised while configuring, binding, authenticating, or servicing REPL attach.

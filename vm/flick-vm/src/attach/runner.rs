@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::debug::{DebugRun, DebugSnapshot};
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 use crate::engine::PrepareError;
 use crate::engine::opcode::{PrepareOpts, Prepared};
@@ -54,11 +55,14 @@ fn as_foreign_bridge(
     }
 }
 
+use super::control::Control;
 use super::handler::dispatch_safe_point_work;
 use super::server::AttachServer;
 
 const MAIN_SAFE_POINT_SLICE_STEPS: usize = 2_048;
 const IDLE_WAIT_SLICE: Duration = Duration::from_millis(1);
+/// How often a paused program looks whether it may still wait.
+const PAUSED_WAIT_SLICE: Duration = Duration::from_millis(20);
 
 /// Outcome returned when `main` finishes while running with [`AttachServer`].
 #[derive(Debug)]
@@ -83,6 +87,34 @@ impl ActiveMainTask {
         match self {
             Self::Reference(t0) => t0.active_host_resources(),
             Self::Engine(t1) => t1.active_host_resources(),
+        }
+    }
+
+    /// Where the task keeps its debugger, while it has frames.
+    pub(super) fn debug_slot(&mut self) -> Option<&mut Option<Box<DebugRun>>> {
+        match self {
+            Self::Reference(t0) => t0.debug_slot(),
+            Self::Engine(t1) => Some(&mut t1.debug),
+        }
+    }
+
+    pub(super) fn debug_run(&self) -> Option<&DebugRun> {
+        match self {
+            Self::Reference(t0) => t0.debug_run(),
+            Self::Engine(t1) => t1.debug.as_deref(),
+        }
+    }
+
+    pub(super) fn debug_snapshot(
+        &self,
+        heap: &Heap,
+        program: &Program,
+        frame: usize,
+        limited_fuel: bool,
+    ) -> Option<DebugSnapshot> {
+        match self {
+            Self::Reference(t0) => t0.debug_snapshot(heap, program, frame, limited_fuel),
+            Self::Engine(t1) => Some(t1.debug_snapshot(heap, &program.debug, frame, limited_fuel)),
         }
     }
 
@@ -239,16 +271,18 @@ impl VmSession {
         server: &AttachServer,
         entry_module: Option<&str>,
     ) -> usize {
+        self.serve_pending(server, entry_module, None)
+    }
+
+    fn serve_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+        mut control: Option<&mut Control<'_>>,
+    ) -> usize {
         let mut count = 0;
         while let Some(work) = server.try_recv_work() {
-            dispatch_safe_point_work(
-                self,
-                &work,
-                entry_module,
-                server.config().sandbox(),
-                server.eval_interrupt(),
-                server.diagnostics(),
-            );
+            dispatch_safe_point_work(self, &work, entry_module, server, control.as_deref_mut());
             count += 1;
         }
         count
@@ -281,7 +315,8 @@ impl VmSession {
             };
         }
         self.root_layer_name = root.cloned();
-        let entry_module = entry.module.clone();
+        let entry_module = Some(entry.module.as_str());
+        let mut control = Control::new(server, process_interrupt.clone());
         let started = match self.start_active_main_task(
             entry,
             root,
@@ -295,7 +330,14 @@ impl VmSession {
 
         self.active_main = Some(started);
         loop {
-            let _ = self.service_attach_pending(server, Some(&entry_module));
+            let _ = self.serve_pending(server, entry_module, Some(&mut control));
+            if control.holds(self) {
+                if let Some(work) = server.recv_work_timeout(PAUSED_WAIT_SLICE) {
+                    dispatch_safe_point_work(self, &work, entry_module, server, Some(&mut control));
+                }
+                continue;
+            }
+            control.arm(self);
 
             let Some(mut main_task) = self.active_main.take() else {
                 return AttachMainOutcome {
@@ -318,6 +360,7 @@ impl VmSession {
             match step_outcome {
                 MainPoll::Running => {
                     self.active_main = Some(main_task);
+                    control.after_slice(self);
                 }
                 MainPoll::Idle => {
                     self.active_main = Some(main_task);
@@ -325,15 +368,15 @@ impl VmSession {
                         dispatch_safe_point_work(
                             self,
                             &work,
-                            Some(&entry_module),
-                            server.config().sandbox(),
-                            server.eval_interrupt(),
-                            server.diagnostics(),
+                            entry_module,
+                            server,
+                            Some(&mut control),
                         );
                     }
                 }
                 MainPoll::Finished(report) => {
-                    let _ = self.service_attach_pending(server, Some(&entry_module));
+                    control.release(self, "the program ended");
+                    let _ = self.serve_pending(server, entry_module, Some(&mut control));
                     return AttachMainOutcome { report };
                 }
             }

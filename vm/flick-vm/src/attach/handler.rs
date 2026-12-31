@@ -17,12 +17,12 @@ use crate::reference::ProgramOutcome;
 use crate::sandbox::{SandboxConfig, SandboxError, check_program_capabilities};
 use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
 
-use super::config::AttachDiagnosticSink;
+use super::control::{Control, ERR_NO_CONTROL};
 use super::handler_swap::{
     build_session_type_context, collect_global_infos, collect_known_globals, handle_hot_swap,
-    register_phrase_metadata, verify_hashes, with_attach_sandbox,
+    mark_client_files, register_phrase_metadata, verify_hashes, with_attach_sandbox,
 };
-use super::server::QueuedAttachWork;
+use super::server::{AttachServer, CLIENT_LEFT, QueuedAttachWork};
 use super::wire::{
     AttachDescribeResult, AttachEvalKind, AttachEvalOutcomeWire, AttachEvalRequest,
     AttachEvalResponse, AttachListGlobalsParams, AttachListGlobalsResult, AttachModuleInfo,
@@ -38,16 +38,32 @@ pub(super) fn dispatch_safe_point_work(
     session: &mut VmSession,
     work: &QueuedAttachWork,
     entry_module: Option<&str>,
-    attach_sandbox: &SandboxConfig,
-    eval_interrupt: &Arc<AtomicBool>,
-    diagnostics: &dyn AttachDiagnosticSink,
+    server: &AttachServer,
+    control: Option<&mut Control<'_>>,
 ) {
+    let attach_sandbox = server.config().sandbox();
+    let eval_interrupt = server.eval_interrupt();
     let result = match work.method.as_str() {
+        CLIENT_LEFT => {
+            if let Some(control) = control {
+                control.client_left(session);
+            }
+            return;
+        }
+        method if method.starts_with("debug/") => match control {
+            Some(control) => control.answer(session, method, &work.params),
+            None => Err((ERR_NO_CONTROL, "no program runs here".to_owned())),
+        },
         "describe" => handle_describe(session, entry_module),
         "listGlobals" => handle_list_globals(session, &work.params),
         "showValue" => handle_show_value(session, &work.params, attach_sandbox, eval_interrupt),
         "eval" => handle_eval(session, &work.params, attach_sandbox, eval_interrupt),
-        "hotSwap" => handle_hot_swap(session, &work.params, attach_sandbox, diagnostics),
+        "hotSwap" => {
+            if let Some(control) = control {
+                control.code_changed();
+            }
+            handle_hot_swap(session, &work.params, attach_sandbox, server.diagnostics())
+        }
         "saveImage" => handle_save_image(session, &work.params, entry_module),
         other => Err((ERR_INVALID_PARAMS, format!("unsupported method `{other}`"))),
     };
@@ -172,8 +188,9 @@ fn handle_eval(
     let req: AttachEvalRequest =
         serde_json::from_value(params.clone()).map_err(|e| (ERR_INVALID_PARAMS, e.to_string()))?;
     verify_hashes(&req.compiler_hash, &req.memory_ir_hash)?;
-    let program: Program =
+    let mut program: Program =
         decode_cbor_b64(&req.program_b64, "eval.program").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+    mark_client_files(&mut program);
     let known_set: BTreeSet<Name> = collect_known_globals(session).into_iter().collect();
     memory::validate_program_with_externals(&program, &known_set)
         .map_err(|e| (ERR_INVALID_PARAMS, format!("invalid attach memory IR: {e}")))?;

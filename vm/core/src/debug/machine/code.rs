@@ -71,6 +71,19 @@ pub struct MachineCode {
     library: Arc<BTreeSet<CodeId>>,
 }
 
+/// The modules of `program` whose `machine` block has code to stop in.
+#[must_use]
+pub fn machines(program: &Program) -> Vec<String> {
+    let steps: BTreeSet<&str> = (program.debug.functions.values())
+        .filter(|function| function.kind == DebugFunctionKind::Entry && function.name.name == STEP)
+        .map(|function| function.name.module.as_str())
+        .collect();
+    (steps.into_iter())
+        .filter(|module| MachineCode::of(program, module).is_ok())
+        .map(str::to_owned)
+        .collect()
+}
+
 impl MachineCode {
     /// The code of the block in `module`, which has at most one.
     ///

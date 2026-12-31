@@ -12,10 +12,11 @@ use std::time::Duration;
 
 use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use flick_vm::attach::{
-    AttachAddress, AttachDescribeResult, AttachEvalRequest, AttachEvalResponse,
-    AttachHotSwapRequest, AttachHotSwapResponse, AttachListGlobalsParams, AttachListGlobalsResult,
-    AttachSaveImageRequest, AttachSaveImageResponse, AttachShowValueRequest,
-    AttachShowValueResponse, PROTOCOL_VERSION, default_attach_runtime_dir, hash_to_hex,
+    AttachAddress, AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachDescribeResult,
+    AttachEvalRequest, AttachEvalResponse, AttachHotSwapRequest, AttachHotSwapResponse,
+    AttachListGlobalsParams, AttachListGlobalsResult, AttachSaveImageRequest,
+    AttachSaveImageResponse, AttachShowValueRequest, AttachShowValueResponse, PROTOCOL_VERSION,
+    default_attach_runtime_dir, hash_to_hex,
 };
 use flick_vm::image::{compiler_hash, memory_ir_hash};
 use serde::Serialize;
@@ -24,6 +25,35 @@ use serde_json::{Value, json};
 
 const CLIENT_POLL_TIMEOUT: Duration = Duration::from_millis(25);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Why a request has no result.
+pub(super) enum CallError {
+    /// The server is gone.
+    Closed(String),
+    Refused {
+        code: Option<i64>,
+        message: String,
+    },
+    Failed(String),
+}
+
+impl CallError {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Closed(message) | Self::Refused { message, .. } | Self::Failed(message) => {
+                message
+            }
+        }
+    }
+
+    fn refused(error: &Value, otherwise: &str) -> Self {
+        let message = (error.get("message").and_then(Value::as_str)).unwrap_or(otherwise);
+        Self::Refused {
+            code: error.get("code").and_then(Value::as_i64),
+            message: message.to_owned(),
+        }
+    }
+}
 
 /// Authenticated `Content-Length` framed client connected to a running VM's `AttachServer`.
 pub struct AttachClient {
@@ -201,6 +231,22 @@ impl AttachClient {
         self.call("saveImage", &params, &idle, false)
     }
 
+    /// Asks for control of the program, which it may refuse.
+    pub(super) fn claim_control(&mut self) -> Result<AttachClaimResult, CallError> {
+        self.request("debug/claim", &json!({}), &AtomicBool::new(false), false)
+    }
+
+    pub(super) fn debug_command(
+        &mut self,
+        request: &AttachDebugRequest,
+    ) -> Result<AttachDebugReply, CallError> {
+        self.request("debug/command", request, &AtomicBool::new(false), false)
+    }
+
+    pub(super) fn debug_state(&mut self) -> Result<AttachDebugReply, CallError> {
+        self.request("debug/state", &json!({}), &AtomicBool::new(false), false)
+    }
+
     fn call<P: Serialize, R: DeserializeOwned>(
         &mut self,
         method: &str,
@@ -208,6 +254,17 @@ impl AttachClient {
         interrupt: &AtomicBool,
         forward_interrupt: bool,
     ) -> Result<R, String> {
+        self.request(method, params, interrupt, forward_interrupt)
+            .map_err(CallError::message)
+    }
+
+    fn request<P: Serialize, R: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &P,
+        interrupt: &AtomicBool,
+        forward_interrupt: bool,
+    ) -> Result<R, CallError> {
         let req_id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let envelope = json!({
@@ -217,7 +274,7 @@ impl AttachClient {
             "params": params,
         });
         write_json_frame(&mut self.writer, &envelope)
-            .map_err(|err| format!("attach write error ({method}): {err}"))?;
+            .map_err(|err| CallError::Closed(format!("attach write error ({method}): {err}")))?;
 
         let mut interrupt_sent = false;
         loop {
@@ -234,9 +291,9 @@ impl AttachClient {
             let frame: Value = match read_json_frame(&mut self.reader) {
                 Ok(Some(v)) => v,
                 Ok(None) => {
-                    return Err(format!(
+                    return Err(CallError::Closed(format!(
                         "attach connection closed while waiting for `{method}`"
-                    ));
+                    )));
                 }
                 Err(err)
                     if matches!(
@@ -246,33 +303,41 @@ impl AttachClient {
                 {
                     continue;
                 }
-                Err(err) => return Err(format!("attach read error ({method}): {err}")),
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                    ) =>
+                {
+                    return Err(CallError::Closed(format!(
+                        "attach read error ({method}): {err}"
+                    )));
+                }
+                Err(err) => {
+                    return Err(CallError::Failed(format!(
+                        "attach read error ({method}): {err}"
+                    )));
+                }
             };
 
             if frame.get("id").and_then(Value::as_u64) != Some(req_id) {
                 if frame.get("id").is_some_and(Value::is_null)
                     && let Some(err_obj) = frame.get("error")
                 {
-                    let msg = err_obj
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("connection refused");
-                    return Err(msg.to_owned());
+                    return Err(CallError::refused(err_obj, "connection refused"));
                 }
                 continue;
             }
             if let Some(err_obj) = frame.get("error") {
-                let msg = err_obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("remote attach error");
-                return Err(msg.to_owned());
+                return Err(CallError::refused(err_obj, "remote attach error"));
             }
             let Some(result_val) = frame.get("result") else {
-                return Err(format!("missing `result` in `{method}` response"));
+                let missing = format!("missing `result` in `{method}` response");
+                return Err(CallError::Failed(missing));
             };
-            return serde_json::from_value(result_val.clone())
-                .map_err(|err| format!("invalid `{method}` response payload: {err}"));
+            return serde_json::from_value(result_val.clone()).map_err(|err| {
+                CallError::Failed(format!("invalid `{method}` response payload: {err}"))
+            });
         }
     }
 }
