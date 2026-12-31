@@ -426,12 +426,6 @@ fn lower_in_with_typed<'a>(
         flags.collect_fusion_report,
         flags.enable_transients,
     );
-    #[cfg(not(target_arch = "wasm32"))]
-    let ownership_plans = {
-        let root_modules = roots.iter().map(|name| name.module.as_str());
-        let reached = flick_ir::Program::reached_from(&module_vec, root_modules);
-        build_ownership_plans(&module_vec, &reached, flags.enable_reuse)
-    };
     let reached_items = flick_ir::Program::reached_items_from(
         &module_vec,
         [],
@@ -467,7 +461,7 @@ fn lower_in_with_typed<'a>(
         enable_reuse: flags.enable_reuse,
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
-        ownership_plans,
+        ownership_plans: OwnershipPlans::new(&module_vec),
         #[cfg(not(target_arch = "wasm32"))]
         list_fuse,
         #[cfg(not(target_arch = "wasm32"))]
@@ -536,7 +530,7 @@ struct Lower<'a> {
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     #[cfg(not(target_arch = "wasm32"))]
-    ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
+    ownership_plans: OwnershipPlans<'a>,
     #[cfg(not(target_arch = "wasm32"))]
     list_fuse: Option<list_fuse::ListFuseContext>,
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,37 +1,32 @@
 #[cfg(not(target_arch = "wasm32"))]
 use flick_ir::IrType;
 
+/// The ownership plans of the modules whose definitions update records, each
+/// made when the first of those is lowered.
 #[cfg(not(target_arch = "wasm32"))]
-fn build_ownership_plans(
-    module_vec: &[&Module],
-    reached: &[bool],
-    enable_reuse: bool,
-) -> BTreeMap<String, ModuleOwnershipPlan> {
-    let mut plans = BTreeMap::new();
-    if !enable_reuse {
-        return plans;
-    }
-    let imported = |mod_name: &str, item_name: &str| {
-        module_vec
-            .iter()
-            .find(|m| m.name == mod_name)
-            .and_then(|m| {
-                m.exports
-                    .values
-                    .iter()
-                    .find(|v| v.name == item_name)
-                    .and_then(|v| v.ownership.clone())
-            })
-    };
-    for (&module, &needed) in module_vec.iter().zip(reached) {
-        if needed {
-            plans.insert(
-                module.name.clone(),
-                ModuleOwnershipPlan::for_module(module, &imported),
-            );
+struct OwnershipPlans<'a> {
+    modules: HashMap<&'a str, &'a Module>,
+    made: HashMap<&'a str, ModuleOwnershipPlan>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> OwnershipPlans<'a> {
+    fn new(modules: &[&'a Module]) -> Self {
+        Self {
+            modules: modules.iter().map(|m| (m.name.as_str(), *m)).collect(),
+            made: HashMap::new(),
         }
     }
-    plans
+
+    fn of(&mut self, module: &str) -> Option<&ModuleOwnershipPlan> {
+        let (&name, &module) = self.modules.get_key_value(module)?;
+        let imported = |module: &str, item: &str| {
+            let exported = &self.modules.get(module)?.exports.values;
+            (exported.iter().find(|value| value.name == item))?.ownership.clone()
+        };
+        let made = self.made.entry(name);
+        Some(made.or_insert_with(|| ModuleOwnershipPlan::for_module(module, &imported)))
+    }
 }
 
 impl Lower<'_> {
@@ -74,7 +69,7 @@ impl Lower<'_> {
             && let Some(owner_name) = self.debug_owner.clone()
             && let Some(plan) = self
                 .ownership_plans
-                .get(&owner_name.module)
+                .of(&owner_name.module)
                 .and_then(|p| p.exclusive_update(expr))
                 .cloned()
             && let Some(IrType::Record {
