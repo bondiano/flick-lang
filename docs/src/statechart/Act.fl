@@ -262,12 +262,15 @@ let open_live handle one =
   )
 
 /// Asks about what has come since the last question, unless the reader waits
-/// for another answer.
+/// for another answer. In a text with an error the run stays as it is.
 refresh : Handle ->{IO} Unit
 let refresh handle =
   let m = Site.snapshot handle.port
   match Model.question m with
-  | Some question when m.sim.behind && not m.sim.waiting && not m.sim.refreshing ->
+  | Some question when m.sim.behind
+    && not m.sim.waiting
+    && not m.sim.refreshing
+    && not (Model.stale m) ->
     update handle (Model.lead Sim.refreshing)
     run_machine handle.host m.text (Site.snapshot handle.port).sim.asked question
   | _ -> ()

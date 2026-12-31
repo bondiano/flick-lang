@@ -38,8 +38,26 @@ type Viewport = typeof start;
 
 const nothing: Omit<Update, "about"> = { number: 0, file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
 
-/** No search and no run of a machine writes that much. */
+/** No search and no run of a machine writes that much, and no program tells it at once. */
 const LARGEST = 20_000_000;
+
+/** The text of an answer, as far as a view takes it. */
+export const textOf = async (answer: Response): Promise<string> => {
+  const reader = answer.body?.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  for (;;) {
+    const part = await reader?.read();
+    if (part?.value === undefined) return text;
+    text += part.value;
+    if (text.length > LARGEST) {
+      await reader?.cancel();
+      throw new Error("the answer is larger than 20 MB");
+    }
+  }
+};
+
+/** The milliseconds between two looks at whether the page shows the program again. */
+const UNSEEN = 500;
 
 /** How far a pointer goes before a press is a drag. */
 const DRAG = 4;
@@ -158,20 +176,28 @@ export class Host {
     );
   }
 
-  /** Asks a running program after `pause` milliseconds; a later question ends the one before. */
+  /**
+   * Asks a running program after `pause` milliseconds, or once the page shows
+   * what comes of it; a later question ends the one before.
+   */
   askProgram({ address, question, number, pause }: ProgramQuestion): void {
     this.leaveProgram();
     const { signal } = this.#following = new AbortController();
     const told = (about: "fed" | "unfed", reply: string): void => {
       if (!signal.aborted) this.#tell({ ...nothing, about, number, reply });
     };
-    const timer = setTimeout(() => {
+    const ask = (): void => {
+      if (this.#root.querySelector(".fc-running")?.checkVisibility() !== true) {
+        timer = setTimeout(ask, UNSEEN);
+        return;
+      }
       if (!allowed(address)) return told("unfed", "the address is neither of this computer nor one with https");
       this.#askProgram(address, question, signal).then(
         (reply) => told("fed", reply),
         (error: unknown) => told("unfed", error instanceof Error ? error.message : String(error)),
       );
-    }, pause);
+    };
+    let timer = setTimeout(ask, pause);
     signal.addEventListener("abort", () => clearTimeout(timer));
   }
 

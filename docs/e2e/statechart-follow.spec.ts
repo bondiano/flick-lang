@@ -81,6 +81,17 @@ test("a running upload is followed from the request to the late answer", async (
   expect(await active(page)).toBe("Sealed");
   expect(await scanAccessibility(page)).toEqual([]);
 
+  // a program that the page does not show is not asked
+  const simulate = page.getByRole("button", { name: "Simulate", exact: true });
+  await simulate.click();
+  await expect(panel(page)).toBeHidden();
+  await page.waitForTimeout(1000);
+  const before = state.asked.length;
+  await page.waitForTimeout(1500);
+  expect(state.asked.length).toBe(before);
+  await simulate.click();
+  await expect.poll(() => state.asked.length).toBeGreaterThan(before);
+
   // nobody clicks, and the chart goes on with the program
   tell(1, lines[3]!, undone);
   await expect(result(page)).toContainText("4. Publish");
@@ -133,7 +144,7 @@ test("lines that are lost, a key that is taken away and another start are told",
   await expect(steps(page).nth(3)).toContainText("3. Seal");
   await expect(panel(page).locator(".fc-recorded")).toContainText("The machine was not led to this step.");
   await expect(panel(page)).toContainText("New steps are shown as they come.");
-  await expect(panel(page)).toContainText("Up to line 2 the record agrees with the machine, but that is not all of the run: 1 line was gone before the reader asked");
+  await expect(panel(page)).toContainText("Until line 2, where the check ends, the record agrees with the machine, but that is not all of the run: 1 line was gone before the reader asked");
   await expect(live(page).getByRole("listitem").first()).toContainText("phase = Sealed", { timeout: 5_000 });
 
   state.key = "another";
@@ -154,6 +165,10 @@ test("lines that are lost, a key that is taken away and another start are told",
   await page.unroute(address);
   await page.route(address, (route) => route.fulfill({ status: 503 }));
   await expect(live(page).getByRole("status")).toContainText("The program does not answer: HTTP 503");
+  await expect(panel(page), "nothing comes for now").not.toContainText("New steps are shown as they come.");
+  await page.unroute(address);
+  await page.route(address, (route) => route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: " ".repeat(20_000_001) }));
+  await expect(live(page).getByRole("status")).toContainText("The program does not answer: the answer is larger than 20 MB", { timeout: 15_000 });
   await button(page, "Stop following").click();
   // a key does not go over a network in the open
   const asked = page.waitForRequest((request) => request.url().includes("example.com"), { timeout: 1_000 }).then(() => true, () => false);

@@ -321,6 +321,7 @@ test("the extension asks a running program for the page, and says why when there
     for await (const part of request) text += part;
     got.push([request.method, request.url, text]);
     if (request.url === "/away") response.writeHead(307, { location: "/machines" }).end();
+    else if (request.url === "/long") response.end(" ".repeat(20_000_001));
     else response.writeHead(request.url === "/machines" ? 200 : 404).end('{"_tag":"Closed"}');
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -340,6 +341,7 @@ test("the extension asks a running program for the page, and says why when there
     assert.deepEqual(await ask(2, at("/other")), { about: "unfed", number: 2, why: "HTTP 404" });
     assert.equal((await ask(3, at("/away"))).about, "unfed", "a key goes nowhere else");
     assert.deepEqual(got, [["POST", "/machines", '{"key":"k"}'], ["POST", "/other", '{"key":"k"}'], ["POST", "/away", '{"key":"k"}']]);
+    assert.deepEqual(await ask(5, at("/long")), { about: "unfed", number: 5, why: "the answer is larger than 20 MB" });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

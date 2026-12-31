@@ -6,6 +6,7 @@ import { Host, type AskProgram, type Reveal, type Simulate } from "./host.ts";
 import { mount } from "./Statechart.fl";
 import "./statechart.css";
 
+export { textOf } from "./host.ts";
 export type { AskProgram, Host, Place, Problem, Reveal, Simulate } from "./host.ts";
 
 /** `root` needs an id. */

@@ -122,7 +122,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A decision that was not kept | A line of its own, `Undone`, with the last turn that the program knew of. It is checked in the state after that turn and changes nothing, so a writer that lost a race is no difference. | #2453 |
 | Following a running program | The program gives the lines of a record to a `Machine.Live.Feed`, so what a reader puts together is a file for `flick spec trace`. There is one format, and the compiler knows nothing of the feed. | #2453 |
 | Who waits | Nobody for a reader. The feed is a ring in memory that a line enters by one atomic step; a reader asks for the lines after the last one it has. Lines have two numbers, in the feed and in their machine, so a reader knows how many are gone and writes a `Gap`. The list of machines keeps the last view of each, the state to go on from. | #2453 |
-| How a reader gets in | The program makes a key and opens the feed. A wrong key and a closed feed have the same answer. A question has nothing that a machine could take. Without `values` no text of a value enters the feed. | #2453 |
+| How a reader gets in | The program makes a key and opens the feed. A wrong key and a closed feed have the same answer. A question has nothing that a machine could take. Without `values` neither a value nor a reason in the words of the program enters the feed, save that of a `Gap`. | #2453 |
 | The way to a reader | A text for a question and a text for its answer. The program has the route, so the package brings no server and a program without the feed has no code of it: `tools/bundle-size` checks that for JS. | #2453 |
 | What the view of a program checks | The whole record again, from its first line, each time that lines have come. A reader who looks at the newest step stays there; one who looks back is left alone. | #2453 |
 | What it does not show | Which machine started another one, and the machines of a program in one picture: a record is of one machine. A decision is told by the program after its rules have run, so inner steps are those that the machine takes now, not those that were seen. | #2453 |
@@ -239,8 +239,9 @@ only in it would be one to a search.
   key and is locked out, on every target.
 - `docs/test/statechart/test/FollowTest.fl` and
   `docs/e2e/statechart-follow.spec.ts`: what a page makes of the lines, of lost
-  ones, of another start and of a key that is taken away, and that an input by
-  hand stays on the page.
+  ones, of another start, of a key that is taken away and of answers that no
+  feed gives, that nothing is asked while the page shows no program, and that an
+  input by hand stays on the page.
 
 ## Cost
 

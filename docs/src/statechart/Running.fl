@@ -65,7 +65,7 @@ let machines handle m =
   let ru = m.ru
   let live = Sim.live m.sim
   let one of =
-    let missed = of.told - of.lines
+    let missed = Follow.not_taken of
     Ui.keyed
       of.key
       (Ui.item [
@@ -83,7 +83,7 @@ let machines handle m =
               "Lines that are not taken, since a view keeps no more: \{missed}."
               "Строк не взято, больше вид не хранит: \{missed}.")),
       ])
-  Ui.list (List.map one m.follow.machines)
+  Ui.list (List.filter (not _.gone) m.follow.machines |> List.map one)
 
 /// What comes of the questions to the program.
 status : Model -> Ui
@@ -164,7 +164,7 @@ let follower handle m =
         ]
     Ui.tag
       "section"
-      [("class", "fc-found"), ("aria-label", title)]
+      [("class", "fc-found fc-running"), ("aria-label", title)]
       (List.concat [[head title], form, [status m, machines handle m]])
 
 /// Whether the reader looks at the newest step of a machine that still runs,
@@ -174,15 +174,18 @@ let now handle m =
   let ru = m.ru
   match (Sim.newer m.sim, Sim.file m.sim) with
   | (Some count, Some text) ->
+    let more = Sim.live m.sim |> Option.exists (Follow.goes_on _ m.follow)
     let place =
       if count > 0 then
         act
           (tr ru "To the newest step, \{count} on" "К последнему шагу, ещё \{count}")
           (Act.lead handle Sim.to_newest)
       else
-        Ui.span { class_name = "fc-standing" } [
-          Ui.text (tr ru "New steps are shown as they come." "Новые шаги видны сразу."),
-        ]
+        given
+          more
+          (Ui.span { class_name = "fc-standing" } [
+            Ui.text (tr ru "New steps are shown as they come." "Новые шаги видны сразу."),
+          ])
     box "fc-moves" [
       place,
       act (tr ru "Copy the record" "Скопировать запись") (Act.copy handle text),

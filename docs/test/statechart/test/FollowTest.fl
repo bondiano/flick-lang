@@ -4,8 +4,10 @@ module FollowTest
 
 import Door exposing (recorded, run)
 import Follow exposing (Follow, Trouble(..))
+import Machine.Trace as Trace exposing (Line(..))
 import Model exposing (Model)
 import Review
+import Run
 import Sim exposing (Sim)
 import String
 import Test
@@ -15,16 +17,39 @@ machine : Int -> Int -> Bool -> String
 let machine id lines ended =
   "{\"id\":\{id},\"name\":\"door-\{id}\",\"start\":\"first\",\"lines\":\{lines},\"turns\":\{lines},\"view\":{\"_tag\":\"Shown\",\"_0\":\"Shut\"},\"ended\":\{ended}}"
 
+with_text : (Int, Int, Int) -> String -> String
+let with_text (at, id, line) text =
+  "{\"at\":\{at},\"id\":\{id},\"line\":\{line},\"text\":\{Run.quoted text}}"
+
 line : (Int, Int, Int) -> String
-let line (at, id, line) = "{\"at\":\{at},\"id\":\{id},\"line\":\{line},\"text\":\"\{id}:\{line}\"}"
+let line (at, id, line) = with_text (at, id, line) "\{id}:\{line}"
 
 page : String -> Int -> List String -> List (Int, Int, Int) -> String
-let page run last machines lines =
-  let all = String.join "," (List.map line lines)
+let page run last machines lines = page_of run last machines (List.map line lines)
+
+page_of : String -> Int -> List String -> List String -> String
+let page_of run last machines lines =
+  let all = String.join "," lines
   "{\"_tag\":\"Here\",\"_0\":{\"run\":\"\{run}\",\"last\":\{last},\"machines\":[\{String.join "," machines}],\"left_out\":0,\"lines\":[\{all}]}}"
 
 followed : Follow
 let followed = Follow.first |> Follow.reach "k" |> Follow.start
+
+/// The first machine after two of its lines.
+begun : Follow
+let begun = Follow.took (page "a" 2 [machine 1 2 false] [(1, 1, 1), (2, 1, 2)]) followed
+
+/// The view with the run of the first machine of a program.
+opened : Follow -> Model
+let opened f =
+  let m = Model.follow (fun _ -> f) (Model.first false)
+  match List.head f.machines with
+  | Some one -> Model.open_live one m
+  | None -> m
+
+/// Whether the open run is said to go on.
+goes_on : Model -> Bool
+let goes_on m = Sim.live m.sim |> Option.exists (Follow.goes_on _ m.follow)
 
 texts : Follow -> List (List String)
 let texts f = List.map (String.split "\n" _.text) f.machines
@@ -55,14 +80,14 @@ suite "a running program" {
     let f = Follow.took (page "a" 9 [machine 1 4 false, machine 2 4 true] [(9, 2, 4)]) f
     Test.check (Test.equal (Some ["first", gap 1, "2:2", gap 1, "2:4"]) (List.at 1 (texts f)))
     let f = Follow.took (page "a" 12 [machine 1 7 true] []) f
-    Test.check (Test.equal [["first", gap 2, "1:3", "1:4", gap 3]] (texts f))
+    Test.check (Test.equal (Some ["first", gap 2, "1:3", "1:4", gap 3]) (List.head (texts f)))
   }
 
   test "that was started again has other machines under the same numbers" {
     let f = Follow.took (page "a" 1 [machine 1 1 false] [(1, 1, 1)]) followed
     let g = Follow.took (page "b" 1 [machine 1 1 false] [(1, 1, 1)]) f
-    Test.check (Test.equal (false, ["a/1"]) (f.again, List.map .key f.machines))
-    Test.check (Test.equal (true, ["b/1"], [["first", "1:1"]]) (g.again, List.map .key g.machines, texts g))
+    Test.check (Test.equal (false, ["0/a/1"]) (f.again, List.map .key f.machines))
+    Test.check (Test.equal (true, ["0/b/1"], [["first", "1:1"]]) (g.again, List.map .key g.machines, texts g))
   }
 
   test "that does not answer is asked again later, and what it told stays" {
@@ -78,7 +103,63 @@ suite "a running program" {
   test "is left with what it told" {
     let f = Follow.stop (Follow.took (page "a" 1 [machine 1 1 false] [(1, 1, 1)]) followed)
     Test.check (Test.equal (false, [["first", "1:1"]]) (f.on, texts f))
-    Test.check (Test.equal [] (texts (Follow.start f)))
+  }
+
+  test "goes on where the reader left it, and one at another address is another" {
+    let left = Follow.stop begun
+    let back = Follow.took (page "a" 4 [machine 1 4 false] [(4, 1, 4)]) (Follow.start left)
+    Test.check (Test.equal "{\"after\":2,\"key\":\"k\",\"run\":\"a\"}" (Follow.question (Follow.start left)))
+    Test.check (Test.equal [["first", "1:1", "1:2", gap 1, "1:4"]] (texts back))
+    let other = Follow.start (Follow.at "http://127.0.0.1:1/other" left)
+    Test.check (Test.equal ([], "{\"after\":0,\"key\":\"k\",\"run\":null}") (texts other, Follow.question other))
+    // both may give their run the same name
+    let other = Follow.took (page "a" 1 [machine 1 1 false] [(1, 1, 1)]) other
+    Test.check (Test.equal ["0/a/1"] (List.map .key back.machines))
+    Test.check (Test.equal false (List.map .key other.machines == List.map .key back.machines))
+  }
+
+  test "still gives the last lines of a machine that made room for another" {
+    let ended = Trace.line (End { turns = 3; lines = 3 })
+    let last = [line (3, 1, 3), with_text (4, 1, 4) ended, line (5, 2, 1)]
+    let whole = Follow.took (page_of "a" 5 [machine 2 1 false] last)
+    Test.check (Test.equal (Some "first\n1:1\n1:2\n1:3\n\{ended}") (Sim.file (Model.fed whole (opened begun)).sim))
+    Test.check (Test.equal [("2/", false), ("1/", true)] (List.map (fun one -> ("\{one.id}/", one.gone)) (whole begun).machines))
+    // it is there until all that was to come has come
+    let half = Follow.took (page_of "a" 5 [machine 2 1 false] (List.take 1 last)) begun
+    let rest = Follow.took (page_of "a" 5 [machine 2 1 false] (List.drop 1 last)) half
+    Test.check (Test.equal (texts (whole begun)) (texts rest))
+    let next = Follow.took (page "a" 5 [machine 2 1 false] []) rest
+    Test.check (Test.equal [["first", "2:1"]] (texts next))
+    // its end may be gone as well
+    let late = Follow.took (page "a" 9 [machine 2 1 false] [(9, 2, 1)]) begun
+    let lost = "{\"_tag\":\"Gap\",\"_0\":\"the last lines were gone before the reader asked\"}"
+    Test.check (Test.equal (Some ["first", "1:1", "1:2", lost]) (List.at 1 (texts late)))
+  }
+
+  test "is said to go on only while more may come" {
+    let ended = Follow.took (page "a" 2 [machine 1 2 true] []) begun
+    let gone = Follow.took (page "a" 3 [machine 2 1 false] [(3, 2, 1)]) begun
+    let all = [begun, Follow.stop begun, Follow.failed "gone" begun, ended, gone]
+    let after f = goes_on (Model.fed (fun _ -> f) (opened begun))
+    Test.check (Test.equal [true, false, false, false, false] (List.map after all))
+  }
+
+  test "with a machine of many lines is followed from those that are there" {
+    let f = Follow.took (page "a" 30001 [machine 1 30001 false] [(30001, 1, 30001)]) followed
+    Test.check (Test.equal [["first", gap 30000, "1:30001"]] (texts f))
+    let behind = Follow.took (page "a" 900 [machine 1 900 false] [(1, 1, 1)]) followed
+    Test.check (Test.equal [0, 0] (List.flat_map (List.map Follow.not_taken _.machines) [f, behind]))
+    let full = List.map (fun one -> { ...one; kept = 20000 }) f.machines
+    let more = Follow.took (page "a" 30003 [machine 1 30003 false] [(30002, 1, 30002), (30003, 1, 30003)]) { ...f; machines = full }
+    Test.check (Test.equal ([2], texts f) (List.map Follow.not_taken more.machines, texts more))
+  }
+
+  test "that answers what no feed does is not asked again at once" {
+    let same = page "a" 3 [machine 1 1 false, machine 1 2 false] [(3, 1, 1)]
+    let again = page "a" 9 [machine 1 2 false] [(2, 1, 2)]
+    let state f = (f.trouble, Follow.pause f, texts f)
+    let strange = (Some Strange, 2000, texts begun)
+    Test.check (Test.equal [strange, strange] (List.map (fun one -> state (Follow.took one begun)) [same, again]))
   }
 }
 
@@ -106,6 +187,12 @@ let told count s = answered count (Sim.refreshing (Sim.heard [("a/1", String.rep
 live : Sim
 let live = answered 2 (Sim.asking (Sim.follow "a/1" "xx" (Sim.toggle true Sim.first)))
 
+/// An edit with an error takes the run away.
+broken : Sim -> Sim
+let broken s =
+  let asked = Sim.asking (Sim.edited s)
+  Sim.answer asked.asked (Err "it does not check") asked
+
 suite "the run of a machine that still runs" {
   test "stays at its newest step for who is there, and nowhere else" {
     Test.check (Test.equal (2, Some 0) (live.at, Sim.newer live))
@@ -125,6 +212,20 @@ suite "the run of a machine that still runs" {
     let differs = String.replace_all "\"differs\":false" "\"differs\":true" (review 3)
     let asked = Sim.asking start
     Test.check (Test.equal 3 (Sim.answer asked.asked (Review.read differs) asked).at)
+  }
+
+  test "keeps the place of the reader over an edit and a failure" {
+    let grown = Sim.heard [("a/1", "xxxx")] _
+    let edit s = answered 4 (Sim.asking (grown (Sim.edited s)))
+    Test.check (Test.equal [4, 1] (List.map .at [edit live, edit (Sim.look 1 live)]))
+    let failed s =
+      let asked = Sim.refreshing (grown s)
+      Sim.answer asked.asked (Err "the file has changed") asked
+    let early = failed (Sim.look 1 live)
+    Test.check (Test.equal (1, true, Some "the file has changed") (early.at, Option.is_some early.run, early.problem))
+    Test.check (Test.equal [5, 1] (List.map (fun s -> (told 5 s).at) [failed live, early]))
+    // also when a text with an error took the run away
+    Test.check (Test.equal [5, 1] (List.map (fun s -> (answered 5 (Sim.asking (grown (broken s)))).at) [live, Sim.look 1 live]))
   }
 
   test "is asked about only when its own file has grown" {

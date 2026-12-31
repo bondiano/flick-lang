@@ -85,7 +85,8 @@ impl Program {
                 let text = line["text"].as_str().expect("a text");
                 // one that has made room for others is not in the list
                 if let Some(file) = file {
-                    *file += &format!("{text}\n");
+                    file.push_str(text);
+                    file.push('\n');
                 }
                 after = line["at"].clone();
             }

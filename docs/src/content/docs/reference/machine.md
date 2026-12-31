@@ -690,7 +690,8 @@ it: each new step is checked against the machine in the editor, as in
 [a recorded run](#going-through-a-result-or-a-recorded-run), and the first
 difference is marked at once. Go back in the history to look at an earlier step.
 The program goes on, and **To the newest step** returns to it. **Copy the
-record** gives the text of the file.
+record** gives the text of the file. After **Stop following**, **Follow** with
+the same address goes on from the last line that you have.
 
 The view tells apart:
 
@@ -707,9 +708,13 @@ The reader only looks:
 - The program never waits for a reader. The feed keeps the last `lines` lines.
   Whoever asks too late sees a gap in the record, and the check ends before it.
   The list still has the present state of each machine.
-- With `values = false` no value leaves the program: the reader sees the turns,
-  the names of the attempts and the reasons of a gap. With `true` all that the
-  lines show can be read, so leave out what is secret as `Redacted`.
+- The view asks only while the page shows the program. Close the simulator or
+  go to another tab, and it waits: what the feed drops until you are back is a
+  gap.
+- With `values = false` no value leaves the program, and neither does the reason
+  of an `Undone` or a `Redacted`, which may have one in it. The reader sees the
+  turns, the names of the attempts and the reasons of a gap. With `true` all
+  that the lines show can be read, so leave out what is secret as `Redacted`.
 - The key goes over the network. The view asks only this computer over `http`,
   and any other one over `https`. A reader with a wrong key, or after
   `Live.close`, is told the same.

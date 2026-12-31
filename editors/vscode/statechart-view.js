@@ -1,11 +1,23 @@
 const REFRESH_DELAY_MS = 75;
 const ANSWER_LIMIT_MS = 10_000;
+const ANSWER_LIMIT = 20_000_000;
 
 function flickFile(document) {
   return document?.languageId === "flick" && document.uri.scheme === "file";
 }
 
 const place = ({ line, character }) => ({ line, character });
+
+/** The text of an answer, as far as a view takes it. */
+async function textOf(answer) {
+  let text = "";
+  if (!answer.body) return text;
+  for await (const part of answer.body.pipeThrough(new TextDecoderStream())) {
+    text += part;
+    if (text.length > ANSWER_LIMIT) throw new Error("the answer is larger than 20 MB");
+  }
+  return text;
+}
 
 /** The page: one script and one style of the extension, and nothing from elsewhere. */
 function page(webview, root, vscode, russian) {
@@ -123,7 +135,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
         signal: AbortSignal.timeout(ANSWER_LIMIT_MS),
       });
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
-      post({ about: "fed", number, reply: await answer.text() });
+      post({ about: "fed", number, reply: await textOf(answer) });
     } catch (error) {
       // `fetch` says only that it failed, and has the reason as the cause
       const cause = error?.cause;

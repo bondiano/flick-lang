@@ -98,7 +98,8 @@ type alias Sim = {
   /// is on its way. The reader does not wait for it.
   behind : Bool
   refreshing : Bool
-  /// The next answer shows its newest step.
+  /// The reader is at the newest step, and goes on to those that come after
+  /// it in a file that grows.
   newest : Bool
   run : Option Course
   /// The run is one of the text before an edit.
@@ -319,20 +320,13 @@ let taken_back s =
 /// What the compiler answers to a question. A later one makes it worthless.
 answer : Int -> Result String Reply -> Sim -> Sim
 let answer number reply s =
-  let done = {
-    ...s
-    waiting = false
-    refreshing = false
-    newest = false
-    problem = None
-    unfit = None
-  }
-  // who looks at the newest step goes on doing so
-  let at_end = s.newest || s.refreshing && Option.is_none s.part && s.at >= steps_told s
+  let done = { ...s; waiting = false; refreshing = false; problem = None; unfit = None }
   if number != s.asked then
     s
   else
     match reply with
+    // the steps that were there before are still what they were
+    | Err why | Ok { refused = Some why } when s.refreshing -> { ...done; problem = Some why }
     | Err why | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
     | Ok { run = None; unsupported; review } -> {
       ...done
@@ -349,7 +343,9 @@ let answer number reply s =
         let next = ran run kept { ...done; review }
         // what the reader fills in has nothing to do with the new steps
         let next = if s.refreshing then { ...next; of = s.of; input = s.input } else next
-        if at_end then { ...next; at = steps_told next } else next
+        let stays = Option.is_none (live s) || Option.is_some s.part || not s.newest
+        let at = if stays then next.at else steps_told next
+        { ...next; at; newest = at >= steps_told next }
 
 ran : Course -> Option Kept -> Sim -> Sim
 let ran run kept s =
@@ -389,17 +385,13 @@ let alone s = { ...s; lines = [line_of s]; line = 0 }
 switch : Int -> Sim -> Sim
 let switch line s =
   let next = { ...s; line; part = None; unfit = None; of = None; review = None }
-  { ...next; at = List.length (choices next); newest = Option.is_some (live next) }
+  { ...next; at = List.length (choices next); newest = true }
 
 /// Looks at the state after a number of steps.
 look : Int -> Sim -> Sim
-let look at s = {
-  ...s
-  at = Int.max 0 (Int.min at (steps_told s))
-  part = None
-  unfit = None
-  of = None
-}
+let look at s =
+  let at = Int.max 0 (Int.min at (steps_told s))
+  { ...s; at; newest = at >= steps_told s; part = None; unfit = None; of = None }
 
 /// Looks at the last step, and at those that come after it as they come.
 to_newest : Sim -> Sim

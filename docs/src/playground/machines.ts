@@ -9,6 +9,8 @@ let opening: Promise<Host> | undefined;
 /** How many programs the editor has opened: the one it has now is that many. */
 let opened = 0;
 
+const view = () => import("../statechart/statechart.ts");
+
 const place = (source: string, offset: number): Place => {
   const before = source.slice(0, offset);
   const start = before.lastIndexOf("\n") + 1;
@@ -30,11 +32,12 @@ const askProgram: AskProgram = async (address, question, signal) => {
     referrerPolicy: "no-referrer",
   });
   if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
-  return answer.text();
+  const { textOf } = await view();
+  return textOf(answer);
 };
 
 const open = async (): Promise<Host> => {
-  const { openStatechart } = await import("../statechart/statechart.ts");
+  const { openStatechart } = await view();
   const root = document.getElementById("fp-machines");
   if (root === null) throw new Error("The playground has no place for a statechart");
   const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
