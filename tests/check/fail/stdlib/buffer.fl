@@ -39,7 +39,7 @@ let escape_nested () =
   let copied = mut {
     match Buffer.Local.make Buffer.one 1 (cell 0) with
     | None -> []
-    | Some b -> Buffer.Local.freeze b
+    | Some b -> Buffer.Local.to_list b
   }
   ignore copied
 
@@ -51,4 +51,4 @@ let escape_nested () =
 //~ FLICK-G002 @23:22-23:54
 //~ FLICK-T008 @27:24-27:25
 //~ FLICK-T007 @30:45-30:53
-//~ FLICK-G002 @40:5-42:38
+//~ FLICK-G002 @40:5-42:39

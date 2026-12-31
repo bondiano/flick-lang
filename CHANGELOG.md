@@ -28,6 +28,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   `Static.area`. A `Buffer.Stack` gives one error there, not several.
   On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
   writes it: blocks, views, leases, copies and what the engine still holds.
+- Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
+  `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
+  another mutable buffer. `OwnedArray.freeze` takes the only owner.
+  `Buffer.Local.freeze` took none and is `Buffer.Local.to_list` now.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.

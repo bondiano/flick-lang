@@ -68,7 +68,9 @@ numbers of up to four bytes. Use `write` with a `Fin` or `set` with an integer t
 append without gaps. `fill` and `copy` validate the whole destination before
 writing. When they refuse it, they return the same `RangeError` and write
 nothing. A copy takes only the visible elements of its source.
-`freeze` returns an independent, shallow list of the initialized prefix.
+`to_list` returns the initialized prefix as a list of its own, `snapshot` does so
+for elements that cannot change, and `clone` gives another buffer
+([what each conversion shares](../ownership/#copying-freezing-and-thawing-buffers)).
 `build` confines the writer to its region and returns a fresh managed buffer.
 Here `built` contains two sevens and has room for four elements.
 

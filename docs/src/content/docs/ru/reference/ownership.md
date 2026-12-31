@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "dd781dfcd59d9c24"
+source_hash: "19bd3ae2c97a0433"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -968,7 +968,7 @@ let twice () =
 Массив остаётся у кода, который его создал. Он не обладает `Send`, поэтому
 файбер не может его захватить (`FLICK-T120`), а запись `Owned` не может его
 держать (`FLICK-T117`). Чтобы передать хранилище другому владельцу, заполните
-`OwnedArray` и переместите его; `OwnedArray.from_list (MutableArray.to_list a)`
+`OwnedArray` и переместите его; `OwnedArray.thaw (MutableArray.snapshot a)`
 копирует элементы существующего массива. Выбирайте по тому, где живёт
 состояние:
 
@@ -1040,6 +1040,64 @@ VM, JavaScript и Go его поддерживают. Прямой Wasm откл
     `try_parallel_chunks` возвращает восстановленный `OwnedArray` в
     `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
     только после окончания всех заимствований.
+
+## Копирование, заморозка и разморозка буферов
+
+У `Local.Array`, `MutableArray`, `Buffer.Local` и `OwnedArray` преобразования
+называются одинаково. По имени видно, что у результата общего с источником:
+
+| Преобразование | Принимает | Возвращает | Память результата | Элементы |
+| - | - | - | - | - |
+| `to_list` | буфер, он остаётся доступен | список | копия | любые; изменяемые общие |
+| `snapshot` | буфер, он остаётся доступен | список, который не изменится | копия | `DeepImmutable` |
+| `clone` | буфер, он остаётся доступен | ещё один такой же буфер | копия | любые; изменяемые общие |
+| `freeze` | `OwnedArray`, забирая его | список, который не изменится | не обещана | `DeepImmutable` |
+| `into_list` | `OwnedArray`, забирая его | список | не обещана | любые, в том числе `Owned` |
+| `thaw` | список, он остаётся доступен | новый буфер | копия | `DeepImmutable` |
+| `from_list` | список, он остаётся доступен | новый буфер | копия | любые; изменяемые общие |
+
+`OwnedArray` допускает меньше, потому что два таких массива не могут вести к
+одному изменяемому значению: `from_list` и `clone` принимают только элементы с
+`DeepImmutable`, а `to_list` у него нет. `snapshot` и `clone` возвращают вместе с
+результатом и владельца. `Buffer.Local` заполняют через `make` и `copy`, а не
+через `thaw`.
+
+Копируется сам буфер, а не то, на что ссылаются его элементы:
+
+```flick
+module App.Twins exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray
+
+type alias Cell = { mut value : Int }
+
+/// Both arrays hold one cell, so this is 7 and not 1.
+seen_through_the_source : Unit ->{State; IndexError} Int
+let seen_through_the_source () =
+  let cell : Cell = { value = 1 }
+  let cells = MutableArray.make 1 cell
+  let copy = MutableArray.clone cells
+  (MutableArray.get copy 0).value = 7
+  (MutableArray.get cells 0).value
+
+/// Numbers cannot change: the snapshot stays `[1, 2]`.
+snapshot_stays : Unit ->{State; IndexError} List Int
+let snapshot_stays () =
+  let numbers = MutableArray.thaw [1, 2]
+  let before = MutableArray.snapshot numbers
+  MutableArray.set numbers 0 9
+  before
+```
+
+`MutableArray.snapshot cells` дал бы `FLICK-T122`: содержимое, которое кто-то
+ещё может изменить, — не снимок. `freeze` требует единственного владельца, чтобы
+после него никто не мог писать, поэтому есть только у `OwnedArray`. Обращение к
+массиву после `freeze` — это `FLICK-T106`, и внутри заимствования тоже. На
+`MutableArray` могут ссылаться другие переменные, а массив блока `mut` за его
+пределами не виден, поэтому там последним шагом служит `snapshot`. Ни одна из
+этих функций не обещает использовать память повторно или копировать вложенные
+значения.
 
 ## Детерминированные параллельные коллекции (`Parallel`)
 
