@@ -353,7 +353,7 @@ fn global_sources<'a>(
                 let why = "VM frames and heap-backed frame vectors cannot certify physical host stack placement; use `Buffer.Frame` for bounded VM frame storage";
                 missing.get_or_insert(LowerError::HostStack { why, span });
             } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
-                missing.get_or_insert_with(|| unsupported(name, span));
+                missing.get_or_insert(LowerError::Capability { name, span });
             }
         });
         module.each_unsupported_private_storage_in(items, |name, span| {
