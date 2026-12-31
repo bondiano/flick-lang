@@ -593,7 +593,8 @@ imports are rejected from the compiled component's actual import types.
 Compiled code is retained by digest and engine, with Wasmtime's disk cache
 available for later processes, and linked once per compiled component
 (`BackendPre`). Every operation creates a fresh store and instance from it;
-mutable guest state is never cached between operations.
+mutable guest state is never cached between operations, except among the
+[units](#optional-emission-in-units) of one build.
 
 The CLI reads and loads a component only when a build calls it. Its
 descriptor comes from the descriptor cache by the pinned digest, and its
@@ -718,6 +719,53 @@ drives any subset of `vm` and available `live`/`replay` backends over this same
 session contract, passing plain-data `let!` values as literals, refusing
 non-data `let!` dependencies, highlighting numeric-policy differences, and
 exiting non-zero in `--eval` mode when backends disagree.
+
+## Optional emission in units
+
+A backend that can emit a program module by module may additionally export
+`flick:backend/units@0.1.0` via `world unit-emission`. It names each profile it
+does so for with the capability `flick.units.debug` or `flick.units.release` at
+version `0.1.0`. The host then keeps every answer from one build to the next, and an
+edit runs again only the calls whose input it changed. A backend without the
+interface keeps getting the whole program.
+
+The interface has three operations, with `inputs.read` as the only host import:
+
+- `summarize(request) -> list<u8>` checks one module and tells what a plan
+  needs to know of it. The request is `per-module` with that module as its
+  `module-root`, built-in modules included. It holds the module's IR, sources,
+  foreign bindings, projections and exports alone, with the files numbered
+  anew, so a change in another module leaves it as it was. Its
+  `required-capabilities` are those of the module's own items.
+- `plan(request, summaries) -> emission-plan` gets the request without any
+  module's code, and the summaries of all its modules. It answers with the
+  `facts` each module's emission may know of the others, the `roots` that are
+  emitted in any case, and the files, steps and launches that hold no
+  module's code.
+- `emit(request, facts) -> emitted-unit` emits the module `summarize`
+  accepted. A module the emitted code `needs` is emitted too when the plan
+  has it.
+
+The host keeps an answer under a digest of everything the call was given and the
+component's own digest. The plan is keyed by the digests of the summaries, so an
+edit that leaves a module's summary as it was makes no new plan, and a module
+whose facts stay the same is not emitted again. A call must therefore depend on
+its arguments alone, also when its instance has served other units of the build.
+Each call that runs is made twice, in separate instances, and a different second
+answer fails the build as in `generate`.
+
+The host puts the units in the order of the program's modules, then the other
+files. The result is validated like any other, and it is the one `generate`
+gives for the whole program, byte for byte. A backend refuses a
+call when the program is wrong or when an option needs all of it at once; the
+host then drops the units and calls `check-target` and `generate`, whose
+diagnostics are the ones reported.
+
+The CLI keeps the answers in its content store, in a few packs for each project
+and target. `--timings` counts the modules summarized and the units emitted. The
+official `flick/js` component emits debug builds of applications in units;
+TypeScript, declarations, libraries, `--schema-aot` and release builds use the
+whole program.
 
 ## Contract checks
 

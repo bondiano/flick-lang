@@ -91,10 +91,10 @@ mod unbox_option_expr;
 pub use paths::relative;
 mod view;
 
-pub use adapter::collect_adapter_stubs;
+pub use adapter::{StubItem, adapter_stubs, collect_adapter_stubs, stub_items};
 pub(crate) use emit::runtime_exports;
 #[cfg(feature = "release-opt")]
-pub use foreign::collect_sync_calls;
+pub use foreign::{SyncCandidate, collect_sync_calls, sync_candidates};
 #[cfg(feature = "release-opt")]
 pub use layout::program_layouts;
 #[cfg(feature = "release-opt")]

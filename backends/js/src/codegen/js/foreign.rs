@@ -8,7 +8,7 @@ use flick_pretty::docvec;
 use super::bridge::Toward;
 use super::doc::{After, Before, Head, Js, Stmt, call};
 #[cfg(feature = "release-opt")]
-pub use super::foreign_classify::collect_sync_calls;
+pub use super::foreign_classify::{SyncCandidate, collect_sync_calls, sync_candidates};
 #[cfg(feature = "release-opt")]
 pub(super) use super::foreign_classify::{
     plain_callback_foreigns, plain_foreigns, plain_with_callbacks, unbridged_callback_foreign,

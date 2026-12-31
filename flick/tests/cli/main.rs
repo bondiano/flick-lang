@@ -44,6 +44,7 @@ pub mod dts_command;
 pub mod dts_gadt;
 pub mod e2e_native_primitives;
 pub mod e2e_numbers;
+pub mod emission_units;
 pub mod erased_witness;
 pub mod examples;
 pub mod fetched_dependencies;

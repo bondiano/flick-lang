@@ -2,7 +2,9 @@
 
 mod lazy;
 mod outputs;
+mod packs;
 mod support;
+mod units;
 
 pub(crate) use lazy::{Lazy, Source};
 
@@ -263,10 +265,6 @@ impl Package {
         let environment = tools::settable();
         component::cancel_on_signals();
         let generation = prepared.with_optional_go_templates(|prepared| {
-            let backend = self
-                .backend
-                .generator(output.options.backend_fuel)
-                .map_err(Failure::Rejected)?;
             let toolchains = prepared.request.toolchains.clone();
             let policy = Policy {
                 toolchains: &toolchains,
@@ -276,6 +274,13 @@ impl Package {
                 authorize_step: &tools::authorize,
                 authorize_launch: &tools::authorize_launch,
             };
+            if let Some(generated) = self.units(prepared, output, &policy)? {
+                return Ok(generated);
+            }
+            let backend = self
+                .backend
+                .generator(output.options.backend_fuel)
+                .map_err(Failure::Rejected)?;
             let view = prepared.program.as_view();
             let bytes = &prepared.bytes;
             if timing {

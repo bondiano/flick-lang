@@ -31,7 +31,7 @@ fn fixture(typescript: bool, release: bool, rt: bool) -> (Prepared, Vec<build::A
     )
 }
 
-fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compilation) {
+pub(super) fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compilation) {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
@@ -44,7 +44,7 @@ fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compila
     (host, sources, compilation)
 }
 
-fn prepare_fixture(
+pub(super) fn prepare_fixture(
     host: &FsHost,
     sources: &mut SourceMap,
     compilation: &project::Compilation,

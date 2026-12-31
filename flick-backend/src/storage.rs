@@ -2,10 +2,15 @@
 //! Recompute the request from reached operations in both check and generate.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeSet;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Capability;
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
 use flick_ir::{
-    ARENA_MODULE, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION, Span as Site,
+    ARENA_MODULE, Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
+    Span as Site,
 };
 
 fn roots<'a>(
@@ -165,14 +170,62 @@ pub fn check_storage(
     program: &Program,
     supported: &[&str],
 ) -> Result<(), Vec<Diagnostic>> {
-    for (module, items) in program.modules.iter().zip(reached_items(request, program)) {
+    check_items(
+        request,
+        program,
+        &reached_items(request, program),
+        supported,
+    )
+}
+
+/// [`check_storage`] of a unit, whose request does not tell which of its
+/// items the program runs: all of them count.
+pub fn check_unit_storage(
+    request: &BuildRequest,
+    program: &Program,
+    supported: &[&str],
+) -> Result<(), Vec<Diagnostic>> {
+    check_items(
+        request,
+        program,
+        &all_items(program.modules.iter()),
+        supported,
+    )
+}
+
+fn all_items<'a>(modules: impl Iterator<Item = &'a Module>) -> Vec<Vec<bool>> {
+    modules.map(|m| vec![true; m.items.len()]).collect()
+}
+
+/// The capabilities [`check_unit_storage`] demands of the request for `module`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unit_capabilities(module: &Module) -> Vec<Capability> {
+    let mut names = BTreeSet::new();
+    let items = vec![true; module.items.len()];
+    module.each_storage_requirement_in(&items, |name, _| {
+        names.insert(name);
+    });
+    let capability = |name: &str| Capability {
+        name: name.into(),
+        version: STORAGE_CAPABILITY_VERSION.into(),
+    };
+    names.into_iter().map(capability).collect()
+}
+
+fn check_items(
+    request: &BuildRequest,
+    program: &Program,
+    items: &[Vec<bool>],
+    supported: &[&str],
+) -> Result<(), Vec<Diagnostic>> {
+    for (module, items) in program.modules.iter().zip(items) {
         let mut missing = None;
-        module.each_storage_requirement_in(&items, |name, span| {
+        module.each_storage_requirement_in(items, |name, span| {
             if !declared(request, name) || !supported.contains(&name) {
                 missing.get_or_insert((name, span));
             }
         });
-        module.each_unsupported_private_storage_in(&items, |name, span| {
+        module.each_unsupported_private_storage_in(items, |name, span| {
             if !(name == flick_ir::HOST_STACK_CAPABILITY && supported.contains(&name)) {
                 missing.get_or_insert((name, span));
             }
