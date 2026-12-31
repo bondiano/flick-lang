@@ -8,8 +8,9 @@ use super::look::Owner;
 use super::{
     CachedIr, Checking, Interface, K, LexicalScope, Loaded, ModuleCache, ReplSchemes, Root, Span,
 };
-use super::{StaticCapture, StaticMember, comparable_copy, ir, types};
+use super::{StaticCapture, StaticMember, ir, types};
 use crate::query::{Fingerprint, Kind, Query, Reads, Stopped};
+use crate::types::named::comparable_copy;
 
 /// Joins the parts of a key; no path and no name of a module has it.
 pub(super) const SEP: char = '\0';
@@ -141,8 +142,9 @@ impl<'a> Checking<'a> {
     }
 
     fn made(&self, loaded: &Loaded) -> Option<Made> {
-        (!self.is_plain(loaded)).then(|| Made {
-            code: code(loaded),
+        let late = self.late(loaded);
+        (!late.is_empty() || !self.is_plain(loaded)).then(|| Made {
+            code: code(loaded, &late),
             capture: loaded.virtual_of.as_ref().map(|made| made.capture.clone()),
             at: loaded.virtual_of.as_ref().map(|made| made.at),
             member: loaded.member_of.clone(),
@@ -153,9 +155,10 @@ impl<'a> Checking<'a> {
     }
 }
 
-/// The code of the plugin blocks of a module and what their plugins said.
-fn code(loaded: &Loaded) -> Fingerprint {
-    let mut parts: Vec<Vec<u8>> = Vec::new();
+/// The code of the plugin blocks of a module and what their plugins said,
+/// with its imports that are checked too `late`.
+fn code(loaded: &Loaded, late: &[&str]) -> Fingerprint {
+    let mut parts = vec![late.join(" ").into_bytes()];
     if let Some(expansion) = &loaded.expansion {
         parts.push(expansion.text.as_bytes().to_vec());
         parts.extend(expansion.plugins.iter().map(|id| id.as_bytes().to_vec()));
@@ -178,7 +181,7 @@ pub(super) struct Shape;
 impl<'a> Query<Checking<'a>> for Shape {
     type Value = Option<Made>;
     const NAME: &'static str = "shape";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
     const KIND: Kind = Kind::Input;
     const COMPARED: bool = true;
 
@@ -345,31 +348,6 @@ impl<'a> Query<Checking<'a>> for Site {
 
     fn fingerprint(value: &Option<String>) -> Option<Fingerprint> {
         Some(Fingerprint::of_parts(value.iter().map(String::as_bytes)))
-    }
-}
-
-/// Whether the module of a name is there before the one at a path is
-/// checked, which looks it up without an import of it. One that is not has
-/// no interface yet, whatever the graph holds: a run without a graph finds
-/// none. One that the run did not load from its source always is.
-pub(super) struct Before;
-
-impl<'a> Query<Checking<'a>> for Before {
-    type Value = bool;
-    const NAME: &'static str = "before";
-    const VERSION: u32 = 1;
-    const KIND: Kind = Kind::Input;
-
-    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<bool, Stopped> {
-        let checking = reads.context;
-        let (name, reader) = key.split_once(SEP).expect("a name and a path");
-        let level = |i: usize| checking.known.level[i];
-        let reader = level(checking.known.by_path[reader]);
-        Ok((checking.by_name.get(name)).is_none_or(|&i| level(i) < reader))
-    }
-
-    fn fingerprint(value: &bool) -> Option<Fingerprint> {
-        Some(Fingerprint::of(&[u8::from(*value)]))
     }
 }
 

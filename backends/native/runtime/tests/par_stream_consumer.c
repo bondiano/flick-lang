@@ -4,10 +4,20 @@
  * LIFO scoped finalizers, earliest-error cancellation, burst steady-state,
  * and zero-leak Perceus RC reclamation (`live_allocations == 0`).
  */
+#define _POSIX_C_SOURCE 200809L
 #include "flick_native.h"
 #include "flick_native_par.h"
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+void *flick_par_scope_open_detached(void);
+void *flick_par_arena_make_in(void *scope_ptr, int32_t code, int32_t bytes);
+void *flick_par_bpool_make(
+    void *arena_ptr, int32_t spec, int32_t elem_count, int32_t slot_count, uint64_t fill_bits);
 
 static int g_inflight = 0;
 static int g_peak_inflight = 0;
@@ -108,7 +118,31 @@ static void run_fail_try(void *ctx) {
     flick_par_scope_run(scope_fail_body, make_cl(0), &out);
 }
 
+/* macOS does not hold a process to RLIMIT_AS. */
+#ifdef __linux__
+/* The program stops, and does not use tables that it did not get. */
+static void pool_without_memory_for_its_tables(void) {
+    pid_t child = fork();
+    check(child >= 0, "fork");
+    if (child == 0) {
+        void *arena = flick_par_arena_make_in(flick_par_scope_open_detached(), 0, 1 << 28);
+        const struct rlimit none = { 0, 0 };
+        check(arena != NULL, "arena of 256 MiB");
+        check(setrlimit(RLIMIT_CORE, &none) == 0 && setrlimit(RLIMIT_AS, &none) == 0, "setrlimit");
+        /* `UInt8` aligned to 1 */
+        (void)flick_par_bpool_make(arena, 8, 1, 1 << 23, 0u);
+        _exit(0);
+    }
+    int status = 0;
+    check(waitpid(child, &status, 0) == child, "waitpid");
+    check(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "a pool without tables aborts");
+}
+#endif
+
 int main(void) {
+#ifdef __linux__
+    pool_without_memory_for_its_tables();
+#endif
     flick_alloc_stats_reset();
     g_close_len = 0;
     g_peak_inflight = 0;

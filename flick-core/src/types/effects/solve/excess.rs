@@ -68,8 +68,8 @@ impl Checker<'_> {
             {
                 continue;
             }
-            match declared.get(label) {
-                Some(bound) => {
+            match self.allowing(&declared, label, ty) {
+                Some((bound, _)) => {
                     if let Err(m) = self.unify(ty, bound) {
                         self.mismatch(&m, ty, bound, c.span);
                     }

@@ -9,7 +9,6 @@ use tracing::debug;
 
 use crate::clock::{micros, timed};
 use crate::source::FileId;
-#[cfg(feature = "native-project")]
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::{self, HeadCatalog, Parse};
@@ -34,11 +33,12 @@ pub(super) type Kinds = u16;
 pub(crate) struct Tree {
     parse: OnceLock<Arc<Parse>>,
     unparsed: Option<Unparsed>,
+    /// Counted once for all runs that keep the tree.
+    kinds: OnceLock<Kinds>,
 }
 
 /// A module that parsed without a diagnostic when it was outlined.
 struct Unparsed {
-    kinds: Kinds,
     text: String,
     file: FileId,
     catalog: Arc<HeadCatalog>,
@@ -56,11 +56,11 @@ impl Tree {
         Self {
             parse: OnceLock::new(),
             unparsed: Some(Unparsed {
-                kinds,
                 text: text.to_owned(),
                 file,
                 catalog: Arc::clone(catalog),
             }),
+            kinds: OnceLock::from(kinds),
         }
     }
 
@@ -71,13 +71,16 @@ impl Tree {
         })
     }
 
+    /// Which of [`ASKED`] the tree has.
+    pub(super) fn kinds(&self) -> Kinds {
+        *self.kinds.get_or_init(|| kinds(&self.parse().tree))
+    }
+
     /// Whether the tree has a node of `kind`, as far as is known without a
     /// parse: `false` is certain.
     pub(super) fn may_have(&self, kind: K) -> bool {
-        (self.unparsed.as_ref()).is_none_or(|unparsed| {
-            (ASKED.iter().position(|asked| *asked == kind))
-                .is_none_or(|bit| unparsed.kinds & (1 << bit) != 0)
-        })
+        (ASKED.iter().position(|asked| *asked == kind))
+            .is_none_or(|bit| self.kinds() & (1 << bit) != 0)
     }
 
     /// Whether the tree is parsed by now.
@@ -92,6 +95,7 @@ impl From<Parse> for Tree {
         Self {
             parse: OnceLock::from(Arc::new(parse)),
             unparsed: None,
+            kinds: OnceLock::new(),
         }
     }
 }
@@ -112,8 +116,7 @@ pub(super) fn parse(text: &str, file: FileId, catalog: &HeadCatalog) -> Parse {
 }
 
 /// The kinds of [`ASKED`] under `node`.
-#[cfg(feature = "native-project")]
-pub(super) fn kinds(node: &Node) -> Kinds {
+fn kinds(node: &Node) -> Kinds {
     let own = (ASKED.iter().position(|asked| *asked == node.kind)).map_or(0, |bit| 1 << bit);
     node.nodes().fold(own, |all, child| all | kinds(child))
 }

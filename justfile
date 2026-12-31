@@ -50,6 +50,7 @@ lint-wasm32-compiler:
     cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
 
 lint-wasm32-vm:
+    cargo clippy -p flick-vm-alloc --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-heap --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-core --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-stdlib --target wasm32-unknown-unknown -- -D warnings
@@ -252,6 +253,7 @@ feature-check-core:
     cargo clippy -p flick --no-default-features -- -D warnings
 
 feature-check-vm:
+    cargo clippy -p flick-vm-alloc --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --features wasmtime -- -D warnings
@@ -832,7 +834,7 @@ wasm-machines:
     node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_machines_bg.wasm
     @wasm="docs/src/playground/wasm/flick_machines_bg.wasm"; gz=$(gzip -6c "$wasm" | wc -c); \
     echo "flick_machines_bg.wasm: $(wc -c < "$wasm") bytes, $gz gzipped"; \
-    test "$gz" -le 2550000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first, 2,509,832 and 7,885,118 since it reads evidence and recorded runs and checks them against the machine
+    test "$gz" -le 2600000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first, 2,509,832 and 7,885,118 since it reads evidence and recorded runs and checks them against the machine, 2,551,701 and 8,023,042 since it reads handlers, services and errors
 
 # Build the latest tagged release's browser compiler + JS backend component into
 # `docs/public/compiler/release/` for the playground/tour compiler selector

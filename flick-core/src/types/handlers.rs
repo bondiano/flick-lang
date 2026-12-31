@@ -308,14 +308,34 @@ impl Checker<'_> {
     }
 
     fn unhandled_errors(&mut self, raised: &Type, mut handled: Vec<(Elem, Type)>, span: Span) {
+        // local code that leaves no error stays local; the row without a tail
+        // makes any other error a diagnostic, not a lost one
+        let settled = self.cx.stage.storage.required.is_some() && self.settles(raised, &handled);
+        let tail = (!settled).then(|| Box::new(self.cx.stage.errors.clone()));
         Row::sort_entries(&mut handled);
         let rest = Type::Row(Row {
             entries: handled,
-            tail: Some(Box::new(self.cx.stage.errors.clone())),
+            tail,
             ..Row::default()
         });
         let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
         self.sub_row(raised, &rest, site, span, true);
+    }
+
+    /// Whether `handled` takes every error of `raised`, the row of a body
+    /// already checked: the errors of each step in it are known.
+    fn settles(&self, raised: &Type, handled: &[(Elem, Type)]) -> bool {
+        let taken = |row: &Norm| {
+            (row.entries.iter()).all(|(l, _)| handled.iter().any(|(taken, _)| taken == l))
+        };
+        let row = self.store.normalize(raised);
+        taken(&row)
+            && self.cx.subrows.iter().filter(|c| c.errors).all(|c| {
+                let step = self.store.normalize(&c.actual);
+                let into = self.store.normalize(&c.declared).tails;
+                (step.tails.is_empty() && taken(&step))
+                    || !row.tails.iter().any(|tail| into.contains(tail))
+            })
     }
 
     /// The services `needed` by the body of a handler of `handled`: those

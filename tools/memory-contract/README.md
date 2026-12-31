@@ -84,7 +84,9 @@ tool versions and components. The core runner checks live objects and bytes
 after every call. It counts guest allocations and linear memory growth
 separately. VM counts refer to the managed heap and include the console
 adapter. Allocations must balance frees. The Engine reports native loop
-and region calls separately from the requested mode.
+and region calls separately from the requested mode. The memory log of a VM run
+adds what its storage took, by part, and the peak of the allocator; it has to
+name the hash of the image and what nothing measured.
 
 `null` means unmeasured, including physical copies without instrumentation.
 Process time includes host startup. Core call time covers the calls and their
@@ -336,7 +338,9 @@ Node, останавливает первый, пока область держ�
 проверяется возврат числа живых объектов и байтов к исходным значениям
 после каждого вызова. Рост линейной памяти учитывается отдельно.
 VM считает выделения и освобождения в управляемой куче, включая вывод
-результатов. Для Engine показаны вызовы нативных циклов и регионов.
+результатов. Для Engine показаны вызовы нативных циклов и регионов. Журнал
+памяти запуска VM добавляет, сколько взяла каждая часть её хранилища, и пик
+аллокатора; он должен называть хеш образа и то, что не измерено.
 `null` означает, что измерения нет. Время процесса включает запуск хоста,
 а время вызовов Wasm Core отсчитывается после создания экземпляра.
 Результаты настольной машины не описывают расход памяти платы.

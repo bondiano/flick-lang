@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[cfg(feature = "native-project")]
 use flick_backend_go::{foreign_meta as go_foreign_meta, inline as go_inline};
@@ -57,11 +58,13 @@ mod declaration_reference_tests;
 mod facts;
 mod graph;
 mod look;
+mod order;
 mod queries;
 mod reads;
 mod run;
 #[cfg(feature = "native-project")]
 mod stored;
+mod world;
 
 #[cfg(feature = "native-project")]
 pub(super) use facts::exported_digest;
@@ -103,14 +106,30 @@ pub struct ModuleCache {
     /// editor's run should do for nothing.
     reasons: Vec<(String, Reason)>,
     explain: bool,
+    /// Set while a run works, it ends that run early.
+    stop: Option<Arc<AtomicBool>>,
     /// Whether editor runs keep lowered IR for a subsequent
     /// `analyze_rt_with` on the same revision.
     pub(super) keep_ir: bool,
-    /// A mutation for tests: read interfaces without recording it, so a
-    /// module is reused whatever its imports became, which a replay against
-    /// a run without a cache must catch.
     #[cfg(test)]
-    pub(super) stale: bool,
+    pub(super) shown: Shown,
+    /// Sets `stop` when a run comes to check this module.
+    #[cfg(test)]
+    pub(super) stops_at: Option<PathBuf>,
+}
+
+/// What a test has the checks see of other modules.
+#[cfg(test)]
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Shown {
+    #[default]
+    All,
+    /// All, but unrecorded: a module is reused whatever its imports became,
+    /// which a comparison with a run without a cache must catch.
+    Unrecorded,
+    /// Of the values only those a module names, which is what it depends on:
+    /// it must check as if it saw them all.
+    Named,
 }
 
 type Parsed = (Arc<Tree>, Arc<ModuleSyntax>);
@@ -165,6 +184,13 @@ impl ModuleCache {
         return self.store.is_some();
         #[cfg(not(feature = "native-project"))]
         false
+    }
+
+    /// Later runs end soon after `stop` is set, at the next module or the next
+    /// question about one. What such a run gives is for nobody, yet the
+    /// checks it finished serve the runs after it.
+    pub fn stop_by(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
     }
 
     /// Whether later runs keep lowered IR in memory so a following

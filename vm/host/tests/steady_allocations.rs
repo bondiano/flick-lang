@@ -342,29 +342,29 @@ texts : Int -> Int
 let texts n = sorted ("ключ", "key") 0xAB54_A98C_EB1F_0AD2n 5i64 n 0
 "#;
 
-/// Runs each entry with each of the `rounds` and gives what it returned, how often
-/// it asked the system for memory and how many objects it made: in the
-/// interpreter, or optimized, under limits and with native code next to it.
+/// Runs each entry with each number of rounds and its fuel, and gives how it
+/// ended, how often it asked the system for memory and how many objects it made:
+/// in the interpreter, or optimized, under limits and with native code next to it.
 fn allocations<const N: usize>(
     (module, text): (&str, &str),
     entries: &[&str],
     native: bool,
-    rounds: [i32; N],
-) -> Vec<[(Value, usize, usize); N]> {
+    runs: [(i32, u64); N],
+) -> Vec<[(ProgramOutcome, usize, usize); N]> {
     let entries: Vec<_> = (entries.iter())
         .map(|entry| Name::new(module, entry))
         .collect();
     let compilation = support::compiled(module, text);
     let program = support::lowered(&compilation, &entries, native).expect("lowered");
     let limits = SandboxConfig::unrestricted()
-        .with_fuel(FUEL)
         .with_heap_bytes(1 << 24)
         .with_wall_time_ms(60_000)
         .with_max_stack_depth(1000);
     let measure = |entry: &Name| {
         let bytecode = prepare(&program, entry).expect("prepared");
         let compiled = compile_prepared(bytecode).expect("compiled");
-        rounds.map(|rounds| {
+        runs.map(|(rounds, fuel)| {
+            let limits = limits.clone().with_fuel(fuel);
             let mut heap = Heap::new();
             let (arguments, mode) = (vec![Value::Int(rounds)], HostMode::Deterministic);
             let before = ALLOCATIONS.with(Cell::get);
@@ -383,13 +383,12 @@ fn allocations<const N: usize>(
                     None,
                 )
             } else {
-                execute_prepared_outcome(&mut heap, &compiled.bytecode, arguments, FUEL, mode)
+                execute_prepared_outcome(&mut heap, &compiled.bytecode, arguments, fuel, mode)
             };
             let allocations = ALLOCATIONS.with(Cell::get) - before;
-            let ProgramOutcome::Returned(value) = run.outcome else {
-                panic!("{entry:?}: {:?}", run.outcome);
-            };
-            (value, allocations, heap.stats().allocations)
+            let objects = heap.stats().allocations;
+            heap.finish().expect("everything is given back");
+            (run.outcome, allocations, objects)
         })
     };
     entries.iter().map(measure).collect()
@@ -404,10 +403,20 @@ fn a_longer_loop_asks_the_system_for_no_more_memory() {
         "bytes_read",
         "buffer_writes",
     ];
-    let runs = allocations(("Rounds", ROUNDS), &entries, false, [300, 3000]);
+    let runs = [300, 3000].map(|rounds| (rounds, FUEL));
+    let runs = allocations(("Rounds", ROUNDS), &entries, false, runs);
     for (entry, [short, long]) in entries.iter().zip(runs) {
+        assert!(
+            returned(&short.0) && returned(&long.0),
+            "{entry}: {:?}",
+            long.0
+        );
         assert_eq!(short.1, long.1, "{entry}");
     }
+}
+
+fn returned(outcome: &ProgramOutcome) -> bool {
+    matches!(outcome, ProgramOutcome::Returned(_))
 }
 
 fn confirmed_loops_take_only_their_stack(native: bool) {
@@ -415,8 +424,12 @@ fn confirmed_loops_take_only_their_stack(native: bool) {
         "modes", "colours", "levels", "sums", "writes", "texts", "guards", "numbers", "places",
         "moves",
     ];
-    let runs = allocations(("Confirmed", CONFIRMED), &entries, native, [1, 2, 3000]);
+    let runs = [1, 2, 3000].map(|rounds| (rounds, FUEL));
+    let runs = allocations(("Confirmed", CONFIRMED), &entries, native, runs);
     for (entry, [one, two, many]) in entries.iter().zip(runs) {
+        for outcome in [&one.0, &two.0, &many.0] {
+            assert!(returned(outcome), "{entry}: {outcome:?}");
+        }
         assert_eq!((one.1, one.1), (two.1, many.1), "{entry}: {:?}", many.0);
         assert_eq!((one.2, one.2), (two.2, many.2), "{entry}: objects");
     }
@@ -430,4 +443,26 @@ fn a_confirmed_loop_takes_its_stack_on_entry_and_nothing_after() {
 #[test]
 fn a_confirmed_loop_takes_nothing_under_limits_and_beside_native_code() {
     confirmed_loops_take_only_their_stack(true);
+}
+
+/// The host stops the loop, early or late: the cleanup asks for as much, and
+/// nothing stays.
+#[test]
+fn a_confirmed_loop_that_is_stopped_takes_no_more_the_longer_it_ran() {
+    let entries = ["sums", "writes", "moves"];
+    for native in [false, true] {
+        let runs = [20_000, 200_000].map(|fuel| (1_000_000, fuel));
+        let runs = allocations(("Confirmed", CONFIRMED), &entries, native, runs);
+        for (entry, [early, late]) in entries.iter().zip(runs) {
+            for outcome in [&early.0, &late.0] {
+                let stopped = matches!(outcome, ProgramOutcome::Fault(_));
+                assert!(stopped, "{entry}, native {native}: {outcome:?}");
+            }
+            assert_eq!(
+                (early.1, early.2),
+                (late.1, late.2),
+                "{entry}, native {native}"
+            );
+        }
+    }
 }

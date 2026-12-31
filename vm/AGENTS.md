@@ -24,6 +24,7 @@ facade (`flick-vm`).
 
 ```text
 flick-scalar (../flick-scalar: no_std, no dependencies, verified with Aeneas)
+flick-vm-alloc (no dependencies, wasm32-clean; unsafe strictly in system.rs)
 flick-vm-heap (wasm32-clean without `pinned`; unsafe strictly in reserve.rs)
   ▲
 flick-vm-core (forbid(unsafe_code), wasm32-clean)
@@ -45,6 +46,10 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 
 ## Layout
 
+- `alloc/` (`flick-vm-alloc`) — `Counting`, the system allocator with a count of
+  the bytes a process has. The `flick-vm` binary installs it, and only a run
+  with `FLICK_MEMORY` starts the count (`memory_log.rs` of the facade). `unsafe`
+  stays in `src/system.rs`, its `GlobalAlloc`.
 - `heap/` (`flick-vm-heap`) — the word buffer of the flat heap (`HeapWords`):
   a `Vec` that `pin()` moves once into reserved address space, after which
   growth never moves a word (`pinned` feature, 64-bit Unix and Windows).
@@ -53,7 +58,8 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `core/` (`flick-vm-core`) — shared value representation (`Value`, `ObjectId`,
   `ObjectToken`), reference-counted heap (`heap/*`), `causes`, `dict_labels`,
   `record_shapes`, heap graph snapshots (`heap_snap/`), tier-neutral debugger
-  state/hooks (`debug/`), sandbox capabilities and resource limits (`sandbox/`),
+  state/hooks (`debug/`), the contents of `Bytes` (`shared_bytes.rs`: slices of
+  at least half share them), sandbox capabilities and resource limits (`sandbox/`),
   accounting (`accounting.rs`), CLI spec data (`cli_data.rs`), safe
   `NativeHandle`/`NativeFinalizer`, `plugins_abi`, `RegionInvalidator`, and
   `outcome`. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
@@ -185,12 +191,12 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 ## Rules
 
 - Keep every `.rs` file across all VM crates
-  (`vm/{heap,core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
+  (`vm/{alloc,heap,core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
   (`flick-vm/tests/c_ffi_safety.rs` enforces this); split at coherent module
   boundaries rather than growing monolithic files.
 - Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,kernel,reference,engine,flick-vm}`.
-  Isolate all `unsafe` strictly to `vm/host/src/ffi/raw.rs` and
-  `vm/heap/src/reserve.rs`, each block with an adjacent `// SAFETY:` comment
+  Isolate all `unsafe` strictly to `vm/host/src/ffi/raw.rs`,
+  `vm/heap/src/reserve.rs` and `vm/alloc/src/system.rs`, each block with an adjacent `// SAFETY:` comment
   (`flick-vm/tests/c_ffi_safety.rs` enforces this). In `vm/c/`, keep an adjacent
   `// SAFETY:` comment on every `unsafe` block, wrap every
   `#[unsafe(no_mangle)] pub extern "C" fn` in `catch_unwind` (`ffi_status`,

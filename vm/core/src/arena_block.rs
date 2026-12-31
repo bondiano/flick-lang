@@ -4,6 +4,8 @@
 
 mod pools;
 
+use crate::storage_bytes::{Charge, Count};
+
 /// The bytes each request charges for its slot record, on every target.
 pub const SLOT_BYTES: usize = 16;
 
@@ -63,6 +65,7 @@ pub struct ArenaBlock {
     flights: Vec<Flight>,
     /// The generation of the last operation. None is ever used again.
     generation: u64,
+    charge: Option<Charge>,
 }
 
 /// A host operation that works with the slot of a lease by itself.
@@ -93,7 +96,19 @@ impl ArenaBlock {
             buffers,
             flights: Vec::new(),
             generation: 0,
+            charge: None,
         })
+    }
+
+    /// Counts the block, and `slots` bytes for the values of its buffers, among
+    /// what `heap` reserves for as long as it lives.
+    #[must_use]
+    pub(crate) fn counted(mut self, heap: &mut Count, slots: usize) -> Self {
+        self.charge = Some(Charge::new(
+            heap.get_or_insert_default(),
+            self.reserved_bytes() + slots,
+        ));
+        self
     }
 
     /// The most requests a budget can pay for: each takes a slot record.

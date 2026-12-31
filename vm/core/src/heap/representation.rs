@@ -192,7 +192,7 @@ pub enum Data {
     /// Exact UTF-16 code units for strings containing lone surrogates.
     Utf16(Vec<u16>),
     /// Immutable packed byte buffer (`packages/std/src/Bytes.fl`).
-    Bytes(Vec<u8>),
+    Bytes(SharedBytes),
     /// JSON `null` leaf value shared by `Json`, `JsonPatch`, `Schema`, and `Codec`.
     JsonNull,
     /// Exact decimal `value * 10^-scale` (`packages/std/src/BigDecimal.fl`).
@@ -433,6 +433,10 @@ pub struct Heap {
     ref_schedule: RefSchedule,
     // Blocks of closed arenas, until the last host operation on them ends.
     closed_blocks: Vec<(ObjectId, Box<ArenaBlock>)>,
+    // What the blocks of arenas take.
+    reserved: Count,
+    // The most that this heap took with those of finished runs beside it.
+    storage: StorageBytes,
     // Monotonic generator for non-zero transient session edit tokens.
     edit_token_gen: u64,
 }

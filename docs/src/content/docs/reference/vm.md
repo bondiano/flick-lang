@@ -488,6 +488,18 @@ Four host-owned resource limits bound untrusted execution (`ResourceLimits::sand
 | `wall-time` | `wall_time_ms` | `5_000 ms` | `LimitKind::WallTime` (`"wall_time"`) |
 | `max-stack-depth` | `max_stack_depth` | `512` frames | `LimitKind::StackDepth` (`"stack_depth"`) |
 
+`heap-bytes` counts the live objects and what they hold. It is the same number
+in every run of a program, so it does not count what the VM itself takes from
+the system. `EmbeddedVm::storage` and `storage` in `--stats-json` do, each part
+at the most it had:
+
+| Part | What it is |
+| - | - |
+| `objects` | The blocks of the objects, used and free. Bytes, strings and arrays are beside them, and so is everything that an object of Reference holds |
+| `metadata` | The tables that find objects |
+| `backing` | What arenas, buffer pools and static areas reserve. A range, a view or a second handle adds nothing |
+| `machine` | The buffers of the Engine: `frames`, `registers`, `arguments` and `scratch`, and in `fibers` the same four of all fibers that wait. `null` on Reference |
+
 Untrusted `.fvm` images and Engine bytecode pass structural verification before loading or execution under fixed verifier caps:
 
 | Verifier cap | Constant | Bound |
@@ -513,10 +525,52 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 ```
 
 - Executes verified `.fvm` images (cold or warm) with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing hash mismatches with both 64-hex digests on stderr.
-- `--stats-json <PATH|->` writes deterministic `RunStats` counters to a JSON file or stderr (`-`): `tier` (`"reference"` or `"engine"`), `native` (whether the Engine ran with native code), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, and `guard_fallbacks`.
+- `--stats-json <PATH|->` writes deterministic `RunStats` counters to a JSON file or stderr (`-`): `tier` (`"reference"` or `"engine"`), `native` (whether the Engine ran with native code), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, `guard_fallbacks`, and [`storage`](#sandbox-capabilities-resource-limits-and-verifier-caps).
 - Tracked VM performance and zero-tolerance deterministic counter budgets live in [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — the µs of a VM plugin call from a program on the Engine, the bytes sample mixing 1 KiB in place — `load.json.vm.*`, and `vm.bench.{numeric,validation,mtl,rows}` plus their `.dispatches`, `.allocations`, `.frames`, and `.native_calls` counters) and run in CI via [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - The [flick-bench](https://github.com/bondiano/flick-bench) corpus, pinned in [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), adds `bench.vm.ns_per_instr` (nanoseconds per interpreted instruction, from the slope between its `small` and `small2` scales), `bench.{vm.interp,vm.native,go,js}.ratio` (geometric means of Flick's CPU time relative to hand-written Rust) and the deterministic `bench.vm.dispatches`. The corpus also measures Go, JavaScript, Java, OCaml, Erlang, Python and Lua on GitHub-hosted runners and publishes the results at [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (default `engine off`) builds `flick-vm` in the `profiling` Cargo profile (symbols, frame pointers) and records a `perf` CPU profile of the image.
+
+### What a run took
+
+`flick-vm run`, and an executable made with `--exe`, write what the run took to
+the file that `FLICK_MEMORY` names. `flick.toml` names it for
+[`flick build --memory-report`](../cli/#memory-profile-and-report):
+
+```sh
+flick build --target vm
+FLICK_MEMORY=run.json flick-vm run dist/main.fvm
+```
+
+```toml
+[target.vm.memory]
+version = 1
+measured = "run.json"
+```
+
+| In the report | What it is |
+| - | - |
+| `heap at most` | the blocks of the objects and the tables that find them |
+| `buffers at most` | what arenas, buffer pools and static areas reserve, with the table the VM keeps for each. So it is more than `static` of the image, which has the budgets alone |
+| `frames`, `registers`, `arguments`, `scratch` | the buffers of the Engine |
+| `scheduler` | the same buffers of all fibers that wait |
+| `bytecode` | the image once it is decoded, and the code prepared from it |
+| `verifier` | what reading, checking and preparing the image took above that. The program starts without it |
+| `allocator at most` | the most the whole process had from the allocator of the system |
+| `heap after the run` | what it still had when the run was over |
+
+The parts were at their most at different moments, so their sum is not the peak
+of the process. With native code the pages of the heap and of the compiled code
+are mapped beside the allocator, whose number leaves them out.
+
+What nothing measures is shown as unknown, with the reason: the stack of the
+thread, the pages of native code, and on Reference the frames and registers,
+which it does not have. `flick run dist/main.fvm` writes a log too, but the
+compiler is in the same process, so `allocator`, `bytecode` and `verifier` are
+unknown. An embedder asks `EmbeddedVm::memory_log`. A run from source has no
+built file, so it writes nothing.
+
+The log holds for one file, by its SHA-256, and names the tier. Nothing is
+counted unless `FLICK_MEMORY` is set.
 
 ### Quickbin executables (`--exe` / `FLKQ`)
 
@@ -558,6 +612,7 @@ Available on non-`wasm32` targets under `#[forbid(unsafe_code)]` (see [`examples
 - **Synchronous and non-blocking execution:** construct with `EmbeddedVm::new(SandboxConfig)` or `with_host_mode`, register callbacks with `register_host_fn(from, name, signature, callback)`, load images with `load_image` / `load_image_bytes` / `load_image_file`, resolve exports with `lookup_export(module, name)`, and invoke synchronously with `call` or cooperatively without blocking host threads via `start_call`, `step(fuel)`, `run_until_idle`, `pending_host_tasks`, `wake_host_task`, `fail_host_task`, `abandon_call`, and `shutdown`.
 - **Services of a board:** `flick_vm::embed::device` has the functions of the package `device` and the manifest of the services and memory a host offers; see [Devices](../devices/).
 - **Buffer pool leases:** a host function may take a `BufferPool.Lease`, declared with `retention call` and `reviewed "<fingerprint>"`. It arrives as `EmbedValue::Lease` with a copy of the slot's bytes. When the function suspends, the slot belongs to the host operation until `complete_lease(&lease, received)`, which writes `received` to the start of the slot. The task cannot be answered before that. If the program stops waiting, gives the lease back or closes the arena, the slot stays taken and its memory stays charged until `complete_lease`, and the bytes received are dropped. Call it only when the device has surely stopped. A second call, a call for an earlier operation and a lease from before a reset return `EmbedError::StaleLease` and change nothing. A lease inside another value is refused, and the C API takes none.
+- **Next application:** a VM has storage of its own, and nothing of it is visible in another one. Load the next application in a second VM, let it ask for its memory, and shut the first one down only when it has it.
 - **Bounded drop work per frame:** configure a per-drop work cap with `set_drop_budget(Some(n))` (`None` keeps eager freeing) so dropping large structures defers plain memory frees to a LIFO queue instead of stalling a frame. Drain queued frees between frames with `drain_drops(budget)` and inspect remaining work with `pending_drop_count()`. Active continuations and foreign handles drain eagerly to preserve LIFO finalizer order (C0–C6), heap byte limits drain deferred frees on demand before tripping, and `shutdown()` drains the queue before checking for zero leaks.
 
 ```rust

@@ -468,7 +468,7 @@ fn a_state_with_nothing_more_to_come_is_a_deadlock_unless_it_is_an_end() {
             "the end depends on code of the host",
             (
                 "world.left && world.right",
-                "List.length [world.left] == 2 && world.right",
+                "Int.bit_and 2 2 == 1 && world.right",
             ),
             "",
         ),

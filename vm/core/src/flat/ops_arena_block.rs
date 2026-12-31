@@ -8,6 +8,7 @@ use super::val::FlatVal;
 use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::heap::{Error, Heap};
+use crate::storage_bytes::{MachineBytes, Reserved, StorageBytes};
 
 impl FlatHeap {
     /// A budgeted arena of `execution` as `(id, handle, root)`, or `None` with
@@ -25,7 +26,8 @@ impl FlatHeap {
         {
             return None;
         }
-        let block = ArenaBlock::reserve(budget)?;
+        let slots = ArenaBlock::max_requests(budget) * size_of::<FlatVal>();
+        let block = ArenaBlock::reserve(budget)?.counted(&mut self.reserved, slots);
         let (id, root) = self.alloc_placed_arena(execution, Some(Box::new(block)));
         let handle = self.dup(root).expect("dup arena");
         Some((id, handle, root))
@@ -58,5 +60,28 @@ impl FlatHeap {
             Some(ColdObject::Arena { .. }) => Err(Err(Error::ExpectedArena)),
             _ => Err(Ok(DefectSpec::arena_closed())),
         }
+    }
+
+    /// The most each part of the storage took. The buffers of the heap and of
+    /// the machine keep the size they grew to.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        StorageBytes {
+            objects: self.words.held_bytes(),
+            metadata: self.cold.capacity() * size_of::<Option<ColdObject>>()
+                + self.cold_free.capacity() * size_of::<u32>(),
+            backing: Reserved::most(&self.reserved),
+            machine: Some(self.machine),
+        }
+    }
+
+    /// Notes what the machine's buffers take, for [`Self::storage`].
+    pub fn note_machine(&mut self, buffers: MachineBytes) {
+        self.machine = self.machine.most(buffers);
+    }
+
+    /// What the buffers of the fibers that wait take now.
+    pub const fn waiting_mut(&mut self) -> &mut usize {
+        &mut self.waiting
     }
 }

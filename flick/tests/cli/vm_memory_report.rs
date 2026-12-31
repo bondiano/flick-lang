@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::common::{APP, project};
 use crate::vm::{flick_no_path, stderr, stdout};
+use crate::vm_exe::{ensure_flick_vm_bin, exe_name, run_clean_env};
 
 const AREAS: &str = r"module App.Main exposing (main)
 
@@ -151,4 +152,110 @@ fn every_entry_has_its_own_report() {
         .map(|it| (it["entry"].as_str(), figure(it, "static")["bytes"].as_u64()))
         .collect();
     assert_eq!(told, [(Some("main"), Some(88)), (Some("tool"), Some(0))]);
+}
+
+/// Runs `bin` with a memory log and gives what it wrote.
+fn logged(dir: &Path, bin: &Path, args: &[&str]) -> Value {
+    let out = run_clean_env(bin, dir, args, &[("FLICK_MEMORY", "run.json")]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let log = fs::read_to_string(dir.join("run.json")).expect("the log");
+    serde_json::from_str(&log).expect("a log is JSON")
+}
+
+#[test]
+fn a_run_of_the_built_file_shows_in_its_report() {
+    let dir = project(
+        "vm_memory_report_run",
+        &[("flick.toml", APP), ("src/App/Main.fl", AREAS)],
+    );
+    let measured = format!("{APP}\n[target.vm.memory]\nversion = 1\nmeasured = \"run.json\"\n");
+    let set = |text: &str| fs::write(dir.join("flick.toml"), text).expect("written");
+    let known = |report: &Value, name: &str| {
+        let program = &report["programs"][0];
+        figure(program, name)["bytes"].as_u64()
+    };
+    let image = dir.join("dist/main.fvm");
+    let image = image.to_str().expect("a path");
+    assert!(build(&dir, &[]).status.success());
+
+    let flick = Path::new(env!("CARGO_BIN_EXE_flick"));
+    let vm = ensure_flick_vm_bin();
+    let packed = dir.join("dist").join(exe_name("main"));
+    for (tier, native) in [
+        ("reference", None),
+        ("engine", Some("off")),
+        ("engine", Some("on")),
+    ] {
+        let mut args = vec!["run", "--vm-tier", tier];
+        args.extend(native.into_iter().flat_map(|native| ["--native", native]));
+        args.push(image);
+        let alone = logged(&dir, vm, &args);
+        let peaks = &alone["peaks"];
+        // 88 bytes are the budgets of both areas, and the VM keeps its own table beside each
+        let buffers = peaks["buffers"].as_u64().expect("a number");
+        assert!((89..1024).contains(&buffers), "{alone}");
+        assert!(peaks["heap"].as_u64() > Some(0), "{alone}");
+        assert!(alone["allocator"].as_u64() > peaks["bytecode"].as_u64());
+        assert!(alone["engine"].as_str().expect("named").contains(tier));
+        assert!(alone["unmeasured"]["task-stack"].is_string());
+        assert_eq!(peaks["registers"].is_u64(), tier == "engine", "{alone}");
+        assert_eq!(
+            alone["unmeasured"]["registers"].is_string(),
+            tier == "reference"
+        );
+
+        set(&measured);
+        let shown = report(&dir);
+        assert_eq!(known(&shown, "buffers at most"), Some(buffers));
+        assert_eq!(
+            known(&shown, "allocator at most"),
+            alone["allocator"].as_u64()
+        );
+        let stack = figure(&shown["programs"][0], "task-stack at most");
+        assert_eq!(stack["basis"], "unknown", "{stack}");
+
+        // the compiler shares the memory of the program it runs
+        let mut args = vec!["run", "--target", "vm", "--vm-tier", tier];
+        args.extend(native.map(|it| {
+            if it == "on" {
+                "--native=on"
+            } else {
+                "--native=off"
+            }
+        }));
+        args.push(image);
+        let beside = logged(&dir, flick, &args);
+        assert_eq!(beside["artifact"], alone["artifact"]);
+        assert_eq!(beside["peaks"]["buffers"], buffers);
+        assert!(beside["unmeasured"]["allocator"].is_string(), "{beside}");
+        assert_eq!(known(&report(&dir), "allocator at most"), None);
+        set(APP);
+    }
+
+    assert!(build(&dir, &["--exe"]).status.success());
+    let executable = logged(&dir, &packed, &[]);
+    assert!(
+        executable["peaks"]["buffers"].as_u64() > Some(88),
+        "{executable}"
+    );
+    set(&measured);
+    let shown = flick_no_path(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "vm",
+            "--exe",
+            "--memory-report",
+            "json",
+        ],
+    );
+    let shown = serde_json::from_str(&stdout(&shown)).expect("a report is JSON");
+    assert_eq!(
+        known(&shown, "allocator at most"),
+        executable["allocator"].as_u64()
+    );
+    // the image is another file than the executable that holds it
+    let other = report(&dir);
+    assert_eq!(known(&other, "peaks"), None);
 }

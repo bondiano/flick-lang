@@ -126,6 +126,7 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
 codegen/local_access
 codegen/local_loops
@@ -484,6 +485,7 @@ codegen/contract_runs_nowhere
 
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 ../rt/owner_foreign_policy
 
@@ -502,6 +504,7 @@ runtime/lazy_opt
 runtime/lazy_local
 runtime/lazy_local_concurrent
 effect/result_blocks
+effect/handled_pure
 runtime/result_block_causes
 ../rt/result_control_unwind
 codegen/bounded_eval

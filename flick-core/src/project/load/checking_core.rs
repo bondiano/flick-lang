@@ -90,6 +90,7 @@ impl Checking<'_> {
             native_overrides: Some(self.env_ctx.native_overrides()),
             plugin_attributes: self.plugin_attributes,
         };
+        let builtins = self.builtins_for(loaded);
         let mut diagnostics = loaded.parse.diagnostics.clone();
         let resolved_cleanly = !resolved.iter().any(|d| d.severity == Severity::Error);
         diagnostics.extend(resolved);
@@ -113,7 +114,7 @@ impl Checking<'_> {
             types::check_typed_with_static_context(
                 &module,
                 &projected_lookup,
-                types::builtins_of(self.stages_by_class),
+                &builtins,
                 options,
                 &mut interface,
                 types::StaticContext {

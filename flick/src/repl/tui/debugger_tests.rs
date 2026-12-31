@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use flick_vm::debug::{DebugFrame, DebugValue, StopReason};
+use flick_core::ir::memory::Name;
+use flick_vm::debug::{DebugFrame, DebugValue, Decision, InputKind, MachineStep, StopReason};
 use flick_vm::session::DebugSnapshot;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -72,6 +73,33 @@ fn a_step_asks_the_vm_and_its_reply_moves_the_next_instruction() {
     update(&mut model, paused(snapshot(2)));
     assert_eq!(model.current_row(), Some(2));
     assert_eq!(model.stop().as_deref(), Some("breakpoint 1"));
+}
+
+#[test]
+fn a_stop_at_a_machine_tells_before_and_after_a_step_apart() {
+    let refused = Decision::Refused {
+        reason: "Unhandled".to_owned(),
+    };
+    for (decision, text) in [
+        (None, "breakpoint 1 before a step"),
+        (Some(refused), "breakpoint 1 after a step"),
+    ] {
+        let mut at = snapshot(0);
+        at.stop = Some(StopReason::Machine {
+            breakpoint: 1,
+            step: Box::new(MachineStep {
+                machine: Name::new("Main", "State$machine"),
+                kind: InputKind::Event,
+                input: "Push".to_owned(),
+                state: None,
+                decision,
+                block: None,
+                rule: None,
+            }),
+        });
+        let model = Debugger::paused("step initial Push", at);
+        assert_eq!(model.stop().as_deref(), Some(text));
+    }
 }
 
 #[test]

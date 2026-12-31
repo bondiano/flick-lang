@@ -10,7 +10,7 @@ use std::process::Command;
 
 use common::project;
 
-const APP: &str = concat!(
+pub const APP: &str = concat!(
     "schema-version = 1
 
 [project]
@@ -43,7 +43,16 @@ fn parsed(out: &str) -> usize {
 /// `flick args` in `root/app` with the cache directory of `root`: the exit
 /// code, the output, and how many modules the run checked.
 fn flick(root: &Path, args: &[&str]) -> (Option<i32>, String, usize) {
-    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+    flick_with(root, args, None)
+}
+
+/// [`flick`] with a `std` of its own.
+fn flick_with(root: &Path, args: &[&str], std: Option<&Path>) -> (Option<i32>, String, usize) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
+    if let Some(std) = std {
+        command.env("FLICK_STD_PATH", std);
+    }
+    let out = command
         .arg("--timings")
         .args(args)
         .current_dir(root.join("app"))
@@ -157,8 +166,8 @@ fn a_build_takes_the_modules_saved_with_their_ir() {
 
 /// What `--timings` says the module cache did with each module of a check,
 /// as `module: reason`, in the order of their names.
-fn reasons(root: &Path) -> Vec<String> {
-    let (_, out, _) = flick(root, &["check", "--diagnostics", "json"]);
+pub fn reasons(root: &Path, std: Option<&Path>) -> Vec<String> {
+    let (_, out, _) = flick_with(root, &["check", "--diagnostics", "json"], std);
     let timings: serde_json::Value = (out.lines())
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|event| event["type"] == "timings")
@@ -182,11 +191,11 @@ fn timings_say_why_each_module_was_checked_again() {
     let root = app("module-store-reasons");
     let base = root.join("app/src/App/Base.fl");
     assert_eq!(
-        reasons(&root),
+        reasons(&root, None),
         ["App.Base: no earlier entry", "App.Main: no earlier entry"]
     );
     assert_eq!(
-        reasons(&root),
+        reasons(&root, None),
         [
             "App.Base: taken from the store",
             "App.Main: taken from the store"
@@ -194,23 +203,32 @@ fn timings_say_why_each_module_was_checked_again() {
     );
     fs::write(&base, BASE.replace("x = 1.0", "x = 2.0")).expect("write");
     assert_eq!(
-        reasons(&root),
+        reasons(&root, None),
         ["App.Base: source", "App.Main: taken from the store"]
     );
     let exported = BASE.replace("exposing (x,", "exposing (x, y,");
-    fs::write(&base, format!("{exported}\ny : Float\nlet y = 2.0\n")).expect("write");
+    let more = format!("{exported}\ny : Float\nlet y = 2.0\n");
+    fs::write(&base, &more).expect("write");
     assert_eq!(
-        reasons(&root),
-        ["App.Base: source", "App.Main: import App.Base ← source"]
+        reasons(&root, None),
+        ["App.Base: source", "App.Main: taken from the store"],
+        "`App.Main` has no name `y`"
+    );
+    let typed = more.replace("exposing (x, y,", "exposing (x, y, Z,");
+    fs::write(&base, format!("{typed}\ntype Z =\n  | Z\n")).expect("write");
+    assert_eq!(
+        reasons(&root, None),
+        ["App.Base: source", "App.Main: import App.Base ← source"],
+        "a type may matter to who does not name it"
     );
 }
+
+/// What a damage leaves of the files, given in their order.
+type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
 
 /// A saved value whose text changed but still parses, values and graphs cut
 /// short and ones saved under other names: the modules that need them are
 /// checked again, the build writes what the first build wrote, and the next
-/// What a damage leaves of the files, given in their order.
-type Damage<'a> = &'a dyn Fn(&[Vec<u8>]) -> Vec<Vec<u8>>;
-
 /// one takes all from the store.
 #[test]
 fn a_damaged_saved_module_is_checked_again() {

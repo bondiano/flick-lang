@@ -9,10 +9,14 @@ break programs.
 What changes in the VM, in its native code and for Rust hosts that embed it is
 in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 
-- A debug build for JS emits again only the modules an edit reaches, and writes
-  the files a clean build writes. After an edit of one function in a project of
-  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
-  [do the same](docs/backends/contract.md#optional-emission-in-units).
+What changes in how fast the tools check, build and start, and in the caches
+they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
+entries there.
+
+- `:break machine Shop.Upload` in the REPL
+  [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
+  before a rule decides it, with the state and the event, and at the decision.
+  With `refused` it stops only at refusals.
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
@@ -25,14 +29,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
-- An edit in a large project checks less. A module is checked again only when
-  something its check read has changed, so a new module or an edit of
-  `flick.toml` that no check reads leaves the rest alone, and an undone edit
-  takes its earlier result. In a project of 22k lines `flick check` after an
-  edit in a function body takes about 70 ms, not 160.
-  [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
-  read that differs. The old `modules/` directory of the user cache is no longer
-  used and can be deleted.
+- A function with a parameter marked `~` takes a task also where another module
+  passes it on: a call through that module no longer ends in `FLICK-E003`.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
@@ -40,9 +38,6 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   `Static.area`. A `Buffer.Stack` gives one error there, not several.
   On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
   writes it: blocks, views, leases, copies and what the engine still holds.
-- A project with a warning is cached like any other. Before, one warning made
-  every `flick build` and `flick test` compile again and every `flick check`
-  check that module again. The cached run says the same warnings.
 - Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
   `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
   another mutable buffer. `OwnedArray.freeze` takes the only owner.
@@ -142,7 +137,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
   too, show where the machine does something else, and
   [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
-  that tells its lines with `Machine.Live` while it runs.
+  that tells its lines with `Machine.Live` while it runs. A check reads code
+  that [calls a service](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service)
+  or fails where a `try` in it answers, and the library's functions of lists.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
@@ -156,20 +153,11 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   worktree and leaves nothing behind when it is stopped. A revision that takes
   a library by a path outside the repository is
   [`FLICK-P025`](docs/src/content/docs/reference/errors/flick-p025.md).
-- The user cache no longer grows with every build: it keeps the last 256
-  answers of each of the last 8 backends, and all output directories share
-  256 lock files. Each run removes up to 1000 files of a cache that is
-  already large.
 - [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
   a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
   `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
   elements of a leased slot to write. `Buffer.RangeError` has a new case,
   `RangesOverlap`, so a `match` over all its cases needs one more branch.
-- `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
-  while the tests, their options and what they read stay the same: it shows
-  what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the
-  files and variables the tests read. Tests that reach time, randomness, the
-  network or host code still run each time, and `--no-cache` runs them all.
 - A function whose type computes a number or a symbol, as in
   `less : Q s -> Q (s - 1)`, can be called from another module. The build
   refused such a call for JavaScript and Go. The new example
@@ -194,8 +182,6 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [one loop](docs/src/content/docs/reference/codegen.md), without building it.
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
-- The first build with a backend is quicker: on a machine with 32 cores,
-  preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
 - The playground answers its first check about 10 times sooner: its worker
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
@@ -203,23 +189,26 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   removes from a store what none of its pinned programs needs, and
   `--unpin <root>` gives a program up. It removes nothing while a build or a
   run uses the store.
-- A release brings the checked built-in modules with it, so the first
-  `flick repl`, `check` or `build` after an install starts as fast as a later
-  one: `flick repl` in 0.08 seconds instead of 0.8. The archive grows by 4 MB.
-- The first command that builds or runs code with a new compiler or a new
-  `std` checks the built-in modules once instead of twice.
 - The browser REPL takes the first phrase at once and prepares the standard
   library behind it, in about half the time.
-- `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
-  notification of the file system instead of walking the project every
-  200 ms; where none come, they walk it as before. A path dependency added
-  to `flick.toml` is [followed without a restart](docs/src/content/docs/reference/cli.md).
 - Direct WebAssembly reads a byte without an allocation when a `match` takes
   the result of `Bytes.get` apart at once, so such a scan also satisfies
   [`@no_alloc`](docs/src/content/docs/reference/syntax.md#functions-that-do-not-allocate).
 - A type-level call over the index of a GADT reduces in each arm of a
   `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
   written.
+- A function of a `mut` block that writes the block's state and fails now says
+  so: its caller has to handle the error, or it is `FLICK-E002`. The same holds
+  for an error that a `try`, `catch`, `scope` or `provide` in the function
+  leaves. Before, the error was lost, and a pure function could fail while the
+  program ran.
+- A function with `mut s` in its type may now `provide` a service by a record,
+  as in `provide Count impl { … }`, whose operations write that state.
+- In a runtime function, a `mut` block inside another may pass the state of
+  either block to a callback. Before, a callback that wrote the state of the
+  inner block was `FLICK-T008`.
+- `FLICK-T097` no longer asks for a section around an assignment, as in
+  `fun n -> total = total + n`: no section can hold one.
 - Some programs that were accepted wrongly are now rejected. When a record
   spread, an index or `await` stood in an arm of a `match` on a GADT, what
   that arm learned also decided constraints from outside it. This needs
@@ -280,14 +269,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
-- The compiler no longer fails with `verified indexed stdlib declarations`
-  when another version of it runs at the same time and cleans the user cache.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
-- `flick lsp` keeps what it checked when a file is saved. Before, an editor
-  that watches the files, as VS Code does, made it check the whole project
-  again after each save.
 
 ## 0.5.0 — 2026-12-25
 

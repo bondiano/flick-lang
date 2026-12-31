@@ -4,6 +4,18 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
+  memory, part by part and as the peak of the allocator, and
+  `flick build --memory-report` shows it beside the file that ran. Executables
+  made with `--exe` do it too, and `EmbeddedVm::memory_log` gives it to a host.
+- `EmbeddedVm::storage` and `storage` in `flick-vm run --stats-json` tell how
+  much memory the storage of a run took: objects, tables, reservations of arenas,
+  frames, registers, and the buffers of the fibers that wait. `heap_bytes` counts
+  what it did.
+- On the VM `Bytes.slice` shares the storage when it takes at least half of it,
+  and copies a shorter slice, so one byte does not keep a megabyte. In the
+  Engine a slice took 1.7 µs of 256 bytes and up to 9 µs of 256 KiB; now it
+  takes 1 µs of any size. A part of a loan is never a copy.
 - Release builds for the VM copy a generic function for each instance, so
   native code sorts a list of records or tuples itself: 200,000 pairs take
   0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
@@ -102,3 +114,9 @@ The VM part of the [changelog](CHANGELOG.md).
   with its fields side by side no longer damages the heap in native code. The
   program could stop with a memory error or hang. These lists are new in 0.6, so
   no release has this error.
+- Rust hosts can set a breakpoint on the steps of a `machine` block with
+  `BreakpointSpec::Machine`, and get each step as data in `StopReason::Machine`.
+  Both are new variants, which an exhaustive `match` has to name.
+- In the debugger, `:next` and `:finish` stay in the fiber where they began.
+  When it returns, fails or is interrupted, they stop at the next line that runs
+  in another. `:step` stops in whichever fiber runs next, as before.

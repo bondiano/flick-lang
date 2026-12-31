@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::edges::cached_builtin_edges_of;
 use super::{BuildPlan, Compilation, FsHost, Prepared, Project};
 use crate::artifact::Artifact;
 use crate::commands::build::settings::with_settings;
@@ -67,8 +68,17 @@ impl Prepared {
                     return;
                 }
                 self.javascript_facts(compilation, settings, interfaces, &entries);
-                let resolved =
-                    RefCell::new(build::javascript_foreign_inputs(compilation, settings));
+                let rt = settings.backend == Backend::Rt;
+                if cached_builtin_edges_of(rt).is_none() {
+                    // keeps them all for the next build, which reads a few
+                    build::builtin_modules_of(rt);
+                }
+                let used = |module: &str| self.program.contains(module);
+                let resolved = RefCell::new(build::javascript_foreign_inputs(
+                    compilation,
+                    settings,
+                    used,
+                ));
                 let is_library = output.options.get("kind") == Some("library");
                 let wants_library_headers =
                     is_library && self.request.headers.as_ref().is_some_and(|h| h.enabled);

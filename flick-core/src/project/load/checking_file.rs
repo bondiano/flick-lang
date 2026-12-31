@@ -146,6 +146,7 @@ fn check_file_with(
         known: &known,
         precompiled: &precompiled,
         cache: None,
+        stop: None,
         watching: &watching,
         watched: &watched,
         projecting: &projecting,
