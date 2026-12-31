@@ -3,7 +3,7 @@ use flick_pretty::{Document, docvec};
 
 use super::Gen;
 use super::decide::ArmOut;
-use super::layout::{Code, if_else};
+use super::layout::{Code, if_else, single};
 
 impl<'a> Gen<'a> {
     /// Emits `e` in tail position: its value is returned.
@@ -43,6 +43,27 @@ impl<'a> Gen<'a> {
                 self.emit(docvec![self.a, "return ", v]);
             }
         }
+    }
+
+    /// `lhs && rhs` or `lhs || rhs` in tail position, its right operand a
+    /// jump: the left one decides first.
+    fn tail_logic(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
+        let a = self.a;
+        let l = self.expr_bool(lhs);
+        let (not, value) = if op == BinOp::And {
+            ("!", "false")
+        } else {
+            ("", "true")
+        };
+        let test = docvec![a, not, l.doc];
+        self.emit(docvec![
+            a,
+            "if ",
+            test,
+            " ",
+            single(a, docvec![a, "return ", value])
+        ]);
+        self.tail_expr(rhs);
     }
 
     /// Each label, then its value, as one item of a list.

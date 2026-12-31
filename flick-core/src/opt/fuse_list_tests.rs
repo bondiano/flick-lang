@@ -86,7 +86,7 @@ fn js_rt_release(text: &str) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     emit_js(&ir, &options).code
 }

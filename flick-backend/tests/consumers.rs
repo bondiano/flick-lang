@@ -38,7 +38,7 @@ fn default_js_options<'a>(
         lang,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     }
 }
 

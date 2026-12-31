@@ -145,7 +145,7 @@ impl Gen<'_, '_> {
         if !has_tail_call(body, &members, calls) {
             return None;
         }
-        let (_, init_args) = self_call(result, &members, Calls::Pure)?;
+        let (_, init_args) = self_call(result, &members, Calls::Sync)?;
         if !init_args.iter().all(|a| no_mentions_expr(a, name))
             || !no_mentions_stmts(prefix, name)
             || !only_tail_self_calls(body, name, &members, calls)

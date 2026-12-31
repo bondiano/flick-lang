@@ -202,7 +202,7 @@ impl BackendSession for Javascript {
             lang: &lang,
             adapter_stubs: Some(&adapter_stubs),
             types: None,
-            sync_foreigns: None,
+            sync_calls: None,
         };
 
         let phrase_module = &program.modules[phrase_pos];

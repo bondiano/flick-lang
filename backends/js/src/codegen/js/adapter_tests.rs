@@ -182,7 +182,7 @@ fn options_for<'a>(
         lang,
         adapter_stubs,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     }
 }
 

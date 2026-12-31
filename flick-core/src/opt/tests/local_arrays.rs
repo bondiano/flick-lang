@@ -30,7 +30,14 @@ fn emitted(text: &str) -> String {
     };
     release_with(
         text,
-        &HashMap::from([worker("make", 2), worker("from_list", 1)]),
+        &HashMap::from([
+            worker("make", 2),
+            worker("from_list", 1),
+            worker("get", 2),
+            worker("get_option", 2),
+            worker("set", 3),
+            worker("try_set", 3),
+        ]),
     )
 }
 
@@ -107,4 +114,56 @@ fn the_buffers_of_the_standard_library_take_a_typed_array() {
         assert!(layout(module, name).is_some(), "{module}.{name}");
     }
     assert_eq!(layout("Local.Array", "to_list"), None);
+}
+
+#[test]
+fn an_access_is_made_where_it_is_written() {
+    let js = emitted(
+        "module App exposing (..)\n\n\
+         read : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let read i a =\n  match a[i] with\n  | Some x -> x\n  | None -> 0\n\n\
+         held : Int -> Local.Array.Array s Int ->{mut s} Option Int\nlet held i a = a[i]\n\n\
+         write : Int -> Int -> Local.Array.Array s Int ->{mut s} Bool\nlet write i x a = Local.Array.try_set a i x\n\n\
+         move : Int -> Int -> Local.Array.Array s Int ->{mut s; Local.Array.IndexError} Unit\n\
+         let move i j a = a[i] = Local.Array.get a j\n",
+    );
+    let of = |name: &str| {
+        (js.split("export const "))
+            .find(|code| code.starts_with(&format!("{name} = ")))
+            .expect("an export")
+    };
+    let read = of("read");
+    assert!(read.contains("if (i >= 0 && i < a.length)"), "{read}");
+    assert!(read.contains("const x = a[i];"), "{read}");
+    assert!(!read.contains("get_option"), "{read}");
+    // outside the bounds the shared function answers or fails
+    let held = of("held");
+    assert!(
+        held.contains("{ _tag: \"Some\", value: a[i] } : $m_Local$Array.get_option$2(a, i)"),
+        "{held}"
+    );
+    let write = of("write");
+    assert!(
+        write.contains("a[i] = x;") && !write.contains("try_set"),
+        "{write}"
+    );
+    let moved = of("move");
+    assert!(
+        moved.contains("a[j] : yield* $m_Local$Array.get$2(a, j)"),
+        "{moved}"
+    );
+    assert!(
+        moved.contains("yield* $m_Local$Array.set$3(a, i, $t"),
+        "{moved}"
+    );
+}
+
+#[test]
+fn a_small_function_calls_the_shared_accesses() {
+    let js = emitted(
+        "module App exposing (..)\n\n\
+         @optimize(size)\nread : Int -> Local.Array.Array s Int ->{mut s} Option Int\nlet read i a = a[i]\n",
+    );
+    assert!(js.contains("get_option$2(a, i)"), "{js}");
+    assert!(!js.contains("a.length"), "{js}");
 }
