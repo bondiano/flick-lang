@@ -299,7 +299,8 @@ the panel. The panel follows the active Flick file and marks the rules that have
 an error. **Simulate** runs a machine
 [by hand](../machine/#leading-a-machine-by-hand) and opens
 [a counterexample or a recorded run](../machine/#going-through-a-result-or-a-recorded-run).
-It works without a network.
+It also [follows a program](../machine/#following-a-running-program) that runs.
+The panel needs no network but for that.
 
 ### Proof goals
 

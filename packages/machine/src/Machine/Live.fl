@@ -1,0 +1,290 @@
+/// What the machines of a running program do, for one who looks on.
+///
+/// The program tells a `Feed` the same lines that it would write to a file,
+/// and a reader asks for those after the last one it has. Nobody waits for a
+/// reader: the feed keeps a number of lines, and a reader that comes too late
+/// sees how many it missed. A reader changes nothing, and gets nothing without
+/// the key that `open_` gave out.
+///
+/// The feed opens no port. `answer` takes the text of a question and gives the
+/// text of its answer, so a program that serves HTTP needs one route for it.
+module Machine.Live exposing (
+  Answer(..),
+  Ask,
+  Feed,
+  Followed,
+  Options,
+  Page,
+  Told,
+  Watched,
+  answer,
+  answer_codec,
+  ask_codec,
+  close,
+  finish,
+  follow,
+  make,
+  open_,
+  tell,
+)
+
+import AtomicRef exposing (AtomicRef)
+import Chunk exposing (Chunk)
+import Codec
+import Json
+import List
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
+import Redacted
+import Result
+import Schema
+import String
+
+/// `run` is a name that no other start of the program has: the numbers of the
+/// lines begin again with it. The feed keeps the last `lines` lines, and follows
+/// up to `machines` at once.
+///
+/// Without `values` the feed keeps no value of a line: a reader sees the
+/// numbers, the names of the attempts and the reasons of a gap. A program that
+/// hides some of them alone tells those as `Redacted`.
+type alias Options = { run : String; lines : Int; machines : Int; values : Bool }
+
+/// One machine that is followed. It told so many `lines` and `turns` so far.
+/// `view` is what the last turn led to, so it says where the machine is
+/// although its lines may be gone. `start` is the first line of its file.
+type alias Watched = {
+  id : Int
+  name : String
+  start : String
+  lines : Int
+  turns : Int
+  view : Option Said
+  ended : Bool
+} deriving Schema
+
+/// A line of the machine `id`: its number among all lines of the feed, and
+/// among those of its own machine.
+type alias Told = { at : Int; id : Int; line : Int; text : String }
+  deriving Schema
+
+/// What a reader asks for: the lines after number `after` of this `run`. One
+/// that knows no run yet gets those that are there.
+type alias Ask = { key : String; run : Option String; after : Int }
+  deriving Schema
+
+/// The lines that come next, the oldest first, and all that is followed.
+/// `last` is the number of the newest line, so there are more to ask for until
+/// a reader has it. `left_out` counts the machines that were too many.
+type alias Page = {
+  run : String
+  last : Int
+  machines : List Watched
+  left_out : Int
+  lines : List Told
+} deriving Schema
+
+/// `Closed` is for a wrong key as well: the answer does not say whether the
+/// feed is open. `Unread` is for a text that is no question.
+type Answer = Here Page | Closed | Unread
+  deriving Schema
+
+/// A line before it becomes text, which it does for a reader alone.
+type alias Kept = { at : Int; id : Int; line : Int; it : Line }
+
+type alias Memory = {
+  key : Option (Redacted String)
+  last : Int
+  /// The newest last, with numbers that grow by one.
+  lines : Chunk Kept
+  machines : List Watched
+  next : Int
+  left_out : Int
+}
+
+/// Any fiber may tell it, and any may answer for it.
+opaque type Feed = Feed { memory : AtomicRef Memory; options : Options }
+
+/// A machine in a feed, or one too many.
+opaque type Followed = Followed Feed Int
+
+/// A feed that nobody can read yet.
+make : Options ->{Alloc} Feed
+let make options =
+  Feed {
+    options
+    memory =
+      AtomicRef.make {
+        key = None
+        last = 0
+        lines = Chunk.empty
+        machines = []
+        next = 1
+        left_out = 0
+      }
+  }
+
+change : AtomicRef Memory -> (Memory -> Memory)^{} ->{State} Unit
+let change memory next = ignore (AtomicRef.update_retry next memory)
+
+/// Lets those read who have the key. A key given out before is good no more.
+open_ : Redacted String -> Feed ->{State} Unit
+let open_ key (Feed { memory }) = change memory (fun now -> { ...now; key = Some key })
+
+/// Lets nobody read any more. The feed goes on, also for a later `open_`.
+close : Feed ->{State} Unit
+let close (Feed { memory }) = change memory (fun now -> { ...now; key = None })
+
+/// The machines with a place for one more: the first one that has ended makes
+/// room when there is none.
+with_room : Int -> List Watched -> Option (List Watched)
+let with_room limit machines =
+  if List.length machines < limit then
+    Some machines
+  else
+    match List.find .ended machines with
+    | Some gone -> Some (List.filter (_.id != gone.id) machines)
+    | None -> None
+
+/// Follows one more machine. `name` tells it from the others for a person, and
+/// `start` is what `Machine.Trace.start` gives. One that is too many tells its
+/// lines to nobody.
+follow : { name : String; start : String } -> Feed ->{State} Followed
+let follow { name; start } feed =
+  let Feed { memory; options } = feed
+  let limit = options.machines
+  let placed now =
+    let id = now.next
+    let now = { ...now; next = id + 1 }
+    let one = { id; name; start; lines = 0; turns = 0; view = None; ended = false }
+    match with_room limit now.machines with
+    | Some others -> (id, { ...now; machines = List.append others [one] })
+    | None -> (id, { ...now; left_out = now.left_out + 1 })
+  let id = AtomicRef.modify_retry placed memory
+  Followed feed id
+
+/// Where a machine is after one more of its lines.
+moved : Line -> Watched -> Watched
+let moved line one =
+  let one = { ...one; lines = one.lines + 1 }
+  match line with
+  | Turn { turn; decided = Took { view } } -> { ...one; turns = turn; view = Some view }
+  | Turn { turn } -> { ...one; turns = turn }
+  | End _ -> { ...one; ended = true }
+  | _ -> one
+
+kept : Int -> Int -> Line -> (Memory -> Memory)^{}
+let kept limit id it now =
+  match List.find (_.id == id) now.machines with
+  | Some one when not one.ended ->
+    let one = moved it one
+    let at = now.last + 1
+    let machines = List.map (fun other -> if other.id == id then one else other) now.machines
+    let line = { at; id; line = one.lines; it }
+    let lines = Chunk.append line now.lines
+    let lines = if Chunk.size lines > limit then Chunk.drop 1 lines else lines
+    { ...now; machines; last = at; lines }
+  | _ -> now
+
+/// Tells the feed what the machine did. Call it in the order in which things
+/// happened, as for a file. A record that is whole takes no more lines.
+tell : Line -> Followed ->{State} Unit
+let tell line (Followed (Feed { memory; options }) id) =
+  let limit = options.lines
+  let line = if options.values then line else without_values line
+  change memory (kept limit id line)
+
+/// Tells the feed that the record of the machine is whole. It may make room
+/// for another one then.
+finish : Followed ->{State} Unit
+let finish (Followed (Feed { memory; options }) id) =
+  let ended now =
+    match List.find (_.id == id) now.machines with
+    | Some { turns; lines } -> kept options.lines id (End { turns; lines }) now
+    | None -> now
+  change memory ended
+
+/// Stands for what the program says in words of its own, which may have a
+/// value in them.
+unsaid : String
+let unsaid = "the program does not show values"
+
+hidden : Said -> Said
+let hidden _ = Redacted unsaid
+
+hidden_input : Input -> Input
+let hidden_input input =
+  match input with
+  | Event said -> Event (hidden said)
+  | Outcome { attempt; was } -> Outcome { attempt; was = hidden was }
+
+hidden_decision : Decided -> Decided
+let hidden_decision decided =
+  match decided with
+  | Took { view; commands } -> Took { view = hidden view; commands = List.map hidden commands }
+  | Refused why -> Refused (hidden why)
+
+/// The line without what the machine was given, holds and asked for.
+without_values : Line -> Line
+let without_values line =
+  match line with
+  | Turn { turn; input; decided } ->
+    Turn { turn; input = hidden_input input; decided = hidden_decision decided }
+  | Undone { after; input; decided } ->
+    Undone {
+      after
+      input = hidden_input input
+      decided = hidden_decision decided
+      why = unsaid
+    }
+  | Late { attempt; outcome } -> Late { attempt; outcome = hidden outcome }
+  | Sent _ | Gap _ | End _ -> line
+
+/// The most lines of one answer.
+most : Int
+let most = 500
+
+page : Int -> Options -> Memory -> Page
+let page after options now =
+  let missed = now.last - Chunk.size now.lines
+  let told line = { at = line.at; id = line.id; line = line.line; text = Trace.line line.it }
+  {
+    run = options.run
+    last = now.last
+    machines = now.machines
+    left_out = now.left_out
+    lines =
+      now.lines |> Chunk.drop (after - missed) |> Chunk.take most |> Chunk.to_list |> List.map told
+  }
+
+/// Whether both are the same text, in a time that does not tell where they
+/// first differ.
+same_text : String -> String -> Bool
+let same_text left right =
+  let (left, right) = (String.chars left, String.chars right)
+  let differing = List.zip left right |> List.count_by (fun (a, b) -> a != b)
+  differing == 0 && List.length left == List.length right
+
+/// The JSON of a question, also for `flick schema export`.
+ask_codec : PureCodec Json Ask
+let ask_codec = Codec.json Ask.schema
+
+/// The JSON of an answer.
+answer_codec : PureCodec Json Answer
+let answer_codec = Codec.json Answer.schema
+
+answered : String -> Feed ->{State} Answer
+let answered question (Feed { memory; options }) =
+  let now = AtomicRef.get memory
+  let asked = Json.parse question |> Result.bind (Codec.decode_result ask_codec)
+  match (asked, now.key) with
+  | (Err _, _) -> Unread
+  | (Ok { key; run; after }, Some own) when Redacted.equivalent same_text (Redacted.make key) own ->
+    Here (page (if run == Some options.run then after else 0) options now)
+  | _ -> Closed
+
+/// The answer to the text of an `Ask`, as text.
+answer : String -> Feed ->{State} String
+let answer question feed =
+  match Codec.encode_result answer_codec (answered question feed) with
+  | Ok json -> Json.stringify json
+  // these types always have a form
+  | Err _ -> "null"

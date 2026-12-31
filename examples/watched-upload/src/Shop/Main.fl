@@ -1,0 +1,115 @@
+/// Two uploads at a time, over and over, and an address where a reader with the
+/// key follows them. `UPLOAD_DIGEST` is the digest of the machine, `WATCH_KEY`
+/// the key, `PORT` the port and `PAUSE` the milliseconds between two steps.
+module Shop.Main exposing (main)
+
+import App
+import Clock
+import Duration
+import Effect
+import Host
+import Http.Method
+import Http.Router
+import Http.Server
+import Http.ServerError
+import Http.ServerRequest
+import Http.ServerResponse
+import Int
+import Machine.Live as Live exposing (Feed)
+import Machine.Trace as Trace
+import Platform
+import Redacted
+import Result
+import Shop.Desk as Desk exposing (Asked(..), Desk)
+import Shop.Upload exposing (Completion(..), Event(..))
+import String
+
+/// The question comes as the body of a request, so its key is in no log. Any
+/// page may ask, and without the key it learns nothing.
+watch : Feed -> Http.Router.Route {State, Async} {Http.ServerError.HttpServerError}
+let watch feed =
+  Http.Router.route (Some Http.Method.POST) "/machines" (fun request ->
+    Http.ServerResponse.text (Live.answer (Http.ServerRequest.text request) feed) {
+      ...Http.ServerResponse.defaults
+      contentType = Some "application/json"
+    }
+    |> Http.ServerResponse.set_header "access-control-allow-origin" "*"
+  )
+
+/// One upload. The first commit fails, nobody knows for a while what became of
+/// the second, and the failure of the first one is told again.
+upload : Float -> String -> Desk ->{State, Async} Unit
+let upload pause name desk =
+  let wait () = Effect.sleep (Result.with_default Duration.zero (Duration.millis pause))
+  let ask asked =
+    wait ()
+    Desk.ask (Desk.read desk) asked desk |> Option.with_default []
+  let _ = ask (Do (Append { count = 2 }))
+  let _ = ask (Do (Append { count = 3 }))
+  let _ = ask (Do Seal)
+  // two people press the button, and both have read the same revision
+  let known = Desk.read desk
+  let first = Desk.ask known (Do Publish) desk |> Option.with_default []
+  Desk.send "\{name}-1" first desk
+  wait ()
+  match Desk.ask known (Do Publish) desk with
+  | None -> ignore (ask (Do Publish))
+  | Some _ -> ()
+  let _ = ask (Answered "\{name}-1" Failed)
+  let second = ask (Do Publish)
+  Desk.send "\{name}-2" second desk
+  let _ = ask (Answered "\{name}-2" Unknown)
+  let _ = ask (Do Publish)
+  Desk.late "\{name}-1" Failed desk
+  let _ = ask (Answered "\{name}-2" FoundPublished)
+  let _ = ask (Do Seal)
+  Desk.close desk
+
+rounds : Float -> String -> Int -> Feed ->{Alloc, State, Async} Unit
+let rec rounds pause start round feed =
+  let one name =
+    let name = "\{name}-\{Int.to_string round}"
+    task { upload pause name (Desk.open_ { name; start } feed) }
+  let _ = parallel (one "cat") (one "dog")
+  rounds pause start (round + 1) feed
+
+options : Float -> Http.Server.ServeOptions
+let options port = { host = "127.0.0.1"; port; gracefulShutdownTimeout = None }
+
+number : String -> Float ->{Host.Environment} Float
+let number name other =
+  Option.bind String.to_number (Platform.env name) |> Option.with_default other
+
+/// Serves the feed and leads the uploads until the program is stopped.
+run : Feed -> String ->{Alloc, State, Host.Environment, Host.Console, Async; AppError} Unit
+let run feed start =
+  let port = number "PORT" 4600
+  provide Http.Server.layer_services {
+    try
+      scope {
+        let server =
+          Http.Server.serve (options port) (Http.Router.router Http.Router.config [watch feed])
+        let address = Http.Server.format_address (Http.Server.address server)
+        Platform.stdout_line "Follow the uploads at \{address}/machines"
+        rounds (number "PAUSE" 500) start 1 feed
+      }
+    with
+    | Http.ServerError.ServeError _ -> App.fail "cannot listen on port \{show port}"
+  }
+
+main : Unit ->{Alloc, State, Host.Environment, Host.Console, Host.Clock, Async; AppError} Unit
+let main () =
+  match (Platform.env "UPLOAD_DIGEST", Platform.env "WATCH_KEY") with
+  | (Some digest, Some key) ->
+    let start =
+      Trace.start { name = "Shop.Upload"; digest } { name = "watched-upload"; version = "1" }
+    let feed =
+      Live.make {
+        run = show (Clock.current_time_millis ())
+        lines = 1000
+        machines = 20
+        values = true
+      }
+    Live.open_ (Redacted.make key) feed
+    run feed start
+  | _ -> App.fail "UPLOAD_DIGEST and WATCH_KEY are not set"

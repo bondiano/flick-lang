@@ -524,6 +524,7 @@ machine/editor
 machine/inspect
 machine/inspect_fault
 machine/inspect_flat
+machine/live
 machine/nested_upload
 machine/order
 machine/upload

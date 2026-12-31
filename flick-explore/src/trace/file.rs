@@ -42,7 +42,8 @@ pub enum Said {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
 pub enum Line {
-    /// An input that the program decided on, by a number that grows by one.
+    /// An input that the program decided on, by a number that grows by one. One
+    /// that stores its state writes the line when it is stored.
     Turn {
         turn: usize,
         input: Input,
@@ -58,6 +59,14 @@ pub enum Line {
     },
     /// An outcome came for an attempt that has one, and went no further.
     Late { attempt: String, outcome: Said },
+    /// The program decided this on what turn `after` left, or on the start
+    /// when it is 0, and did not keep it. So it is as if the input had not come.
+    Undone {
+        after: usize,
+        input: Input,
+        decided: Decided,
+        why: String,
+    },
     /// Something happened here that the file does not say, for this reason.
     Gap(String),
     /// The program stopped recording after so many turns and lines, without
@@ -113,7 +122,7 @@ impl Line {
     /// How many of its values the adapter left out.
     fn redacted(&self) -> usize {
         let (first, others) = match self {
-            Line::Turn { input, decided, .. } => {
+            Line::Turn { input, decided, .. } | Line::Undone { input, decided, .. } => {
                 let (Input::Event(input) | Input::Outcome { was: input, .. }) = input;
                 match decided {
                     Decided::Took { view, commands } => ([Some(input), Some(view)], &commands[..]),
