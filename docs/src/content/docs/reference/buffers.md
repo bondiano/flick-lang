@@ -132,8 +132,11 @@ A range ends with its callback, and the compiler rejects the rest:
   it is lent, under any name;
 - a second loan of the lease (`FLICK-T135`).
 
-To keep the elements, copy them with `to_list`. `Aligned` evidence is for the
-start of its own buffer, so a range does not have it.
+To keep the elements, copy them with `to_list`. A Go function can read or
+write the bytes of any range [in place](../ffi/#bytes-in-place), and a
+JavaScript function those of a [whole `Js.Buffer`](../ffi/#bytes-on-javascript).
+`Aligned` evidence is for the start of its own buffer, so a range does not have
+it.
 
 ## Binary formats
 

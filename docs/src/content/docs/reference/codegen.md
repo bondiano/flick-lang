@@ -346,6 +346,9 @@ the `flick/js` backend descriptor:
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -1075,6 +1078,9 @@ mismatches). Sibling `.go` files and `from inline` bindings keep the
 | `bytes` | `Bytes` | `[]byte` | `copy` | `both` | Freshly copied Go `[]byte` slice; host mutations never alias immutable Flick `Bytes` |
 | `list` | `List a` | `[]T` | `copy` | `both` | Freshly copied Go slice `[]T` with recursive element conversion; host mutations never alias Flick `List` |
 | `option` | `Option a` | `*T or (T, bool)` | `copy` | `both` | Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption |
+| `range` | `Range u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read until the call returns; the slice has no room after them, so an append copies |
+| `writer` | `Writer u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts |
+| `lease` | `Lease t m n UInt8` | `[]byte or []byte, func()` | `view` | `in` | The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it |
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
@@ -1156,6 +1162,13 @@ backend reads no environment tags here. A program that runs such a function
 requires the capability `memory.no-alloc`. A backend that advertises it has to
 confirm the code it generates or refuse the build with `FLICK-T145`.
 
+IR 0.37 adds two shapes of a value at a foreign call. `Shape::Bytes` is a `Bytes`
+the backend copies to the host's own form and back. `Shape::Lent` is a `Range` or
+a `Writer` of bytes that the host reads or writes in place until the call returns;
+`writes` tells the two apart. Both appear only at functions of a host outside the
+runtime, except that a loan to the runtime itself is `Lent` too: such a call needs
+no runtime, so it gives its result and no effect.
+
 The optional `optimize` field of `ItemKind::Value` carries a function's
 [optimization goal](../syntax/#optimization-goals). JS, Go and the VM use
 it in the shared optimizer. Direct Wasm runs simplification and inlining
@@ -1163,8 +1176,8 @@ for `speed` and `size` functions before layout specialization. Required
 lowering and ownership checks still apply to `none` functions. Go release
 builds also mark those functions with `//go:noinline`.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.35.0"`),
-checked against the `ir` version range (`[0.35.0, 0.36.0)`) in its descriptor.
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.37.0"`),
+checked against the `ir` version range (`[0.37.0, 0.38.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every

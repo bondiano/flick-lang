@@ -8,6 +8,8 @@ use semver::Version;
 use crate::{Descriptor, ValueAbi, ValueAbiEntry, ValueAbiRefusal};
 
 const STRUCTURAL_ENTRY_KEYS: &[&str] = &["tuple", "function"];
+/// Elements a host reaches in place: `Range`, `Writer` and `Lease`.
+const IN_PLACE_ENTRY_KEYS: &[&str] = &["range", "writer", "lease"];
 const FORBIDDEN_ENTRY_KEYS: &[&str] = &["record", "adt"];
 
 fn is_abi_name(name: &str) -> bool {
@@ -25,7 +27,9 @@ fn is_abi_name(name: &str) -> bool {
 }
 
 fn is_valid_entry_key(key: &str) -> bool {
-    STRUCTURAL_ENTRY_KEYS.contains(&key) || Lang::from_name(key).is_some()
+    STRUCTURAL_ENTRY_KEYS.contains(&key)
+        || IN_PLACE_ENTRY_KEYS.contains(&key)
+        || Lang::from_name(key).is_some()
 }
 
 fn is_valid_refusal_key(key: &str) -> bool {
@@ -100,7 +104,7 @@ fn validate_entries<'a>(
         }
         if !is_valid_entry_key(&entry.key) {
             return Err(format!(
-                "value ABI `{abi_name}` has unknown entry key `{}`: expected a `flick_ir::Lang` item or `tuple`/`function`",
+                "value ABI `{abi_name}` has unknown entry key `{}`: expected a `flick_ir::Lang` item, `tuple`/`function` or `range`/`writer`/`lease`",
                 entry.key
             ));
         }

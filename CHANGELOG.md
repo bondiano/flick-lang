@@ -38,6 +38,20 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
   On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
   other targets refuse them.
+- A Go function can [read or write the bytes of a pool's slot in place](docs/src/content/docs/reference/ffi.md#bytes-in-place),
+  as a `[]byte` that is exactly the lent range, or take the whole slot and
+  return it later.
+- **What JavaScript gets changes:** `Bytes` at a foreign call are a
+  [`Uint8Array`](docs/src/content/docs/reference/ffi.md#bytes-on-javascript),
+  copied both ways. Before, a host got an object of the runtime and could return
+  only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
+- `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
+  place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
+- **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
+  wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
+  `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
+  A JavaScript function that takes a `Lease` of `UInt8` is `FLICK-F013`; a program
+  for a VM host needs `[build] target = "vm"`.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
