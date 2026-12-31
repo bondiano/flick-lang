@@ -255,7 +255,8 @@ fn go_value_abi_markdown_renderer_outputs_en_and_ru_tables() {
     assert!(en.contains("`flickrt.Value`"), "{en}");
     assert!(en.contains("`error` (lang item `string`)"), "{en}");
     for key in [
-        "unit", "bool", "int", "float", "string", "bytes", "list", "option",
+        "unit", "bool", "int", "float", "string", "bytes", "list", "option", "range", "writer",
+        "lease",
     ] {
         assert!(
             en.contains(&format!("| `{key}` |")),
