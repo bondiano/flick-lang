@@ -1,0 +1,117 @@
+// A block inside another, or inside a function that is given a region, writes
+// each region through callbacks and services: a call takes the region that its
+// own handle belongs to, the inner or the outer one.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+add : Local s Counter -> Int ->{mut s} Unit
+let add c n = c.value = c.value + n
+
+service Count =
+  incr : Int -> Unit
+
+// A runtime function with a region of its caller and a block of its own.
+noted : Local s Counter -> List Int ->{mut s, Host.Console} Unit
+let noted c xs =
+  let sum = mut {
+    let d = counter 0
+    List.each (add d) xs
+    List.each (add c) xs
+    d.value
+  }
+  c.value = c.value + sum * 100
+  Platform.stdout_line (show sum)
+
+// The callback also runs a step of its own.
+printed : Local s Counter -> List Int ->{mut s, Host.Console} Unit
+let printed c xs =
+  let sum = mut {
+    let d = counter 0
+    List.each
+      (fun n ->
+        Platform.stdout_line (show n)
+        d.value = d.value + n
+      )
+      xs
+    d.value
+  }
+  c.value = c.value + sum
+
+// A local arrow: each block's state behind a service of its own.
+served : Local s Counter ->{mut s} Unit
+let served c =
+  let sum = mut {
+    let d = counter 0
+    let inner = { incr = add d }
+    let outer = { incr = add c }
+    provide Count inner { Count.incr 7 }
+    provide Count outer { Count.incr 1 }
+    d.value
+  }
+  c.value = c.value + sum * 10
+
+// The state of the caller behind a service, beside a service of the caller.
+reported : Local s Counter ->{mut s, Host.Console} Unit
+let reported c =
+  let count = { incr = add c }
+  provide Count count {
+    Count.incr 2
+    Platform.stdout_line "counted"
+    Count.incr 3
+  }
+
+// Two blocks in one function.
+blocks : List Int ->{Host.Console} Int
+let blocks xs = mut {
+  let c = counter 0
+  let sum = mut {
+    let d = counter 0
+    List.each (add d) xs
+    List.each (add c) xs
+    d.value
+  }
+  Platform.stdout_line (show sum)
+  c.value * 100 + sum
+}
+
+apply : (Unit ->{r} Unit) ->{r} Unit
+let apply f = f ()
+
+with_new : (Local s Counter ->{mut s} Unit) ->{mut s} Unit
+let with_new f = f (counter 0)
+
+// The region that `with_new` works in is named by no handle here.
+unnamed : List Int ->{Host.Console} Int
+let unnamed xs = mut {
+  let c = counter 1
+  let sum = mut {
+    let d = counter 2
+    apply (fun () -> with_new (add _ 1))
+    List.each (add d) xs
+    d.value
+  }
+  Platform.stdout_line (show sum)
+  c.value * 100 + sum
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = mut {
+  let c = counter 0
+  noted c [1, 2, 3]
+  Platform.stdout_line (show c.value)
+  printed c [4, 5]
+  Platform.stdout_line (show c.value)
+  served c
+  Platform.stdout_line (show c.value)
+  reported c
+  Platform.stdout_line (show c.value)
+  Platform.stdout_line (show (blocks [1, 2]))
+  Platform.stdout_line (show (unnamed [1, 2]))
+}
