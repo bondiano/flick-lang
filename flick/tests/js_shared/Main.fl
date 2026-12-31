@@ -1,0 +1,293 @@
+/// Workers that run this program and have nothing in common but the cells.
+module App.Main exposing (main)
+
+import Host
+import Js.Shared exposing (Cell, Shared, SharedError(..))
+import List
+import Option
+import Platform
+
+me : Unit ->{IO} Option Int
+foreign me from "./host.mjs" "me"
+  arity 0
+  nullable
+
+start : Int ->{IO} JsValue
+foreign start from "./host.mjs" "start"
+
+message : Unit ->{Async} JsValue
+foreign message from "./host.mjs" "message"
+  arity 0
+  cancel signal
+
+ended : List JsValue ->{Async} Unit
+foreign ended from "./host.mjs" "ended"
+  cancel signal
+
+quit : String ->{IO} Unit
+foreign quit from "./host.mjs" "quit"
+
+note : String ->{IO} Unit
+foreign note from "./host.mjs" "note"
+
+host_memory : String ->{IO} JsValue
+foreign host_memory from "./host.mjs" "hostMemory"
+
+nobody : Unit ->{IO} JsValue
+foreign nobody from "./host.mjs" "nobody"
+  arity 0
+
+line : String -> String ->{Host.Console} Unit
+let line name value = Platform.stdout_line (name ++ "=" ++ value)
+
+agents : Int
+let agents = 4
+
+rounds : Int
+let rounds = 10000
+
+races : Int
+let races = 20000
+
+batch : Int
+let batch = 20
+
+// where each cell is
+arrived : Int
+let arrived = 0
+
+added : Int
+let added = 1
+
+earlier : Int
+let earlier = 2
+
+exchanged : Int
+let exchanged = 3
+
+conflicts : Int
+let conflicts = 4
+
+token : Int
+let token = 5
+
+tokens : Int
+let tokens = 6
+
+payload : Int
+let payload = 7
+
+flag : Int
+let flag = 8
+
+unordered : Int
+let unordered = 9
+
+stale : Int
+let stale = 10
+
+split : Int
+let split = 11
+
+summed : Int
+let summed = 12
+
+// the cells of the races come after these
+scalars : Int
+let scalars = 13
+
+at : Shared -> Int -> Cell
+let at shared index =
+  match Js.Shared.cell shared index with
+  | Some cell -> cell
+  | None -> at shared 0
+
+add : Shared -> Int -> Int ->{State} Unit
+let add shared index delta = ignore (Js.Shared.fetch_add delta (at shared index))
+
+// holds the thread, as the others have threads of their own
+until : (Int -> Bool) -> Cell ->{State} Unit
+let until ready cell = if ready (Js.Shared.load cell) then () else until ready cell
+
+// nobody leaves meeting `time` before all have come
+meet : Shared -> Int ->{State} Unit
+let meet shared time =
+  add shared arrived 1
+  until (>= agents * time) (at shared arrived)
+
+// what was there before is another number each time, and grows
+count : Shared -> Int -> Int -> Int ->{State} Unit
+let count shared times last sum =
+  if times == 0 then
+    add shared earlier sum
+  else
+    let before = Js.Shared.fetch_add 1 (at shared added)
+    if before <= last then add shared unordered 1
+    count shared (times - 1) before (sum + before)
+
+exchange : Shared -> Int -> Int ->{State} Unit
+let exchange shared times seen =
+  if times == 0 then
+    ()
+  else
+    match Js.Shared.compare_exchange seen (seen + 1) (at shared exchanged) with
+    | Ok _ -> exchange shared (times - 1) (seen + 1)
+    | Err now ->
+      add shared conflicts 1
+      exchange shared times now
+
+// a token that is put in comes out once, or stays at the end
+pass : Shared -> Int -> Int -> Int ->{State} Unit
+let pass shared last next sum =
+  if next > last then
+    add shared tokens sum
+  else
+    pass shared last (next + 1) (sum + Js.Shared.swap next (at shared token))
+
+take_back : Shared -> Int ->{State} Unit
+let take_back shared times =
+  if times == 0 then
+    ()
+  else
+    ignore (Js.Shared.fetch_sub 1 (at shared added))
+    take_back shared (times - 1)
+
+publish : Shared -> Int ->{State} Unit
+let publish shared next =
+  if next > rounds then
+    ()
+  else
+    Js.Shared.store next (at shared payload)
+    Js.Shared.store next (at shared flag)
+    publish shared (next + 1)
+
+// who sees the flag sees what was stored before it
+follow : Shared ->{State} Unit
+let follow shared =
+  let raised = Js.Shared.load (at shared flag)
+  if Js.Shared.load (at shared payload) < raised then add shared unordered 1
+  if raised == rounds then () else follow shared
+
+// Two agents store to a cell each and read the other. Two more read both cells
+// from opposite sides. Each leaves a mark when it saw the first and not the
+// second. Every race has cells of its own, and one barrier starts many of them:
+// agents that meet before each race are too far apart to see a late store.
+race : Shared -> Int -> Int ->{State} Unit
+let race shared id time =
+  let place which = at shared (scalars + which * races + time)
+  let own = if id == 0 || id == 2 then 0 else 1
+  let mine = place own
+  let other = place (1 - own)
+  let mark = place (2 + id)
+  let first =
+    if id < 2 then
+      Js.Shared.store 1 mine
+      1
+    else
+      Js.Shared.load mine
+  let second = Js.Shared.load other
+  if first == 1 && second == 0 then Js.Shared.store 1 mark
+
+// one order for all: a store is not late for both, and the two readers do not
+// see the stores in different orders
+judge : Shared -> Int ->{State} Unit
+let judge shared time =
+  let marked id = Js.Shared.load (at shared (scalars + (2 + id) * races + time)) == 1
+  if marked 0 && marked 1 then add shared stale 1
+  if marked 2 && marked 3 then add shared split 1
+
+work : Int -> Shared ->{State} Unit
+let work id shared =
+  for time <- List.range 0 races do
+    if time % batch == 0 then meet shared (time / batch + 1)
+    race shared id time
+  let base = races / batch
+  meet shared (base + 1)
+  count shared rounds (0 - 1) 0
+  meet shared (base + 2)
+  exchange shared rounds 0
+  meet shared (base + 3)
+  pass shared ((id + 1) * rounds) (id * rounds + 1) 0
+  meet shared (base + 4)
+  if id == 0 then publish shared 1 else follow shared
+  meet shared (base + 5)
+  if id == 0 then
+    Js.Shared.store (Js.Shared.load (at shared added)) (at shared summed)
+    for time <- List.range 0 races do judge shared time
+  meet shared (base + 6)
+  take_back shared rounds
+
+started : Shared -> Int ->{IO; SharedError} JsValue
+let started shared id =
+  let worker = start id
+  Js.Shared.post worker shared
+  worker
+
+lead : Unit ->{IO, State, Async, Host.Console; SharedError} Unit
+let lead () =
+  let shared = Js.Shared.make (scalars + 6 * races)
+  ended (List.map_effect (started shared) (List.range 0 agents))
+  let get index = Js.Shared.load (at shared index)
+  let all = agents * rounds
+  line "meetings" (show (get arrived == agents * (races / batch + 6)))
+  line "added" (show (get summed) ++ ", each once " ++ show (get earlier == all / 2 * (all - 1)))
+  line "taken back" (show (get added))
+  line "exchanged" (show (get exchanged))
+  line "tokens" (show (get token + get tokens == all / 2 * (all + 1)))
+  line "unordered" (show (get unordered))
+  line "stale" (show (get stale))
+  line "split" (show (get split))
+  note (show (get conflicts) ++ " exchanges of " ++ show all ++ " met another")
+
+adopted : String ->{IO, State} String
+let adopted what =
+  try
+    let shared = Js.Shared.adopt (host_memory what)
+    let cell = at shared 0
+    let before = Js.Shared.fetch_add 2147483647 cell
+    let wrapped = Js.Shared.fetch_sub (0 - 2) cell
+    show (Js.Shared.size shared) ++ " cells, " ++ show (before, wrapped, Js.Shared.load cell)
+  with
+  | SharedError why -> why
+
+made : Int ->{IO} String
+let made count =
+  try
+    let shared = Js.Shared.make count
+    let has index = Option.is_some (Js.Shared.cell shared index)
+    show (Js.Shared.size shared) ++ " cells, " ++ show (List.map has [0 - 1, 0, count - 1, count])
+  with
+  | SharedError why -> why
+
+posted : Unit ->{IO} String
+let posted () =
+  try
+    Js.Shared.post (nobody ()) (Js.Shared.make 1)
+    "sent"
+  with
+  | SharedError why -> why
+
+main : Unit ->{IO, State, Async, Host.Console} Unit
+let main () =
+  match me () with
+  | Some id ->
+    try work id (Js.Shared.adopt (message ())) with
+    | SharedError why -> quit why
+  | None ->
+    for what <- [
+      "SharedArrayBuffer",
+      "part",
+      "growable",
+      "WebAssembly.Memory",
+      "ArrayBuffer",
+      "Int32Array",
+      "Uint8Array",
+      "odd",
+      "text",
+    ] do
+      line what (adopted what)
+    line "two" (made 2)
+    line "none" (made (0 - 1))
+    line "nobody" (posted ())
+    try lead () with
+    | SharedError why -> line "workers" why

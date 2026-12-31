@@ -285,7 +285,7 @@ pub(crate) fn from_plugin(
         PluginValue::String(v) => heap.try_allocate(Data::String(v))?,
         // a result's buffer is the caller's, whichever case carries it
         PluginValue::Bytes(buffer) | PluginValue::OwnedBytes(buffer) => {
-            heap.try_allocate(Data::Bytes(buffers.take(buffer)?))?
+            heap.try_allocate(Data::Bytes(buffers.take(buffer)?.into()))?
         }
     })
 }

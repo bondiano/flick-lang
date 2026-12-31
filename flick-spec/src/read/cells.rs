@@ -36,7 +36,7 @@ impl<'a> Reader<'a> {
             ) => {
                 let cells = self.expr(cells, env);
                 let held = self.cell(&cells, field).map(|(_, held)| held.clone());
-                held.map_or_else(|| unknown(&cells, at), |held| self.known(held, at))
+                held.map_or_else(|| unknown(&cells, at), |held| self.known(&held, at))
             }
             (
                 Store {

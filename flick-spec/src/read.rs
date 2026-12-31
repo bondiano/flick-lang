@@ -34,7 +34,8 @@ const FUEL: usize = 200_000;
 const DEPTH: usize = 200;
 
 /// The locals in scope. Their names are unique in a definition.
-type Env = Rc<BTreeMap<String, Term>>;
+/// Each closure keeps one, so they share the values.
+type Env = Rc<BTreeMap<String, Rc<Term>>>;
 
 /// A function that waits for the rest of its arguments.
 #[derive(Clone)]
@@ -215,7 +216,10 @@ impl<'a> Reader<'a> {
                 Term::choose(*test, yes, no)
             }
             unknown @ Term::Unsupported(_) => unknown,
-            _ => Term::unsupported("a call of a function the machine is given", at),
+            _ => self.noted(Term::unsupported(
+                "a call of a function the machine is given",
+                at,
+            )),
         }
     }
 
@@ -365,14 +369,15 @@ impl<'a> Reader<'a> {
 
     fn local(&mut self, name: &str, env: &Env, at: Span) -> Term {
         match env.get(name) {
-            Some(term) => self.known(term.clone(), at),
+            Some(term) => self.known(term, at),
             None => Term::unsupported(format!("the local `{name}`"), at),
         }
     }
 
     /// A value computed before, written out once more.
-    fn known(&mut self, term: Term, at: Span) -> Term {
+    fn known(&mut self, term: &Term, at: Span) -> Term {
         self.within(term.size(), at, |reader| {
+            let term = term.clone();
             // a condition may hold what the module computed before
             if reader.unbounded {
                 term.unbounded()
@@ -478,7 +483,7 @@ impl<'a> Reader<'a> {
 fn with(env: &Env, bound: Bound) -> Env {
     let mut env = Rc::clone(env);
     if !bound.is_empty() {
-        Rc::make_mut(&mut env).extend(bound);
+        Rc::make_mut(&mut env).extend(bound.into_iter().map(|(name, term)| (name, Rc::new(term))));
     }
     env
 }

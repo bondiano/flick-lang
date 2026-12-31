@@ -78,5 +78,6 @@ varies atomicFieldStore atomicFieldSwap atomicRefCompareExchange atomicRefLoad a
 varies atomicRefSamePublication atomicRefStore atomicRefSwap atomicRefValue atomicRefVersion
 varies browserMount
 varies jsArrayFromList jsArrayMake jsArrayPush jsArraySet jsBufferAdopt jsBufferTransfer
-varies jsErrorMessage platformArgs processSpawn
+varies jsErrorMessage jsSharedAdopt jsSharedCompareExchange jsSharedFetchAdd jsSharedLoad
+varies jsSharedMake jsSharedPost jsSharedSize jsSharedStore jsSharedSwap platformArgs processSpawn
 varies promiseCallback snapshot snapshotDefault timeout timeoutOption
