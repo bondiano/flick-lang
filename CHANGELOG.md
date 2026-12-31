@@ -200,6 +200,13 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - A type-level call over the index of a GADT reduces in each arm of a
   `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
   written.
+- A function of a `mut` block that writes the block's state and fails now says
+  so: its caller has to handle the error, or it is `FLICK-E002`. Before, the
+  error was lost, and a pure function could fail while the program ran. A
+  function with `mut s` in its type may now `provide` a service whose operations
+  write that state.
+- `FLICK-T097` no longer asks for a section around an assignment, as in
+  `fun n -> total = total + n`: no section can hold one.
 - Some programs that were accepted wrongly are now rejected. When a record
   spread, an index or `await` stood in an arm of a `match` on a GADT, what
   that arm learned also decided constraints from outside it. This needs

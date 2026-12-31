@@ -57,3 +57,32 @@ let local_only f c = f c
 fails_where_local_expected : Local s Counter ->{mut s} Unit
 let fails_where_local_expected c = local_only bump c
 //~ FLICK-E002 @58:47-58:51
+
+local_function : Int -> Int
+let local_function n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    if m > 0 then Fail.fail (Full m) else m
+  add n
+}
+//~ FLICK-E002 @67:3-67:8
+
+reads_only : Int -> Int
+let reads_only n = mut {
+  let c = counter 0
+  let add = fun m -> if c.value < m then Fail.fail (Full m) else m
+  add n
+}
+//~ FLICK-E002 @75:3-75:8
+
+two_steps : Int -> Int
+let two_steps n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = m
+    if m > 0 then Fail.fail (Full m) else m
+  let twice = fun m -> add (add m)
+  twice n
+}
+//~ FLICK-E002 @86:3-86:10
