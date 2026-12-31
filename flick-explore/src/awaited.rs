@@ -35,12 +35,16 @@ impl Awaited {
         commands: &[Term],
         own: bool,
     ) {
+        self.heard |= own;
+        // nothing makes it wait again, and a long run has many of these
+        if self.settled {
+            return;
+        }
         let again =
             |command: &Term| matches!(command, Term::Con(con, _) if con.name == self.command);
         // it waits for the new one, and no more for one that it got an answer
         // of or that it had stopped waiting for
         self.settled |= (own || self.left) && commands.iter().any(again);
-        self.heard |= own;
         self.left = !awaits(machine, state, shown, &self.command);
         self.settled |= self.heard && self.left;
     }

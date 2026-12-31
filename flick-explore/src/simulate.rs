@@ -25,7 +25,7 @@ pub use told::{
 };
 
 /// More inputs than these are not run.
-pub const LONGEST: usize = 500;
+pub const LONGEST: usize = 5_000;
 
 /// Nor is an input after steps that already have this many bytes of JSON.
 const LARGEST: usize = 4_000_000;

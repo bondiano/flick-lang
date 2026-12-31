@@ -55,7 +55,7 @@ pub struct Reviewed {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "is", content = "step", rename_all = "kebab-case")]
 pub enum Again {
     /// Nothing more happens.
     Stays,
