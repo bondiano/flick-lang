@@ -308,7 +308,7 @@ impl Lower<'_> {
     ) -> Result<Local, LowerError> {
         let rep = self.atomic_tuple_rep();
         let layout = if rep.is_cell() {
-            self.aggregates.cell_layout("$tuple")
+            self.cx.aggregates.cell_layout("$tuple")
         } else {
             None
         };

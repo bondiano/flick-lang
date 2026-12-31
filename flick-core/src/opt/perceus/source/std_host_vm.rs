@@ -22,7 +22,7 @@ impl Lower<'_> {
         span: Span,
         block: &mut Code,
     ) -> Option<Result<Local, LowerError>> {
-        if self.allow_foreign_bridge || value.dicts != 0 || !has_standard_shape(value) {
+        if self.cx.allow_foreign_bridge || value.dicts != 0 || !has_standard_shape(value) {
             return None;
         }
         let (from, bind) = value.binding.module_export()?;

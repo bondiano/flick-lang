@@ -14,39 +14,44 @@ use flick_backend_support::opt::transient::{TransientCaps, materialize_expr};
 use flick_ir::{Expr, ExprKind, Item, ItemKind, LangItem, Module};
 
 use crate::ir::builtins::builtin_module_of;
-use crate::ir::lang_items;
 use crate::ir::memory::Name;
 
 const COLLECTION_MODULES: &[&str] = &["HashMap", "HashSet", "Trie", "HashRing"];
 
-/// Context for materializing bounded transient sessions during Perceus lowering.
+/// Context for materializing bounded transient sessions in one definition.
 pub(super) struct TransientSessionContext<'a> {
-    lang_table: Vec<LangItem>,
-    own: Vec<String>,
-    builtins: Vec<&'a Module>,
-    fresh: usize,
+    known: &'a Known<'a>,
+    builtins: &'a [&'a Module],
+    pub(super) fresh: usize,
+}
+
+/// What materialization may trust of the lowered modules. Any non-canonical or
+/// externally overridden one is an `own` module, so user-shadowed collection
+/// modules are never rewritten.
+pub(super) fn trusted<'a>(
+    lang_table: &'a [LangItem],
+    module_vec: &[&Module],
+    external_globals: &BTreeSet<Name>,
+) -> Known<'a> {
+    let mut own = Vec::new();
+    for &module in module_vec {
+        let has_external = external_globals.iter().any(|g| g.module == module.name);
+        let canonical = !has_external
+            && (module.package.is_none() || module.package.as_deref() == Some("std"))
+            && builtin_module_of(&module.name, false)
+                .is_some_and(|b| module_matches_builtin(module, &b.module));
+        if !canonical {
+            own.push(module.name.as_str());
+        }
+    }
+    Known::of_program(lang_table, &own)
 }
 
 impl<'a> TransientSessionContext<'a> {
-    /// Builds a transient-session context from the lowered module set. Any
-    /// non-canonical or externally overridden module is recorded in `own` so
-    /// user-shadowed collection modules are never rewritten.
-    pub(super) fn new(module_vec: &[&'a Module], external_globals: &BTreeSet<Name>) -> Self {
-        let mut own = Vec::new();
-        for &module in module_vec {
-            let has_external = external_globals.iter().any(|g| g.module == module.name);
-            let canonical = !has_external
-                && (module.package.is_none() || module.package.as_deref() == Some("std"))
-                && builtin_module_of(&module.name, false)
-                    .is_some_and(|b| module_matches_builtin(module, &b.module));
-            if !canonical {
-                own.push(module.name.clone());
-            }
-        }
+    pub(super) fn new(known: &'a Known<'a>, builtins: &'a [&'a Module]) -> Self {
         Self {
-            lang_table: lang_items(),
-            own,
-            builtins: module_vec.to_vec(),
+            known,
+            builtins,
             fresh: 0,
         }
     }
@@ -60,14 +65,12 @@ impl<'a> TransientSessionContext<'a> {
         if !mentions_collection_update(expr) {
             return None;
         }
-        let own_refs: Vec<&str> = self.own.iter().map(String::as_str).collect();
-        let known = Known::of_program(&self.lang_table, &own_refs);
         materialize_expr(
             expr,
             &owner.module,
             Some(&owner.name),
-            &self.builtins,
-            &known,
+            self.builtins,
+            self.known,
             TransientCaps::ALL_VM,
             &mut self.fresh,
         )

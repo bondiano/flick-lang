@@ -1,31 +1,32 @@
 #[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
+
+#[cfg(not(target_arch = "wasm32"))]
 use flick_ir::IrType;
 
 /// The ownership plans of the modules whose definitions update records, each
 /// made when the first of those is lowered.
 #[cfg(not(target_arch = "wasm32"))]
 struct OwnershipPlans<'a> {
-    modules: HashMap<&'a str, &'a Module>,
-    made: HashMap<&'a str, ModuleOwnershipPlan>,
+    modules: HashMap<&'a str, (&'a Module, OnceLock<ModuleOwnershipPlan>)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<'a> OwnershipPlans<'a> {
     fn new(modules: &[&'a Module]) -> Self {
+        let none_made = |&module: &&'a Module| (module.name.as_str(), (module, OnceLock::new()));
         Self {
-            modules: modules.iter().map(|m| (m.name.as_str(), *m)).collect(),
-            made: HashMap::new(),
+            modules: modules.iter().map(none_made).collect(),
         }
     }
 
-    fn of(&mut self, module: &str) -> Option<&ModuleOwnershipPlan> {
-        let (&name, &module) = self.modules.get_key_value(module)?;
+    fn of(&self, module: &str) -> Option<&ModuleOwnershipPlan> {
+        let (module, plan) = self.modules.get(module)?;
         let imported = |module: &str, item: &str| {
-            let exported = &self.modules.get(module)?.exports.values;
+            let exported = &self.modules.get(module)?.0.exports.values;
             (exported.iter().find(|value| value.name == item))?.ownership.clone()
         };
-        let made = self.made.entry(name);
-        Some(made.or_insert_with(|| ModuleOwnershipPlan::for_module(module, &imported)))
+        Some(plan.get_or_init(|| ModuleOwnershipPlan::for_module(module, &imported)))
     }
 }
 
@@ -65,9 +66,9 @@ impl Lower<'_> {
         span: Span,
     ) -> Result<Local, LowerError> {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.enable_reuse && self.optimize_body()
+        if self.cx.enable_reuse && self.optimize_body()
             && let Some(owner_name) = self.debug_owner.clone()
-            && let Some(plan) = self
+            && let Some(plan) = self.cx
                 .ownership_plans
                 .of(&owner_name.module)
                 .and_then(|p| p.exclusive_update(expr))
