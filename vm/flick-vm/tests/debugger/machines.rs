@@ -8,7 +8,9 @@ use flick_vm::debug::{
 use flick_vm::reference::HostMode;
 use flick_vm::session::{DebugOutcome, ExecutionTier, VmSession};
 
-use super::debugger_support::{Compiled, TIERS, advance, compile, finished, session, start, stop};
+use super::debugger_support::{
+    Compiled, TIERS, advance, compile, finished, locals, session, start, stop,
+};
 
 /// Nested states with work on entering them, a condition, a refusal with a
 /// reason, a re-entry, and an internal event the states around take.
@@ -158,6 +160,72 @@ let run () =
   (observe state).bytes
 ";
 
+/// A condition that raises a defect, and one that asks the machine again.
+const NESTED: &str = "module Main exposing (run)
+
+import Effect
+import Machine exposing (plugin machine)
+
+machine Fn {
+  data { n : Int }
+  initial On { n = 0 }
+  state On
+  event Add Int | Deep Int
+  on On + Add k when checked k -> stay { n = data.n + k }
+  on On + Deep k when nested k -> stay { n = k }
+  otherwise reject
+}
+
+checked : Int -> Bool
+let checked k = if k == 0 then todo else k > 1
+
+nested : Int -> Bool
+let nested k = kept (step initial (if k == 0 then Add 2 else Deep (k - 1))) > 0
+
+kept : Machine.Decision State Command Reason -> Int
+let kept = fun
+  | Machine.Accepted next _ -> (observe next).n
+  | Machine.Rejected _ -> 7
+
+caught : Int -> Int
+let caught k = Effect.catch_defect (fun _ -> -1) (task { kept (step initial (Add k)) })
+
+run : Unit -> (Int, Int)
+let run () = (caught 0, kept (step initial (Deep 1)))
+";
+
+/// Steps that take longer than the turn of a fiber.
+const FIBERS: &str = "module Main exposing (run)
+
+import Effect
+import Machine exposing (plugin machine)
+
+machine Fn {
+  data { n : Int }
+  initial On { n = 0 }
+  state On
+  event Add Int
+  on On + Add k when spin (k * 1000) -> stay { n = data.n + k }
+  otherwise reject
+}
+
+spin : Int -> Bool
+let rec spin n = if n <= 0 then true else spin (n - 1)
+
+kept : Machine.Decision State Command Reason -> Int
+let kept = fun
+  | Machine.Accepted next _ -> (observe next).n
+  | Machine.Rejected _ -> 7
+
+asked : Int -> Int
+let asked k =
+  let decision = step initial (Add k)
+  kept decision
+
+run : Unit ->{Async} List Int
+let run () = Effect.for_each Effect.Unbounded asked [9, 1, 5]
+";
+
 /// One line per stop.
 fn told(compiled: &Compiled, step: &MachineStep) -> String {
     assert_eq!(step.machine, Name::new("Main", "State$machine"));
@@ -189,6 +257,7 @@ fn told(compiled: &Compiled, step: &MachineStep) -> String {
             format!("{} [{commands}] [{raised}] {line}", state(next))
         }
         Some(Decision::Refused { reason }) => format!("refused {reason} {line}"),
+        Some(Decision::Unreadable) => "unreadable".to_owned(),
     }
 }
 
@@ -272,6 +341,58 @@ fn a_flat_block_stops_in_the_function_that_decides() {
 }
 
 #[test]
+fn a_step_in_a_step_and_one_a_defect_ends_keep_their_stops_apart() {
+    let steps = [
+        "event Add 0 in On { n = 0 }",
+        "event Deep 1 in On { n = 0 }",
+        "event Deep 0 in On { n = 0 }",
+        "event Add 2 in On { n = 0 }",
+        "On { n = 2 } [] [] line 11",
+        "On { n = 0 } [] [] line 12",
+        "refused GuardFailed line 12",
+    ];
+    let compiled = compile(NESTED);
+    for tier in TIERS {
+        let mut session = session(&compiled, tier);
+        break_at(&mut session, false).expect("a machine");
+        let (seen, outcome) = stops(&mut session, &compiled, tier);
+        assert_eq!(seen, steps, "{tier:?}");
+        assert_eq!(finished(outcome), "(-1, 7)", "{tier:?}");
+    }
+}
+
+#[test]
+fn steps_of_several_fibers_keep_their_decisions_and_their_stepping() {
+    let compiled = compile(FIBERS);
+    for tier in TIERS {
+        let mut session = session(&compiled, tier);
+        let id = break_at(&mut session, false).expect("a machine");
+        let (mut seen, outcome) = stops(&mut session, &compiled, tier);
+        assert_eq!(finished(outcome), "[9, 1, 5]", "{tier:?}");
+        assert!(
+            seen[1].starts_with("event"),
+            "the fibers take turns: {seen:?}"
+        );
+        seen.sort();
+        let decided = [1, 5, 9].map(|n| format!("On {{ n = {n} }} [] [] line 11"));
+        let asked = [1, 5, 9].map(|n| format!("event Add {n} in On {{ n = 0 }}"));
+        assert_eq!(seen, [decided, asked].concat(), "{tier:?}");
+
+        let task = start(&mut session, "run", tier);
+        let (_, first) = stop(&mut session, task, StepMode::Continue);
+        assert!(session.remove_breakpoint(id));
+        assert_eq!(first.frames[1].function, "Main.asked");
+        let (_, next) = stop(&mut session, task, StepMode::Over);
+        assert_eq!(next.frames[0].function, "Main.asked", "{tier:?}");
+        let locals = locals(&next).concat();
+        assert!(
+            locals.contains("decision = Accepted (State$Make On { n = 9 })"),
+            "{tier:?}: the fiber it began in: {locals}"
+        );
+    }
+}
+
+#[test]
 fn next_and_finish_lead_to_the_decision_and_step_into_the_rules() {
     let compiled = compile(DOOR);
     for tier in TIERS {
@@ -303,11 +424,50 @@ fn next_and_finish_lead_to_the_decision_and_step_into_the_rules() {
 }
 
 #[test]
+fn a_step_from_the_decision_of_a_chart_passes_the_machine_package() {
+    let compiled = compile(DESK);
+    for tier in TIERS {
+        for (mode, line) in [
+            (StepMode::Over, 41),
+            (StepMode::Into, 41),
+            (StepMode::Out, 39),
+        ] {
+            let mut session = session(&compiled, tier);
+            break_at(&mut session, false).expect("a machine");
+            let task = start(&mut session, "run", tier);
+            for step in &DESK_STEPS[..10] {
+                let (reason, _) = stop(&mut session, task, StepMode::Continue);
+                let StopReason::Machine { step: at, .. } = reason else {
+                    panic!("{reason:?}");
+                };
+                assert_eq!(told(&compiled, &at), *step);
+            }
+            let (reason, _) = stop(&mut session, task, mode);
+            let StopReason::Machine { step, .. } = reason else {
+                panic!("the internal event it raised is next: {reason:?}");
+            };
+            assert_eq!(told(&compiled, &step), DESK_STEPS[10]);
+            stop(&mut session, task, StepMode::Over);
+            let (reason, snapshot) = stop(&mut session, task, mode);
+            assert_eq!(reason, StopReason::Step);
+            let frame = &snapshot.frames[0];
+            assert_eq!(
+                (frame.function.as_str(), compiled.frame_line(frame)),
+                ("Main.after", line),
+                "{tier:?} {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_machine_without_code_to_stop_in_is_refused() {
     let own_step = "module Main exposing (step)
 
-step : Int -> Int -> Int
-let step state input = state + input
+import Machine exposing (Decision(..), Refusal(..))
+
+step : Int -> Int -> Decision Int Int Int
+let step state input = if input > 0 then Accepted (state + input) [] else Rejected (Denied input)
 ";
     let decides = Err("no code in `Main` decides the steps of a machine".to_owned());
     let mut plain = session(&compile(own_step), ExecutionTier::Reference);
@@ -326,6 +486,9 @@ let step state input = state + input
 
     for function in compiled.program.debug.functions.values_mut() {
         function.result = None;
+    }
+    for local in compiled.program.debug.locals.values_mut() {
+        local.ty = None;
     }
     let mut untyped = session(&compiled, ExecutionTier::Reference);
     assert!(

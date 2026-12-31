@@ -190,3 +190,56 @@ fn a_machine_breakpoint_survives_a_reload_or_is_reported_dropped() {
     engine.shutdown().expect("no leaked VM roots");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A module whose value keeps the code of the machine it was made from, as
+/// one that shows the machine to a page does.
+const USE: &str = "module Shop.Use exposing (machine, pull)
+
+import Machine
+import Shop.Door as Door
+
+machine : Machine.Model Door.State Door.Event Door.Command Door.Reason Door.View
+let machine = Machine.map_view identity Door.model
+
+pull : Int -> Bool
+let pull n = match Door.step Door.initial (Door.Pull n) with
+  | Machine.Accepted _ _ -> true
+  | Machine.Rejected _ -> false
+";
+
+#[test]
+fn a_machine_breakpoint_follows_a_reload_while_a_value_holds_old_code() {
+    let exposed = "State, Command, Reason, View, initial, model, step";
+    let door = DOOR.replace("initial, step", exposed);
+    let (dir, mut engine) = project("machine-held", &door);
+    fs::write(dir.join("src/Shop/Use.fl"), USE).expect("write Use.fl");
+    ok(&mut engine, "import Shop.Use as Use");
+    ok(&mut engine, "import Shop.Door as Door");
+    ok(&mut engine, "let held = Door.step");
+    ok(&mut engine, ":break machine Shop.Door refused");
+    // The reason at the one stop of the phrase, and what the phrase gives.
+    let refusal = |engine: &mut VmReplEngine, phrase: &str| {
+        let stop = ok(engine, phrase);
+        let reason = stop
+            .lines()
+            .find_map(|line| line.strip_prefix("  refused "));
+        (reason.unwrap_or(&stop).to_owned(), ok(engine, ":continue"))
+    };
+    let refused = |reason: &str| (reason.to_owned(), "false : Bool".to_owned());
+    assert_eq!(refusal(&mut engine, "Use.pull 2"), refused("Denied Stuck"));
+
+    write(&dir, &door.replace("when n > 1 ->", "when n > 2 ->"));
+    let outcome = engine.reload(ReloadMode::HotSwap);
+    assert!(
+        matches!(outcome, ReloadOutcome::HotSwapped { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(refusal(&mut engine, "Use.pull 2"), refused("GuardFailed"));
+    let (reason, _) = refusal(&mut engine, "held Door.initial (Door.Pull 2)");
+    assert_eq!(reason, "Denied Stuck", "the code it holds");
+    ok(&mut engine, ":delete 1");
+    ok(&mut engine, ":break machine Shop.Door refused");
+    assert_eq!(refusal(&mut engine, "Use.pull 2"), refused("GuardFailed"));
+    engine.shutdown().expect("no leaked VM roots");
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -19,7 +19,7 @@ use crate::heap::{Error, Heap};
 
 pub use frames::{DebugContinuation, DebugFrame, DebugHandler, DebugSnapshot, DebugValue};
 pub use frames::{FrameNames, preview};
-pub use machine::{Decider, Decision, FrameValue, InputKind, MachineState, MachineStep};
+pub use machine::{Decision, FrameValue, InputKind, MachineCode, MachineState, MachineStep};
 pub use run::{Armed, DebugRun, Site, SourceLines};
 
 /// A breakpoint's identity in its session.

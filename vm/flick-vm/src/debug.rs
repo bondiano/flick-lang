@@ -5,7 +5,7 @@ pub mod repl;
 
 pub use flick_vm_core::debug::{
     Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugContinuation, DebugFrame, DebugHandler,
-    DebugRun, DebugSnapshot, DebugValue, Decider, Decision, FrameNames, InputKind, MachineState,
-    MachineStep, Site, SourceLines, StepMode, StopReason, next_span, preview, raised_defect,
-    report, show_type,
+    DebugRun, DebugSnapshot, DebugValue, Decision, FrameNames, FrameValue, InputKind, MachineCode,
+    MachineState, MachineStep, Site, SourceLines, StepMode, StopReason, next_span, preview,
+    raised_defect, report, show_type,
 };

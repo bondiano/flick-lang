@@ -7,7 +7,7 @@ use std::sync::Arc;
 use flick_core::ir::memory::{DebugFunctionKind, Name, Program};
 
 use crate::debug::{
-    Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugRun, Decider, SourceLines, StepMode,
+    Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugRun, MachineCode, SourceLines, StepMode,
     StopReason,
 };
 
@@ -109,8 +109,7 @@ impl Debugger {
                     },
                     BreakpointSpec::Machine { module, refused } => Armed::Machine {
                         id,
-                        module: module.clone(),
-                        decider: Decider::of(program, module).ok()?,
+                        code: MachineCode::of(program, module).ok()?,
                         refused: *refused,
                     },
                 })
@@ -168,7 +167,7 @@ impl VmSession {
             }
             BreakpointSpec::Operation { .. } => None,
             BreakpointSpec::Machine { module, .. } => {
-                Decider::of(program, module)?;
+                MachineCode::of(program, module)?;
                 None
             }
         };

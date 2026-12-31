@@ -102,3 +102,8 @@ The VM part of the [changelog](CHANGELOG.md).
   with its fields side by side no longer damages the heap in native code. The
   program could stop with a memory error or hang. These lists are new in 0.6, so
   no release has this error.
+- Rust hosts can set a breakpoint on the steps of a `machine` block with
+  `BreakpointSpec::Machine`, and get each step as data in `StopReason::Machine`.
+  Both are new variants, which an exhaustive `match` has to name.
+- In the debugger, `:next` and `:finish` stay in the fiber where they began
+  until it ends. Before, they could stop in another one.

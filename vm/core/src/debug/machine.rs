@@ -5,21 +5,18 @@
 //! block generates, `State -> input -> decision`. A stop shows what that call
 //! got and gave, read from its frame.
 
-use flick_core::ir::memory::{
-    CodeId, DebugFunctionKind, Exit, Instruction, MemorySpan, Name, Operation, Program,
-};
+mod code;
+
+use flick_core::ir::memory::{MemorySpan, Name};
 use flick_core::repl::{PrintOptions, PrintableValue, format_printable};
+
+pub use code::MachineCode;
 
 use super::{Armed, BreakpointId, Site, StopReason, preview};
 
 /// The value of a block, whose type has the label `machine`: how tools name
 /// it. Its code runs in no step, so the program may lack it.
 const MACHINE: &str = "State$machine";
-
-/// The functions of a block that decide a step, as `plugins/machine` names
-/// them, the one that calls the others first. The label is on the value
-/// above and does not lead to them.
-const DECIDERS: [&str; 3] = ["State$select", "State$decide", "step"];
 
 const MAX_VALUE_CHARS: usize = 120;
 
@@ -53,6 +50,8 @@ pub enum Decision {
     Refused {
         reason: String,
     },
+    /// The debugger cannot read the value.
+    Unreadable,
 }
 
 /// One step of a machine at a stop, its values in Flick syntax.
@@ -82,62 +81,6 @@ pub enum FrameValue {
     Argument,
     /// What the frame returns.
     Returned,
-}
-
-/// The code that decides the steps of a machine once it has both arguments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Decider {
-    pub code: CodeId,
-    /// Which capture is the state.
-    state: Option<usize>,
-}
-
-impl Decider {
-    /// The decider of the block in `module`, which has at most one.
-    ///
-    /// # Errors
-    /// `program` has no such code, or no debug names for `module`.
-    pub fn of(program: &Program, module: &str) -> Result<Self, String> {
-        let functions = &program.debug.functions;
-        if !functions.values().any(|f| f.name.module == module)
-            && program.globals.iter().any(|g| g.name.module == module)
-        {
-            return Err(format!("the code of `{module}` has no debug names"));
-        }
-        // `step` may be any function where there is no block. The compiler in
-        // the browser keeps no types to tell by.
-        let decides = |ty: &str| ty.contains("-> Machine.");
-        (DECIDERS.iter())
-            .find_map(|decider| {
-                functions.iter().find(|(_, function)| {
-                    function.kind == DebugFunctionKind::Entry
-                        && function.name.module == module
-                        && function.name.name == *decider
-                        && function.result.as_deref().is_none_or(decides)
-                })
-            })
-            .and_then(|(code, _)| Self::applied(program, *code))
-            .ok_or_else(|| format!("no code in `{module}` decides the steps of a machine"))
-    }
-
-    /// The closure `entry` returns for its first argument, the state.
-    fn applied(program: &Program, entry: CodeId) -> Option<Self> {
-        let function = program.functions.get(&entry)?;
-        let Exit::Return(result) = &function.body.exit else {
-            return None;
-        };
-        let state = function.params.get(1)?;
-        (function.body.instructions.iter()).find_map(|instruction| match instruction {
-            Instruction::Let {
-                binding,
-                value: Operation::Closure { code, captures },
-            } if binding == result => Some(Self {
-                code: *code,
-                state: captures.iter().position(|captured| captured == state),
-            }),
-            _ => None,
-        })
-    }
 }
 
 /// A step that has begun and not returned.
@@ -207,18 +150,18 @@ impl Steps {
         if !site.returning || !(self.0.iter()).any(|p| p.ends_at(site)) {
             return None;
         }
-        let decision = read(FrameValue::Returned).and_then(|value| Decision::read(&value));
-        let refused = matches!(decision, Some(Decision::Refused { .. }));
+        let decision = Decision::read(&read_or_unavailable(&read, FrameValue::Returned));
+        let accepted = matches!(decision, Decision::Accepted { .. });
         // No rule was for an input that is unhandled or came to a terminal state.
-        let ruled = !matches!(&decision, Some(Decision::Refused { reason })
+        let ruled = !matches!(&decision, Decision::Refused { reason }
             if reason == "Unhandled" || reason == "Terminal");
         let ended: Vec<_> = self.0.extract_if(.., |p| p.ends_at(site)).collect();
-        let at = ended.into_iter().find(|p| refused || !p.refused)?;
+        let at = ended.into_iter().find(|p| !(accepted && p.refused))?;
         Some(StopReason::Machine {
             breakpoint: at.breakpoint,
             step: Box::new(MachineStep {
                 rule: at.step.rule.filter(|_| ruled),
-                decision: Some(decision?),
+                decision: Some(decision),
                 ..at.step
             }),
         })
@@ -232,23 +175,18 @@ impl Steps {
     ) -> Option<StopReason> {
         let mut first = None;
         for armed in armed {
-            let Armed::Machine {
-                id,
-                module,
-                decider,
-                refused,
-            } = armed
-            else {
+            let Armed::Machine { id, code, refused } = armed else {
                 continue;
             };
-            if decider.code != site.code {
+            let Some(decider) = code.decider(site.code) else {
                 continue;
-            }
-            let input = read(FrameValue::Argument)?;
+            };
+            let input = read_or_unavailable(&read, FrameValue::Argument);
             let (kind, input) = asked(&input);
-            let state = decider.state.map(FrameValue::Capture).and_then(&read);
+            let state =
+                (decider.state).map(|index| read_or_unavailable(&read, FrameValue::Capture(index)));
             let step = MachineStep {
-                machine: Name::new(module, MACHINE),
+                machine: Name::new(code.module(), MACHINE),
                 kind,
                 input: shown(input),
                 state: state.as_ref().map(MachineState::read),
@@ -279,6 +217,13 @@ impl Pending {
     fn ends_at(&self, site: &Site<'_>) -> bool {
         self.fiber == site.fiber && self.depth == site.depth
     }
+}
+
+fn read_or_unavailable(
+    read: impl Fn(FrameValue) -> Option<PrintableValue>,
+    value: FrameValue,
+) -> PrintableValue {
+    read(value).unwrap_or_else(|| PrintableValue::Opaque("unavailable".to_owned()))
 }
 
 fn shown(value: &PrintableValue) -> String {
@@ -336,12 +281,12 @@ impl MachineState {
 
 impl Decision {
     /// Reads a `Machine.Decision`, or the `Machine.Move` around one.
-    fn read(value: &PrintableValue) -> Option<Self> {
+    fn read(value: &PrintableValue) -> Self {
         let PrintableValue::Constructor { name, fields } = value else {
-            return None;
+            return Self::Unreadable;
         };
-        Some(match (name.as_str(), fields.as_slice()) {
-            ("Moved", [decision, more]) => match Self::read(decision)? {
+        match (name.as_str(), fields.as_slice()) {
+            ("Moved", [decision, more]) => match Self::read(decision) {
                 Self::Accepted {
                     state, commands, ..
                 } => Self::Accepted {
@@ -349,9 +294,9 @@ impl Decision {
                     commands,
                     raised: shown_items(more),
                 },
-                refused @ Self::Refused { .. } => refused,
+                other => other,
             },
-            ("Passed", [decision]) => Self::read(decision)?,
+            ("Passed", [decision]) => Self::read(decision),
             ("Accepted", [state, commands]) => Self::Accepted {
                 state: MachineState::read(state),
                 commands: shown_items(commands),
@@ -360,8 +305,8 @@ impl Decision {
             ("Rejected", [reason]) => Self::Refused {
                 reason: shown(reason),
             },
-            _ => return None,
-        })
+            _ => Self::Unreadable,
+        }
     }
 }
 
@@ -400,6 +345,7 @@ impl MachineStep {
                 }
             }
             Some(Decision::Refused { reason }) => lines.push(format!("  refused {reason}")),
+            Some(Decision::Unreadable) => lines.push("  decided <unavailable>".to_owned()),
         }
         lines.extend(rule.map(|rule| format!("  by the rule at {rule}")));
         lines
@@ -408,6 +354,11 @@ impl MachineStep {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use flick_core::ir::memory::CodeId;
+
+    use super::super::{DebugRun, StepMode};
     use super::*;
 
     const STEP: CodeId = 7;
@@ -443,11 +394,7 @@ mod tests {
     fn stops(steps: &mut Steps, site: &Site<'_>) -> bool {
         let armed = [Armed::Machine {
             id: 1,
-            module: "Main".to_owned(),
-            decider: Decider {
-                code: STEP,
-                state: None,
-            },
+            code: MachineCode::for_tests(STEP, Vec::new()),
             refused: true,
         }];
         let read = |value| {
@@ -476,6 +423,65 @@ mod tests {
             "a tail call returns for the step"
         );
         assert!(!stops(&mut steps, &site(1, 2, 9, false, true)), "once");
+    }
+
+    #[test]
+    fn a_value_the_debugger_cannot_read_hides_no_stop() {
+        let armed = [1, 2].map(|id| Armed::Machine {
+            id,
+            code: MachineCode::for_tests(STEP, Vec::new()),
+            refused: id == 1,
+        });
+        let mut steps = Steps::default();
+        let mut stop = |entry| {
+            let site = site(1, 2, STEP, entry, !entry);
+            match steps.before(&armed, &site, None, |_| None) {
+                Some(StopReason::Machine { breakpoint, step }) => {
+                    (breakpoint, step.describe(None, None))
+                }
+                other => panic!("a stop: {other:?}"),
+            }
+        };
+        let before = ["before a step of Main", "  event <unavailable>"];
+        assert_eq!(stop(true), (2, before.map(str::to_owned).to_vec()));
+        let (breakpoint, after) = stop(false);
+        assert_eq!(breakpoint, 1, "it may be a refusal");
+        assert_eq!(after[2..], ["  decided <unavailable>"]);
+    }
+
+    #[test]
+    fn a_step_from_a_decision_passes_the_machine_package() {
+        const LIBRARY: CodeId = 5;
+        let at = |fiber, depth, code, entry, returning| Site {
+            span: (code != STEP).then_some(MemorySpan {
+                file: 0,
+                start: code,
+                end: code + 1,
+            }),
+            ..site(fiber, depth, code, entry, returning)
+        };
+        // The package returns to the code that asked, or its fiber ends.
+        for (caller, next) in [
+            (1, at(1, 1, 4, false, false)),
+            (0, at(2, 1, 6, true, false)),
+        ] {
+            let mut run = DebugRun::default();
+            let armed = Armed::Machine {
+                id: 1,
+                code: MachineCode::for_tests(STEP, vec![LIBRARY]),
+                refused: false,
+            };
+            run.arm(vec![armed], false, Arc::default());
+            let mut stops = |site: &Site<'_>| run.before(site, |_| false, |_| None);
+            assert!(stops(&at(1, caller + 2, STEP, true, false)));
+            assert!(stops(&at(1, caller + 2, STEP, false, true)));
+            run.resume(StepMode::Over);
+            let mut stops = |site: &Site<'_>| run.before(site, |_| false, |_| None);
+            assert!(!stops(&at(1, caller + 1, LIBRARY, false, false)));
+            assert!(!stops(&at(1, caller + 2, 9, true, true)), "what it calls");
+            assert!(!stops(&at(1, caller + 1, LIBRARY, false, true)));
+            assert!(stops(&next));
+        }
     }
 
     #[test]
