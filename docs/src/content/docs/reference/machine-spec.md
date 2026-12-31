@@ -756,8 +756,10 @@ spec TimedRules for Upload {
   the client looks. Without one of them the client may wait for ever.
 - A timer that is due after `horizon` never goes off, and a client that reads the
   time sees only the `moments` and the times at which a timer is due. What was
-  `verified` is so for these runs. It is so for all runs when no timer can be due
-  after `horizon` and the client decides nothing by the time that it reads.
+  `verified` is so for these runs and no others.
+- Whatever else happens, happens at one of these times too. An answer that comes
+  between two deadlines, and sets a timer or cancels one, is tried only when
+  `moments` has a time there.
 
 Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
 are in the actions, so `flick spec replay` goes through the same ones.
