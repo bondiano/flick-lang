@@ -16,6 +16,9 @@ use crate::term::{Place, Term, Unsupported};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outline {
+    /// The name of the block. A machine written by hand has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Each before those inside it.
     pub states: Vec<State>,
     pub rules: Vec<Rule>,
@@ -107,7 +110,11 @@ impl Outline {
             let rules = all(&parts.clone().field("rules"), |rule| {
                 Rule::new(rule, &channel)
             })?;
-            Some(Outline { states, rules })
+            Some(Outline {
+                name: Some(string(parts, "name")?),
+                states,
+                rules,
+            })
         };
         read().ok_or_else(|| missing("states and rules of another shape", Some(at)))
     }

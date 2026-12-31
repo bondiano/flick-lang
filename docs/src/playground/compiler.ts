@@ -44,9 +44,13 @@ const createSlot = (): ChannelSlot => ({
   pending: new Map<number, Pending>(),
 });
 
-const channels: Record<CompilerChannel, ChannelSlot> = {
+/** The reader of machines is a worker beside the compilers, with a queue of its own. */
+type Slot = CompilerChannel | "machines";
+
+const channels: Record<Slot, ChannelSlot> = {
   main: createSlot(),
   release: createSlot(),
+  machines: createSlot(),
 };
 
 let activeChannel: CompilerChannel = "main";
@@ -188,15 +192,16 @@ const dispatch = (slot: ChannelSlot, worker: Worker): void => {
   }
 };
 
-const spawnWorker = (channel: CompilerChannel): Worker =>
-  channel === "release"
-    ? new Worker(new URL("./release-compiler.worker.ts", import.meta.url), { type: "module" })
-    : new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
+const SPAWN: Readonly<Record<Slot, () => Worker>> = {
+  main: () => new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" }),
+  release: () => new Worker(new URL("./release-compiler.worker.ts", import.meta.url), { type: "module" }),
+  machines: () => new Worker(new URL("./machines.worker.ts", import.meta.url), { type: "module" }),
+};
 
-const instance = (channel: CompilerChannel): Worker => {
+const instance = (channel: Slot): Worker => {
   const slot = channels[channel];
   if (slot.worker !== undefined) return slot.worker;
-  const worker = spawnWorker(channel);
+  const worker = SPAWN[channel]();
   slot.worker = worker;
   worker.onmessage = (event: MessageEvent<Reply | BackendPortRequest>) => {
     if (slot.worker !== worker) return;
@@ -212,12 +217,12 @@ const instance = (channel: CompilerChannel): Worker => {
       dispatch(slot, worker);
     }
   };
-  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message));
+  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message || "Its worker could not be loaded"));
   worker.onmessageerror = () => fail(slot, worker, new Error("The compiler returned an unreadable message"));
   return worker;
 };
 
-const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: AbortSignal, path = project.active): Promise<T> => {
+const requestOn = <T>(channel: Slot, operation: Operation, signal?: AbortSignal, path = project.active): Promise<T> => {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
   const slot = channels[channel];
   let worker: Worker;
@@ -376,6 +381,10 @@ export const codeActions = (source: string, from: number, to: number, signal?: A
 /** `source` formatted, or the same text when it does not parse. */
 export const formatSource = async (source: string): Promise<string> =>
   (await request<{ readonly text?: string }>({ action: "format", source })).text ?? source;
+
+/** The state machines of `source` and of what it imports, as the JSON that `flick inspect` writes. */
+export const machines = (source: string, signal: AbortSignal): Promise<string> =>
+  requestOn<string>("machines", { action: "machines", source }, signal);
 
 const EXPLAIN_SPELLING: Readonly<Record<string, string>> = {
   "E-AWAITABLE-MISSING": "E021",

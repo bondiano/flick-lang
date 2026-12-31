@@ -1798,6 +1798,7 @@ dependencies = [
  "flick-core",
  "flick-ir",
  "flick-plugin",
+ "flick-plugin-machine",
  "flick-plugin-ui",
  "serde",
  "serde_json",

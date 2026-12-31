@@ -40,8 +40,11 @@ enum Code<'a> {
     Con(Con, usize),
 }
 
+/// Gives a module by its name.
+type Modules<'a> = dyn Fn(&str) -> Option<&'a Module> + 'a;
+
 pub struct Reader<'a> {
-    modules: BTreeMap<&'a str, &'a Module>,
+    modules: Box<Modules<'a>>,
     functions: Vec<Function<'a>>,
     /// The bodies being read, by their address, with the numbers each got.
     running: Vec<(*const Expr, Vec<Option<i32>>)>,
@@ -55,9 +58,10 @@ pub struct Reader<'a> {
 type Bound = Vec<(String, Term)>;
 
 impl<'a> Reader<'a> {
-    pub fn new(modules: impl IntoIterator<Item = &'a Module>) -> Self {
+    /// Reads code of the modules that `modules` gives by their names.
+    pub fn new(modules: impl Fn(&str) -> Option<&'a Module> + 'a) -> Self {
         Self {
-            modules: modules.into_iter().map(|m| (m.name.as_str(), m)).collect(),
+            modules: Box::new(modules),
             functions: Vec::new(),
             running: Vec::new(),
             fuel: FUEL,
@@ -67,7 +71,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn module(&self, name: &str) -> Option<&'a Module> {
-        self.modules.get(name).copied()
+        (self.modules)(name)
     }
 
     pub fn declaration(&self, module: &str, ty: &str) -> Option<&'a TypeDecl> {

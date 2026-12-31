@@ -75,7 +75,7 @@ impl Checker<'_> {
                 }
             }
             _ => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 let type_args = match self.env.value(entity) {
                     Some(scheme) if !self.skip_ir_types => self.with_hidden_args(scheme, type_args),
                     _ => type_args,

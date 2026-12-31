@@ -84,7 +84,13 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   tells itself. `flick spec`
   [checks one](docs/src/content/docs/reference/machine-spec.md) by scenarios
   and invariants, and `Machine.Inspect` tells why an event was decided so.
+  The playground and VS Code draw
+  [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
+  where a picked rule is picked in the source as well.
   `.iface` is version 61.
+- On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
+  Before, such a codec stopped the program.
+- `Ui` draws `text` in an SVG picture.
 - A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows

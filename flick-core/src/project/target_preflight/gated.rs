@@ -109,6 +109,7 @@ impl GatedTable {
 
 /// Whether `effect` (`Module.Service`) is one of the default gated services
 /// and, if so, its short name.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn gated_service(effect: &str) -> Option<&str> {
     let name = effect.rsplit('.').next()?;
     DEFAULT_GATED.iter().copied().find(|&gated| gated == name)
@@ -129,6 +130,7 @@ pub fn handles(environment: &BackendEnvironment, name: &str) -> bool {
 
 /// Std root-handler symbols corresponding to the handled service names.
 /// `Db` is gated in source checks but has no fixed std handler symbol.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn std_root_handlers_for<'a>(
     services: impl IntoIterator<Item = &'a str>,
 ) -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
@@ -149,6 +151,7 @@ pub fn std_root_handlers_for<'a>(
 
 /// Std root-handler symbols declared for an environment that hosts them.
 /// `Db` is gated in source checks but has no fixed std handler symbol.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn std_root_handlers(
     environment: &BackendEnvironment,
 ) -> Vec<(&'static str, &'static str, &'static str, &'static str)> {

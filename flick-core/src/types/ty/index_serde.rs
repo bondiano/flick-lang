@@ -108,18 +108,18 @@ impl<'de> Deserialize<'de> for Index {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn span_text([s, e]: [u32; 2]) -> Type {
     Type::Symbol(format!("{s}:{e}"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn read_span_text(t: &Type) -> Option<[u32; 2]> {
     let (s, e) = symbol(t)?.split_once(':')?;
     Some([s.parse().ok()?, e.parse().ok()?])
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn body(b: &Body) -> Type {
     if b.at.is_none() && b.branches.is_empty() {
         form("Body", [all(&b.params, pat), term(&b.term)])
@@ -130,7 +130,7 @@ fn body(b: &Body) -> Type {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 fn body(b: &Body) -> Type {
     form("Body", [all(&b.params, pat), term(&b.term)])
 }
@@ -239,7 +239,7 @@ fn many<T>(t: &Type, f: impl Fn(&Type) -> Option<T>) -> Option<Vec<T>> {
     items(t)?.iter().map(f).collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn read_body(t: &Type) -> Option<Body> {
     let (tag, args) = parts(t)?;
     match (tag, &args[..]) {
@@ -265,7 +265,7 @@ fn read_body(t: &Type) -> Option<Body> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 fn read_body(t: &Type) -> Option<Body> {
     let (tag, args) = parts(t)?;
     match (tag, &args[..]) {

@@ -110,7 +110,7 @@ impl Checking<'_> {
             })
             .filter_map(|argument| Self::argument_interface(argument, lookup, contracts))
             .collect();
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        #[cfg_attr(slim, allow(unused_mut))]
         let ((mut checked, mut typing), check_elapsed) = timed(|| {
             types::check_typed_with_static_context(
                 &module,
@@ -122,9 +122,9 @@ impl Checking<'_> {
                     max_params_by_function: read.max_params_by_function,
                     dictionaries: &local_dictionaries,
                     witnesses: &witnesses,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     ir_lookup: Some(lookup),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     module_file: Some(&|name| self.by_name.get(name).map(|&i| self.modules[i].file)),
                     expansion: loaded.expansion.as_deref(),
                     skip_ir_types: !self.lower
@@ -206,15 +206,15 @@ impl Checking<'_> {
         let whole = clean && !self.unloaded.contains(&loaded.file);
         let mut proofs = Vec::new();
         let mut checked_contracts = Vec::new();
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         let mut proof_evidence = Vec::new();
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         let mut evidence = self.observe_proofs.then_some(&mut proof_evidence);
-        #[cfg(all(not(feature = "ide"), not(target_arch = "wasm32")))]
+        #[cfg(all(not(feature = "ide"), not(slim)))]
         let mut evidence = None;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let recovering_proofs = evidence.is_some() && !typing.proofs.is_empty();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let recovering_proofs = false;
         let proof_reads = self.proof_recorder(loaded);
         if whole || recovering_proofs {
@@ -244,7 +244,7 @@ impl Checking<'_> {
                         .map_or(&[], Vec::as_slice)
                 },
             };
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let search = self
                 .cache
                 .and_then(|cache| cache.proof_search(&loaded.path));
@@ -258,11 +258,11 @@ impl Checking<'_> {
                     &module,
                     &typing,
                     &run,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     evidence.take(),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     self.project.is_some_and(|p| p.config.unused_proof_premises),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     search,
                     proof_reads.as_ref().map(|_| &record as &_),
                 );
@@ -271,7 +271,7 @@ impl Checking<'_> {
                 let certified = self.certificate_uses(loaded, &typing, lookup, contracts);
                 diagnostics.extend(ir::replay_certificates(&certified, &run));
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             if !whole && let Some(evidence) = evidence {
                 ir::observe_proofs(&module, &typing, &run, &diagnostics, evidence, search);
             }
@@ -284,7 +284,7 @@ impl Checking<'_> {
                 }
             }
         }
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         {
             typing.proof_evidence = proof_evidence;
         }
@@ -299,7 +299,7 @@ impl Checking<'_> {
             &mut declarations,
             &mut diagnostics,
         );
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         typing.clear_ir_types();
         if let Some(ir) = &mut ir {
             for scope in self

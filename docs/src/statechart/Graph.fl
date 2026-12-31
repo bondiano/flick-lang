@@ -1,0 +1,319 @@
+/// The state machines that the compiler reads from a file, as the browser
+/// build and the language server give them.
+module Graph exposing (
+  Accepted,
+  Ask(..),
+  Drawing,
+  Graph,
+  Named,
+  Place,
+  Range,
+  Reply,
+  Rule,
+  RulePlace,
+  Source,
+  State,
+  Target(..),
+  Transition,
+  Unread,
+  ask_name,
+  read,
+  title,
+)
+
+import Codec
+import Flick.Defect exposing (defect)
+import Json
+import Option
+import Result
+import Schema
+
+/// A command that a rule asks for, or an event of its own that it raises.
+type Ask = Emit String | Raise String
+  deriving Eq, Schema
+
+type Target = Stay | Enter String | Reenter String | Reject
+  deriving Eq, Schema
+
+type alias State = {
+  /// With the states around it, `Open.Dirty`.
+  name : String
+  parent : Option String
+  initial : Bool
+  terminal : Bool
+  entry : List Ask
+  exit : List Ask
+} deriving Schema
+
+type alias Rule = {
+  id : String
+  state : String
+  /// `event`, `completion` or `internal`.
+  channel : String
+  input : String
+  /// Whether it has a condition.
+  guarded : Bool
+  target : Target
+  asks : List Ask
+} deriving Schema
+
+/// An input, a command or a reason, with the types of what it holds.
+type alias Named = { name : String; of : Option String; holds : List String }
+  deriving Schema
+
+type alias Accepted = { to : String; commands : Option (List String) }
+  deriving Schema
+
+type alias Transition = {
+  id : String
+  leaves : String
+  channel : String
+  input : String
+  accepted : List Accepted
+  rejected : List String
+  unsupported : List String
+} deriving Schema
+
+type alias Graph = {
+  version : Int
+  name : Option String
+  start : Option String
+  states : List State
+  events : List Named
+  completions : List Named
+  internal : List Named
+  commands : List Named
+  reasons : List Named
+  rules : List Rule
+  transitions : List Transition
+} deriving Schema
+
+/// Lines and UTF-16 units, both from zero.
+type alias Place = { line : Int; character : Int }
+  deriving Schema
+
+type alias Range = { start : Place; end : Place }
+  deriving Schema
+
+type alias RulePlace = { start : Place; end : Place; condition : Option Range }
+  deriving Schema
+
+type alias Source = {
+  file : String
+  states : List (String, Range)
+  rules : List (String, RulePlace)
+} deriving Schema
+
+/// Code that no tool can describe.
+type alias Unread = { what : String; at : Option Range }
+  deriving Schema
+
+type alias Drawing = {
+  module_name : String
+  name : String
+  digest : Option String
+  graph : Option Graph
+  source : Option Source
+  unsupported : Option Unread
+} deriving Schema
+
+/// `errors` tells a program that does not check, whose machines nobody knows,
+/// from one that declares none, and `elsewhere` that this file has no error.
+type alias Reply = { errors : Bool; elsewhere : Bool; machines : List Drawing }
+  deriving Schema
+
+/// The one version of a graph that this view reads.
+readable : Int
+let readable = 1
+
+invalid : String -> Result SchemaError a
+let invalid message = Err (SchemaError [{ path = "(root)"; message }])
+
+/// A view reads and never writes, so what it has read has no wire form.
+unwritten : a -> b
+let unwritten _ = defect "a view does not write a graph"
+
+entries : Json -> Result SchemaError (List (String, String))
+let entries wire = Codec.decode_result (Codec.entries String.json) (Json.to_unknown wire)
+
+ask_of : List (String, String) -> Result SchemaError Ask
+let ask_of = fun
+  | [("emit", name)] -> Ok (Emit name)
+  | [("raise", name)] -> Ok (Raise name)
+  | _ -> invalid "neither `emit` nor `raise`"
+
+target_of : Json -> Result SchemaError Target
+let target_of wire =
+  match Json.stringify wire with
+  | "\"stay\"" -> Ok Stay
+  | "\"reject\"" -> Ok Reject
+  | _ ->
+    match entries wire with
+    | Ok [("enter", state)] -> Ok (Enter state)
+    | Ok [("reenter", state)] -> Ok (Reenter state)
+    | _ -> invalid "no target of a rule"
+
+asks_json : PureCodec Json (List Ask)
+let asks_json = Codec.list (Codec.transform_result ask_of unwritten (Codec.entries String.json))
+
+empty : Unit -> List a
+let empty () = []
+
+no : Unit -> Bool
+let no () = false
+
+state_json : PureCodec Json State
+let state_json =
+  codec State.schema {
+    name = field "name" String.json
+    parent = optional_field "parent" String.json
+    initial = field "initial" Codec.bool |> on_missing no
+    terminal = field "terminal" Codec.bool |> on_missing no
+    entry = field "entry" asks_json |> on_missing empty
+    exit = field "exit" asks_json |> on_missing empty
+  }
+  |> ignore_extra_fields
+
+rule_json : PureCodec Json Rule
+let rule_json =
+  codec Rule.schema {
+    id = field "id" String.json
+    state = field "state" String.json
+    channel = field "channel" String.json
+    input = field "input" String.json
+    guarded = field "when" Codec.bool |> on_missing no
+    target = field "target" (Codec.transform_result target_of unwritten Json.json)
+    asks = field "asks" asks_json |> on_missing empty
+  }
+  |> ignore_extra_fields
+
+named_json : PureCodec Json (List Named)
+let named_json =
+  codec Named.schema {
+    name = field "name" String.json
+    of = optional_field "of" String.json
+    holds = field "holds" (Codec.list String.json) |> on_missing empty
+  }
+  |> ignore_extra_fields
+  |> Codec.list
+
+accepted_json : PureCodec Json Accepted
+let accepted_json =
+  codec Accepted.schema {
+    to = field "to" String.json
+    commands = optional_field "commands" (Codec.list String.json)
+  }
+  |> ignore_extra_fields
+
+transition_json : PureCodec Json Transition
+let transition_json =
+  codec Transition.schema {
+    id = field "id" String.json
+    leaves = field "from" String.json
+    channel = field "channel" String.json
+    input = field "input" String.json
+    accepted = field "accepted" (Codec.list accepted_json) |> on_missing empty
+    rejected = field "rejected" (Codec.list String.json) |> on_missing empty
+    unsupported = field "unsupported" (Codec.list String.json) |> on_missing empty
+  }
+  |> ignore_extra_fields
+
+other_version : String
+let other_version = "a graph of another version than \{readable}, which this view reads"
+
+graph_json : PureCodec Json Graph
+let graph_json =
+  codec Graph.schema {
+    version = field "version" (Codec.check (== readable) other_version Int.json)
+    name = optional_field "name" String.json
+    start = optional_field "start" String.json
+    states = field "states" (Codec.list state_json)
+    events = field "events" named_json |> on_missing empty
+    completions = field "completions" named_json |> on_missing empty
+    internal = field "internal" named_json |> on_missing empty
+    commands = field "commands" named_json |> on_missing empty
+    reasons = field "reasons" named_json |> on_missing empty
+    rules = field "rules" (Codec.list rule_json) |> on_missing empty
+    transitions = field "transitions" (Codec.list transition_json) |> on_missing empty
+  }
+  |> ignore_extra_fields
+
+place_json : PureCodec Json Place
+let place_json =
+  codec Place.schema {
+    line = field "line" Int.json
+    character = field "character" Int.json
+  }
+  |> ignore_extra_fields
+
+range_json : PureCodec Json Range
+let range_json = codec Range.schema { start = field "start" place_json; end = field "end" place_json }
+
+rule_place_json : PureCodec Json RulePlace
+let rule_place_json =
+  codec RulePlace.schema {
+    start = field "start" place_json
+    end = field "end" place_json
+    condition = optional_field "when" range_json
+  }
+  |> ignore_extra_fields
+
+source_json : PureCodec Json Source
+let source_json =
+  codec Source.schema {
+    file = field "file" String.json
+    states = field "states" (Codec.entries range_json)
+    rules = field "rules" (Codec.entries rule_place_json)
+  }
+  |> ignore_extra_fields
+
+unread_json : PureCodec Json Unread
+let unread_json =
+  codec Unread.schema {
+    what = field "what" String.json
+    at = optional_field "at" range_json
+  }
+  |> ignore_extra_fields
+
+drawing_json : PureCodec Json Drawing
+let drawing_json =
+  codec Drawing.schema {
+    module_name = field "module" String.json
+    name = field "name" String.json
+    digest = optional_field "digest" String.json
+    graph = optional_field "graph" graph_json
+    source = optional_field "source" source_json
+    unsupported = optional_field "unsupported" unread_json
+  }
+  |> ignore_extra_fields
+
+reply_json : PureCodec Json Reply
+let reply_json =
+  codec Reply.schema {
+    errors = field "errors" Codec.bool
+    elsewhere = field "elsewhere" Codec.bool
+    machines = field "machines" (Codec.list drawing_json)
+  }
+  |> ignore_extra_fields
+
+first_issue : SchemaError -> String
+let first_issue = fun
+  | SchemaError [issue, ..._] -> "\{issue.path}: \{issue.message}"
+  | SchemaError [] -> "no reason given"
+
+/// Reads the answer of the compiler, or tells the first thing wrong in it.
+read : String -> Result String Reply
+let read text =
+  Json.parse text
+  |> Result.bind (Codec.decode_result reply_json)
+  |> Result.map_err first_issue
+
+ask_name : Ask -> String
+let ask_name = fun
+  | Emit name | Raise name -> name
+
+/// What a reader calls the machine: its block, else its value.
+title : Drawing -> String
+let title drawing =
+  let value = String.split "$" drawing.name |> List.head |> Option.with_default drawing.name
+  drawing.graph |> Option.bind .name |> Option.with_default value

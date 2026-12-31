@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ForeignOwnerPolicy, Owner, Typing};
 use crate::diagnostics::Diagnostic;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::iface::Entity;
 use crate::source::Span;
 use crate::syntax::fields::FieldMode;
@@ -17,7 +17,7 @@ use crate::types::classes::{self, Dict};
 use crate::types::ffi::PendingForeign;
 use crate::types::gadt::branch::as_field_given;
 use crate::types::gadt::row_facts::Equation;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::{Stage, Type};
@@ -26,7 +26,7 @@ use crate::types::ty::{Stage, Type};
 pub type Range = (u32, u32);
 
 /// A pending constructor use before the module is solved: `(range, ctor_entity, kinded_type_args)`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(in crate::types) type PendingConUse = (Range, Entity, Vec<(Kind, Type)>);
 
 #[cfg(feature = "ide")]

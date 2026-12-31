@@ -1,43 +1,59 @@
-// An order's state decides which events are allowed. A rejected event keeps it unchanged.
-// Add an event or a state: the compiler checks that every case is considered.
+// An order's state decides which events are allowed, and a rejected event keeps it unchanged.
+// The Machine tab draws the block: pick a state or an arrow there to see its line here.
 module Main exposing (main)
 
 import Host
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
 import Platform
 
-type State = AwaitingPayment | Paid | Shipped String | Cancelled
-  deriving Show
+machine Order {
+  initial AwaitingPayment
+  state AwaitingPayment | Paid
+  terminal Shipped String | Cancelled
+  event Pay | Ship String | Cancel
+  command SendReceipt | SendParcel String
+  reason PaymentRequired | AlreadyPaid
 
-type Event = Pay | Ship String | Cancel
-  deriving Show
+  on AwaitingPayment + Pay -> Paid emit SendReceipt
+  on AwaitingPayment + Ship _ -> reject PaymentRequired
+  on AwaitingPayment + Cancel -> Cancelled
+  on Paid + Ship tracking -> Shipped tracking emit SendParcel tracking
+  on Paid + Cancel -> Cancelled
+  on Paid + Pay -> reject AlreadyPaid
+  otherwise reject
+}
 
-step : State -> Event -> Result String State
-let step = fun
-  | AwaitingPayment, event ->
-    match event with
-    | Pay -> Ok Paid
-    | Cancel -> Ok Cancelled
-    | Ship _ -> Err "payment required"
-  | Paid, event ->
-    match event with
-    | Ship tracking -> Ok (Shipped tracking)
-    | Cancel -> Ok Cancelled
-    | Pay -> Err "already paid"
-  | Shipped _, _ -> Err "already shipped"
-  | Cancelled, _ -> Err "already cancelled"
+run : Command ->{Host.Console} Unit
+let run = fun
+  | SendReceipt -> Platform.stdout_line "  send a receipt"
+  | SendParcel tracking -> Platform.stdout_line "  send parcel \{tracking}"
 
-apply : State -> Event ->{Host.Console} State
-let apply state event =
+why : Refusal Reason -> String
+let why = fun
+  | Denied PaymentRequired -> "payment required"
+  | Denied AlreadyPaid -> "already paid"
+  | Terminal -> "the order is over"
+  | Unhandled | GuardFailed -> "no rule for it"
+
+apply : State -> (String, Event) ->{Host.Console} State
+let apply state (name, event) =
   match step state event with
-  | Ok next ->
-    Platform.stdout_line "\{show event} -> \{show next}"
+  | Accepted next commands ->
+    Platform.stdout_line "\{name}: accepted"
+    for command <- commands do { run command }
     next
-  | Err reason ->
-    Platform.stdout_line "\{show event} rejected: \{reason}"
+  | Rejected refusal ->
+    Platform.stdout_line "\{name}: rejected, \{why refusal}"
     state
 
 main : Unit ->{Host.Console} Unit
 let main () =
-  let mut state = AwaitingPayment
-  for event <- [Ship "FL-42", Pay, Pay, Ship "FL-42", Cancel] do { state = apply state event }
-  Platform.stdout_line "Final: \{show state}"
+  let mut state = initial
+  let events = [
+    ("Ship", Ship "FL-42"),
+    ("Pay", Pay),
+    ("Pay again", Pay),
+    ("Ship", Ship "FL-42"),
+    ("Cancel", Cancel),
+  ]
+  for event <- events do { state = apply state event }

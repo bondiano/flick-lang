@@ -6,10 +6,10 @@
 use std::collections::BTreeMap;
 use std::{iter, mem};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use flick_backend_support::ownership::reconcile_module_ownership;
 use flick_ir::{Exports, Initialization, Item, ItemKind, Module};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use serde::{Deserialize, Serialize};
 
 use super::Lower;
@@ -24,7 +24,7 @@ use crate::types::{
 
 /// The lowered clauses of one top-level `let` with `@native` overrides.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(Serialize, Deserialize))]
+#[cfg_attr(not(slim), derive(Serialize, Deserialize))]
 pub struct NativeAlternative {
     /// The `when` condition of each clause, in source order.
     pub conditions: Vec<String>,
@@ -149,7 +149,7 @@ pub fn select_native(
             .exports
             .ownership_evidence
             .retain(|ev| !changed_names.iter().any(|n| n == &ev.item));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         reconcile_module_ownership(module);
     }
 }

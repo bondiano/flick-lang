@@ -31,7 +31,7 @@ impl Checker<'_> {
         };
         self.cx.regions.rigid_kinds.push((id, Kind::Region));
         self.cx.regions.storage_blocks.push((id, span));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.typing.scope_skolems.insert(id, node.range());
         self.typing
             .storage_blocks

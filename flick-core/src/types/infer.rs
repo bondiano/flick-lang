@@ -136,8 +136,8 @@ impl<'c> Checker<'c> {
     // check_value recurses once per nesting level, so its rarer shapes live
     // apart: their locals would otherwise widen every level's stack frame
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn check_once_expected(&mut self, node: &Node, target: &Type, expected: &Type) -> Option<Type> {
         if matches!(
             node.kind,
@@ -177,8 +177,8 @@ impl<'c> Checker<'c> {
         Some(if borrow_cb { inner } else { expected.clone() })
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn check_compound_value(
         &mut self,
         node: &Node,

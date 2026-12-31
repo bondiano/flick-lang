@@ -825,6 +825,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 .fp-cm .cm-content { padding-block: 1.25rem; caret-color: var(--sl-color-accent-high); tab-size: 2; }
 .fp-cm .cm-line { padding: 0 1.25rem 0 0.5rem; }
+.fp-cm .fp-pointed { background: var(--flick-selection, var(--sl-color-accent-low)); }
 .fp-cm .cm-cursor { border-left: 2px solid var(--sl-color-accent-high); }
 .fp-cm .cm-gutters { border: 0; background: var(--sl-color-bg); color: var(--sl-color-gray-3); }
 .fp-cm .cm-lineNumbers .cm-gutterElement { min-width: 2.75rem; padding: 0 0.5rem 0 0.75rem; font-variant-numeric: tabular-nums; }
@@ -1281,6 +1282,9 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-frame iframe { flex: 1 1 auto; width: 100%; border: 0; background: var(--sl-color-bg); }
 .fp-result > .fp-frame-open ~ .fp-execution { flex: 0 0 auto; min-height: 0; }
 
+.fp-machines { display: none; }
+.fp-result > .fp-machines-open { display: block; flex: 1 1 auto; min-height: 0; }
+
 .fp-problems-panel { padding: 1.25rem; }
 .fp-diagnostics { color: var(--sl-color-gray-2); }
 .fp-filter { margin-bottom: 0.75rem; border-color: var(--fp-rule); }
@@ -1410,6 +1414,7 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .fp-generated-code { max-height: 32rem; }
   .fp .fp-output { min-height: 16rem; }
   .fp-frame-open { min-height: 20rem; }
+  .fp-result > .fp-machines-open { height: 75dvh; }
 }
 
 @media (max-width: 36rem) {

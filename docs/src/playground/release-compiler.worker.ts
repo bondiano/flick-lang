@@ -516,6 +516,8 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         break;
       case "register_plugin":
         throw new Error("Dynamic compiler plugin registration requires the current compiler");
+      case "machines":
+        throw new Error("The released compiler has no reader of machines");
     }
     postMessage({ id: request.id, result } satisfies Reply);
   } catch (error) {

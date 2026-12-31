@@ -4,7 +4,7 @@
 //! its type, an instance's method to the instance.
 
 use std::collections::HashMap;
-#[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-project", not(slim)))]
 use std::fs;
 
 use super::{Ide, Location, Symbol, Target, tree};
@@ -57,7 +57,7 @@ impl Ide<'_> {
                 generated: String::new(),
             });
         }
-        #[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "native-project", not(slim)))]
         if let Some((_, Some(path))) = self.analysis.packages.get(module)
             && path.extension().is_some_and(|ext| ext == "fl")
             && let Ok(text) = fs::read_to_string(path)
@@ -89,7 +89,7 @@ impl Ide<'_> {
                 end: binder.1,
             }),
             Symbol::Entity(entity) => self.entity_definition(entity),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Symbol::Proof {
                 module,
                 class,

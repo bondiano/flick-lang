@@ -371,11 +371,11 @@ const isJson = (value: unknown, ancestors: Set<object> = new Set()): boolean => 
   return valid;
 };
 
-const jsonResult = (input: unknown): Result<unknown, SchemaError> =>
-  isJson(input) ? ok(input) : err(schemaError("", `expected JSON value, got ${describe(input)}`));
+const checkJson = (input: unknown, path: string): Result<unknown, SchemaError> =>
+  isJson(input) ? ok(input) : err(schemaError(path, `expected JSON value, got ${describe(input)}`));
 
 /** `Json.json`: the identity codec of any JSON value. */
-export const jsonCodec: Codec = /*#__PURE__*/ Object.freeze({ kind: "json", decode: jsonResult, encode: jsonResult });
+export const jsonCodec: Codec = /*#__PURE__*/ witness("json", checkJson, checkJson);
 
 export const codecDecodeResult = <A>(codec: Codec<A>, input: unknown): Result<A, SchemaError> => {
   const problem = inertProblem(input);

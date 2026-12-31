@@ -1,0 +1,17 @@
+# The suites of the statechart view, which `docs/test/statechart.test.ts` runs.
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[lint]
+no-let-assert = false
+
+[target.js]
+runtime = "rt"
+
+[dependencies]
+std = "0.5.0"
+ui = { path = "../../../packages/ui" }
+site = { path = "../../src/site" }
+statechart = { path = "../../src/statechart" }

@@ -95,6 +95,7 @@ impl Server {
         };
         self.cancel_hover(Some(id));
         self.cancel_proof_search(Some(id));
+        self.cancel_machines(id);
         if let Some(at) = self.deferred.iter().position(|d| d.id == *id) {
             self.deferred.remove(at);
             self.send(&protocol::error(id, REQUEST_CANCELLED, "request cancelled"));

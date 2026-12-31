@@ -344,7 +344,7 @@ impl Lower<'_> {
             let mut out_ctor = c.ctor.clone();
             pat_ctor.type_args.clone_from(&pat_type_args);
             out_ctor.type_args.clone_from(&out_type_args);
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             {
                 pat_ctor.fields.clone_from(&c.pat_ir_fields);
                 out_ctor.fields.clone_from(&c.out_ir_fields);
@@ -410,7 +410,7 @@ impl Lower<'_> {
         args.reverse();
         let mut out_ctor = entry.ctor.clone();
         out_ctor.type_args = out_type_args.to_vec();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             out_ctor.fields.clone_from(&entry.out_ir_fields);
         }

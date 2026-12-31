@@ -435,7 +435,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.classes.stats.enabled {
                     self.classes.stats.quant_applications =
                         self.classes.stats.quant_applications.saturating_add(1);
@@ -483,7 +483,7 @@ impl Checker<'_> {
                 }
             }
             if !stuck {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if self.classes.stats.enabled {
                     self.classes.stats.instance_resolutions =
                         self.classes.stats.instance_resolutions.saturating_add(1);

@@ -1,0 +1,209 @@
+// What joins the statechart view to the page around it: messages both ways,
+// the pane's size, the viewport, and the gestures that move it. What each of
+// them means is in Flick.
+import { pan, start, zoom } from "./Viewport.fl";
+
+/** Lines and UTF-16 units, both from zero. */
+export interface Place {
+  readonly line: number;
+  readonly character: number;
+}
+
+export interface Problem {
+  readonly start: Place;
+  readonly end: Place;
+  readonly message: string;
+}
+
+/** Shows a place of `source` in the editor beside the view. */
+export type Reveal = (source: string, start: Place, end: Place) => void;
+
+interface Update {
+  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "resized";
+  readonly file: string;
+  readonly text: string;
+  readonly reply: string;
+  readonly at: Place;
+  readonly problems: ReadonlyArray<Problem>;
+}
+
+type Viewport = typeof start;
+
+const nothing: Omit<Update, "about"> = { file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
+
+/** How far a pointer goes before a press is a drag. */
+const DRAG = 4;
+
+export class Host {
+  /** What the types of the Flick module that it is passed to know it by. */
+  declare readonly "~flick/brand": "Act.Host";
+  readonly #root: HTMLElement;
+  readonly #reveal: Reveal;
+  readonly #queue: Array<Update> = [];
+  readonly #scope = new AbortController();
+  readonly #pointers = new Map<number, { x: number; y: number }>();
+  #wake: (() => void) | undefined;
+  #view: Viewport = start;
+  #dragged = false;
+  #seen = false;
+
+  constructor(root: HTMLElement, reveal: Reveal) {
+    this.#root = root;
+    this.#reveal = reveal;
+    const { signal } = this.#scope;
+    root.addEventListener("wheel", (event) => this.#wheel(event), { signal, passive: false });
+    root.addEventListener("pointerdown", (event) => this.#down(event), { signal });
+    root.addEventListener("pointermove", (event) => this.#move(event), { signal });
+    for (const name of ["pointerup", "pointercancel"] as const) {
+      root.addEventListener(name, (event) => this.#pointers.delete(event.pointerId), { signal });
+    }
+    // the end of a drag is no click on what is under the pointer
+    root.addEventListener("click", (event) => {
+      if (this.#dragged) event.stopPropagation();
+      this.#dragged = false;
+    }, { signal, capture: true });
+    const observer = new ResizeObserver(() => {
+      const seen = this.pane().width > 0;
+      if (seen && !this.#seen) this.#tell({ ...nothing, about: "resized" });
+      this.#seen = seen;
+    });
+    observer.observe(root);
+    signal.addEventListener("abort", () => observer.disconnect());
+  }
+
+  /** The editor has another text of `file`, or another file. */
+  text(file: string, text: string): void {
+    this.#tell({ ...nothing, about: "text", file, text });
+  }
+
+  /** What the compiler answers about `text`, as JSON. */
+  answer(text: string, reply: string): void {
+    this.#tell({ ...nothing, about: "answer", text, reply });
+  }
+
+  failed(text: string, why: string): void {
+    this.#tell({ ...nothing, about: "failed", text, reply: why });
+  }
+
+  /** Where the cursor of the editor is in `text`. */
+  cursor(text: string, at: Place): void {
+    this.#tell({ ...nothing, about: "cursor", text, at });
+  }
+
+  /** What is wrong with the text of the editor. */
+  problems(problems: ReadonlyArray<Problem>): void {
+    this.#tell({ ...nothing, about: "problems", problems });
+  }
+
+  close(): void {
+    this.#scope.abort();
+  }
+
+  async next(signal: AbortSignal): Promise<Update> {
+    while (!signal.aborted) {
+      const update = this.#queue.shift();
+      if (update !== undefined) return update;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      this.#wake = resolve;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      await promise;
+    }
+    throw signal.reason;
+  }
+
+  showSource(source: string, start: Place, end: Place): void {
+    this.#reveal(source, start, end);
+  }
+
+  pane(): { width: number; height: number } {
+    const stage = this.#root.querySelector(".fc-stage");
+    return { width: stage?.clientWidth ?? 0, height: stage?.clientHeight ?? 0 };
+  }
+
+  get view(): Viewport {
+    return this.#view;
+  }
+
+  look(view: Viewport): void {
+    this.#view = view;
+    const { style } = this.#root;
+    style.setProperty("--fc-x", `${view.x}px`);
+    style.setProperty("--fc-y", `${view.y}px`);
+    style.setProperty("--fc-scale", String(view.scale));
+  }
+
+  focus(id: string): void {
+    const found = [...this.#root.querySelectorAll<SVGElement>("[id]")].find((element) => element.id === id);
+    found?.focus({ preventScroll: true });
+  }
+
+  /** The last word of each kind that the view has not taken in is enough. */
+  #tell(update: Update): void {
+    const same = this.#queue.findIndex((one) => one.about === update.about);
+    if (same >= 0) this.#queue.splice(same, 1);
+    this.#queue.push(update);
+    this.#wake?.();
+  }
+
+  #at(event: MouseEvent): { x: number; y: number } | undefined {
+    const chart = event.target instanceof Element ? event.target.closest(".fc-chart") : null;
+    if (chart === null) return undefined;
+    const box = chart.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  }
+
+  #wheel(event: WheelEvent): void {
+    const at = this.#at(event);
+    if (at === undefined) return;
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    this.look(
+      event.ctrlKey || event.metaKey
+        ? zoom(at)(Math.exp(-event.deltaY * unit * 0.01))(this.#view)
+        : pan(-event.deltaX * unit)(-event.deltaY * unit)(this.#view),
+    );
+  }
+
+  #down(event: PointerEvent): void {
+    // a drag by a finger ends without a click
+    if (event.isPrimary) this.#dragged = false;
+    const at = this.#at(event);
+    if (at === undefined || event.button !== 0) return;
+    this.#pointers.set(event.pointerId, at);
+  }
+
+  #move(event: PointerEvent): void {
+    const from = this.#pointers.get(event.pointerId);
+    const chart = this.#root.querySelector(".fc-chart");
+    if (from === undefined || chart === null) return;
+    if (event.buttons === 0) {
+      // the button was let go outside the page
+      this.#pointers.delete(event.pointerId);
+      return;
+    }
+    const box = chart.getBoundingClientRect();
+    const to = { x: event.clientX - box.left, y: event.clientY - box.top };
+    const right = to.x - from.x;
+    const down = to.y - from.y;
+    if (!this.#dragged) {
+      if (Math.hypot(right, down) < DRAG) return;
+      this.#dragged = true;
+      chart.setPointerCapture(event.pointerId);
+    }
+    this.#pointers.set(event.pointerId, to);
+    const other = [...this.#pointers].find(([id]) => id !== event.pointerId)?.[1];
+    if (other === undefined) {
+      this.look(pan(right)(down)(this.#view));
+      return;
+    }
+    const spread = (point: { x: number; y: number }): number => Math.hypot(point.x - other.x, point.y - other.y);
+    this.look(zoom(other)(spread(to) / Math.max(1, spread(from)))(this.#view));
+  }
+}
+
+export const next = (host: Host, signal: AbortSignal): Promise<Update> => host.next(signal);
+export const showSource = (host: Host, source: string, start: Place, end: Place): void => host.showSource(source, start, end);
+export const pane = (host: Host): { width: number; height: number } => host.pane();
+export const viewport = (host: Host): Viewport => host.view;
+export const look = (host: Host, view: Viewport): void => host.look(view);
+export const focus = (host: Host, id: string): void => host.focus(id);

@@ -354,7 +354,7 @@ fn check_all_with_limits(modules: &[(&str, &str)], limits: Limits) -> LastCheck 
                 options,
                 StaticContext::default(),
             );
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             {
                 checker.classes.stats.enabled = true;
             }
@@ -365,7 +365,7 @@ fn check_all_with_limits(modules: &[(&str, &str)], limits: Limits) -> LastCheck 
             let instances = mem::take(&mut checker.typing.instances);
             diagnostics.extend(checker.diagnostics);
             diagnostics.retain(|d| !d.unnecessary());
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let report = CheckReport {
                 steps: checker.classes.stats.steps,
                 max_depth: checker.classes.stats.max_depth,
@@ -374,7 +374,7 @@ fn check_all_with_limits(modules: &[(&str, &str)], limits: Limits) -> LastCheck 
                 instance_resolutions: checker.classes.stats.instance_resolutions,
                 dicts: measure_dicts(&dicts),
             };
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(slim)]
             let report = CheckReport {
                 dicts: measure_dicts(&dicts),
                 ..CheckReport::default()

@@ -17,6 +17,9 @@ pub const GRAPH: u32 = 1;
 #[serde(rename_all = "kebab-case")]
 pub struct Graph {
     pub version: u32,
+    /// The name of the block of the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The phase the machine starts in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
@@ -286,6 +289,7 @@ impl Machine {
         let internal = self.chart.as_ref().map(|chart| &chart.internal);
         Graph {
             version: GRAPH,
+            name: self.outline.name.clone(),
             start: self.initial_phase().map(|phase| names.state(phase)),
             states: (self.outline.states.iter())
                 .map(|state| State {

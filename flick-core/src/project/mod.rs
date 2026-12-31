@@ -14,9 +14,11 @@ mod inherit;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
-#[cfg(feature = "native-project")]
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_drawing;
+#[cfg(feature = "machines")]
 mod machine_source;
-#[cfg(feature = "native-project")]
+#[cfg(feature = "machines")]
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
@@ -30,9 +32,9 @@ mod program_manifest;
 pub mod store;
 #[cfg(feature = "native-project")]
 pub mod target;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) mod target_preflight;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 mod target_preflight_tests;
 #[cfg(feature = "native-project")]
 pub mod trust;
@@ -50,7 +52,7 @@ use fln_literals::is_valid_con;
 use crate::types::Type;
 
 pub use config::Config;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use environment::official_backends;
 pub use environment::{BackendAxis, BackendTags, ResolvedEnvironment, TargetOverride};
 pub(crate) use load::check_file;
@@ -70,9 +72,11 @@ pub use load::{
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
-#[cfg(feature = "native-project")]
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_drawing::{Drawing, Drawings, drawings};
+#[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
-#[cfg(feature = "native-project")]
+#[cfg(feature = "machines")]
 pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,
     published as published_machine,
@@ -120,14 +124,14 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::check_allowing_let_assert;
 
-#[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "native-project", not(slim)))]
 use crate::diagnostics::Diagnostic;
 #[cfg(feature = "native-project")]
 use crate::diagnostics::{Severity, codes};
 use crate::plugin::Expander;
 use crate::plugin::reach::Outside;
 use crate::source::FileId;
-#[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "native-project", not(slim)))]
 use crate::source::SourceMap;
 use crate::types;
 
@@ -246,7 +250,7 @@ pub trait Host {
     /// Whether `project`'s selected backend handles the gated service
     /// `service` at the root of `environment`; `None` when no backend
     /// descriptor is loaded.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn handles_service(
         &self,
         project: &Project,
@@ -271,7 +275,7 @@ pub trait Host {
     }
     /// Runs the selected backend's `check-target` validation during `flick check`
     /// and IDE analysis when a target/environment is selected.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn check_target(
         &self,
         project: &Project,

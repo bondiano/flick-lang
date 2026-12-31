@@ -13,22 +13,22 @@ use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::ir::identity::ModuleRecord;
 use crate::plugin::expansion::Expansion;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::environment::ResolvedEnvironment;
 #[cfg(feature = "native-project")]
 use crate::project::target;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::target_preflight;
 use crate::project::{companion_of, normalize};
 use crate::resolve::Interface;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::resolve::ModuleSyntax;
 use crate::source::FileId;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::source::SourceMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::syntax::Parse;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::NativeOverrideEnv;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,16 +91,16 @@ pub(super) fn compiled(
         interface,
         expansion: m.expansion.clone(),
         projections,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         parse: Some(Arc::clone(&m.parse)),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         syntax: Some(Arc::clone(&m.syntax)),
     }
 }
 
 /// The modules of a build: the project's and those of its libraries.
 #[derive(Default)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(Clone))]
+#[cfg_attr(not(slim), derive(Clone))]
 pub struct Compilation {
     pub modules: Vec<Compiled>,
     /// The libraries of `[dependencies]`, each with its source directory.
@@ -112,25 +112,25 @@ pub struct Compilation {
     #[cfg(feature = "native-project")]
     pub provenance_records: BTreeMap<String, ModuleRecord>,
     /// Dependency packages that declare `[package] when = "<cond>"`, by package name.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub package_when: BTreeMap<String, String>,
     /// Own project's `(package name, when condition)` when `[package] when` is set.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub own_package_when: Option<(String, String)>,
     /// The environment resolved for this compilation, when a target/environment
     /// was selected and resolved cleanly.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub environment: Option<ResolvedEnvironment>,
     /// The environment the `@native` clauses were selected in, by which a
     /// build selects those of the built-in modules too. A project's load
     /// always records it; `None` (a compilation made otherwise) keeps the
     /// default selection their shared IR lowers.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub native_overrides: Option<NativeOverrideEnv>,
 }
 
 /// A module that checked cleanly, lowered to the IR.
-#[cfg_attr(not(target_arch = "wasm32"), derive(Clone))]
+#[cfg_attr(not(slim), derive(Clone))]
 pub struct Compiled {
     pub name: String,
     pub path: PathBuf,
@@ -150,10 +150,10 @@ pub struct Compiled {
     /// Versioned target-facing facts projected by plugins for this module.
     pub projections: Vec<ProjectionFact>,
     /// The parsed tree of the unexpanded module, reused by target preflight.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(crate) parse: Option<Arc<Parse>>,
     /// The module's header and import syntax, reused by target preflight.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(crate) syntax: Option<Arc<ModuleSyntax>>,
 }
 
@@ -204,7 +204,7 @@ impl Compilation {
     /// Whether `module` (of `self.modules`) is available in `self.environment`
     /// (both its own `@when` and its package's `[package] when` hold, or no
     /// environment was resolved).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn module_available(&self, module: &str) -> bool {
         let Some(env) = &self.environment else {
             return true;
@@ -227,7 +227,7 @@ impl Compilation {
     /// Returns a copy of `self` with gated-out modules and dead items that
     /// reference unavailable modules/facades or missing Effect-adapter bindings
     /// removed, so backends never emit or statically import unavailable code.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[must_use]
     pub fn prune_for_environment(&self, sources: &SourceMap, by_class: bool) -> Self {
         target_preflight::prune_compilation(self, sources, by_class)

@@ -288,7 +288,7 @@ impl Checker<'_> {
             } else {
                 let ty = self.unsigned(decl, &parts, &name);
                 if parts.params.is_empty() && parts.header.is_some() {
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     self.typing
                         .pending_local_schemes
                         .push((decl.range(), ty.clone()));

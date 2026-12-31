@@ -1,31 +1,28 @@
 //! Target runtime mode, reachable-use environment preflight, and in-process
 //! official-backend `@export` validation.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::{Compilation, SourceMap};
 use super::{Host, Project};
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "native-js", feature = "native-project")
-))]
+#[cfg(all(not(slim), any(feature = "native-js", feature = "native-project")))]
 use crate::diagnostics::codes;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::diagnostics::{Diagnostic, Severity};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::ir::Module as IrModule;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::environment::{BackendTags, ResolvedEnvironment, TargetOverride};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::target_preflight::{self, CheckOptions, RunnerRef};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::source::Span;
-#[cfg(all(not(target_arch = "wasm32"), feature = "native-project"))]
+#[cfg(all(not(slim), feature = "native-project"))]
 use flick_backend_go::exports as go_exports;
-#[cfg(all(not(target_arch = "wasm32"), feature = "native-js"))]
+#[cfg(all(not(slim), feature = "native-js"))]
 use flick_backend_js::exports as js_exports;
 
 /// Check the resolved environment against the complete compiled program.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_environment(
     host: &dyn Host,
@@ -119,7 +116,7 @@ pub(super) fn check_environment(
 /// for the official JS and Go backends so `flick check` and LSP report invalid,
 /// duplicate, or non-exportable host exports at their attribute spans without
 /// starting a WASM backend component.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn validate_official_exports(
     compilation: &Compilation,
     backend_id: &str,
@@ -179,7 +176,7 @@ pub fn stages_by_class(host: &dyn Host, project: Option<&Project>, rt: Option<bo
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn has_own_export_attrs(modules: &[super::Loaded], sources: &SourceMap) -> bool {
     use crate::syntax::{cst::Node, export_attr, kind::SyntaxKind as K};
     modules.iter().any(|m| {

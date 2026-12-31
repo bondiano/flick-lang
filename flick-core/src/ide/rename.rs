@@ -32,7 +32,7 @@ impl Ide<'_> {
             return self.field_references(module, record, label);
         }
         let mut out = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Symbol::Proof {
             module,
             class: Some(class),
@@ -154,7 +154,7 @@ impl Ide<'_> {
                 false
             }
             Symbol::Module(_) => return Err("module names require renaming their files".into()),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Symbol::Proof { .. } => return Err("proof and law names cannot be renamed here".into()),
             Symbol::Operation { .. } | Symbol::InstanceMethod { .. } => {
                 return Err("generated code names this by its spelling: no exact mapping".into());

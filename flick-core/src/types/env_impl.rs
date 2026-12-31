@@ -291,7 +291,7 @@ impl<'b> Env<'b> {
     }
 
     /// Top-level values and foreigns declared by the current module.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn local_values(&self) -> impl Iterator<Item = (&str, &Type)> {
         let module = self.module.as_str();
         self.values.iter().filter_map(move |(entity, ty)| {

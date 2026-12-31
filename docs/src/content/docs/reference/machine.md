@@ -443,7 +443,7 @@ so they never read the source themselves.
 
 | Field | Holds |
 | - | - |
-| `graph` | the states, the inputs, the commands, the reasons, `rules` as the block has them, and `transitions`. It has a `version` |
+| `graph` | the name of the block, the states, the inputs, the commands, the reasons, `rules` as the block has them, and `transitions`. It has a `version` |
 | `model` | the rules in full |
 | `source` | the file with its SHA-256, and the places of the states, rules and conditions in it, as the language server protocol counts them |
 | `digest` | a hash of the machine and all the code it calls. It changes when a rule may decide otherwise, and stays for a comment or a move |
@@ -532,8 +532,36 @@ The hover of a state lists its rules and where they lead, and that of an event
 the states that have a rule for it. In the braces of a state it offers the
 clauses that may stand there.
 
+### The chart of a machine
+
+The [playground](/play/) draws the machine of its editor in the **Machine**
+tab, and VS Code does so with **Flick: Show Statechart**. Both draw what
+[`flick inspect`](#reading-the-rules) reads from the checked program, so the
+chart shows every rule that a block became, and no value of a running one.
+
+A box is a state, with the states inside it, and an arrow is a rule. Pick
+either to see its place in the source. When the cursor enters a rule or a
+state, the chart picks it. For a picked rule the view tells the commands it asks
+for and, for each state it applies to, where it leads.
+
+| Action | How |
+| - | - |
+| go from one item to the next | arrow keys |
+| pick an item | Enter, Space or a click |
+| pick nothing | Escape |
+| zoom, fit the whole chart | `+`, `-`, `0`; the wheel with Ctrl; two fingers |
+| move the chart | drag it, or turn the wheel |
+| hide what is inside a state | the sign in its corner |
+| see only what a state or a rule touches | **Neighbours** |
+
+The list beside the chart, or below it in a narrow pane, holds all the rules in
+words. An edit makes the chart pale until the next answer. If this file or
+another one of the project has errors, the last chart without them stays, and a
+line above it says so. A machine that the file imports is drawn too, but has no
+place in the source to go to.
+
 ## Not in the block
 
 There are no timers, no regions that are active side by side, no history and no
 rules without an event. Ask for a timer with `emit`, and take its end as an
-event. The playground does not offer the package.
+event.

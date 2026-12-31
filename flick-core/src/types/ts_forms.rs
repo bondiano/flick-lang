@@ -107,7 +107,7 @@ impl Checker<'_> {
         {
             self.check_ts_forms(decls);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self
             .options
             .foreign_backend
@@ -172,8 +172,8 @@ impl Checker<'_> {
                     }
                     _ => {}
                 }
-            } else if cfg!(not(target_arch = "wasm32")) && name == "c" {
-                #[cfg(not(target_arch = "wasm32"))]
+            } else if cfg!(not(slim)) && name == "c" {
+                #[cfg(not(slim))]
                 self.check_c_attribute(node, parts.name_end, next);
             } else {
                 let tokens: Vec<(K, &str)> = node

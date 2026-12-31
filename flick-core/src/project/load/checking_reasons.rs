@@ -84,11 +84,11 @@ impl Key {
     /// the imports in the order of the key's.
     fn differs<'a>(&self, current: &Key, imports: impl Iterator<Item = &'a str>) -> Vec<String> {
         let mut labels = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let env_changed = self.foreign_backend != current.foreign_backend
             || self.validate_foreign_metadata != current.validate_foreign_metadata
             || self.native_overrides != current.native_overrides;
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let env_changed = false;
         let flags = [
             (self.file != current.file, "file"),
@@ -152,11 +152,11 @@ impl Checking<'_> {
             config: self.project.map(|p| p.config.clone()),
             packages: loaded.syntax.packages.clone(),
             world: types::world_digest(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             foreign_backend: self.foreign_backend_for(loaded),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             validate_foreign_metadata: self.env_ctx.validate_foreign_metadata,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             native_overrides: self.env_ctx.native_overrides().clone(),
             lower: self.lowers(loaded),
             stages_by_class: self.stages_by_class,

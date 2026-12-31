@@ -44,6 +44,8 @@ export function element(harness) {
     else lines.push("detached");
   });
   const [focus, lost] = container.querySelectorAll("button");
+  const label = container.querySelector("text");
+  lines.push(label.namespaceURI + " " + label.textContent);
   const focused = () => window.document.activeElement.localName;
   lines.push(focused());
   focus.click();

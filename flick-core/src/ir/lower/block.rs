@@ -193,7 +193,7 @@ impl Lower<'_> {
         };
         if self.typing.recursive_lets.contains(&decl.range()) {
             let unique = self.bind(&name, at);
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             self.record_local_scheme(decl, &unique);
             let value = self.definition(decl);
             let ty = scheme_ty.or(binder_ty).or_else(|| value.ty.clone());
@@ -214,7 +214,7 @@ impl Lower<'_> {
             let ty = binder_ty.or_else(|| value.ty.clone());
             return Stmt::var(unique, ty, value);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.record_local_scheme(decl, &unique);
         if parts.params.is_empty() && dicts.is_empty() {
             let ty = binder_ty.or_else(|| value.ty.clone());

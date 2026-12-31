@@ -1,6 +1,7 @@
 // The policies of a `codec` block, one per missing/null/default policy: a
 // required key, `null` as `None`, a key that may be missing, nullish, a
-// tagged `Option`, a default for a missing key and extra keys.
+// tagged `Option`, a default for a missing key and extra keys. Then a
+// transformation over any JSON value.
 module App.Main exposing (main)
 
 import Codec
@@ -46,6 +47,17 @@ let encode wire row =
   | Ok json -> Json.stringify json
   | Err (SchemaError issues) -> "error"
 
+texts : PureCodec Json (List (Json, String))
+let texts =
+  Codec.list
+    (Codec.transform (fun wire -> (wire, Json.stringify wire)) (fun (wire, _) -> wire) Json.json)
+
+any_json : String -> String
+let any_json text =
+  match Result.bind (Codec.decode_result texts) (Json.parse text) with
+  | Ok read -> show (List.map (fun (_, written) -> written) read)
+  | Err (SchemaError issues) -> "error " ++ show (List.map .path issues)
+
 base : String
 let base =
   "\"required\": \"r\", \"nullable\": null, \"nullish\": null, \"tagged\": {\"_tag\": \"None\"}"
@@ -78,3 +90,4 @@ let main () =
     quota = 2
   }
   Platform.stdout_line (encode wire row)
+  Platform.stdout_line (any_json "[1, {\"a\": [true]}, \"b\"]")

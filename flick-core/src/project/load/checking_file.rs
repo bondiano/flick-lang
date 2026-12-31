@@ -116,7 +116,7 @@ fn check_file_with(
     }
     let env_ctx = super::environment::EnvironmentContext::standalone();
     let plugin_attributes: Arc<[types::PluginAttribute]> = Arc::from([]);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let package_when = BTreeMap::new();
     let checking = Checking {
         modules: &modules,
@@ -126,13 +126,13 @@ fn check_file_with(
         project: None,
         stages_by_class: false,
         env_ctx: &env_ctx,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         package_when: &package_when,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         own_package_when: None,
         lower: false,
         lowered: &[],
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         observe_proofs: false,
         proving: prove_contracts,
         prove_contracts,

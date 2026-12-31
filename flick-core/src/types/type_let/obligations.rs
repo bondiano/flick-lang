@@ -88,7 +88,7 @@ impl Checker<'_> {
 
     fn report_waiting(&mut self, Waiting { a, b, at, .. }: &Waiting) {
         let span = at.unwrap_or_else(|| self.item_span());
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        #[cfg_attr(slim, allow(unused_mut))]
         let mut trace: Option<Box<DiagTrace>> = None;
         let mut budget_hit: Option<BudgetKind> = None;
         let mut limit_msg: Option<String> = None;
@@ -107,7 +107,7 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             if trace.is_none()
                 && fuel
                     .diag

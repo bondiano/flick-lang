@@ -1,0 +1,23 @@
+/// The statechart view of a Flick source file. The page around it gives the
+/// text and the answers of the compiler and shows places of the source.
+module Statechart exposing (mount)
+
+import Act
+import App
+import Host
+import Model
+import Platform
+import Site
+import View
+
+mount :
+  { id : String; ru : Bool; host : Act.Host } ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError}
+  Unit
+let mount { id; ru; host } =
+  match Site.container id with
+  | None -> App.fail "The page has no element \{id}"
+  | Some root ->
+    Site.mount root (Model.first ru) (fun port -> View.view { host; port }) {
+      report = fun _ -> Platform.stderr_line
+      boot = fun port -> Act.serve { host; port }
+    }

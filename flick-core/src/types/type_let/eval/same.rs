@@ -105,7 +105,7 @@ impl Checker<'_> {
 
     /// `ty` as calls that are one call show it alike: without aliases, and
     /// each row in one form.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) fn spelled_out(&self, ty: &Type) -> Type {
         let head = |t: &Type| self.one_row(self.unfold_aliases(t, true)).into_owned();
         self.expand_all(ty, &head, &mut Vec::new())

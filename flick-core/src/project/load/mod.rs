@@ -130,9 +130,9 @@ struct Loader<'a> {
     stages_by_class: bool,
     /// Resolved environment context, including active and known backend foreign metadata.
     env_ctx: &'a environment::EnvironmentContext,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     package_when: &'a BTreeMap<String, String>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
     #[cfg(feature = "native-project")]
     packages: Packages,
@@ -224,9 +224,9 @@ fn run_in(
         .package_when()
         .map(|(name, cond, _)| (name.to_owned(), cond.to_owned()))
         .collect();
-    #[cfg(all(not(feature = "native-project"), not(target_arch = "wasm32")))]
+    #[cfg(all(not(feature = "native-project"), not(slim)))]
     let package_when = BTreeMap::new();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let own_package_when = project
         .and_then(|p| p.config.package.as_ref())
         .and_then(|p| Some((p.name.clone(), p.when.as_ref()?.0.clone())));
@@ -237,12 +237,12 @@ fn run_in(
         .collect();
     #[cfg(not(feature = "native-project"))]
     let libraries = Vec::new();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let environment_preflight = project.is_some_and(|p| p.config.has_selected_target())
         || target_override.is_some_and(|o| {
             o.target.is_some() || o.environment.is_some() || !o.options.is_empty()
         });
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     let environment_preflight = false;
     let env_ctx = environment::resolve(
         host,
@@ -297,9 +297,9 @@ fn run_in(
         project,
         stages_by_class,
         env_ctx: &env_ctx,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         package_when: &package_when,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         own_package_when: own_package_when.as_ref().map(|(_, cond)| cond.as_str()),
         #[cfg(feature = "native-project")]
         packages,
@@ -346,7 +346,7 @@ fn run_in(
     let edges = loader.load_imports();
     loader.import_cycles(&edges);
     loader.expand_plugins();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if (loader.lowered.is_none() || loader.lower_packages_only)
         && target::has_own_export_attrs(&loader.modules, loader.sources)
     {
@@ -372,7 +372,7 @@ fn run_in(
             );
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     for iface in loader.from_packages.values() {
         if let Some(cond) = &iface.when {
             environment::validate_module_when(cond, None, None, &env_ctx, &mut loader.diagnostics);
@@ -390,7 +390,7 @@ fn run_in(
         !check_only || environment_preflight,
         saved.is_some() && !failed,
     );
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     checking::relocate_inline_importers(&mut compiled);
     let privates = &loader.privates;
     let places: Vec<usize> = (0..compiled.len()).collect();
@@ -401,7 +401,7 @@ fn run_in(
         let mut exports = ir::exports(&c.ir, privates.get(&c.name).unwrap_or(&c.interface));
         exports.host.clone_from(&c.ir.exports.host);
         exports.no_alloc.clone_from(&c.ir.exports.no_alloc);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         ir::keep_lowered_evidence(&mut exports, &c.ir);
         exports
     });
@@ -439,11 +439,11 @@ fn run_in(
     #[cfg(feature = "native-project")]
     let provenance_records = provenance::collect_records(&loader, &compiled);
     drop(loader);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let native_overrides = env_ctx.native_overrides().clone();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let known_backends = env_ctx.backends;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let fallback_backend_id = env_ctx.foreign_backend.backend_id.clone();
     let compilation = Compilation {
         modules: compiled,
@@ -452,16 +452,16 @@ fn run_in(
         target_dependencies,
         #[cfg(feature = "native-project")]
         provenance_records,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         package_when,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         own_package_when,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         native_overrides: Some(native_overrides),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         environment: env_ctx.resolved,
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some(resolved) = compilation.environment.as_ref() {
         target::check_environment(
             host,

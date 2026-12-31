@@ -9,19 +9,19 @@ impl Checking<'_> {
             .as_ref()
             .and_then(|h| h.when.as_ref())
             .map(|(cond, _)| cond.as_str());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let pkg_when = match loaded.definition_package() {
             Some(pkg) => self.package_when.get(pkg).map(String::as_str),
             None => self.own_package_when,
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let cond = match (module_when, pkg_when) {
             (Some(m), Some(p)) => Some(Cow::Owned(format!("({p}) && ({m})"))),
             (Some(m), None) => Some(Cow::Borrowed(m)),
             (None, Some(p)) => Some(Cow::Borrowed(p)),
             (None, None) => None,
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let cond = module_when.map(Cow::Borrowed);
         self.env_ctx.foreign_backend_for(cond.as_deref())
     }

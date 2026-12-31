@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::classes::{Dict, ViaInstance};
 use super::env::Abi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::kinds::Kind;
 use super::services::OpClass;
 use super::ty::{Stage, Type};
@@ -20,7 +20,7 @@ mod finish;
 mod info;
 #[cfg(feature = "ide")]
 pub use info::DeferInfo;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) use info::PendingConUse;
 #[cfg(feature = "ide")]
 pub(crate) use info::PendingResultService;
@@ -191,7 +191,7 @@ pub struct Typing {
     pub labels: HashMap<Range, String>,
     /// Top-level tagged definitions identified by `Module.name`.
     pub labelled: BTreeMap<String, Label>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     /// Top-level functions marked with `@export "name"` for host export.
     pub host_exports: Vec<flick_ir::HostExport>,
     pub function_marks: FunctionMarks,
@@ -260,47 +260,47 @@ pub struct Typing {
     pending_values: Vec<(Range, Type)>,
     /// Full interned IR types for expressions, names and binders (populated
     /// when IR lowering is requested).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_values: HashMap<Range, flick_ir::TypeRef>,
     /// Post-coercion target types at ranges with implicit coercions.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_coercion_targets: HashMap<Range, flick_ir::TypeRef>,
     /// Post-lift target types at ranges with container-aware data lifts.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_data_lift_targets: HashMap<Range, flick_ir::TypeRef>,
     /// Layout-relevant type arguments instantiating polymorphic globals,
     /// constructors, and methods, keyed by use range.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_type_args: HashMap<Range, Vec<flick_ir::TypeRef>>,
     /// Instantiated field types at constructor uses (`ExprKind::Con`, `Pat::Con`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_con_fields: HashMap<Range, Vec<flick_ir::TypeRef>>,
     /// Module type declarations (data, error, nominal) with constructor fields.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_type_decls: Vec<flick_ir::TypeDecl>,
     /// Lowered schemes of top-level values and foreigns:
     /// `name -> (type_params, dict_constraints, ty)`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_top_schemes:
         HashMap<String, (Vec<String>, Vec<flick_ir::Constraint>, flick_ir::TypeRef)>,
     /// Lowered schemes of local `let` / `let rec` functions keyed by `K::LetDecl` range.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_local_schemes:
         HashMap<Range, (Vec<String>, Vec<flick_ir::Constraint>, flick_ir::TypeRef)>,
     /// Declared constructor field types for constructors of this module, by name.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_ctor_fields: HashMap<String, Vec<flick_ir::TypeRef>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_ir_values: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_coercion_targets: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_data_lift_targets: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_type_args: Vec<(Range, Vec<(Kind, Type)>)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_con_uses: Vec<PendingConUse>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_ir_local_schemes: Vec<(Range, Type)>,
     #[cfg(feature = "ide")]
     /// The record each field label belongs to, at the label: in a field
@@ -354,21 +354,21 @@ pub struct Typing {
     pending_dicts: Vec<(Range, u32, Dict)>,
     /// The proof declarations, as the checker settled them.
     pub proofs: Vec<super::proof_decls::ProofInfo>,
-    #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ide", not(slim)))]
     pub proof_evidence: Vec<super::proof_decls::ProofEvidence>,
     /// The laws of the module's classes, typed as proofs are.
     pub laws: Vec<super::proof_decls::ProofInfo>,
     /// What it settled of functions for the verifier.
     pub contracts: Vec<super::contracts::ContractInfo>,
     /// Local schemes by declaration, retaining skolems until region lowering.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub local_schemes: HashMap<Range, Type>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_local_schemes: Vec<(Range, Type)>,
     /// Source `scope` expression range for each scope skolem id.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub scope_skolems: HashMap<u32, Range>,
     /// Source name of each skolem id referenced in `local_schemes`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub skolem_names: HashMap<u32, String>,
 }

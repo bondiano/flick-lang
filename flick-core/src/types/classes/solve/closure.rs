@@ -249,7 +249,7 @@ impl Checker<'_> {
                 &mut out,
             );
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.classes.stats.record_closure(!out.quant.is_empty());
         out
     }

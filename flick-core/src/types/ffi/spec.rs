@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 #[cfg(feature = "native-project")]
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::value_abi_spec::ValueAbiSpec;
 
 /// Expected shape of one positional argument after a backend-declared foreign
@@ -117,7 +117,7 @@ pub struct ForeignBackendSpec {
     pub backend_id: String,
     pub adapters: Vec<AdapterWordSpec>,
     pub type_form_attributes: Vec<TypeFormAttrSpec>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub value_abi: Option<ValueAbiSpec>,
 }
 
@@ -156,7 +156,7 @@ impl ForeignBackendSpec {
         variadic_doc: &str,
         attr_name: &str,
         attr_doc: &str,
-        #[cfg(not(target_arch = "wasm32"))] value_abi: Option<ValueAbiSpec>,
+        #[cfg(not(slim))] value_abi: Option<ValueAbiSpec>,
     ) -> Self {
         Self {
             backend_id: backend_id.to_owned(),
@@ -189,7 +189,7 @@ impl ForeignBackendSpec {
                 name: attr_name.to_owned(),
                 doc: attr_doc.to_owned(),
             }],
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi,
         }
     }
@@ -205,7 +205,7 @@ impl ForeignBackendSpec {
             "Spread the last argument (a `List a`) into the JavaScript call.",
             "ts",
             "Declare the TypeScript form of a foreign `type` or `service` (`@ts \"...\"`, `@ts from \"pkg\" \"Name\"`, or `@ts none`).",
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Some(ValueAbiSpec::js()),
         )
     }
@@ -213,11 +213,11 @@ impl ForeignBackendSpec {
     /// The official `flick/go` backend's foreign adapter words and `@go` attribute.
     /// Must stay in sync with `backends/go/src/component.rs`.
     pub fn go() -> Self {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         {
             Self::builtin("flick/go", "", &["context", "signal"], "", "", "go", "")
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         Self::builtin(
             "flick/go",
             "Pass the first argument as the receiver of a Go method call (`flickrt.CallMethod`).",
@@ -232,9 +232,9 @@ impl ForeignBackendSpec {
 
     /// The built-in `flick/vm` target's foreign metadata specification.
     pub fn vm() -> Self {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let doc = String::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let doc = "Declare the C ABI form or finalizer of a foreign `type` (`@c \"struct\"`, `@c \"pointer\"`, `@c from \"lib\" \"free_sym\"`, or `@c none`).".to_owned();
         Self {
             backend_id: "flick/vm".to_owned(),
@@ -266,7 +266,7 @@ impl ForeignBackendSpec {
                 name: "c".to_owned(),
                 doc,
             }],
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: Some(ValueAbiSpec::vm()),
         }
     }

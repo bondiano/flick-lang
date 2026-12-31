@@ -53,7 +53,7 @@ impl Checker<'_> {
 
     /// Extracts static `Var -> Type` substitutions forced by an erased witness
     /// parameter type (e.g. `NonEmptyEvidence s` forces `s -> Present`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(in crate::types) fn erased_var_subst(&self, inner: &Type) -> Vec<(String, Type)> {
         let mut subst: Vec<(String, Type)> = Vec::new();
         solve(self.erased_equalities(inner), |left, right| {

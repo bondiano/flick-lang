@@ -1,0 +1,66 @@
+// The statechart of the module in the editor, beside the compiler and the
+// editor. The view itself and what it shows are in Flick.
+import type { Host, Place } from "../statechart/statechart.ts";
+import type { Diagnostic } from "./compiler.worker.ts";
+import { machines } from "./compiler.ts";
+import { onCursor, showRange } from "./editor.ts";
+
+let opening: Promise<Host> | undefined;
+/** How many programs the editor has opened: the one it has now is that many. */
+let opened = 0;
+
+const place = (source: string, offset: number): Place => {
+  const before = source.slice(0, offset);
+  const start = before.lastIndexOf("\n") + 1;
+  return { line: before.split("\n").length - 1, character: offset - start };
+};
+
+const offset = (source: string, { line, character }: Place): number =>
+  source.split("\n").slice(0, line).reduce((sum, text) => sum + text.length + 1, character);
+
+const open = async (): Promise<Host> => {
+  const { openStatechart } = await import("../statechart/statechart.ts");
+  const root = document.getElementById("fp-machines");
+  if (root === null) throw new Error("The playground has no place for a statechart");
+  const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
+    showRange(source, offset(source, start), offset(source, end));
+  });
+  onCursor((source, at) => host.cursor(source, place(source, at)));
+  return host;
+};
+
+/** Draws the machines of `source`; until the compiler has read them, the picture before it is marked as old. */
+export const drawMachines = async (source: string, diagnostics: ReadonlyArray<Diagnostic>, signal: AbortSignal): Promise<void> => {
+  const pending = opening ??= open();
+  let host: Host;
+  try {
+    host = await pending;
+  } catch (error) {
+    // a later request loads the view again
+    if (opening === pending) opening = undefined;
+    throw error;
+  }
+  host.text(String(opened), source);
+  host.problems(diagnostics.filter((one) => one.start >= 0).map((one) => ({
+    start: place(source, one.start),
+    end: place(source, one.end),
+    message: one.message,
+  })));
+  try {
+    host.answer(source, await machines(source, signal));
+  } catch (error) {
+    if (signal.aborted) throw error;
+    host.failed(source, error instanceof Error ? error.message : String(error));
+  }
+};
+
+/** Tells an open view that the editor has another text. */
+export const machinesEdited = (source: string): void => {
+  const file = String(opened);
+  void opening?.then((host) => host.text(file, source), () => undefined);
+};
+
+/** The text that comes next is another program, not an edit of this one. */
+export const machinesReplaced = (): void => {
+  opened += 1;
+};

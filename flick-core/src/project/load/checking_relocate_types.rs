@@ -1,34 +1,34 @@
-#[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+#[cfg_attr(slim, allow(clippy::unused_self))]
 impl Relocation<'_> {
     fn ir_types(&self, types: &mut [flick_ir::TypeRef]) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         for ty in types {
             self.ir_type(ty);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = types;
     }
 
     fn opt_ir_type(&self, ty: &mut Option<flick_ir::TypeRef>) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(ty) = ty {
             self.ir_type(ty);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = ty;
     }
 
     fn binder_types(&self, binders: &mut [(String, flick_ir::TypeRef)]) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         for (_, ty) in binders {
             self.ir_type(ty);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = binders;
     }
 
     fn constraints(&self, constraints: &mut [flick_ir::Constraint]) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         for c in constraints {
             if c.module == self.child {
                 self.parent.clone_into(&mut c.module);
@@ -36,18 +36,18 @@ impl Relocation<'_> {
             }
             self.ir_types(&mut c.args);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = constraints;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn ir_type(&self, ty: &mut flick_ir::TypeRef) {
         if let Some(updated) = self.rewrite_ir_type(ty) {
             *ty = updated;
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn rewrite_ir_types(&self, list: &[flick_ir::TypeRef]) -> Option<Vec<flick_ir::TypeRef>> {
         let mut changed = false;
         let out: Vec<_> = list
@@ -63,7 +63,7 @@ impl Relocation<'_> {
         changed.then_some(out)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn rewrite_ir_type(&self, ty: &flick_ir::IrType) -> Option<flick_ir::TypeRef> {
         use flick_ir::{IrType as T, TypeRef};
         match ty {
@@ -166,7 +166,7 @@ impl Relocation<'_> {
 
 /// The modules that import `parent`, or a module that does: only their code
 /// can name what it declares.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
     let mut reaching = HashSet::from([parent.to_owned()]);
     loop {
@@ -189,7 +189,7 @@ fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
 /// Relocates any remaining references to inline child modules in importers' IR
 /// (types, constraints, constructors) so every module in a compilation agrees
 /// with the merged parent module's `Child$Name` IR identities.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
     let module_names: HashSet<String> = compiled.iter().map(|m| m.name.clone()).collect();
     let mut relocations: Vec<(String, String, String)> = Vec::new();

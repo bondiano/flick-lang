@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::ptr;
 use std::sync::Arc;
 
@@ -253,7 +253,7 @@ pub struct Body {
     /// Byte span `[start, end]` of the `type let` name in its defining file.
     pub at: Option<[u32; 2]>,
     /// Pre-order branch/arm byte spans `[start, end]` of `If` and `Match` nodes in `term`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub branches: Vec<[u32; 2]>,
     /// Pre-order byte spans of the `App` nodes in `term`, one for each argument.
     /// An interface does not keep them.
@@ -277,7 +277,7 @@ impl Hash for Body {
 
 impl Body {
     /// Clears source spans so interface fingerprints ignore formatting edits.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn strip_spans(&mut self) {
         self.at = None;
         self.branches.clear();
@@ -285,7 +285,7 @@ impl Body {
     }
 
     /// Finds the byte span of the `index`-th branch/arm of `target` inside `self.term`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[must_use]
     pub fn branch_span(&self, target: &Term, index: usize) -> Option<[u32; 2]> {
         fn walk(

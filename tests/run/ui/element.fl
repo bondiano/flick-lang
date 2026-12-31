@@ -1,5 +1,6 @@
 // A focus command resolves the current root's committed node. A missing
-// target reports detachment, and a released handler cannot move focus.
+// target reports detachment, and a released handler cannot move focus. A text
+// in a picture is an element of the picture, which a browser draws.
 module App.Main exposing (main)
 
 import Host
@@ -20,6 +21,9 @@ let view () =
       [],
     N.button [N.on_click "search"] [N.text "focus"],
     N.button [N.on_click "missing"] [N.text "lost"],
+    N.element (N.Html "svg") [] [] [
+      N.element (N.Html "text") [{ name = "x"; value = "4" }] [] [N.text "label"],
+    ],
   ]
 
 type alias Harness = {

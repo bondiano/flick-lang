@@ -226,7 +226,7 @@ pub fn analyze_rt(
 }
 
 /// [`analyze`], reusing and updating what `cache` holds of earlier runs; for
-/// editors, so its compilation holds no modules.
+/// editors, so its compilation holds modules only when `cache` keeps the IR.
 pub fn analyze_with(
     host: &dyn Host,
     sources: &mut SourceMap,
@@ -240,10 +240,12 @@ pub fn analyze_with(
         project,
         roots,
         Mode::Analyze,
-        Some(cache),
+        Some(&mut *cache),
         None,
     );
-    output.compilation.modules.clear();
+    if !cache.keep_ir {
+        output.compilation.modules.clear();
+    }
     Analysis {
         modules: output.analyzed,
         compilation: output.compilation,

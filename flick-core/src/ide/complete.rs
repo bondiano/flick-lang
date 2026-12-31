@@ -207,7 +207,7 @@ impl Ide<'_> {
         if !dotted && let Some(items) = self.foreign_meta_complete(file, offset) {
             return items;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(items) = self.proof_completion(file, offset, dotted) {
             return items;
         }

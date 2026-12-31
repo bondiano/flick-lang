@@ -227,9 +227,9 @@ impl Checker<'_> {
                 max_params_by_function: self.top.max_params_by_function,
                 dictionaries: &dictionaries,
                 witnesses: self.static_witnesses,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 ir_lookup: None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 module_file: self.module_file,
                 expansion: self.expansion,
                 skip_ir_types: true,

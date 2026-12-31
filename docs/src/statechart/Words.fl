@@ -1,0 +1,66 @@
+/// What the view says, in the two languages of the site.
+module Words exposing (channel_word, describe, tr, went)
+
+import Chart exposing (Reading, guard_text)
+import Graph exposing (Ask(..), Rule, Target(..), Transition)
+
+tr : Bool -> String -> String -> String
+let tr ru english russian = if ru then russian else english
+
+channel_word : Bool -> String -> String
+let channel_word ru = fun
+  | "completion" -> tr ru "answer" "ответ"
+  | "internal" -> tr ru "internal event" "внутреннее событие"
+  | _ -> tr ru "event" "событие"
+
+goal : Bool -> Rule -> String
+let goal ru rule =
+  match rule.target with
+  | Stay -> tr ru "stays" "остаётся"
+  | Reject -> tr ru "refuses" "отказ"
+  | Enter name -> tr ru "goes to \{name}" "переходит в \{name}"
+  | Reenter name -> tr ru "enters \{name} again" "входит в \{name} заново"
+
+/// A rule in words: what a reader of the screen hears and the list shows.
+describe : Bool -> Reading -> Rule -> String
+let describe ru reading rule =
+  let guard =
+    if rule.guarded then
+      match guard_text reading rule with
+      | Some text -> tr ru ", when \{text}" ", если \{text}"
+      | None -> tr ru ", on a condition" ", по условию"
+    else
+      ""
+  let named = List.filter_map _ rule.asks
+  let part word names = if names == [] then "" else ", \{word} \{String.join ", " names}"
+  let asks =
+    part
+      (tr ru "asks for" "команды:")
+      (named (fun
+        | Emit name -> Some name
+        | Raise _ -> None
+      ))
+  let raises =
+    part
+      (tr ru "raises" "порождает")
+      (named (fun
+        | Raise name -> Some name
+        | Emit _ -> None
+      ))
+  "\{channel_word ru rule.channel} \{rule.input}\{guard}: \{goal ru rule}\{asks}\{raises}"
+
+/// What an input comes to in one phase.
+went : Bool -> Transition -> List String
+let went ru one =
+  let accepted to =
+    let asks =
+      match to.commands with
+      | Some [] -> ""
+      | Some names -> " / \{String.join ", " names}"
+      | None -> tr ru " / commands not known" " / команды неизвестны"
+    "→ \{to.to}\{asks}"
+  List.concat [
+    List.map accepted one.accepted,
+    List.map (fun why -> tr ru "refused: \{why}" "отказ: \{why}") one.rejected,
+    List.map (fun what -> tr ru "not known: \{what}" "неизвестно: \{what}") one.unsupported,
+  ]

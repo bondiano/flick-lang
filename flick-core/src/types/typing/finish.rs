@@ -8,14 +8,14 @@ use super::shared::Shared;
 use crate::types::{Checker, StaticContext, Type};
 #[cfg(feature = "ide")]
 use crate::types::{Elem, regions, ty::Norm};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::{generalize::metas_of, lang::Lang};
 
 impl Checker<'_> {
     /// Gives `Unit` to each type that nothing determined in what local storage
     /// returns. The IR needs the type of a loan whole, and a value of an unknown
     /// type is one for `Unit` too.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn close_storage_types(&mut self, typing: &Typing) {
         let is_storage = |at| {
             typing.storage_blocks.contains_key(at)
@@ -52,7 +52,7 @@ impl Checker<'_> {
     /// Settles what waited for the whole module to be solved, using `context`
     /// for unsealed transparent-alias expansion during IR lowering.
     pub(crate) fn finish_typing_with(&mut self, context: StaticContext<'_>) -> Typing {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = context;
         self.settle_widened();
         self.finish_foreigns();
@@ -68,7 +68,7 @@ impl Checker<'_> {
                 typing.values.entry(*at).or_insert_with(|| t.clone());
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if !self.skip_ir_types {
             self.close_storage_types(&typing);
             self.finish_ir_types(&mut typing, context.ir_lookup);
@@ -147,12 +147,12 @@ impl Checker<'_> {
         for (at, _, dict) in dicts {
             typing.dicts.entry(at).or_default().push(dict);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.finish_local_schemes(&mut typing);
         typing
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn finish_local_schemes(&mut self, typing: &mut Typing) {
         for (at, ty) in mem::take(&mut typing.pending_local_schemes) {
             let exported = self.exported(&ty);

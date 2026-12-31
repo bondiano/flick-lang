@@ -13,7 +13,7 @@ impl Checking<'_> {
             && loaded.scope_of.is_none()
             && !Self::is_module_template(loaded)
         {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             match ir::lower_with_local_schemes(module, typing) {
                 Ok((lowered, local_schemes)) => {
                     if !local_schemes.is_empty() {
@@ -23,7 +23,7 @@ impl Checking<'_> {
                 }
                 Err(d) => diagnostics.extend(d),
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(slim)]
             {
                 let _ = declarations;
                 match ir::lower(module, typing) {

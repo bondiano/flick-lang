@@ -4,10 +4,10 @@
 use std::mem;
 
 use super::eval::{self, BudgetKind, DiagTrace, EvalBudget, Fuel, Stop};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::eval::{CallCost, CostPlace};
 use crate::diagnostics::{Diagnostic, codes};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::source::FileId;
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -15,7 +15,7 @@ use crate::types::Checker;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn defining_file(&self, module: &str) -> Option<FileId> {
         if module == self.env.module {
             Some(self.file)
@@ -24,7 +24,7 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     #[allow(clippy::unused_self)]
     pub(in crate::types) fn with_reduction_provenance(
         &self,
@@ -35,7 +35,7 @@ impl Checker<'_> {
         diag
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(in crate::types) fn with_reduction_provenance(
@@ -99,7 +99,7 @@ impl Checker<'_> {
 
     /// Where a call that spent at least a tenth of `limit` is written, and
     /// how much it spent.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn cost_note(&self, kind: BudgetKind, limit: u64, cost: &CallCost) -> Option<(Span, String)> {
         let (span, call, calls) = match &cost.place {
             CostPlace::Expression => return None,
@@ -243,9 +243,9 @@ impl Checker<'_> {
         match self.normalize_index(ty, &mut fuel) {
             Ok(normal) => normal,
             Err(Stop::Stuck) => ty.clone(),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(slim)]
             Err(stop) => self.reduction_stopped_with(stop, None, node),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Err(_) => {
                 let mut traced = Fuel::traced(EvalBudget::COMPILE);
                 let stop = self

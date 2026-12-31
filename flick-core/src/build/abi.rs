@@ -4,11 +4,11 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 
 use crate::codegen::{instance_export, qualified_id, tag};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::iface::fingerprint;
 use crate::iface::{Abi, ConstructorAbi, Data, Dictionary, Interface, Namespace, Summary, Target};
 use crate::ir::{BinOp, Expr, ExprKind, Item, ItemKind, Module, Stage, Stmt};
@@ -24,16 +24,16 @@ pub fn interface(
     imports: &[String],
     interface_of: &dyn Fn(&str) -> Option<Interface>,
 ) -> Result<Interface, String> {
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    #[cfg_attr(slim, allow(unused_mut))]
     let mut out = interface_without_dependencies(module, interface, package, interface_of);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     for name in imports {
         if let Some(dependency) = interface_of(name) {
             out.dependencies
                 .insert(name.clone(), fingerprint(&dependency)?);
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     let _ = imports;
     Ok(out)
 }
@@ -222,7 +222,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 let summary = Summary {
                     name: name.clone(),
                     memory: memory_contracts(body),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     ownership: None,
                     stages,
                     dicts: dicts.len(),
@@ -236,7 +236,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 let summary = Summary {
                     name: f.name.clone(),
                     memory: vec![],
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     ownership: None,
                     stages: f
                         .stages
@@ -283,7 +283,7 @@ fn summaries(
         }
     }
     propagate_memory(&module.name, &mut all, &imported);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let ownership_plan = ModuleOwnershipPlan::for_module(module, &|m, name| {
             imported

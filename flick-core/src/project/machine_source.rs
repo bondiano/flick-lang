@@ -8,7 +8,7 @@ use flick_spec::Machine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::source::SourceMap;
+use crate::source::{SourceFile, SourceMap};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineSource {
@@ -43,18 +43,22 @@ pub struct Position {
     pub character: u32,
 }
 
+impl Range {
+    pub(super) fn of(file: &SourceFile, span: Span) -> Self {
+        let [start, end] = [span.start, span.end].map(|at| {
+            let (line, character) = file.utf16_position(at);
+            Position { line, character }
+        });
+        Range { start, end }
+    }
+}
+
 impl MachineSource {
     /// None for a machine without a place in one of `sources`.
     pub fn new(machine: &Machine, sources: &SourceMap) -> Option<Self> {
         let outline = &machine.outline;
         let file = sources.get(outline.states.first()?.at.0?.file);
-        let range = |span: Span| {
-            let [start, end] = [span.start, span.end].map(|at| {
-                let (line, character) = file.utf16_position(at);
-                Position { line, character }
-            });
-            Range { start, end }
-        };
+        let range = |span: Span| Range::of(file, span);
         let states = (outline.states.iter())
             .filter_map(|state| Some((state.name.clone(), range(state.at.0?))))
             .collect();

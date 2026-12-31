@@ -150,7 +150,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   vsix:
-    needs: [version, checks, vm-checks, semantic-checks]
+    needs: [build]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -160,12 +160,20 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      # the extension needs only its language client: the pinned esbuild and
-      # vsce that the scripts name are fetched by npx
-      - run: pnpm install --frozen-lockfile --filter ./editors/vscode
+      # the pinned esbuild and vsce that the scripts name are fetched by npx;
+      # the page of the statechart panel is Flick code on Flick's own runtime
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C runtime build
+      - uses: actions/download-artifact@v8
+        with:
+          name: x86_64-unknown-linux-gnu-cli
+          path: target/cli
       - name: Package the extension
         run: |
           version="${GITHUB_REF_NAME#v}"
+          tar -xzf target/cli/flick-x86_64-unknown-linux-gnu.tar.gz -C target/cli
+          FLICK_BIN=$(find "$PWD/target/cli" -type f -name flick)
+          export FLICK_BIN FLICK_STD_PATH="$PWD/packages/std"
           FLICK_EXPECTED_VERSION="$version" node editors/vscode/scripts/package.mjs \
             --out "target/vsix/flick-$version.vsix" 2>&1 | tee vsix.log
           # a warning names a file VS Code would miss

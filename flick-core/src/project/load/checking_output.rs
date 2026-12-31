@@ -8,14 +8,14 @@ struct Checking<'a> {
     project: Option<&'a Project>,
     stages_by_class: bool,
     env_ctx: &'a super::environment::EnvironmentContext,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     package_when: &'a BTreeMap<String, String>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
     lower: bool,
     /// The IR of the modules checked before this level, which proofs read.
     lowered: &'a [Option<Lowered>],
-    #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ide", not(slim)))]
     observe_proofs: bool,
     /// The run has proofs or selected contracts: its modules keep their IR for them.
     proving: bool,

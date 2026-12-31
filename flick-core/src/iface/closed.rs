@@ -34,7 +34,7 @@ pub(super) fn open_field(interface: &Interface) -> Option<String> {
     {
         return Some(format!("support type `{}`", support.entity.name));
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some(local) = interface
         .local_schemes
         .iter()
@@ -228,7 +228,7 @@ fn requirement_is_closed(req: &ModuleRequirement) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     use crate::iface::LocalScheme;
     use crate::iface::{self, Decl, Entity, Namespace, SupportType};
     use crate::types::ArrowStage;
@@ -345,7 +345,7 @@ mod tests {
         rejects(&interface, "instance `X`");
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[test]
     fn fingerprint_still_omits_root_local_schemes() {
         let mut interface = Interface {

@@ -105,6 +105,7 @@ pub fn serve() -> ExitCode {
             // what the client answers a request of the server's
             ("", Some(_)) => debug!("response received"),
             ("$/cancelRequest", None) => server.cancel_request(params),
+            ("flick/machines", Some(id)) if !shut_down => server.start_machines(id, params),
             ("flick/searchProof", Some(id)) if !shut_down => {
                 if server
                     .guarded(|s| s.start_proof_search(id, params))

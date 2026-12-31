@@ -182,6 +182,23 @@ foreign from "./editor.ts"
     arity 0
 }
 
+foreign from "./machines.ts"
+  catch JsError.from_js
+{
+  /// Draws the machines of a source with these problems.
+  draw_machines : String -> List Diagnostic ->{Async; JsError} Unit "drawMachines"
+    arity 2
+    cancel signal
+  /// Tells the statechart, when there is one, that the source is another.
+  machines_edited : String ->{IO} Unit "machinesEdited"
+    no catch
+    arity 1
+  /// Tells it that the next source is of another program.
+  machines_replaced : Unit ->{IO} Unit "machinesReplaced"
+    no catch
+    arity 0
+}
+
 foreign from "./drafts.ts"
   catch JsError.from_js
 {
@@ -313,6 +330,14 @@ let prepare_editor model =
   | Err message -> update model ({ ..._; syntax_error = message })
   | Ok () -> open_editor model
 
+/// Makes what the open tab shows of the checked source.
+fill_tab : Site.Port Model -> Bool ->{IO, Async} Unit
+let fill_tab model failing =
+  let m = Site.snapshot model
+  if wants_code m && not failing && m.emitted_key != emit_key m then emit model
+  if m.tab == TestList && not failing && m.listed_key != list_key m then notify "fp-list-tests"
+  if m.tab == Machines then draw model
+
 /// Checks the source after an edit, which is quick, and emits it only when a
 /// tab shows what the compiler writes and that is not known yet.
 refresh : Site.Port Model ->{IO, Async} Unit
@@ -322,6 +347,7 @@ let refresh model =
     ()
   else
     update model ({ ..._; checking = true; compile_error = "" })
+    machines_edited m.source
     let result =
       try Ok (check m.source) with
       | JsError failure -> Err failure.message
@@ -337,12 +363,15 @@ let refresh model =
         let tab = if failing && shown == Output then Problems else shown
         update model ({ ..._; checking = false; checked_source = m.source; diagnostics; tab })
         mark_diagnostics m.source diagnostics
-        let current = Site.snapshot model
-        if wants_code current && not failing && current.emitted_key != emit_key current then
-          emit model
-        if current.tab == TestList && not failing && current.listed_key != list_key current then
-          notify "fp-list-tests"
+        fill_tab model failing
         autorun model
+
+/// Shows the machines of the checked source.
+draw : Site.Port Model ->{IO, Async} Unit
+let draw model =
+  let m = Site.snapshot model
+  try draw_machines m.source m.diagnostics with
+  | JsError failure -> update model ({ ..._; fault = failure.message })
 
 /// Runs a lesson once typing pauses: an edit starts a new check under `latest`,
 /// which cancels this wait.
@@ -546,6 +575,7 @@ let switch_compiler model target =
     update model (fun st -> {
       ...st
       compiler = target
+      tab = if st.tab == Machines then Output else st.tab
       loading = true
       checking = false
       version = ""
@@ -613,6 +643,7 @@ let open_file model path =
   | None -> ()
   | Some file ->
     select_project m.files path
+    machines_replaced ()
     update model (fun m -> {
       ...m
       file = path
@@ -927,6 +958,7 @@ let choose model example =
     }
   )
   use_packages model example.packages
+  machines_replaced ()
   replace model example.source
 
 /// Shows what the code of the diagnostic `key` means, or hides it when it is shown.

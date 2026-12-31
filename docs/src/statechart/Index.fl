@@ -1,0 +1,23 @@
+/// Tables by name.
+module Index exposing (Index, find, grouped, indexed, second)
+
+import EqHash
+import HashMap exposing (HashMap)
+
+type alias Index v = HashMap EqHash.Canonical String v
+
+find : v -> String -> Index v -> v
+let find other key index = HashMap.lookup key index |> Option.with_default other
+
+grouped : (a -> String)^c -> List a -> Index (List a)
+let grouped key items =
+  let add index item =
+    let name = key item
+    HashMap.insert name (List.append (find [] name index) [item]) index
+  List.fold_left add HashMap.empty items
+
+indexed : List (String, v) -> Index v
+let indexed = HashMap.from_list EqHash.canonical
+
+second : (a, b) -> b
+let second (_, value) = value

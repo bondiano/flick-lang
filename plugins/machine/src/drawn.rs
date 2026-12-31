@@ -5,6 +5,7 @@
 //! ```text
 //! chart : Machine.Chart State Event Completion Internal Command Reason View
 //! let chart = Machine.chart {
+//!   name = "Editor"
 //!   places = [Machine.Place { name = "Open.Dirty"; … }; …]
 //!   rules = [Machine.Rule { state = "Open"; input = "Close"; … }; …]
 //!   active = fun state -> match state with | … -> ["Open.Dirty"; "Open"]
@@ -46,6 +47,7 @@ impl Code<'_> {
         let ty = self.applied("Machine.Chart", &types);
         let completions: Vec<&Case> = machine.completions.iter().flat_map(|c| &c.cases).collect();
         let parts = [
+            ("name", self.string(self.text(machine.name))),
             ("places", self.places()),
             ("rules", self.told_rules()),
             ("active", self.active()),

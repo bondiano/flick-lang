@@ -1,0 +1,335 @@
+/// What the view draws of a graph: cards with rows, arrows with labels, and
+/// where each of them goes.
+module Chart exposing (
+  Arrow,
+  Card,
+  Chart,
+  Label,
+  Reading,
+  Mark(..),
+  Row,
+  Sight,
+  around,
+  chart_of,
+  guard_text,
+  inside,
+  outcomes,
+  rule_text,
+  rules_of,
+  short,
+)
+
+import Graph exposing (
+  Accepted,
+  Ask(..),
+  Drawing,
+  Graph,
+  Range,
+  Rule,
+  State,
+  Target(..),
+  Transition,
+)
+import HashMap
+import HashSet
+import Index exposing (grouped, indexed)
+import Layout exposing (Box, Point)
+import Levels exposing (Node)
+import EqHash
+
+/// A graph with the text it was read from. The text of another module is not
+/// at hand, and its drawing has no places.
+type alias Reading = { graph : Graph; drawing : Drawing; text : String }
+
+/// A rule at an arrow. A rule of a machine without a block has several when
+/// its input has several outcomes.
+type alias Label = { rule : String; channel : String; text : String }
+
+/// What a rule does that no arrow shows.
+type Mark = Stays | Refuses | Reenters | Enters String
+  deriving Eq
+
+type alias Row = { rule : String; channel : String; mark : Mark; text : String }
+
+type alias Card = {
+  state : State
+  title : String
+  /// The commands on the way in and out.
+  notes : List String
+  rows : List Row
+  /// How many states a folded one hides.
+  hidden : Int
+  holds : Bool
+  box : Box
+}
+
+type alias Arrow = {
+  id : String
+  source : String
+  target : String
+  labels : List Label
+  points : List Point
+  at : Point
+  width : Float
+  height : Float
+}
+
+type alias Chart = { width : Float; height : Float; cards : List Card; arrows : List Arrow }
+
+/// Whether the state is `state` or in it.
+inside : String -> String -> Bool
+let inside state name = name == state || String.starts_with (state ++ ".") name
+
+/// The states around `name` from the innermost.
+around : String -> List String
+let around name =
+  match String.last_index_of "." name with
+  | Some at ->
+    let outer = String.slice 0 at name
+    List.append [outer] (around outer)
+  | None -> []
+
+/// The last part of a qualified name.
+short : String -> String
+let short name = String.split "." name |> List.last |> Option.with_default name
+
+outcome : Transition -> Accepted -> Rule
+let outcome one accepted = {
+  id = one.id
+  state = one.leaves
+  channel = one.channel
+  input = one.input
+  guarded = List.length one.accepted + List.length one.rejected > 1
+  target = if accepted.to == one.leaves then Stay else Enter accepted.to
+  asks = List.map Emit (Option.with_default [] accepted.commands)
+}
+
+/// The rules of the block, or, for a machine written by hand, one for each
+/// thing an input may come to.
+rules_of : Graph -> List Rule
+let rules_of graph =
+  if graph.rules == [] then
+    List.flat_map (fun one -> List.map (outcome one) one.accepted) graph.transitions
+  else
+    graph.rules
+
+/// What the input of a rule may come to in each phase that the rule is for.
+outcomes : Graph -> Rule -> List Transition
+let outcomes graph rule =
+  List.filter
+    (fun one ->
+      one.input == rule.input && one.channel == rule.channel && inside rule.state one.leaves
+    )
+    graph.transitions
+
+/// The text of a place, as lines and UTF-16 units.
+slice : String -> Range -> String
+let slice text range =
+  let offset place =
+    let before = List.take place.line (String.split "\n" text)
+    List.fold_left (fun sum line -> sum + String.length line + 1) place.character before
+  String.slice (offset range.start) (offset range.end) text
+
+guard_text : Reading -> Rule -> Option String
+let guard_text reading rule =
+  reading.drawing.source
+  |> Option.bind (List.find (fun (id, _) -> id == rule.id) _.rules)
+  |> Option.bind (fun (_, place) -> place.condition)
+  |> Option.map (slice reading.text)
+
+cut : Int -> String -> String
+let cut most text =
+  if String.length text > most then String.slice 0 (most - 1) text ++ "…" else text
+
+payload : Graph -> Rule -> String
+let payload graph rule =
+  let of =
+    match rule.channel with
+    | "completion" -> graph.completions
+    | "internal" -> graph.internal
+    | _ -> graph.events
+  match List.find (_.name == rule.input) of |> Option.map .holds with
+  | Some [first, ...rest] -> "(\{String.join ", " (List.append [first] rest)})"
+  | _ -> ""
+
+asked : List Ask -> String
+let asked asks =
+  let one = fun
+    | Emit name -> name
+    | Raise name -> "raise \{name}"
+  String.join ", " (List.map one asks)
+
+rule_text : Reading -> Rule -> String
+let rule_text reading rule =
+  let guard =
+    if rule.guarded then
+      " [\{guard_text reading rule |> Option.map (cut 28) |> Option.with_default "…"}]"
+    else
+      ""
+  let asks = if rule.asks == [] then "" else " / \{asked rule.asks}"
+  let unknown = if List.any (_.unsupported != []) (outcomes reading.graph rule) then " ?" else ""
+  "\{rule.input}\{payload reading.graph rule}\{guard}\{asks}\{unknown}"
+
+/// The view sets text in a fixed pitch of 12 pixels.
+text_width : String -> Float
+let text_width text = Int.to_float (String.length text) * 7.25
+
+line : Float
+let line = 18.0
+
+type alias Draft = {
+  state : State
+  notes : List String
+  rows : List Row
+  hidden : Int
+  holds : Bool
+}
+
+draft : Reading -> List String -> List Rule -> State -> Draft
+let draft reading folded rules state =
+  let within =
+    List.filter
+      (fun one -> inside state.name one.name && one.name != state.name)
+      reading.graph.states
+  let row rule =
+    let mark =
+      match rule.target with
+      | Stay -> Some Stays
+      | Reject -> Some Refuses
+      | Reenter to when to == state.name -> Some Reenters
+      | Reenter to | Enter to when inside to state.name || inside state.name to -> Some (Enters to)
+      | _ -> None
+    Option.map
+      (fun mark -> {
+        rule = rule.id
+        channel = rule.channel
+        mark
+        text = cut 48 (rule_text reading rule)
+      })
+      mark
+  let note word asks = if asks == [] then [] else ["\{word} / \{asked asks}"]
+  {
+    state
+    notes = List.append (note "entry" state.entry) (note "exit" state.exit)
+    rows = List.filter_map row (List.filter (_.state == state.name) rules)
+    hidden = if List.contains state.name folded then List.length within else 0
+    holds = within != []
+  }
+
+size : Draft -> { width : Float; height : Float }
+let size one =
+  let title = text_width (short one.state.name) + (if one.holds then 48.0 else 28.0)
+  let rows = List.map (text_width _.text + 44.0) one.rows
+  let notes = List.map (fun note -> text_width note + 28.0) one.notes
+  let lines = List.length one.rows + List.length one.notes
+  {
+    width = List.fold_left Float.max title (List.append rows notes)
+    height = 34.0 + (if lines > 0 then line * Int.to_float lines + 6.0 else 0.0)
+  }
+
+/// What a reader has chosen to see: the states that are closed, and those
+/// whose arrows alone are drawn, all of them when there is none.
+type alias Sight = { folded : List String; near : List String }
+
+open_in : Sight -> String -> Bool
+let open_in sight name = not (List.any (List.contains _ sight.folded) (around name))
+
+/// The state itself, or the outermost closed one that hides it.
+shown : Sight -> String -> String
+let shown sight name =
+  List.filter (List.contains _ sight.folded) (around name)
+  |> List.last
+  |> Option.with_default name
+
+type alias Link = { source : String; target : String; rule : Rule }
+
+link : Sight -> Rule -> Option Link
+let link sight rule =
+  match rule.target with
+  | Enter to | Reenter to ->
+    let source = shown sight rule.state
+    let target = shown sight to
+    if inside source target || inside target source then None else Some { source; target; rule }
+  | Stay | Reject -> None
+
+/// Whether a state is drawn.
+drawn : Sight -> List Link -> String -> Bool
+let drawn sight links =
+  let close name = List.any (fun one -> inside one name || inside name one) sight.near
+  let beside one = if close one.source || close one.target then [one.source, one.target] else []
+  let kept =
+    List.append sight.near (List.flat_map beside links)
+    |> List.flat_map (fun name -> List.append [name] (around name))
+    |> HashSet.from_list EqHash.canonical
+  fun name -> open_in sight name && (sight.near == [] || HashSet.member name kept)
+
+arrow : Reading -> (String, List Link) -> Option Arrow
+let arrow reading (id, links) =
+  let label { rule } = {
+    rule = rule.id
+    channel = rule.channel
+    text = cut 48 (rule_text reading rule)
+  }
+  let labels = List.map label links
+  let width = List.fold_left (fun most one -> Float.max most (text_width one.text)) 0.0 labels
+  List.head links
+  |> Option.map (fun { source; target } -> {
+    id
+    source
+    target
+    labels
+    points = []
+    at = { x = 0.0; y = 0.0 }
+    width = width + 20.0
+    height = line * Int.to_float (List.length labels) + 4.0
+  })
+
+node : Draft -> Node
+let node one =
+  let { width; height } = size one
+  { id = one.state.name; parent = one.state.parent; width; height }
+
+card : Box -> Draft -> Card
+let card box one = {
+  state = one.state
+  title = short one.state.name
+  notes = one.notes
+  rows = one.rows
+  hidden = one.hidden
+  holds = one.holds
+  box
+}
+
+chart_of : Reading -> Sight -> Chart
+let chart_of reading sight =
+  let rules = rules_of reading.graph
+  let links = List.filter_map (link sight) rules
+  let visible = drawn sight links
+  let drafts =
+    reading.graph.states
+    |> List.filter (visible _.name)
+    |> List.map (draft reading sight.folded rules)
+  let arrows =
+    links
+    |> List.filter (fun one -> visible one.source && visible one.target)
+    |> grouped (fun one -> "\{one.source} → \{one.target}")
+    |> HashMap.to_list
+    |> List.sort_with (fun (id, _) -> id)
+    |> List.filter_map (arrow reading)
+  let edge { id; source; target; width; height } = { id; source; target; width; height }
+  let placed = Layout.place (List.map node drafts) (List.map edge arrows)
+  let known = indexed (List.map (fun one -> (one.state.name, one)) drafts)
+  let ways = indexed (List.map (fun way -> (way.id, way)) placed.arrows)
+  {
+    width = placed.width
+    height = placed.height
+    cards =
+      List.filter_map (fun box -> HashMap.lookup box.id known |> Option.map (card box)) placed.boxes
+    arrows =
+      List.filter_map
+        (fun one ->
+          HashMap.lookup one.id ways
+          |> Option.map (fun way -> { ...one; points = way.points; at = way.label })
+        )
+        arrows
+  }

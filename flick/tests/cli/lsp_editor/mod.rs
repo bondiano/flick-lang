@@ -11,6 +11,7 @@ mod features;
 mod ffi;
 mod fields;
 mod foreign;
+mod machines;
 mod manifests;
 mod mutable;
 mod name_fixes;

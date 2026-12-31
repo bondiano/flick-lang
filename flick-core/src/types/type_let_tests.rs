@@ -206,7 +206,7 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
                         params: vec![Pat::Var],
                         term: Term::Ty(template, vec![("a".to_owned(), 0)]),
                         at: None,
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(not(slim))]
                         branches: Vec::new(),
                         calls: Vec::new(),
                     })),
