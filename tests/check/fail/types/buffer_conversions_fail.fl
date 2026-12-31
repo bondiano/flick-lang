@@ -1,0 +1,63 @@
+// What `freeze` takes and what immutable contents do not admit.
+module App.BufferConversionsFail exposing (..)
+
+import Buffer
+import Buffer.Local as LocalBuffer
+import Local.Array
+import MutableArray exposing (MutableArray)
+import OwnedArray exposing (OwnedArray)
+
+type alias Cell = { mut value : Int }
+
+// 1. The owner is gone after `freeze`.
+write_after_freeze : OwnedArray Int ->{State} (List Int, OwnedArray Int)
+let write_after_freeze a =
+  let frozen = OwnedArray.freeze a
+  match OwnedArray.set 0 9 a with
+  | Ok a -> (frozen, a)
+  | Err (_, a) -> (frozen, a)
+
+// 2. A loan of the storage and `freeze` exclude each other.
+freeze_while_lent : OwnedArray Int ->{State} List Int
+let freeze_while_lent a =
+  let (frozen, a) = OwnedArray.borrow a (fun _ -> OwnedArray.freeze a)
+  ignore a
+  frozen
+
+// 3. A range that a split took is not in the whole any more.
+freeze_whole_after_split : OwnedArray Int ->{State} List Int
+let freeze_whole_after_split a =
+  let parts = OwnedArray.split_at 1 a
+  ignore parts
+  OwnedArray.freeze a
+
+// 4. The cells of a snapshot could still change.
+snapshot_cells : MutableArray Cell ->{State} List Cell
+let snapshot_cells a = MutableArray.snapshot a
+
+snapshot_local_cells : Local.Array.Array s Cell ->{mut s} List Cell
+let snapshot_local_cells a = Local.Array.snapshot a
+
+snapshot_buffer_cells : LocalBuffer.Mutable s Buffer.Managed 8 Cell ->{mut s} List Cell
+let snapshot_buffer_cells b = LocalBuffer.snapshot b
+
+// 5. A thawed copy would reach the cells of its source.
+thaw_cells : List Cell ->{Alloc} MutableArray Cell
+let thaw_cells cells = MutableArray.thaw cells
+
+// 6. An `Owned` element has one owner, and it can still write.
+freeze_owned : OwnedArray (Owned Cell) ->{State} List (Owned Cell)
+let freeze_owned a = OwnedArray.freeze a
+
+clone_owned : OwnedArray (Owned Cell) ->{State} (OwnedArray (Owned Cell), OwnedArray (Owned Cell))
+let clone_owned a = OwnedArray.clone a
+
+//~ FLICK-T106 @16:28-16:29 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @23:69-23:70 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @32:21-32:22 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T122 @36:24-36:45 `{ mut value : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @39:30-39:50 `{ mut value : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @42:31-42:51 `{ mut value : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @46:24-46:41 `{ mut value : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @50:22-50:39 `Owned Cell` is not `DeepImmutable`
+//~ FLICK-T122 @53:21-53:37 `Owned Cell` is not `DeepImmutable`

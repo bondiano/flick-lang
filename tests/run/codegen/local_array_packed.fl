@@ -161,9 +161,9 @@ let buffer () =
     match LocalBuffer.make four 3 200u8 with
     | None -> "no buffer"
     | Some b ->
-      let before = LocalBuffer.freeze b
+      let before = LocalBuffer.to_list b
       let wrote = [LocalBuffer.set b 0 255u8, LocalBuffer.set b 3 1u8, LocalBuffer.set b 4 1u8]
-      show (before, wrote, LocalBuffer.freeze b)
+      show (before, wrote, LocalBuffer.to_list b)
   }
 
 main : Unit ->{Host.Console; AppError} Unit

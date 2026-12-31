@@ -24,7 +24,7 @@ let snapshot () = mut {
   | None -> None
   | Some b ->
     let _ = Buffer.Local.fill b 0 2 7
-    Some (Buffer.Local.freeze b)
+    Some (Buffer.Local.to_list b)
 }
 
 built : Option (Buffer Managed 4 Int)
