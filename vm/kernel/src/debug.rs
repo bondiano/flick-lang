@@ -22,6 +22,7 @@ pub trait DebugHost {
     fn debug_run_mut(&mut self) -> Option<&mut DebugRun>;
     fn failure_cause(&self) -> Option<&Self::Cause>;
     fn debug_heap(&self) -> &Self::Heap;
+    fn debug_fiber(&self) -> usize;
 }
 
 /// Evaluates `DebugRun::before` cleanly by temporarily extracting and restoring
@@ -42,8 +43,9 @@ pub fn debug_stops_before_with<H: DebugHost>(
 /// Tells the attached debugger the cause a failure was elected to.
 pub fn debug_saw_failure<H: DebugHost>(host: &mut H) {
     let id = host.failure_cause().map(KernelCause::debug_object_id);
+    let fiber = host.debug_fiber();
     if let (Some(run), Some(id)) = (host.debug_run_mut(), id) {
-        run.saw_failure(id);
+        run.saw_failure(id, fiber);
     }
 }
 
@@ -54,10 +56,11 @@ pub fn debug_stops_on_failure<H: DebugHost>(host: &mut H) -> Result<bool, Error>
     let Some(mut run) = host.take_debug_run() else {
         return Ok(false);
     };
+    let fiber = host.debug_fiber();
     let cause = host.failure_cause().expect("raised failure");
     let dbg_id = cause.debug_object_id();
     let stop = match host.debug_heap().k_raised_defect(cause)? {
-        Some(defect) => run.on_failure(dbg_id, defect),
+        Some(defect) => run.on_failure(dbg_id, defect, fiber),
         None => false,
     };
     host.set_debug_run(Some(run));

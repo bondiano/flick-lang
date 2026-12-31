@@ -4,6 +4,10 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
+  memory, part by part and as the peak of the allocator, and
+  `flick build --memory-report` shows it beside the file that ran. Executables
+  made with `--exe` do it too, and `EmbeddedVm::memory_log` gives it to a host.
 - `EmbeddedVm::storage` and `storage` in `flick-vm run --stats-json` tell how
   much memory the storage of a run took: objects, tables, reservations of arenas,
   frames, registers, and the buffers of the fibers that wait. `heap_bytes` counts
@@ -114,3 +118,9 @@ The VM part of the [changelog](CHANGELOG.md).
   with its fields side by side no longer damages the heap in native code. The
   program could stop with a memory error or hang. These lists are new in 0.6, so
   no release has this error.
+- Rust hosts can set a breakpoint on the steps of a `machine` block with
+  `BreakpointSpec::Machine`, and get each step as data in `StopReason::Machine`.
+  Both are new variants, which an exhaustive `match` has to name.
+- In the debugger, `:next` and `:finish` stay in the fiber where they began.
+  When it returns, fails or is interrupted, they stop at the next line that runs
+  in another. `:step` stops in whichever fiber runs next, as before.

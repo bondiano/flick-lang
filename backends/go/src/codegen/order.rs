@@ -6,6 +6,7 @@ use std::mem;
 
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtOps, AdtShape};
 use super::record::RecordShape;
@@ -15,7 +16,7 @@ use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
 
 /// Accumulated type-level Go struct shapes and erased constructor types across modules.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct TypeShapes {
     pub(super) owned: own::Owned,
     pub(super) record_shapes: BTreeMap<RecordShape, AdtOps>,
