@@ -3,7 +3,7 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::{mem, thread};
 
-use super::ENCODE_STACK;
+use crate::call_stack::spawn_with_call_stack;
 
 /// More threads than this wait for memory rather than for a processor.
 const THREADS: usize = 16;
@@ -44,10 +44,7 @@ pub(super) fn reached<T: Send>(
     let threads = thread::available_parallelism().map_or(1, usize::from);
     thread::scope(|scope| {
         for _ in 0..threads.min(THREADS).min(count) {
-            thread::Builder::new()
-                .stack_size(ENCODE_STACK)
-                .spawn_scoped(scope, || work(&queue, &changed, &run))
-                .expect("a thread for the units of a build");
+            spawn_with_call_stack(scope, || work(&queue, &changed, &run));
         }
     });
     let queue = queue.into_inner().unwrap_or_else(PoisonError::into_inner);

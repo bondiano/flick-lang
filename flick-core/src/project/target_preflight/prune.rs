@@ -18,6 +18,7 @@ use super::locals::{deferred_local, reachable_block_stmts};
 use super::refs::{Reference, collect_expr_references, collect_item_references};
 use crate::iface::Namespace;
 use crate::ir::{Expr, ExprKind, Item, ItemKind, reach};
+use crate::parallel::parallel;
 use crate::project::builtins::builtin_preflight_of;
 use crate::project::environment::ResolvedEnvironment;
 use crate::project::{Compilation, Compiled};
@@ -71,12 +72,16 @@ pub(crate) fn prune_compilation_for_env(
         &facade_uses,
     );
 
-    let mut out = compilation.clone();
-    out.modules.retain(|m| !unavailable.contains(&m.name));
-    for module in &mut out.modules {
-        prune_module(module, &unavailable, &tainted_keys, &tainted_items);
-    }
-    out
+    let kept: Vec<usize> = (compilation.modules.iter().enumerate())
+        .filter(|(_, m)| !unavailable.contains(&m.name))
+        .map(|(at, _)| at)
+        .collect();
+    let modules = parallel(&kept, |at| {
+        let mut module = compilation.modules[at].clone();
+        prune_module(&mut module, &unavailable, &tainted_keys, &tainted_items);
+        module
+    });
+    compilation.with_modules(modules)
 }
 
 fn collect_unavailable_modules(
@@ -154,19 +159,19 @@ fn compute_tainted(
     // Fixed-point backward taint propagation: any item referencing an unavailable
     // module/facade or a tainted item becomes tainted itself. Each item's
     // references are collected once, and a tainted item is not looked at again.
-    let mut user: Vec<_> = (compilation.modules.iter())
-        .map(|c| {
-            let available = !unavailable.contains(&c.name);
-            let items = if available { &c.ir.items[..] } else { &[] };
-            (items.iter())
-                .map(|item| {
-                    let mut refs = Vec::new();
-                    collect_item_references(item, true, None, 0, None, &mut refs);
-                    (refs, false)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let all: Vec<usize> = (0..compilation.modules.len()).collect();
+    let mut user = parallel(&all, |at| {
+        let c = &compilation.modules[at];
+        let available = !unavailable.contains(&c.name);
+        let items = if available { &c.ir.items[..] } else { &[] };
+        (items.iter())
+            .map(|item| {
+                let mut refs = Vec::new();
+                collect_item_references(item, true, None, 0, None, &mut refs);
+                (refs, false)
+            })
+            .collect::<Vec<_>>()
+    });
     let mut untainted = builtins.available(unavailable);
     for (compiled, items) in compilation.modules.iter().zip(&mut user) {
         for (idx, (_, tainted)) in items.iter_mut().enumerate() {

@@ -142,9 +142,16 @@ impl Loader<'_> {
     fn has_module(&self, root: &Root, path: &str, id: &str) -> bool {
         self.by_name.contains_key(id)
             || self.own_dirs(root).iter().any(|dir| {
-                self.host.read(&dir.join(module_path(path))).is_ok()
-                    || (self.loaded_paths(dir, path).iter()).any(|p| self.host.read(p).is_ok())
+                self.has_file(dir.join(module_path(path)))
+                    || (self.loaded_paths(dir, path).into_iter()).any(|p| self.has_file(p))
             })
+    }
+
+    /// Whether the host reads a file at `path`, asked once in a run: many
+    /// modules import the same ones.
+    fn has_file(&self, path: PathBuf) -> bool {
+        let mut files = self.files.borrow_mut();
+        *(files.entry(path)).or_insert_with_key(|path| self.host.read(path).is_ok())
     }
 
     /// Whether a source of `root` sees the official module `path`.
