@@ -18,12 +18,17 @@ mod cli {
     use std::process::ExitCode;
 
     use flick_vm::image::VmImage;
+    use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
-    use flick_vm::runner::{StatsTarget, run_standalone_image, run_standalone_image_with_stats};
+    use flick_vm::runner::{StatsTarget, run_standalone_image_with_stats};
     use flick_vm::runtime::{Distribution, Runtime};
     use flick_vm::sandbox::{Capability, SandboxConfig};
+    use flick_vm_alloc::{Counting, start_counting};
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
 
     #[used]
     static FLICK_VM_RUNTIME_STAMP: [u8; RUNTIME_STAMP_BYTES] = build_runtime_stamp();
@@ -52,6 +57,9 @@ Options for `run`:
     pub(super) fn entry() -> ExitCode {
         // Keep the compile-time compatibility stamp live across LTO and section GC.
         let _ = black_box(&FLICK_VM_RUNTIME_STAMP);
+        if env::var_os(MEMORY_LOG).is_some() {
+            start_counting();
+        }
 
         if let Ok(exe_path) = env::current_exe()
             && let Ok(mut exe_file) = File::open(&exe_path)
@@ -59,12 +67,14 @@ Options for `run`:
             match read_quickbin_from_file(&mut exe_file) {
                 Ok(Some(loaded)) => {
                     let program_args: Vec<String> = env::args().skip(1).collect();
-                    return run_standalone_image(
+                    return run_standalone_image_with_stats(
                         &loaded.image,
                         None,
                         loaded.tier,
                         &loaded.sandbox,
                         program_args,
+                        None,
+                        Some(&exe_path),
                     );
                 }
                 Ok(None) => {}
@@ -274,6 +284,7 @@ Options for `run`:
                 return ExitCode::from(1);
             }
         };
+        drop(bytes);
 
         let stats_target = stats_json.map(|raw| {
             if raw == "-" {
@@ -289,6 +300,7 @@ Options for `run`:
             &sandbox,
             program_args,
             stats_target,
+            Some(Path::new(path)),
         )
     }
 }
