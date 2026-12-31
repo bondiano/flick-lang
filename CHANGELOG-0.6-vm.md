@@ -7,6 +7,10 @@ The VM part of the [changelog](CHANGELOG.md).
 - `flick build --target vm` writes the same image whatever is in the cache. Two
   builds of one program could number its source files differently. After an edit
   in a project of 22,000 lines a debug build takes 0.48 s, not 0.57.
+- On the VM `Bytes.slice` shares the storage when it takes at least half of it,
+  and copies a shorter slice, so one byte does not keep a megabyte. In the
+  Engine a slice took 1.7 µs of 256 bytes and up to 9 µs of 256 KiB; now it
+  takes 1 µs of any size. A part of a loan is never a copy.
 - Release builds for the VM copy a generic function for each instance, so
   native code sorts a list of records or tuples itself: 200,000 pairs take
   0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
