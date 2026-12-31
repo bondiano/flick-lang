@@ -1,0 +1,78 @@
+/// An upload whose run takes a step of each kind: one that a state around
+/// answers, one that enters its state again, one with an event of the
+/// machine's own, and one that is refused with a reason.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
+import Platform
+
+machine Upload {
+  limits { queue = 2; microsteps = 3 }
+  data { bytes : Int }
+  initial Active { bytes = 0 }
+  terminal Published
+
+  event Append { count : Int } | Restart | Report | Publish | Cancel
+  internal Log
+  command Open | Close | Logged Int | Commit Int
+  completion Commit = CommitConfirmed
+  reason Pending
+
+  state Active {
+    initial Writing
+    state Writing {
+      entry emit Open
+      exit emit Close
+    }
+    state Publishing
+
+    on Report -> stay raise Log
+    on Log -> stay emit Logged data.bytes
+    on Writing + Append { count } when count > 0 -> stay { bytes = data.bytes + count }
+    on Writing + Restart -> reenter Writing { bytes = 0 }
+    on Writing + Publish -> Publishing emit Commit data.bytes
+    on Publishing + Cancel -> reject Pending
+    on Publishing + CommitConfirmed -> Published
+  }
+  otherwise reject
+}
+
+command_name : Command -> String
+let command_name = fun
+  | Open -> "Open"
+  | Close -> "Close"
+  | Logged bytes -> "Logged \{show bytes}"
+  | Commit bytes -> "Commit \{show bytes}"
+
+refusal : Refusal Reason -> String
+let refusal = fun
+  | GuardFailed -> "a condition failed"
+  | Unhandled -> "unhandled"
+  | Terminal -> "over"
+  | Denied Pending -> "pending"
+
+/// Sends the commands of a decision, each once, and goes to its state.
+settle : State -> Decision State Command Reason ->{Host.Console} State
+let settle state decision =
+  match decision with
+  | Accepted next commands ->
+    List.each (fun one -> Platform.stdout_line "sent \{command_name one}") commands
+    next
+  | Rejected why ->
+    Platform.stdout_line "refused: \{refusal why}"
+    state
+
+take : State -> Event ->{Host.Console} State
+let take state event = settle state (step state event)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let state = take start.state (Append { count = 2 })
+  let state = take state Report
+  let state = take state Restart
+  let state = take state (Append { count = 3 })
+  let state = take state Publish
+  let state = take state Cancel
+  let state = settle state (complete state CommitConfirmed)
+  Platform.stdout_line "\{show (observe state).bytes} bytes"

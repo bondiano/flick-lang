@@ -212,6 +212,8 @@ pub struct AttachSource {
     pub path: String,
     /// The byte offsets where its lines start, ascending.
     pub starts: Vec<u32>,
+    /// The SHA-256 of its text in hexadecimal.
+    pub digest: String,
 }
 
 /// Explicit opt-in configuration for [`super::AttachServer`].

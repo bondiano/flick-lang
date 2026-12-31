@@ -16,6 +16,7 @@ use flick_core::types::Type;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::debug::MachineStep;
 use crate::engine::opcode::PrepareError;
 use crate::engine::session as engine_session;
 use crate::image::ImageHash;
@@ -268,6 +269,8 @@ pub enum AttachRunState {
         report: String,
         /// `Module.fn:42`, for a prompt.
         location: Option<String>,
+        /// The step of a machine that the stop is at.
+        step: Option<Box<MachineStep>>,
     },
 }
 
@@ -286,8 +289,24 @@ pub struct AttachClaimResult {
     pub pause_seconds: u64,
     /// Whether the program knows the lines of its sources.
     pub lines: bool,
-    /// The modules whose `machine` block has code to stop in.
-    pub machines: Vec<String>,
+    /// The `machine` blocks that have code to stop in.
+    pub machines: Vec<AttachMachine>,
+}
+
+/// A `machine` block of the program.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachMachine {
+    pub module: String,
+    /// `None` in a program started without its sources.
+    pub source: Option<AttachMachineSource>,
+}
+
+/// The text that a block was compiled from. The places of a stop are in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachMachineSource {
+    pub path: String,
+    /// Its SHA-256 in hexadecimal.
+    pub digest: String,
 }
 
 /// Verified bytecode & memory-IR evaluation request sent by `flick repl --attach`.

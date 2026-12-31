@@ -3,6 +3,8 @@
 //! finalizers, native regions bailing out under a breakpoint, the steps of
 //! `machine` blocks, and the control of a program over the attach protocol.
 
+#[path = "debugger/attach_client.rs"]
+mod attach_client;
 #[path = "debugger/attached.rs"]
 mod attached;
 mod debugger_support;

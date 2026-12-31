@@ -19,6 +19,7 @@ use super::compile::{
 
 /// The pane's module file; its header must name `Scratch`.
 const SCRATCH: &str = "/repl/Scratch.fl";
+const PROGRAM: &str = "/repl/Main.fl";
 
 #[wasm_bindgen]
 impl ReplSession {
@@ -30,6 +31,12 @@ impl ReplSession {
     /// `start` and `end`, columns in UTF-16 units.
     pub fn save_source(&mut self, text: &str) -> String {
         save_json(&self.session.save_buffer(Path::new(SCRATCH), text))
+    }
+
+    /// Saves `text` as the module `Main` of a program that a page runs under
+    /// the debugger. The JSON of [`Self::save_source`].
+    pub fn save_program(&mut self, text: &str) -> String {
+        save_json(&self.session.save_buffer(Path::new(PROGRAM), text))
     }
 
     /// Saves `text` as the pane's module with a full reload, as `:reload!`

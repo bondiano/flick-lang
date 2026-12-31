@@ -987,10 +987,10 @@ clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:fix`/`:fix!`, `:handle`, `:provide`, `:watch`/`:watches`/`:unwatch` (see
 [below](#source-pane-and-watches)), and `:backend [vm|js]`. On the VM
 backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
-commands, except `:break file.fl:42`, as it loads no files, and
-`:break machine`, as its picker has no package `machine`. Its compiler keeps no
-types in the code it lowers, so the browser shows values without their types
-(`n = 3`) and checks a phrase at a stop with inferred types.
+commands, except `:break file.fl:42`, as it loads no files. `:break machine`
+needs the package `machine` from the picker. Its compiler keeps no types in the
+code it lowers, so the browser shows values without their types (`n = 3`) and
+checks a phrase at a stop with inferred types.
 
 #### Source pane and watches
 
