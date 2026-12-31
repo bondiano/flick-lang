@@ -4,6 +4,9 @@
 #[path = "../../host/tests/support/mod.rs"]
 mod support;
 
+#[path = "prepared_image/stored.rs"]
+mod stored;
+
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::{env, panic, slice};

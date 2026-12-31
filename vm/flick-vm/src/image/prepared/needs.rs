@@ -101,7 +101,7 @@ fn visit_host_operations(
         }
     };
     for code in bytecode.functions_reached_from(globals) {
-        for instr in &bytecode.functions[code].instructions {
+        for instr in &bytecode.functions.look(code).instructions {
             let op = match instr {
                 Instr::HostIntrinsic { kind, .. } | Instr::Primitive { kind, .. } => {
                     Operation::Intrinsic {

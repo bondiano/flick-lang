@@ -168,11 +168,10 @@ impl FlatPreparedTables {
             && self.field_sites.len() == prepared.record_read_sites
             && self.pool_records.len() == prepared.dict_pool.len()
             && self.fn_aux.len() == prepared.functions.len()
-            && self
-                .fn_aux
-                .iter()
-                .zip(&prepared.functions)
-                .all(|(a, f)| a.len() == f.instructions.len())
+            // a function on a shelf is the one that the tables were built from
+            && (self.fn_aux.iter())
+                .zip(prepared.functions.in_memory())
+                .all(|(a, f)| f.is_none_or(|f| a.len() == f.instructions.len()))
     }
 
     #[must_use]
@@ -202,7 +201,7 @@ impl FlatPreparedTables {
             c_layouts: c_struct::resolve(&prepared.c_structs),
             sole_tags: sole_tags(prepared),
         };
-        for func in &prepared.functions {
+        for func in prepared.functions.looks() {
             let mut aux_row = Vec::with_capacity(func.instructions.len());
             for instr in &func.instructions {
                 let aux = match instr {

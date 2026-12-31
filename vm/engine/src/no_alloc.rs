@@ -107,7 +107,7 @@ fn comes_back(calls: &Calls, step: Step, code: usize) -> bool {
 /// keeps the fields of its items side by side would need an object for that, so no
 /// list of such a program does.
 pub(super) fn reads_items(prepared: &Prepared) -> bool {
-    (prepared.functions.iter())
+    (prepared.functions.in_memory().flatten())
         .filter(|function| function.reserve.is_some())
         .flat_map(|function| &function.instructions)
         .any(|instr| matches!(instr, Instr::ListGetBranch { dst: Some(_), .. }))

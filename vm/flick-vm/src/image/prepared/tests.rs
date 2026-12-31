@@ -191,8 +191,13 @@ fn a_file_has_one_form() {
     let file = image().encode().expect("encode");
     let read = PreparedImage::decode(&file).expect("decode");
     assert_eq!(read.encode().expect("encode"), file);
-    let sections = Sections::parse(&file).expect("sections");
-    let first = sections.get(Section::Manifest).as_ptr() as usize - file.as_ptr() as usize;
+    let sections = Sections::parse(&*file).expect("sections");
+    let place = |section| {
+        let bytes = sections.get(section).expect("a section");
+        let start = bytes.as_ptr() as usize - file.as_ptr() as usize;
+        start..start + bytes.len()
+    };
+    let first = place(Section::Manifest).start;
     for at in 0..first {
         for bit in 0..8 {
             let mut bad = file.clone();
@@ -203,9 +208,7 @@ fn a_file_has_one_form() {
             );
         }
     }
-    let functions = sections.get(Section::Functions);
-    let start = functions.as_ptr() as usize - file.as_ptr() as usize;
-    for at in start..start + functions.len() {
+    for at in place(Section::Functions) {
         for bit in 0..8 {
             let mut bad = file.clone();
             bad[at] ^= 1 << bit;

@@ -51,7 +51,7 @@ pub(super) struct Candidate {
 
 pub(super) fn collect_loop_body_codes(prepared: &Prepared) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
-    for func in &prepared.functions {
+    for func in prepared.functions.looks() {
         for instr in &func.instructions {
             if let Instr::Loop { code, .. } = instr {
                 out.insert(*code);
@@ -337,10 +337,10 @@ pub(super) fn compute_param_borrows(prepared: &Prepared) -> Vec<Vec<bool>> {
     let n = prepared.functions.len();
     let mut borrows: Vec<Vec<bool>> = prepared
         .functions
-        .iter()
+        .looks()
         .enumerate()
         .map(|(code, f)| {
-            if prepared.held.contains(&code) || func_has_disallowed_ops(f) {
+            if prepared.held.contains(&code) || func_has_disallowed_ops(&f) {
                 vec![false; f.params.len()]
             } else {
                 vec![true; f.params.len()]
@@ -350,19 +350,20 @@ pub(super) fn compute_param_borrows(prepared: &Prepared) -> Vec<Vec<bool>> {
 
     let fallbacks: Vec<Vec<bool>> = prepared
         .functions
-        .iter()
-        .map(|func| guarded_fallback_map(func).0)
+        .looks()
+        .map(|func| guarded_fallback_map(&func).0)
         .collect();
     let max_rounds = n.saturating_add(1).min(32);
     let mut converged = false;
     for _ in 0..max_rounds {
         let prev = borrows.clone();
         let mut changed = false;
-        for (code, func) in prepared.functions.iter().enumerate() {
-            if func.params.is_empty() || prev[code].iter().all(|&b| !b) {
+        for code in 0..n {
+            if prev[code].iter().all(|&b| !b) {
                 continue;
             }
-            let mut flows = Flows::of(func, &fallbacks[code], &prev);
+            let func = prepared.functions.look(code);
+            let mut flows = Flows::of(&func, &fallbacks[code], &prev);
             // an object of the callee is counted when the callee has no arena
             flows
                 .escapes

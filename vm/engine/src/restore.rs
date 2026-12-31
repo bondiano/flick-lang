@@ -1,30 +1,23 @@
 //! Bytecode that comes from a file instead of from its program.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+use std::sync::Arc;
 
-use flick_core::ir::memory::{CodeId, MemorySpan, Name};
+use flick_core::ir::memory::{CodeId, Name};
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::DictLabelId;
 
 use super::flat_tables::FlatPreparedTables;
+use super::functions::{Body, Functions, Shelf, Signature};
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::no_alloc::confirm_again;
-use super::opcode::{CompiledFunction, FunctionDebug, Instr, PoolEntry, Prepared, PreparedOp};
+use super::opcode::{CompiledFunction, Instr, PoolEntry, Prepared, PreparedOp};
 use super::opt_auto_arena::{VmArenaReport, optimize_auto_arenas};
 use super::opt_pc::collect_pool_entry_codes;
 use super::opt_scalar_handlers::ScalarTailTemplate;
 use super::verify_bytecode::{BytecodeVerifyError, verify_bytecode};
-
-/// The registers of a function.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Signature {
-    pub params: Vec<usize>,
-    pub slots: usize,
-}
-
-/// The instructions of a function with their places in the source.
-pub type Body = (Vec<Instr>, Vec<Option<MemorySpan>>);
 
 /// A prepared program for a file: all but the bodies of its functions, and but
 /// what follows from them. That is derived again, so a file cannot claim it.
@@ -58,21 +51,38 @@ impl Tables {
     ///
     /// # Errors
     /// Returns the first broken invariant. Never panics on malformed input.
-    pub fn restore(self, bodies: Vec<Body>) -> Result<Prepared, BytecodeVerifyError> {
-        if bodies.len() != self.signatures.len() {
+    pub fn restore(mut self, bodies: Vec<Body>) -> Result<Prepared, BytecodeVerifyError> {
+        let signatures = mem::take(&mut self.signatures);
+        if bodies.len() != signatures.len() {
             return Err(BytecodeVerifyError::module("functions without a signature"));
         }
-        let functions = (self.signatures.into_iter().zip(bodies))
-            .map(|(signature, (instructions, spans))| CompiledFunction {
-                params: signature.params,
-                slots: signature.slots,
-                instructions,
-                spans,
-                reserve: None,
-                block_len: Box::default(),
-                debug: FunctionDebug::default(),
-            })
+        let functions = (signatures.into_iter().zip(bodies))
+            .map(|(signature, body)| CompiledFunction::new(signature, body))
             .collect();
+        self.complete(functions)
+    }
+
+    /// Verifies the program as [`Self::restore`] does, with the bodies left on
+    /// `shelf`: it reads one at a time and keeps none. A body stays there until a
+    /// run first calls its function, but those under a `@no_alloc` promise come
+    /// into memory now. `returns` says how many values each function returns.
+    ///
+    /// # Errors
+    /// Returns the first broken invariant. Never panics on malformed input.
+    pub fn restore_on(
+        mut self,
+        returns: Vec<usize>,
+        shelf: &Arc<dyn Shelf>,
+    ) -> Result<Prepared, BytecodeVerifyError> {
+        let signatures = mem::take(&mut self.signatures);
+        if returns.len() != signatures.len() {
+            return Err(BytecodeVerifyError::module("functions without a signature"));
+        }
+        let functions = signatures.into_iter().zip(returns).collect();
+        self.complete(Functions::shelved(functions, shelf))
+    }
+
+    fn complete(self, functions: Functions) -> Result<Prepared, BytecodeVerifyError> {
         let labels = self.dictionary_fields.iter();
         let mut prepared = Prepared {
             functions,
@@ -104,7 +114,6 @@ impl Tables {
             arena_report: VmArenaReport::default(),
             flat_tables: FlatPreparedTables::default(),
         };
-        prepared.recompute_block_lengths();
         verify_bytecode(&prepared)?;
         optimize_auto_arenas(&mut prepared);
         prepared.rebuild_flat_tables();
@@ -164,7 +173,7 @@ impl Prepared {
             if !reached.insert(code) {
                 continue;
             }
-            for instr in &self.functions[code].instructions {
+            for instr in &self.functions.look(code).instructions {
                 instr.for_each_code_ref(|code| pending.push(code));
                 instr.for_each_global_ref(|global| pending.push(self.globals[global]));
                 if let Instr::LoadPool { pool_id, .. } = instr {

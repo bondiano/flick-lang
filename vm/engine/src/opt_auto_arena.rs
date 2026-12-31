@@ -43,27 +43,27 @@ pub(super) fn optimize_auto_arenas(prepared: &mut Prepared) {
     let param_borrows = compute_param_borrows(prepared);
     let fn_guards: Vec<Vec<(usize, usize)>> = prepared
         .functions
-        .iter()
-        .map(|f| guarded_fallback_map(f).1)
+        .looks()
+        .map(|f| guarded_fallback_map(&f).1)
         .collect();
 
-    for (code, func) in prepared.functions.iter().enumerate() {
+    for (code, func) in prepared.functions.looks().enumerate() {
         if prepared.held.contains(&code) {
             report.fast_skipped_functions += 1;
             continue;
         }
-        let Some(cands) = scan_candidates(func) else {
+        let Some(cands) = scan_candidates(&func) else {
             report.fast_skipped_functions += 1;
             continue;
         };
         report.analyzed_functions += 1;
-        if func_has_disallowed_ops(func) {
+        if func_has_disallowed_ops(&func) {
             report.skipped_effectful_or_complex += cands.len();
             continue;
         }
-        let is_iter_fn = loop_body_codes.contains(&code) || has_self_tail_call(code, func);
+        let is_iter_fn = loop_body_codes.contains(&code) || has_self_tail_call(code, &func);
         if let Some(plan) = analyze_function(
-            func,
+            &func,
             &cands,
             &param_borrows,
             &fn_guards,
