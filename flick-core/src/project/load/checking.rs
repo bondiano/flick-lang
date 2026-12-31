@@ -111,6 +111,10 @@ pub struct ModuleCache {
     /// a run without a cache must catch.
     #[cfg(test)]
     pub(super) stale: bool,
+    /// Shows a module of others only the values its text has names of, which
+    /// is what it depends on: it must check as if it saw them all.
+    #[cfg(test)]
+    pub(super) prunes: bool,
 }
 
 type Parsed = (Arc<Tree>, Arc<ModuleSyntax>);

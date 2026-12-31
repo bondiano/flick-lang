@@ -1,106 +1,177 @@
-//! Narrow keys for value expressions whose imported values are named in the
-//! source. Other forms can consume an entire module (e.g. packing a module
-//! against a signature) and continue to compare its complete interface.
+//! What a module reads of another by name. A check finds the value of another
+//! module only by a name its text has, so it depends on those values and on
+//! what is no value: types, classes, instances. Forms that take a module
+//! whole, as one packed against a signature, read all of it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::mem;
+use std::sync::Arc;
 
-use crate::iface::{Export, support};
+use crate::iface::Export;
+use crate::query::Fingerprint;
 
-use super::{Decl, Element, Interface, ItemKind, K, Loaded, Node, types};
+use super::{Checking, Decl, Interface, K, Loaded, Node, comparable_copy};
 
-/// All identifiers that can name a value, including names brought into scope
-/// and re-exported. A new or unclassified syntax form keeps the wider key.
-pub(super) fn value_names<'a>(loaded: &Loaded, text: &'a str) -> Option<HashSet<&'a str>> {
-    if loaded.syntax.imports.is_empty()
-        || loaded.expansion.is_some()
-        || loaded.virtual_of.is_some()
-        || loaded.scope_of.is_some()
-        || (loaded.syntax.imports.iter().chain(&loaded.syntax.implicit)).any(|import| {
-            import
-                .exposing
-                .iter()
-                .any(|item| item.kind == ItemKind::All)
+/// The words of a text, those of its comments and strings too: each name it
+/// has is among them, whatever syntax it stands in.
+pub(super) struct Words(HashSet<Box<str>>);
+
+fn in_word(c: char) -> bool {
+    matches!(c, '_' | '\'') || c.is_alphanumeric()
+}
+
+impl Words {
+    pub(super) fn of(text: &str) -> Self {
+        let words = text.split(|c| !in_word(c)).filter(|word| !word.is_empty());
+        let words: HashSet<&str> = words.collect();
+        Self(words.into_iter().map(Box::from).collect())
+    }
+
+    pub(super) fn fingerprint(&self) -> Fingerprint {
+        let mut words: Vec<&str> = self.0.iter().map(|word| &**word).collect();
+        words.sort_unstable();
+        Fingerprint::of_parts(words.into_iter().map(str::as_bytes))
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.0.contains(name)
+    }
+}
+
+/// The fingerprints of what an interface says: of each value, and of all the
+/// rest at once.
+pub(super) struct Parts {
+    rest: Fingerprint,
+    values: Vec<(String, Fingerprint)>,
+}
+
+impl Parts {
+    /// None for an interface that a digest does not cover, as one of a
+    /// module template.
+    pub(super) fn of(interface: &Interface) -> Option<Self> {
+        if interface.parameterized.is_some() || interface.template.is_some() {
+            return None;
+        }
+        let (rest, values) = split(interface);
+        let told = |part: &Interface| Some(Fingerprint::of(&serde_json::to_vec(part).ok()?));
+        Some(Self {
+            rest: told(&rest)?,
+            values: (values.into_iter())
+                .map(|(name, value)| Some((name, told(&value)?)))
+                .collect::<Option<_>>()?,
         })
-    {
-        return None;
     }
-    let mut names = HashSet::new();
-    collect(&loaded.parse.tree, text, &mut names).then_some(names)
+
+    pub(super) fn fingerprint(&self) -> Fingerprint {
+        self.seen_by(|_| true)
+    }
+
+    /// What tells apart two interfaces for a module that has only the names
+    /// `has` says.
+    pub(super) fn seen_by(&self, has: impl Fn(&str) -> bool) -> Fingerprint {
+        let values = self.values.iter().filter(|(name, _)| has(name));
+        Fingerprint::of_parts(
+            [&self.rest.0[..]]
+                .into_iter()
+                .chain(values.flat_map(|(name, value)| [name.as_bytes(), &value.0[..]])),
+        )
+    }
 }
 
-fn collect<'a>(node: &Node, text: &'a str, names: &mut HashSet<&'a str>) -> bool {
-    if !matches!(
-        node.kind,
-        K::SourceFile
-            | K::ModuleHeader
-            | K::Exposing
-            | K::ExposeItem
-            | K::ModulePath
-            | K::ImportDecl
-            | K::ImportGroup
-            | K::ImportItem
-            | K::Signature
-            | K::LetDecl
-            | K::Params
-            | K::Block
-            | K::VarPat
-            | K::Literal
-            | K::NameExpr
-            | K::Path
-            | K::AppExpr
-            | K::BinExpr
-            | K::PrefixExpr
-            | K::ParenExpr
-            | K::TupleExpr
-            | K::UnitExpr
-            | K::IfExpr
-            | K::FunExpr
-            | K::ListExpr
-            | K::NameType
-            | K::AppType
-            | K::ArrowType
-            | K::TupleType
-            | K::UnitType
-            | K::ParenType
+/// `interface` without its values, and each value by its name as an interface
+/// of its own. A value the compiler finds by more than its name stays.
+pub(super) fn split(interface: &Interface) -> (Interface, BTreeMap<String, Interface>) {
+    fn deal<T>(
+        rest: &mut Interface,
+        values: &mut BTreeMap<String, Interface>,
+        rows: fn(&mut Interface) -> &mut Vec<T>,
+        name: fn(&T) -> &str,
     ) {
-        return false;
-    }
-    for child in &node.children {
-        match child {
-            Element::Node(child) if !collect(child, text, names) => return false,
-            Element::Token(token) if token.kind == K::Ident => {
-                names.insert(token.text(text));
-            }
-            _ => {}
+        for row in mem::take(rows(rest)) {
+            let of = values.get_mut(name(&row)).unwrap_or(rest);
+            rows(of).push(row);
         }
     }
-    true
+
+    let mut rest = Arc::unwrap_or_clone(comparable_copy(interface));
+    let tagged: HashSet<&str> = (interface.tags.values().flatten())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let alone = |export: &&Export| {
+        let name = &export.entity.name;
+        matches!(export.decl, Decl::Let | Decl::Foreign | Decl::Blocked)
+            && name.chars().all(in_word)
+            && !tagged.contains(name.as_str())
+    };
+    let mut values: BTreeMap<String, Interface> = (interface.exports.iter().filter(alone))
+        .map(|export| (export.entity.name.clone(), Interface::default()))
+        .collect();
+    let own = &mut values;
+    deal(&mut rest, own, |i| &mut i.exports, |e| &e.entity.name);
+    deal(&mut rest, own, |i| &mut i.suspended, |(name, _)| name);
+    deal(&mut rest, own, |i| &mut i.passes, |(name, _)| name);
+    deal(&mut rest, own, |i| &mut i.lends, |(name, ..)| name);
+    deal(&mut rest, own, |i| &mut i.pure_impls, |(name, _)| name);
+    deal(&mut rest, own, |i| &mut i.params, |(name, _)| name);
+    (rest, values)
 }
 
-/// Return a narrower comparator only if it can omit a value scheme. Export
-/// names remain observable even for a missing lookup (spelling suggestions).
-/// Keep non-Prelude types: their module owners can be extra support reads.
-pub(super) fn project(interface: &Interface, names: &HashSet<&str>) -> Option<Interface> {
-    let omitted = |export: &Export| {
-        export.decl == Decl::Let
-            && export.entity.module == interface.module
-            && !names.contains(export.entity.name.as_str())
-            && export.scheme.as_ref().is_some_and(|scheme| {
-                support::scheme_dependencies(scheme)
-                    .iter()
-                    .all(|e| e.module == types::lang::prelude())
-            })
-    };
-    if !interface.exports.iter().any(omitted) {
-        return None;
+/// `interface` without the values that `words` has no names of.
+#[cfg(test)]
+pub(super) fn pruned(interface: &Interface, words: &Words) -> Interface {
+    let (_, values) = split(interface);
+    let shown = |name: &str| words.has(name) || !values.contains_key(name);
+    let mut seen = interface.clone();
+    seen.exports.retain(|e| shown(&e.entity.name));
+    seen.suspended.retain(|(name, _)| shown(name));
+    seen.passes.retain(|(name, _)| shown(name));
+    seen.lends.retain(|(name, ..)| shown(name));
+    seen.pure_impls.retain(|(name, _)| shown(name));
+    seen.params.retain(|(name, _)| shown(name));
+    seen
+}
+
+impl Checking<'_> {
+    /// Whether the check of `loaded` finds the values of other modules by
+    /// names of its text alone.
+    pub(super) fn takes_by_name(&self, loaded: &Loaded) -> bool {
+        loaded.virtual_of.is_none()
+            && loaded.scope_of.is_none()
+            && loaded.member_of.is_none()
+            && loaded.syntax.applications.is_empty()
+            && loaded.syntax.inline_imports.is_empty()
+            && !loaded.has_proofs()
+            && !loaded.has_laws()
+            && !self.proves_contracts(loaded)
+            && !takes_modules(&loaded.parse.tree)
+            && !(loaded.expansion.as_ref()).is_some_and(|expansion| takes_modules(&expansion.tree))
     }
-    let mut projection = interface.clone();
-    for export in &mut projection.exports {
-        if omitted(export) {
-            // Preserve whether this value was successfully typed. The unit
-            // placeholder exists only in the comparator, never in the checker.
-            export.scheme = Some(types::Type::Tuple(Vec::new()));
-        }
-    }
-    Some(projection)
+}
+
+/// Whether some code under `node` has to do with a module as a whole.
+fn takes_modules(node: &Node) -> bool {
+    matches!(
+        node.kind,
+        K::InlineModuleDecl
+            | K::ModuleApplyDecl
+            | K::ModuleParam
+            | K::ModuleParamGroup
+            | K::ModuleResult
+            | K::ModuleSignatureArrow
+            | K::ModuleSignatureBinder
+            | K::ModuleSignatureParen
+            | K::ModuleSignatureRefinement
+            | K::ModuleTypeEquality
+            | K::ModuleMember
+            | K::ModuleApplyExpr
+            | K::ModuleParamExpr
+            | K::ModuleParenExpr
+            | K::ModuleAnnotExpr
+            | K::ModuleTypeDecl
+            | K::ModuleTypeMember
+            | K::ModuleNominalMember
+            | K::ModuleInstanceReq
+            | K::PackExpr
+            | K::UnpackExpr
+    ) || node.nodes().any(takes_modules)
 }

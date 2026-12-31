@@ -66,7 +66,8 @@ impl Overlay<'_> {
         self.docs.get(path).or_else(|| {
             let mut known = self.canonical.borrow_mut();
             let path = known.entry(path.to_owned());
-            self.docs.get(path.or_insert_with_key(|path| canonical(path)))
+            self.docs
+                .get(path.or_insert_with_key(|path| canonical(path)))
         })
     }
 }

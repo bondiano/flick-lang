@@ -9,21 +9,23 @@ use crate::parallel::parallel;
 
 /// The modules of an example, by the paths they have in the project.
 fn example(name: &str) -> BTreeMap<PathBuf, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples")
-        .join(name)
-        .join("src");
+    modules(&format!("examples/{name}/src"), "/p/src")
+}
+
+/// The modules under `dir` of the repository, as files under `at`.
+pub(super) fn modules(dir: &str, at: &str) -> BTreeMap<PathBuf, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(dir);
     let mut files = BTreeMap::new();
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir).expect("an example") {
+        for entry in fs::read_dir(&dir).expect("a directory of modules") {
             let path = entry.expect("an entry").path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|extension| extension == "fl") {
                 let text = fs::read_to_string(&path).expect("a module");
-                let path = path.strip_prefix(&root).expect("a path in the example");
-                files.insert(Path::new("/p/src").join(path), text);
+                let path = path.strip_prefix(&root).expect("a path in it");
+                files.insert(Path::new(at).join(path), text);
             }
         }
     }
@@ -139,7 +141,7 @@ fn edit(
 }
 
 /// Where two values are printed otherwise, with what is around it.
-fn other(kept: &impl fmt::Debug, clean: &impl fmt::Debug) -> String {
+pub(super) fn other(kept: &impl fmt::Debug, clean: &impl fmt::Debug) -> String {
     let [kept, clean] = [format!("{kept:?}"), format!("{clean:?}")];
     let at = (kept.bytes().zip(clean.bytes()))
         .take_while(|(a, b)| a == b)

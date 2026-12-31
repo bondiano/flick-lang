@@ -1,7 +1,7 @@
 //! The check of a module as queries: what each finds is kept with what it
 //! read, so a later run checks only the modules whose reads are others.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::shared::Shared;
@@ -10,12 +10,10 @@ use super::facts::{
     Shape, Site, Source, Untold, WORLD, alike, exported_digest,
 };
 use super::look::{Look, Owner};
+use super::reads::{Parts, Words};
 #[cfg(feature = "native-project")]
 use super::stored;
-use super::{
-    Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view,
-    reads as narrow,
-};
+use super::{Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view};
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 
 type Read<'r, 'a> = Reads<'r, Checking<'a>>;
@@ -28,7 +26,7 @@ pub(super) const LOWERED: &str = <Lowering as Query<Checking<'static>>>::NAME;
 pub(super) fn by_path(query: &str) -> bool {
     matches!(
         query,
-        "source" | "file" | "shape" | "module" | "said" | "lowered"
+        "source" | "file" | "shape" | "words" | "module" | "said" | "lowered"
     )
 }
 
@@ -50,6 +48,8 @@ pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
     .with::<Said>()
     .with::<Exported>()
     .with::<Private>()
+    .with::<Names>()
+    .with::<Values>()
     .with::<Named>()
     .with::<Lowering>()
 }
@@ -92,11 +92,21 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
         reads,
         path,
         loaded,
-        named: narrow::value_names(loaded, checking.text_of(loaded)).is_some(),
+        by_name: checking.takes_by_name(loaded),
+        named: RefCell::default(),
         stopped: Cell::new(None),
     };
     let output = checking.module(loaded, &look);
-    look.stopped.take().map_or(Ok(output), Err)
+    if let Some(stopped) = look.stopped.take() {
+        return Err(stopped);
+    }
+    // what is wrong with a name may be said with all the others in mind
+    if (output.diagnostics.iter()).any(|d| d.severity == Severity::Error) {
+        for name in look.named.take() {
+            reads.fingerprint::<Exported>(&name)?;
+        }
+    }
+    Ok(output)
 }
 
 /// The answers of the graph, each of which it records as a read of the
@@ -105,8 +115,10 @@ struct Tracked<'r, 'a> {
     reads: &'r Read<'r, 'a>,
     path: &'r str,
     loaded: &'r Loaded,
-    /// The module names all it takes of its imports.
-    named: bool,
+    /// It takes of other modules only the values its text names.
+    by_name: bool,
+    /// The modules it did so of.
+    named: RefCell<Vec<String>>,
     /// The first request that got no answer, after which the check only
     /// runs to its end.
     stopped: Cell<Option<Stopped>>,
@@ -150,24 +162,37 @@ impl Tracked<'_, '_> {
         if self.reads.context.cache.is_some_and(|cache| cache.stale) {
             return Ok((*self.reads.peek::<Exported>(name)?).clone());
         }
-        if self.named && self.imports(name) {
-            self.reads
-                .get::<Named>(&format!("{}{SEP}{name}", self.path))?;
-            // the docs and places in it are not of the time it was compared
-            return Ok((*self.reads.peek::<Exported>(name)?).clone());
+        let interface = (*self.reads.peek::<Exported>(name)?).clone();
+        let parts = self.by_name
+            && matches!(interface, Some(Shared::Counted(_)))
+            && self.reads.peek::<Values>(name)?.is_some();
+        if parts {
+            let key = format!("{}{SEP}{name}", self.path);
+            self.reads.fingerprint::<Named>(&key)?;
+            self.named.borrow_mut().push(name.to_owned());
+        } else {
+            self.reads.fingerprint::<Exported>(name)?;
         }
-        Ok((*self.reads.get::<Exported>(name)?).clone())
+        Ok(interface)
     }
 }
 
 impl Look for Tracked<'_, '_> {
     fn exported(&self, name: &str) -> Option<Shared> {
         let interface = self.or_stop(self.interface(name)).flatten()?;
-        Some(self.reads.context.placed_export(interface, &|owner| {
+        let placed = self.reads.context.placed_export(interface, &|owner| {
             let owner = self.reads.peek::<Exported>(owner);
             self.or_stop(owner)
                 .and_then(|interface| (*interface).clone())
-        }))
+        });
+        #[cfg(test)]
+        if self.reads.context.cache.is_some_and(|cache| cache.prunes)
+            && self.named.borrow().iter().any(|named| named == name)
+        {
+            let words = self.or_stop(self.reads.peek::<Names>(self.path))?;
+            return Some(super::reads::pruned(&placed, &words).into());
+        }
+        Some(placed)
     }
 
     fn private(&self, name: &str) -> Option<Shared> {
@@ -345,39 +370,68 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 }
 
-/// [`Exported`] for a module that names all it takes of it, by the path of
-/// that module and the name of the import: the types of other values do not
-/// tell two answers apart.
+/// The names a module may call values of others by, by its path.
+pub(super) struct Names;
+
+impl<'a> Query<Checking<'a>> for Names {
+    type Value = Words;
+    const NAME: &'static str = "words";
+    const VERSION: u32 = 1;
+
+    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Words, Stopped> {
+        reads.fingerprint::<Source>(path)?;
+        reads.fingerprint::<Shape>(path)?;
+        let checking = reads.context;
+        Ok(Words::of(checking.text_of(checking.at(path))))
+    }
+
+    fn fingerprint(value: &Words) -> Option<Fingerprint> {
+        Some(value.fingerprint())
+    }
+}
+
+/// [`Exported`] taken apart, once for all who read some of its values.
+pub(super) struct Values;
+
+/// Of an interface that is only read whole.
+const WHOLE: &[u8] = b"whole";
+
+impl<'a> Query<Checking<'a>> for Values {
+    type Value = Option<Parts>;
+    const NAME: &'static str = "values";
+    const VERSION: u32 = 1;
+
+    fn run(reads: &Read<'_, 'a>, name: &str) -> Result<Option<Parts>, Stopped> {
+        let interface = reads.get::<Exported>(name)?;
+        Ok(interface.as_ref().as_ref().and_then(|i| Parts::of(i)))
+    }
+
+    fn fingerprint(value: &Option<Parts>) -> Option<Fingerprint> {
+        Some((value.as_ref()).map_or_else(|| Fingerprint::of(WHOLE), Parts::fingerprint))
+    }
+}
+
+/// What the module at a path can tell of another one, by both: a value it
+/// has no name for may come, go and change.
 pub(super) struct Named;
 
 impl<'a> Query<Checking<'a>> for Named {
-    type Value = Option<Shared>;
+    type Value = Fingerprint;
     const NAME: &'static str = "named";
-    const VERSION: u32 = 1;
-    const COMPARED: bool = true;
+    const VERSION: u32 = 2;
 
-    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<Option<Shared>, Stopped> {
+    fn run(reads: &Read<'_, 'a>, key: &str) -> Result<Fingerprint, Stopped> {
         let (path, name) = key.split_once(SEP).expect("a path and a name");
-        reads.fingerprint::<Source>(path)?;
-        reads.fingerprint::<Shape>(path)?;
-        let whole = (*reads.get::<Exported>(name)?).clone();
-        let loaded = reads.context.at(path);
-        let names = narrow::value_names(loaded, reads.context.text_of(loaded));
-        let narrow = (whole.as_ref().zip(names.as_ref()))
-            .and_then(|(whole, names)| narrow::project(whole, names))
-            .map(Shared::from);
-        Ok(narrow.or(whole))
+        let words = reads.get::<Names>(path)?;
+        let parts = reads.get::<Values>(name)?;
+        Ok((parts.as_ref().as_ref()).map_or_else(
+            || Fingerprint::of(WHOLE),
+            |parts| parts.seen_by(|value| words.has(value)),
+        ))
     }
 
-    fn same(before: &Option<Shared>, now: &Option<Shared>) -> bool {
-        alike(before.as_ref(), now.as_ref())
-    }
-
-    fn fingerprint(value: &Option<Shared>) -> Option<Fingerprint> {
-        Some(match value {
-            None => Fingerprint::of(b"absent"),
-            Some(interface) => exported_digest(interface),
-        })
+    fn fingerprint(value: &Fingerprint) -> Option<Fingerprint> {
+        Some(*value)
     }
 }
 

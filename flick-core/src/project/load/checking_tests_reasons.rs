@@ -19,7 +19,7 @@ const R_USE: &str =
     "module A.Use exposing (y)\nimport A.Mid exposing (twice)\ny : Float\nlet y = twice + 1\n";
 const R_BODY: &str = "module A.Base exposing (x)\nx : Float\nlet x = 1 + 2\n";
 const R_EXPORT: &str =
-    "module A.Base exposing (x, w)\nx : Float\nlet x = 1 + 2\nw : Float\nlet w = 2\n";
+    "module A.Base exposing (x, W)\nx : Float\nlet x = 1 + 2\ntype W = Float\n";
 const R_EXTRA: &str = "module A.Extra exposing (e)\ne : Float\nlet e = 1\n";
 const R_USE_EXTRA: &str = "module A.Use exposing (y)\nimport A.Mid exposing (twice)\nimport A.Extra exposing (e)\ny : Float\nlet y = twice + e\n";
 
@@ -31,7 +31,7 @@ fn reasons_of(host: &Memory, cache: &mut ModuleCache, edit: impl Fn(&mut Project
         .collect()
 }
 
-/// A body edit rechecks its module alone, an edit of an interface its
+/// A body edit rechecks its module alone, an edit of the types it exports its
 /// importers too, each with the chain to the edit; a module added, an
 /// import removed and the configuration name what changed.
 #[test]

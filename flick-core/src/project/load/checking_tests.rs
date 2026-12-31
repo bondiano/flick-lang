@@ -372,6 +372,10 @@ mod clean_runs;
 mod line_edits;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_names.rs"]
+mod names;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_std.rs"]
 mod std_prelude;
 
