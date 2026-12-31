@@ -11,7 +11,8 @@ import Shop.Upload as Upload exposing (Completion(..), Phase(..))
 /// An answer with the attempt that it is of.
 type Packet = Packet Int Completion
 
-/// How the client gets an answer. A program reads it from the network.
+/// How the client gets an answer. A program gives it
+/// the packet that came.
 service Wire =
   receive : Unit -> Packet
 

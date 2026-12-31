@@ -143,6 +143,54 @@ let ended early =
   | return n -> n + 100
   | Stop.stop n -> n
 
+// an arm that stops leaves the handlers between it and its own
+through : Int
+let through =
+  try
+    try
+      if Stop.stop 7 then 1 else 2
+    with
+    | Lost n -> n + 100
+  with
+  | Stop.stop n -> n
+
+joined : Int -> Int -> Int
+let joined a b = a * 10 + b
+
+// the value before `|>` is computed first, so its error is the one that comes
+piped : Int
+let piped =
+  try
+    try Port.pick 1 |> joined (Port.pick 2) with
+    | Port.pick 1 -> Fail.fail (Lost 1)
+    | Port.pick _ -> Fail.fail Torn
+  with
+  | Lost n -> n
+  | Torn -> 2
+
+// a list that fails has no length
+counted : Int -> Int
+let counted n =
+  try List.length [if n == 0 then Fail.fail (Lost 1) else n, 2] with
+  | Lost _ -> 0
+
+// the guard is of one pattern, and its error is no error of the other arms
+sized : Result Int Int -> Int
+let sized of =
+  try
+    match of with
+    | Ok _ when Fail.fail (Lost 1) -> 1
+    | Ok _ -> 0
+    | Err _ -> 2
+  with
+  | Lost _ -> 3
+
+within : List (List Int) -> List Int -> Bool
+let within rows allowed = List.all (List.all (fun n -> List.any (== n) allowed) _) rows
+
+number : Bool -> Int
+let number holds = if holds then 1 else 0
+
 shown : List (String, Int)
 let shown = [
   ("both", both),
@@ -160,6 +208,14 @@ let shown = [
   ("skipped", skipped),
   ("stopped", ended true),
   ("ended", ended false),
+  ("through", through),
+  ("piped", piped),
+  ("counted", counted 1),
+  ("not counted", counted 0),
+  ("sized", sized (Err 1)),
+  ("not sized", sized (Ok 1)),
+  ("within", number (within [[1, 2], [2, 1]] [2, 1])),
+  ("not within", number (within [[1, 2], [2, 3]] [2, 1])),
 ]
 
 main : Unit ->{Host.Console} Unit

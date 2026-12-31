@@ -8,6 +8,7 @@
 //! Missing (`None` / empty) type annotations stay valid for erased paths.
 
 mod agree;
+mod checker;
 mod decls;
 mod exprs;
 mod items;
@@ -26,9 +27,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::{
-    BUFFER_POOL_MODULE, Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span,
-    Stage, Stmt, TypeRef,
+    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt, TypeRef,
 };
+pub use checker::ModuleChecker;
 use decls::TypeIndex;
 
 /// What is wrong with `program`, in order: module/form errors and type
@@ -48,48 +49,17 @@ pub fn validate_view(
     external: &dyn Fn(&str) -> bool,
     files: &BTreeSet<FileId>,
 ) -> Vec<String> {
-    let mut type_index = TypeIndex::build_view(program);
-    // a host that keeps its built-in modules outside the program names them
-    // external, and a module of the program's own by that name shadows it
-    type_index.buffer_pool |= external(BUFFER_POOL_MODULE)
-        && !(program.modules.iter()).any(|m| m.module.name == BUFFER_POOL_MODULE);
-    let identity = FileMap::Identity;
-    let mut v = Validator {
-        modules: program
-            .modules
-            .iter()
-            .map(|m| m.module.name.as_str())
-            .collect(),
-        external,
-        files,
-        file_map: &identity,
-        types: &type_index,
-        module: "",
-        scope: Vec::new(),
-        vars: Vec::new(),
-        local_types: Vec::new(),
-        var_types: Vec::new(),
-        loops: Vec::new(),
-        storage_regions: Vec::new(),
-        storage_lambda_entry: false,
-        storage_param_regions: Vec::new(),
-        gadt_depth: 0,
-        problems: Vec::new(),
-    };
+    let checker = ModuleChecker::new(program, external);
+    let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
-    for view in &program.modules {
-        let module = view.module;
-        if !seen.insert(module.name.as_str()) {
-            v.problems
-                .push(format!("module `{}` is there twice", module.name));
+    for (at, view) in program.modules.iter().enumerate() {
+        let name = view.module.name.as_str();
+        if !seen.insert(name) {
+            problems.push(format!("module `{name}` is there twice"));
         }
-        v.module = &module.name;
-        v.file_map = &view.files;
-        v.check_module_decls(module);
-        v.check_module_items(module);
-        v.check_module_ownership(module);
+        problems.extend(checker.module(at, external, files));
     }
-    v.problems
+    problems
 }
 
 /// Invocation operands must be captured before installing contextual evidence.
@@ -112,7 +82,7 @@ struct LocalBinding {
 }
 
 struct Validator<'p> {
-    modules: BTreeSet<&'p str>,
+    modules: &'p BTreeSet<&'p str>,
     external: &'p dyn Fn(&str) -> bool,
     files: &'p BTreeSet<FileId>,
     file_map: &'p FileMap,

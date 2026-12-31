@@ -7,7 +7,7 @@ use std::process::Command;
 
 use flick_core::iface;
 
-use crate::common::project;
+use crate::common::{self, project};
 
 const APP_MANIFEST: &str = concat!(
     "schema-version = 1
@@ -232,9 +232,12 @@ fn quantified_superclass_cli_check_timings_and_corrupt_store_recovery() {
     fs::write(&trans, TRANS_SRC).expect("restore");
     let (code, _, out) = cache_reasons(&root, &warm_cache);
     assert_eq!(code, Some(0), "{out}");
-    let saved_dir = warm_cache.join("flick/modules");
-    for entry in fs::read_dir(&saved_dir).expect("read saved modules") {
-        fs::write(entry.expect("entry").path(), "{corrupt").expect("corrupt entry");
+    for part in [common::GRAPHS, common::OBJECTS] {
+        let files = common::module_cache_files(&warm_cache, part);
+        assert!(!files.is_empty(), "{part}");
+        for file in files {
+            fs::write(file, "{corrupt").expect("corrupt entry");
+        }
     }
     let (code, reasons, out) = cache_reasons(&root, &warm_cache);
     assert_eq!(code, Some(0), "{out}");

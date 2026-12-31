@@ -66,6 +66,7 @@ pub fn gives(module: &str, printed: &str) {
 const UNKNOWN: &str = "module App.Calls exposing (..)
 
 import Clock
+import List
 
 type error Lost = Lost Int
 
@@ -132,6 +133,61 @@ let picked first = mut {
   let held = if first then left else right
   held.n
 }
+
+type error Torn = Torn
+
+effect Give a =
+  control give : Unit -> a
+
+// a guard runs only for a value that its pattern matches
+sized : Result Int Int -> Int
+let sized of =
+  try
+    match of with
+    | Ok _ when Fail.fail (Lost 1) -> 1
+    | Ok _ -> 0
+    | Err _ -> 2
+  with
+  | Lost _ -> 3
+
+torn : Int -> Int
+let torn n =
+  try
+    try Fail.fail (Lost n) with
+    | Lost 1 when Fail.fail Torn -> 10
+    | Lost k -> k
+  with
+  | Torn -> 1000
+
+// each of the two types has one constructor, and the value is of either
+which : Errors {Lost, Torn} -> Int
+let which problem =
+  match problem with
+  | Lost _ -> 1
+  | Torn -> 2
+
+counted : Int -> Int
+let counted n =
+  try List.length [if n == 0 then Fail.fail (Lost 1) else n, 2] with
+  | Lost _ -> 0
+
+second : Int -> Option Int
+let second n =
+  try List.at 1 [if n == 0 then Fail.fail (Lost 1) else n, 2] with
+  | Lost _ -> None
+
+// the arm of `give` ends the code before the argument fails
+given : Int
+let given =
+  try
+    try
+      n : Int
+      let n = (Give.give ()) (Fail.fail (Lost 1))
+      n
+    with
+    | Give.give () -> 5
+  with
+  | Lost n -> n
 ";
 
 #[test]
@@ -143,7 +199,9 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
                 || of.clone(),
                 |given| reader.value(&of, vec![given], nowhere()),
             );
-            let why = term.unknown().expect("unknown code");
+            let Some(why) = term.unknown() else {
+                return format!("{name}: {term}");
+            };
             let at = why.at.0.filter(|at| at.file != nowhere().file);
             let line = at.map_or_else(String::new, |_| line(sources, &why.at));
             format!("{name}: {} | {line}", why.what)
@@ -158,6 +216,11 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
             said("inside", None),
             said("written", state()),
             said("picked", state()),
+            said("sized", state()),
+            said("torn", state()),
+            said("counted", state()),
+            said("second", state()),
+            said("given", None),
         ]
     });
     let one_branch = "an error that only one branch raises | ";
@@ -170,8 +233,25 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
         "inside: `App.Calls.host`, code of the host | try Fail.fail (Lost (try Wire.receive () with | Wire.receive () -> host 2)) with",
         "written: `App.Calls.written`, which has a write that only one branch makes | ",
         "picked: `App.Calls.picked`, which has local state that one branch chooses | ",
+        &format!("sized: `App.Calls.sized`, which has {one_branch}"),
+        "torn: `App.Calls.torn`, which has an error that one branch chooses | ",
+        &format!("counted: `App.Calls.counted`, which has {one_branch}"),
+        &format!("second: `App.Calls.second`, which has {one_branch}"),
+        "given: `App.Calls.Give.give`, whose arm says how the code goes on | let n = (Give.give ()) (Fail.fail (Lost 1))",
     ];
     assert_eq!(said, expected);
+}
+
+/// Each type of errors has one constructor, which does not say that an unknown
+/// error is of that type.
+#[test]
+fn an_unknown_error_may_be_of_each_type() {
+    let which = read(UNKNOWN, |reader, _| {
+        let which = reader.global("App.Calls", "which", nowhere());
+        let state = Term::Given(flick_spec::Given::State);
+        reader.value(&which, vec![state], nowhere()).to_string()
+    });
+    assert_eq!(which, "if state is Lost then 1 else 2");
 }
 
 const LISTS: &str = "module App.Calls exposing (..)
@@ -214,6 +294,21 @@ let rec rising n = rising (n + 1)
 
 risen : Int
 let risen = rising 0
+
+turning : Int -> Int
+let turning n =
+  turn : Int -> Int
+  let rec turn m = turn m
+  turn n
+
+grid : (List (List Int), Bool, Int)
+let grid =
+  let rows = [[1, 2], [3, 4]]
+  (
+    List.map (List.map (+ 1) _) rows,
+    List.any (List.any (== 4) _) rows,
+    List.fold_left (fun all row -> all + List.fold_left (+) 0 row) 0 rows,
+  )
 ";
 
 /// The library goes through a list with functions that call themselves.
@@ -227,11 +322,47 @@ fn a_known_list_is_gone_through_to_its_end() {
             shown("shown"),
             format!("({lists}, {items}, [true, false], [3, 312, 276])")
         );
+        assert_eq!(shown("grid"), "([[2, 3], [4, 5]], true, 10)");
         for name in ["endless", "risen"] {
             let what = shown(name);
             assert!(what.contains("more code than one reading takes"), "{what}");
         }
+        let turning = reader.global("App.Calls", "turning", nowhere());
+        let what = reader.value(&turning, vec![Term::Lit(Lit::Int(1))], nowhere());
+        assert!(
+            what.to_string().contains("a function that calls itself"),
+            "{what}"
+        );
     });
+}
+
+/// Each way of one argument goes with each way of the other, so the ways are
+/// counted before they are written out.
+#[test]
+fn two_arguments_of_many_ways_are_read_or_refused_soon() {
+    /// A value for each way through `deep` conditions.
+    fn ways(deep: usize, way: usize, end: &str) -> String {
+        if deep == 0 {
+            return end.replace('_', &way.to_string());
+        }
+        let [yes, no] = [0, 1].map(|bit| ways(deep - 1, way * 2 + bit, end));
+        format!("(if n * {deep} > 7 then {yes} else {no})")
+    }
+    let item = |deep| {
+        let [index, list] = ["_", "[_]"].map(|end| ways(deep, 0, end));
+        let imports = "module App.Calls exposing (..)\n\nimport List\n";
+        let item = format!("let item n = List.at {index} {list}");
+        let module = format!("{imports}\nitem : Int -> Option Int\n{item}\n");
+        read(&module, |reader, _| {
+            let item = reader.global("App.Calls", "item", nowhere());
+            let state = Term::Given(flick_spec::Given::State);
+            let item = reader.value(&item, vec![state], nowhere());
+            item.unknown().map(|why| why.what.clone())
+        })
+    };
+    assert_eq!(item(4), None);
+    let many = item(9).expect("too many ways");
+    assert!(many.contains("more code than one reading takes"), "{many}");
 }
 
 /// What a claim about a system is of: its code with the arms that answer it.

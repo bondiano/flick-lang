@@ -181,7 +181,7 @@ fn execute_with_attach(
             continue;
         }
         session.register_compiled_module(
-            compiled.interface.clone(),
+            compiled.interface.as_ref().clone(),
             (*compiled.declarations).clone(),
             compiled.package.clone(),
         );

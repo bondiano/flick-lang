@@ -81,7 +81,7 @@ foreign pure convert from global "Number"
     container.modules.clear();
     container
         .modules
-        .insert("Projection".into(), public.clone());
+        .insert("Projection".into(), public.as_ref().clone());
     let entry = Name::new("App.OpenScalar", "convert");
     for release in [false, true] {
         for declarations in [

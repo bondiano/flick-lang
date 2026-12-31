@@ -18,6 +18,12 @@ this crate's Rust interface. The `component` feature implements all three operat
 component through the registry. The browser loader remains separate work in
 the [backend contract](../../docs/backends/contract.md).
 
+`src/component/units.rs` implements the optional emission in units for debug
+builds of applications: `summary.rs` keeps what a plan reads of a module, and
+`plan.rs` tells each module what its code may know of the others. An emission
+sees nothing else of the program, so what it newly reads of another module has
+to become a fact there; the tests compare the result with the whole program's.
+
 Standalone checks:
 
 ```sh

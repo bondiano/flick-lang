@@ -560,6 +560,37 @@ interface session {
   emit-phrase: func(request: phrase-request) -> result<phrase-output, list<diagnostic>>;
 }
 
+interface units {
+  use types.{artifact, build-request, build-result, diagnostic};
+
+  record module-summary {
+    module: string,
+    summary: list<u8>,
+  }
+
+  record planned-unit {
+    module: string,
+    facts: list<u8>,
+  }
+
+  record emission-plan {
+    units: list<planned-unit>,
+    roots: list<string>,
+    rest: build-result,
+  }
+
+  record emitted-unit {
+    artifacts: list<artifact>,
+    needs: list<string>,
+  }
+
+  summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
+
+  plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
+
+  emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
+}
+
 world backend {
   import flick:command/types@0.1.0;
   import types;
@@ -579,4 +610,11 @@ world repl-session {
   import types;
 
   export session;
+}
+world unit-emission {
+  import flick:command/types@0.1.0;
+  import types;
+  import inputs;
+
+  export units;
 }

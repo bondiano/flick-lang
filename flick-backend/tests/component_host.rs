@@ -7,6 +7,8 @@ mod modes;
 mod preparation;
 #[path = "component_host/session.rs"]
 mod session;
+#[path = "component_host/units.rs"]
+mod units;
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;

@@ -73,7 +73,7 @@ fn a_js_component_revision_invalidates_only_js_builds() {
             .expect("build");
         let log = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{log}");
-        log.contains("backend generate #1: guest call")
+        log.contains("backend generate #1: guest call") || log.contains("backend units: generate")
     };
     assert!(build("js"));
     assert!(build("go"));

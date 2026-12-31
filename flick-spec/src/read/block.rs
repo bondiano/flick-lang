@@ -48,12 +48,9 @@ impl<'a> Reader<'a> {
     /// Gives a local function its own name, which its body may call.
     fn knows_itself(&mut self, name: &str, function: &Term) {
         if let Term::Function(id) = function
-            && let known = &mut self.functions[*id]
-            && let Code::Lambda(_, _, env) = &mut known.code
+            && let Code::Lambda(_, _, env) = &mut self.functions[*id].code
         {
             Rc::make_mut(env).insert(name.to_owned(), function.clone());
-            let written = name.split('$').next().unwrap_or(name);
-            known.name.get_or_insert_with(|| format!("`{written}`"));
         }
     }
 
