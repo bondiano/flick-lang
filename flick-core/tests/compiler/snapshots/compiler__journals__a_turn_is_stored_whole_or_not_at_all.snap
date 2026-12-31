@@ -71,4 +71,4 @@ nothing is sent before it is stored: VerifiedFinite
 no command is lost: VerifiedFinite
 the audit goes first: VerifiedFinite
 no deadlock: VerifiedFinite
-17 inputs, 1092 states, 4286 steps, 23 deep, Finished
+17 inputs, 1302 states, 4605 steps, 23 deep, Finished

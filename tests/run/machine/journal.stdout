@@ -48,6 +48,29 @@ no answer comes, and the store takes the turn later 0
     to send 2
     to send 3
   the revision is 1
+the store takes another turn with the same name 0
+  waits 0
+  no answer 0
+  waits 0
+  stored 0
+  the count is 5
+  commands left 2
+    to send 2
+    to send 3
+  the revision is 1
+the first try comes in after the second one failed 0
+  waits 0
+  no answer 0
+  waits 0
+  not stored 0
+  found at 1
+  the revision is 1
+what is stored cannot be refused 0
+  waits 0
+  no answer 0
+  waits 0
+  cannot happen 0
+  the revision is 1
 the program ends before it sends 0
   waits 0
   the count is 5

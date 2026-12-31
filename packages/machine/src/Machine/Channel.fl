@@ -87,12 +87,10 @@ type Choice reply =
 /// `send` and `receive` for a client. The channel is the state, and an answer
 /// comes to `receive` when it was delivered.
 type alias Operations party operation request reply note = {
-  send :
-    Traffic party operation request reply ->
+  send : Traffic party operation request reply ->
     Envelope party operation request ->
     (Change (Traffic party operation request reply) note, Reply Exhausted Unit)
-  receive :
-    Traffic party operation request reply ->
+  receive : Traffic party operation request reply ->
     Unit ->
     (
       Change (Traffic party operation request reply) note,
@@ -120,7 +118,8 @@ type alias Channel party operation request reply note =
     View
     (Actions reply)
 
-/// A channel that loses nothing and delivers in any order.
+/// A channel that loses nothing and delivers in any order. Each answer is from
+/// the one that was asked: a message of somebody else is not a choice.
 bounded : Limits -> Channel party operation request reply note
 let bounded { capacity; attempts; duplicates } =
   make { capacity; attempts; duplicates; in_order = false; losses = false }
@@ -167,14 +166,13 @@ let make policy =
 attempts : List (Envelope party operation body) -> List Int
 let attempts = List.map .attempt
 
-/// A request that is still open and comes again is the same request.
+/// The same request again while it is open is one request. Whatever is not the
+/// same in it makes it another one.
 asked :
   Envelope party operation request ->
   List (Envelope party operation request) ->
   List (Envelope party operation request)
-let asked request pending =
-  let same other = other.attempt == request.attempt && other.command == request.command
-  if List.any same pending then pending else pending ++ [request]
+let asked request pending = if List.any (== request) pending then pending else pending ++ [request]
 
 happened :
   Policy ->

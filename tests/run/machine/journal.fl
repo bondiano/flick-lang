@@ -114,6 +114,7 @@ shown : Lines
 let shown =
   let way = Journal.atomic limits
   let took = [Keep (1, 0) 5, Way (Decide First), Way Answer, Keep (1, 0) 5]
+  let lost = [Keep (1, 0) 5, Way Lose, Keep (1, 0) 5]
   [("a turn is stored whole", 0)]
     ++ after way ([Load] ++ took ++ [Load, Pending, Find 1, Find 2])
     ++ [("its commands are sent and confirmed", 0)]
@@ -148,6 +149,31 @@ let shown =
       Keep (1, 0) 5,
       Pending,
     ]
+    ++ [("the store takes another turn with the same name", 0)]
+    ++ after
+      way
+      (lost
+        ++ [Keep (1, 0) 7, Way (Decide First), Way (Decide First)]
+        ++ [
+          Way Answer,
+          Keep (1, 0) 7,
+          Load,
+          Pending,
+        ])
+    ++ [("the first try comes in after the second one failed", 0)]
+    ++ after
+      way
+      (lost
+        ++ [
+          Keep (1, 0) 5,
+          Way (Refuse Second),
+          Way Answer,
+          Keep (1, 0) 5,
+          Way (Decide First),
+          Find 1,
+        ])
+    ++ [("what is stored cannot be refused", 0)]
+    ++ after way (lost ++ [Keep (1, 0) 5, Way (Decide First), Way (Refuse First)])
     ++ [("the program ends before it sends", 0)]
     ++ after way [Keep (1, 0) 5, Way (Decide First), Way Crash, Load, Pending, Way Crash]
     ++ [("the program ends before the store looks", 0)]
