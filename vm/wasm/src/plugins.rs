@@ -178,7 +178,7 @@ fn run(
     let interfaces: Vec<_> = image
         .interfaces()
         .iter()
-        .map(|m| m.interface.as_ref().clone())
+        .map(|m| m.interface.clone())
         .collect();
     let linked = loaded
         .link(image.program(), &interfaces)
