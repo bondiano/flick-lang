@@ -417,7 +417,9 @@ impl<'a> FnLower<'a> {
             SpecExprKind::Binary(op @ (flick_ir::BinOp::And | flick_ir::BinOp::Or), lhs, rhs) => {
                 self.lower_tail_short_circuit(*op, lhs, rhs, expected_ret)
             }
-            SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
+            SpecExprKind::Storage(StorageOp::AtOnce | StorageOp::RegionParam { .. }, args, _)
+                if args.len() == 1 =>
+            {
                 self.lower_tail(&args[0], expected_ret)
             }
             SpecExprKind::Lift(inner, _) => self.lower_tail(inner, expected_ret),

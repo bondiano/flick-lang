@@ -63,7 +63,9 @@ fn codegen_err(error: CodegenError) -> Vec<Diagnostic> {
     }]
 }
 
-const NATIVE_STORAGE_CAPS: [&str; 10] = [
+const LINEAR_MEMORY: &str = "memory.linear";
+
+const NATIVE_STORAGE_CAPS: [&str; 11] = [
     "storage.local",
     "storage.confined",
     "storage.exclusive",
@@ -74,6 +76,7 @@ const NATIVE_STORAGE_CAPS: [&str; 10] = [
     "memory.no-alloc",
     "memory.alignment",
     flick_ir::HOST_STACK_CAPABILITY,
+    LINEAR_MEMORY,
 ];
 
 fn range(min: &str, max: &str) -> VersionRange {
@@ -247,6 +250,8 @@ impl Backend for Native {
                         | flick_ir::HOST_STACK_CAPABILITY
                 )
             });
+        } else {
+            capabilities.retain(|c| c.name != LINEAR_MEMORY);
         }
         Ok(TargetSupport { capabilities })
     }

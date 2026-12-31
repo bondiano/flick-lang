@@ -29,10 +29,10 @@ struct flick_par_bufpool {
     pthread_mutex_t mu;
     int32_t slot_count;
     int32_t free_count;
-    uint64_t next_gen;
+    /* who took the last lease and has a finalizer that returns what it holds */
+    void *borrower;
     flick_par_abuf_t **slots;
     void **holders;
-    uint64_t *gens;
     uint8_t *zero_on_return;
 };
 
@@ -42,10 +42,10 @@ static void drop_par_abuf(flick_header_t *hdr) {
     FLICK_RECORD_GIVEN(sizeof(flick_par_abuf_t));
 }
 
-/* The record of a pool and its tables: a slot, its holder, its lease and a flag. */
+/* The record of a pool and its tables: a slot, its holder and a flag. */
 static size_t bufpool_bytes(const flick_par_bufpool_t *p) {
     return sizeof(flick_par_bufpool_t)
-        + (size_t)p->slot_count * (2u * sizeof(void *) + sizeof(uint64_t) + sizeof(uint8_t));
+        + (size_t)p->slot_count * (2u * sizeof(void *) + sizeof(uint8_t));
 }
 
 static void drop_par_bufpool(flick_header_t *hdr) {
@@ -60,7 +60,6 @@ static void drop_par_bufpool(flick_header_t *hdr) {
         free(p->slots);
     }
     free(p->holders);
-    free(p->gens);
     free(p->zero_on_return);
     FLICK_RECORD_GIVEN(bufpool_bytes(p));
     pthread_mutex_destroy(&p->mu);
@@ -87,7 +86,7 @@ static uint64_t abuf_read_raw_locked(const uint8_t *block, int32_t at, int32_t c
 /* ---------------- Budgeted `Arena` ---------------- */
 
 void *flick_par_arena_support(int32_t code) {
-    if (code == 0) return flick_utf16_from_ascii("", 0u);
+    if (code == 0 || code == FLICK_LINEAR_LOCATION) return flick_utf16_from_ascii("", 0u);
     const char *loc = "this location";
     if (code == 1) loc = "WebAssembly linear memory";
     else if (code == 2) loc = "internal RAM";
@@ -95,11 +94,7 @@ void *flick_par_arena_support(int32_t code) {
     else if (code == 4) loc = "read-only flash";
     char msg[96];
     size_t p = 0u;
-#ifdef __wasm__
-    const char *pref = "native/wasm32 has no allocator for ";
-#else
-    const char *pref = "native has no allocator for ";
-#endif
+    const char *pref = FLICK_LINEAR_LOCATION < 0 ? "native has no allocator for " : "native/wasm32 has no allocator for ";
     while (pref[p] != '\0') { msg[p] = pref[p]; ++p; }
     size_t q = 0u;
     while (loc[q] != '\0' && p + 1u < sizeof(msg)) { msg[p++] = loc[q++]; }
@@ -122,7 +117,7 @@ static flick_par_arena_t *alloc_placed_arena(int32_t bytes, int attach_scope, vo
 }
 
 void *flick_par_arena_make_in(void *scope_ptr, int32_t code, int32_t bytes) {
-    if (code != 0 || bytes < 1) return NULL;
+    if ((code != 0 && code != FLICK_LINEAR_LOCATION) || bytes < 1) return NULL;
     return alloc_placed_arena(bytes, 1, scope_ptr);
 }
 
@@ -346,7 +341,6 @@ static void return_slot_locked(flick_par_bufpool_t *p, int32_t idx) {
         p->zero_on_return[idx] = 0u;
     }
     p->holders[idx] = NULL;
-    p->gens[idx] = 0u;
     p->free_count += 1;
 }
 
@@ -383,10 +377,9 @@ static flick_par_bufpool_t *make_bufpool_on(
     pthread_mutex_init(&p->mu, NULL);
     p->slot_count = slot_count;
     p->free_count = slot_count;
-    p->next_gen = 0u;
+    p->borrower = NULL;
     p->slots = (flick_par_abuf_t **)calloc((size_t)slot_count, sizeof(flick_par_abuf_t *));
     p->holders = (void **)calloc((size_t)slot_count, sizeof(void *));
-    p->gens = (uint64_t *)calloc((size_t)slot_count, sizeof(uint64_t));
     p->zero_on_return = (uint8_t *)calloc((size_t)slot_count, sizeof(uint8_t));
     FLICK_RECORD_TAKEN(bufpool_bytes(p));
     for (int32_t k = 0; k < slot_count; ++k) {
@@ -437,8 +430,7 @@ int32_t flick_par_bpool_free(void *pool_ptr) {
 typedef struct bpool_reclaim_box {
     flick_header_t header;
     flick_par_bufpool_t *pool;
-    int32_t slot_idx;
-    uint64_t lease_gen;
+    void *holder;
 } bpool_reclaim_box_t;
 
 static void drop_reclaim_box(flick_header_t *hdr) {
@@ -447,15 +439,16 @@ static void drop_reclaim_box(flick_header_t *hdr) {
     FLICK_RECORD_GIVEN(sizeof(bpool_reclaim_box_t));
 }
 
+/* Returns every slot the holder still has, when it closes. */
 static void bpool_scope_reclaim(void *cl_ptr, void *exit_ptr) {
     (void)exit_ptr;
     bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)cl_ptr;
     if (rb == NULL || rb->pool == NULL) return;
     flick_par_bufpool_t *p = rb->pool;
     pthread_mutex_lock(&p->mu);
-    if (rb->slot_idx >= 0 && rb->slot_idx < p->slot_count
-        && p->holders[rb->slot_idx] != NULL && p->gens[rb->slot_idx] == rb->lease_gen) {
-        return_slot_locked(p, rb->slot_idx);
+    if (p->borrower == rb->holder) p->borrower = NULL;
+    for (int32_t i = 0; p->free_count < p->slot_count && i < p->slot_count; ++i) {
+        if (p->holders[i] == rb->holder) return_slot_locked(p, i);
     }
     pthread_mutex_unlock(&p->mu);
 }
@@ -482,22 +475,21 @@ void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
         p->zero_on_return[found] = 1u;
     }
     p->holders[found] = holder_key;
-    uint64_t gen = ++p->next_gen;
-    p->gens[found] = gen;
     p->free_count -= 1;
     flick_par_abuf_t *lease = p->slots[found];
     (void)flick_rc_retain(&lease->header);
+    int registers = holder != NULL && p->borrower != holder;
+    if (registers) p->borrower = holder;
     pthread_mutex_unlock(&p->mu);
 
-    if (holder != NULL) {
+    if (registers) {
         bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)flick_rc_alloc(
             (uint32_t)sizeof(bpool_reclaim_box_t), FLICK_TAG_FOREIGN, drop_reclaim_box);
         if (rb == NULL) abort();
         FLICK_RECORD_TAKEN(sizeof(bpool_reclaim_box_t));
         (void)flick_rc_retain(&p->header);
         rb->pool = p;
-        rb->slot_idx = found;
-        rb->lease_gen = gen;
+        rb->holder = holder;
         flick_par_scope_add_close(holder, bpool_scope_reclaim, rb);
     }
     flick_rc_release(&p->header);

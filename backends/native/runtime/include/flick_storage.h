@@ -12,6 +12,8 @@
 #include "flick_native_par.h"
 
 #ifdef __wasm__
+/* The code of `Arena.linear_memory`, where every block of such a module lies. */
+enum { FLICK_LINEAR_LOCATION = 1 };
 typedef struct flick_storage_bytes { uint32_t now, most; } flick_storage_bytes_t;
 extern flick_storage_bytes_t g_flick_storage_payload, g_flick_storage_records;
 
@@ -45,6 +47,7 @@ static inline void *memset(void *dst, int value, size_t n) {
 /* A defect stops the instance: nothing can catch it here. */
 #define flick_effect_die(message) ((void)(message), __builtin_trap())
 #else
+enum { FLICK_LINEAR_LOCATION = -1 };
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
