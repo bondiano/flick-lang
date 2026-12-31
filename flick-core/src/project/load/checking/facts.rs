@@ -8,8 +8,9 @@ use super::look::Owner;
 use super::{
     CachedIr, Checking, Interface, K, LexicalScope, Loaded, ModuleCache, ReplSchemes, Root, Span,
 };
-use super::{StaticCapture, StaticMember, comparable_copy, ir, types};
+use super::{StaticCapture, StaticMember, ir, types};
 use crate::query::{Fingerprint, Kind, Query, Reads, Stopped};
+use crate::types::named::comparable_copy;
 
 /// Joins the parts of a key; no path and no name of a module has it.
 pub(super) const SEP: char = '\0';

@@ -52,7 +52,7 @@ pub(super) fn shared(key: &reach::Key) -> (ConName, ConName) {
 
 impl BuiltinPreflight {
     /// The summary of the lowered built-in `modules`.
-    pub fn of(modules: &[Module]) -> Self {
+    pub fn of<'a>(modules: impl IntoIterator<Item = &'a Module>) -> Self {
         let mut items = Vec::new();
         for module in modules {
             for item in &module.items {
@@ -88,6 +88,33 @@ impl BuiltinPreflight {
         }
         Self {
             items,
+            index: OnceLock::new(),
+        }
+    }
+
+    /// The summary of the modules `names`, in that order: `modules` lowered
+    /// again, and the others as they are here.
+    #[must_use]
+    pub fn with<'a>(
+        self,
+        names: impl Iterator<Item = &'a str>,
+        modules: impl Iterator<Item = &'a Module> + Clone,
+    ) -> Self {
+        let mut items: HashMap<ConName, Vec<BuiltinItem>> = HashMap::new();
+        for item in self.items {
+            items.entry(item.module).or_default().push(item);
+        }
+        for module in modules.clone() {
+            items.remove(&ConName::from(module.name.as_str()));
+        }
+        for item in Self::of(modules).items {
+            items.entry(item.module).or_default().push(item);
+        }
+        Self {
+            items: names
+                .filter_map(|name| items.remove(&ConName::from(name)))
+                .flatten()
+                .collect(),
             index: OnceLock::new(),
         }
     }

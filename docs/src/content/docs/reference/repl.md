@@ -425,6 +425,8 @@ flick[Repl.P1.fact:1]> n * 10
   over a `perform`, it stops in the handler arm. `:finish` runs until the
   function returns and prints what it returned with its type. `:continue`
   runs to the next stop or the end.
+- `:next` and `:finish` stay in the fiber where they began. When it ends, they
+  stop at the next line that runs in another.
 - `:stack` lists the frames, and `:stack --handlers` adds the operations each
   frame's handler handles. `:frame N` selects a frame and `:locals` prints its
   values with their types.
@@ -437,11 +439,52 @@ such as `:handle`, `:load`, `:reload`, `:time` or `:image`, answer
 `a phrase is paused`, and a phrase at a stop cannot read a value the paused
 phrase is still computing, such as its own `it`.
 
-A breakpoint stays across `:reload` while its function or line still exists,
-and the REPL names each breakpoint it drops, as well as those that loading
-an image, switching the backend or restarting drops. While no breakpoint is set,
-phrases run as before. The other backends answer these commands with
+A breakpoint stays across `:reload` while its function, line or machine still
+exists, and the REPL names each breakpoint it drops, as well as those that
+loading an image, switching the backend or restarting drops. While no breakpoint
+is set, phrases run as before. The other backends answer these commands with
 `debugging needs :backend vm` and never run past a breakpoint unannounced.
+
+### Steps of a machine
+
+`:break machine Shop.Upload` stops at each step of the
+[`machine` block](../machine/) in that module, before a rule decides it and
+once more when it is decided:
+
+```text
+flick> import Shop.Upload as Upload
+flick> :break machine Upload
+breakpoint 1 on steps of machine Shop.Upload
+flick> Upload.step Upload.initial (Upload.Append { count = 3 })
+stopped at breakpoint 1 before a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+flick[Shop.Upload.State$decide:20]> :next
+stopped at breakpoint 1 after a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+  accepted Writing { bytes = 3 }
+  by the rule at src/Shop/Upload.fl:36
+```
+
+- The first stop shows the state and what the machine got: an event, a
+  completion, or an internal event it raised itself. Each internal event is a
+  step of its own.
+- The second shows the decision: `accepted` with the new state, the commands and
+  the internal events it raised, or `refused` with the reason. Then comes the
+  line of the rule that decided, or of the last one whose condition failed. No
+  rule is shown when none was for the input.
+- From the first stop `:next` and `:finish` run to the second, and `:step` goes
+  into the rules. From the second each goes on in the code that asked for the
+  step. On the way `:step` stops in functions that the `Machine` module calls,
+  such as the one given to `Machine.map_command`.
+- `:break machine Shop.Upload refused` stops only when a step is refused.
+
+A module has at most one block, so its name, or its alias in the session, says
+which machine. The REPL refuses a module without the code of a block, and one
+whose code has no debug names, as after loading an image. The stops read the
+values of the paused frame and run no code: decisions, commands and output stay
+the same.
 
 ## Projects, live reload, hot-swap, persistence, and profiling
 
@@ -912,9 +955,10 @@ clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:fix`/`:fix!`, `:handle`, `:provide`, `:watch`/`:watches`/`:unwatch` (see
 [below](#source-pane-and-watches)), and `:backend [vm|js]`. On the VM
 backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
-commands, except `:break file.fl:42`, as it loads no files. Its compiler keeps
-no types in the code it lowers, so the browser shows values without their
-types (`n = 3`) and checks a phrase at a stop with inferred types.
+commands, except `:break file.fl:42`, as it loads no files, and
+`:break machine`, as its picker has no package `machine`. Its compiler keeps no
+types in the code it lowers, so the browser shows values without their types
+(`n = 3`) and checks a phrase at a stop with inferred types.
 
 #### Source pane and watches
 
@@ -1056,7 +1100,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:bc [flags] <phrase>` | `:bytecode` | Browse prepared VM bytecode (`--all`, `--debug`, `--release`). |
 | `:tui [expr]` | — | Open the terminal inspector. |
 | `:debug <expr>` | — | Step through a VM expression in the terminal inspector. |
-| `:break <target>` | — | Stop at `Module.fn`, `file.fl:42`, `op Effect.op` or `error` (VM backend). |
+| `:break <target>` | — | Stop at `Module.fn`, `file.fl:42`, `op Effect.op`, `machine Module [refused]` or `error` (VM backend). |
 | `:breaks` | — | List the breakpoints. |
 | `:delete <n>` | — | Delete breakpoint `<n>`. |
 | `:continue` | — | Run the paused phrase to its next stop. |
