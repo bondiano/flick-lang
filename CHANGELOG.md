@@ -49,7 +49,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
-  A JavaScript function that takes a `Lease` of `UInt8` is `FLICK-F013`.
+  A JavaScript function that takes a `Lease` of `UInt8` is `FLICK-F013`; a program
+  for a VM host needs `[build] target = "vm"`.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
