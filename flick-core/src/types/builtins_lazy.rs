@@ -128,16 +128,16 @@ pub(super) fn check_builtin_step(
 }
 
 /// What a module that comes after the first modules of `all` knows of them.
-struct Known {
+pub(super) struct Known {
     all: &'static [Interface],
     learned: usize,
-    builtins: Builtins,
+    pub(super) builtins: Builtins,
 }
 
 impl Known {
     /// Of the first `count` modules of `all`; `earlier` serves when it knows
     /// no more than that.
-    fn of(all: &'static [Interface], count: usize, earlier: Option<Known>) -> Known {
+    pub(super) fn of(all: &'static [Interface], count: usize, earlier: Option<Known>) -> Known {
         let mut known = earlier
             .filter(|k| ptr::eq(k.all, all) && k.learned <= count)
             .unwrap_or_else(|| Known {
