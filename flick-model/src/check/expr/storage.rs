@@ -150,7 +150,20 @@ impl Checker<'_> {
             return Ok(None);
         };
         let active = match self.resolve(region) {
-            Type::Var(Var::Meta(_)) => self.local_blocks.len().checked_sub(1),
+            Type::Var(Var::Meta(m)) => {
+                let last = self.local_blocks.len() - 1;
+                // a handle from outside the innermost block is not of its
+                // region: the step stays on the stage until the handle's is
+                // known. A loan judges its steps here.
+                let level = self.slots[m as usize].level;
+                if self.shared_loans.is_empty()
+                    && self.frozen_blocks.is_empty()
+                    && self.escapes(&self.local_blocks[last].0, level).is_err()
+                {
+                    return Ok(None);
+                }
+                Some(last)
+            }
             r => self
                 .local_blocks
                 .iter()
