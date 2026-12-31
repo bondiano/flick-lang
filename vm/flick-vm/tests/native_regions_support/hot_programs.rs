@@ -1,5 +1,6 @@
 //! Programs that are compiled while they run, and left where native code ends.
 
+use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
@@ -11,7 +12,7 @@ use flick_vm::engine::native::{self, Prepared, RegionBailoutHook};
 use flick_vm::reference::Value;
 
 use super::native_regions_support::{
-    lower_source, run_native_prepared_rendered, run_reference_rendered,
+    lower_source, lower_source_with_std, run_native_prepared_rendered, run_reference_rendered,
 };
 
 const MODULE: &str = "Regions.Hot";
@@ -230,4 +231,66 @@ fn a_function_is_native_up_to_what_native_code_does_not_cover() {
     );
     // of 5000 turns
     assert!(counters.instructions_dispatched < 200, "{counters:?}");
+}
+
+const STATE_SRC: &str = r#"
+module Regions.Hot exposing (updated)
+
+import AtomicRef exposing (AtomicRef)
+import Chunk exposing (Chunk)
+import List
+
+type alias One = { id : Int; a : Int; b : Int; c : Int; d : Int; lines : Int }
+
+type alias Kept = { at : Int; id : Int; line : Int; it : String }
+
+type alias Memory = { last : Int; lines : Chunk Kept; ones : List One }
+
+// the record for `lines` takes the block of the larger `one`
+kept : Int -> Int -> String -> (Memory -> Memory)^{}
+let kept limit id it now =
+  match List.find (_.id == id) now.ones with
+  | None -> now
+  | Some one ->
+    let one = { ...one; lines = one.lines + 1 }
+    let at = now.last + 1
+    let ones = List.map (fun other -> if other.id == id then one else other) now.ones
+    let lines = Chunk.append { at; id; line = one.lines; it } now.lines
+    let lines = if Chunk.size lines > limit then Chunk.drop 1 lines else lines
+    { ...now; ones; last = at; lines }
+
+fill : Int -> AtomicRef Memory ->{State} Unit
+let rec fill n memory =
+  if n == 0 then
+    ()
+  else
+    ignore (AtomicRef.update_retry (kept 10 1 "V") memory)
+    fill (n - 1) memory
+
+updated : Int ->{Alloc, State} (Int, List Kept)
+let updated n =
+  let ones = [{ id = 1; a = 0; b = 0; c = 0; d = 0; lines = 0 }]
+  let memory = AtomicRef.make { last = 0; lines = Chunk.empty; ones }
+  fill n memory
+  let now = AtomicRef.get memory
+  (now.last, Chunk.to_list now.lines)
+"#;
+
+// lists that the interpreter made and lists of native code meet in the first run
+#[test]
+fn state_in_a_ref_survives_the_change_to_native_code() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let entry = Name::new(MODULE, "updated");
+    let program = lower_source_with_std(STATE_SRC, slice::from_ref(&entry));
+    let prepared = compiled_when_hot(&program, "updated");
+    let args = || vec![Value::Int(3000)];
+    let expected = run_reference_rendered(&program, &entry, args(), FUEL);
+    for run in 0..2 {
+        let (value, stdout, counters) =
+            run_native_prepared_rendered(&prepared, args(), FUEL, RegionBailoutHook::None);
+        assert_eq!((value, stdout), expected, "{run}: {counters:?}");
+        assert!(counters.region_completed > 0, "{run}: {counters:?}");
+    }
 }

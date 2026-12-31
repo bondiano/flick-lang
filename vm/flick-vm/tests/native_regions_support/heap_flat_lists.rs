@@ -31,6 +31,7 @@ module Regions.Flat exposing (
   nested,
   caught,
   generated,
+  shrunk,
   recomputed,
   grown,
   counted,
@@ -290,6 +291,35 @@ let generated n =
     ],
   )
 
+type alias Six = { a : Int; b : Int; c : Int; d : Int; e : Int; f : Int }
+
+type alias Four = { p : Int; q : Int; r : Int; s : Int }
+
+type alias Three = { x : Int; y : Int; z : Int }
+
+// each record in a new list gets the block of a larger one, which is not in use any more
+four_of_six : List Six -> List Four
+let four_of_six items = match items with
+  | [] -> []
+  | [six, ..._] ->
+    let six = { ...six; f = six.f + 1 }
+    [{ p = six.a; q = six.f; r = six.c; s = six.d }]
+
+three_of_four : List Four -> List Three
+let three_of_four items = match items with
+  | [] -> []
+  | [four, ..._] ->
+    let four = { ...four; s = four.s + 1 }
+    [{ x = four.p; y = four.s; z = four.r }]
+
+// the objects of the items must end where the next object starts
+shrunk : Int -> (Option Four, Option Three, List Int)
+let shrunk n =
+  let items = List.map (fun a -> { a; b = 1; c = 2; d = 3; e = 4; f = 5 }) (List.range 0 n)
+  let fours = four_of_six items
+  let threes = three_of_four fours
+  (List.at 0 fours, List.at 0 threes, [n, n + 1])
+
 type alias Line = { price : Int; count : Int; total : Int }
 
 lines : Int -> List Line
@@ -333,7 +363,7 @@ let counted n =
   sum
 "#;
 
-const FUNCTIONS: [&str; 17] = [
+const FUNCTIONS: [&str; 18] = [
     "mapped",
     "kept",
     "folded",
@@ -351,6 +381,7 @@ const FUNCTIONS: [&str; 17] = [
     "nested",
     "caught",
     "generated",
+    "shrunk",
 ];
 
 static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
