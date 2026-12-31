@@ -192,7 +192,7 @@ pub enum Data {
     /// Exact UTF-16 code units for strings containing lone surrogates.
     Utf16(Vec<u16>),
     /// Immutable packed byte buffer (`packages/std/src/Bytes.fl`).
-    Bytes(Vec<u8>),
+    Bytes(SharedBytes),
     /// JSON `null` leaf value shared by `Json`, `JsonPatch`, `Schema`, and `Codec`.
     JsonNull,
     /// Exact decimal `value * 10^-scale` (`packages/std/src/BigDecimal.fl`).
