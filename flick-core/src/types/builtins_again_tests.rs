@@ -13,7 +13,9 @@ fn no_built_in_module_needs_a_value_it_does_not_name() {
     let sources = builtin_sources();
     let checked = |i: usize, before: &[Interface]| {
         let mut known = Builtins::default();
-        before.iter().for_each(|interface| known.add(interface));
+        for interface in before {
+            known.add(interface);
+        }
         let mut found = None;
         let (name, text) = sources[i];
         let interface = check_builtin_step(

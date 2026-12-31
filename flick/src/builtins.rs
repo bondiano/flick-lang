@@ -248,9 +248,10 @@ fn read_or_check(stages_by_class: bool, lower: bool) -> Result<(), Diagnostic> {
         counter = "built-in modules checked",
         count = stale.len() as u64
     );
-    let checked = match lower {
-        true => bundle::lower(stages_by_class),
-        false => types::check_builtins_at(stages_by_class, &stale),
+    let checked = if lower {
+        bundle::lower(stages_by_class)
+    } else {
+        types::check_builtins_at(stages_by_class, &stale)
     };
     checked.map_err(|p| unfit(&p))?;
     timings::phase("built-in modules checked", started.elapsed());

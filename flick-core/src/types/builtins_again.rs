@@ -103,9 +103,10 @@ impl Before {
 
     /// What the module `name` of `text` reads after them.
     fn read_by(&self, (name, text): (&str, &str), own: &Own) -> BuiltinRead {
-        let seen = match own.by_name {
-            true => self.seen_by(&own.words),
-            false => self.whole,
+        let seen = if own.by_name {
+            self.seen_by(&own.words)
+        } else {
+            self.whole
         };
         BuiltinRead {
             by_name: own.by_name,

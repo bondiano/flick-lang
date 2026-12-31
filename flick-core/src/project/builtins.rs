@@ -13,7 +13,7 @@ pub use crate::ir::builtins::{
     builtin_modules, builtin_modules_of,
 };
 use crate::ir::builtins::{ModuleStore, keep_module_store};
-#[cfg(not(slim))]
+#[cfg(not(target_arch = "wasm32"))]
 pub use crate::ir::builtins::{lower_builtins_at, try_builtin_bundle};
 #[cfg(not(slim))]
 use crate::project::target_preflight::BuiltinPreflight;

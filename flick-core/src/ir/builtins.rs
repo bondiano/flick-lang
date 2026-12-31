@@ -251,7 +251,7 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
 
 /// Lowers all the built-in modules for a run that goes on to read the bundle:
 /// one full check of each both finds what is wrong with it and lowers it.
-#[cfg(not(slim))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn try_builtin_bundle(stages_by_class: bool) -> Result<(), String> {
     let bundle = lower_builtins(stages_by_class)?;
     MODULES[usize::from(stages_by_class)].get_or_init(|| {

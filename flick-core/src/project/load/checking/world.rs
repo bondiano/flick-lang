@@ -9,6 +9,7 @@ use super::facts::{MODE, Setting, WORLD};
 use super::queries::Names;
 use super::{Checking, Interface, Loaded, types};
 use crate::query::{Fingerprint, Query, Reads, Stopped};
+#[cfg(not(slim))]
 use crate::types::Before;
 #[cfg(test)]
 use crate::types::named::{Words, pruned};
@@ -25,7 +26,10 @@ impl<'a> Query<Checking<'a>> for World {
         reads.fingerprint::<Setting>(WORLD)?;
         reads.fingerprint::<Setting>(MODE)?;
         let words = reads.get::<Names>(path)?;
-        Ok(Before::all(reads.context.stages_by_class).seen_by(&words))
+        #[cfg(not(slim))]
+        return Ok(Before::all(reads.context.stages_by_class).seen_by(&words));
+        #[cfg(slim)]
+        unreachable!("a web page asks for no names: {}", words.iter().count())
     }
 
     fn fingerprint(value: &Fingerprint) -> Option<Fingerprint> {
