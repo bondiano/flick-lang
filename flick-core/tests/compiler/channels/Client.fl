@@ -37,6 +37,9 @@ type alias View = {
   phase : Phase
   issued : Int
   recipient : { pending : List Int; pending_count : Int }
+  coming : List Int
+  /// The refusals that may come once more.
+  refused_again : List Int
 }
 
 type Action = Publish | Cancel | Wire (Choice Answer)
@@ -141,11 +144,14 @@ let system client_reads { wire } =
     initial = { client = sealed; issued = 0; wire = Service.start wire }
     step = step client_reads wire
     observe = fun world ->
-      let { pending } = observe world.wire.now
+      let { pending; coming } = observe world.wire.now
+      let refused = List.filter (_.body == Refused) world.wire.now.again
       {
         phase = phase_of world
         issued = world.issued
         recipient = { pending; pending_count = List.length pending }
+        coming
+        refused_again = List.map .attempt refused
       }
     done = fun world ->
       match phase_of world with

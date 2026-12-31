@@ -130,6 +130,10 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Whose arms answer the calls | Those of the adapter, which gives `provide` a record of `Service.ask`. The code that a check goes through is then ordinary code that the compiler types and every target runs. | #2460 |
 | A client that waits in the middle of a step | The step is left by an `abort` and begun anew later. A call before that place asks the model as it was then, so a continuation is never resumed twice and the log holds no replies of mixed types. The states at those calls are a part of the state of the system. That may tell apart more states than there are different futures, never fewer. | #2460 |
 | A failure of a model | It is outside the `provide`, so the client's own `try` does not see it. That is how `provide` with a record works on every target, and unlike a layer. | #2460, #2889 |
+| How a system gets its models | `model Wire = …` is a field of the one record that the function in `adapter` takes. The block defines the record and the system as values of their own, so the reader finds the system as it finds any other, and the type of the record says which model is missing. | #2461 |
+| What `Wire.deliver` is of | The model has a record of conditions on its choices, and the clause takes one by its name. The names are typed, a package gives its own, and the plugin does not know the constructors of a choice. | #2461 |
+| Places in a channel | A type with four values and no number, so that a search knows all of them. An answer that passes more than three others is not a choice of the model, which the docs say. | #2461 |
+| Creation and delivery | Two choices, as each needs a promise of its own. Putting an answer on its way is a part of its creation: a third choice would need a third promise and shows nothing new. A request reaches the one asked at once, since a late request is a late answer to whoever sees only answers. | #2461 |
 
 ## Expressions
 

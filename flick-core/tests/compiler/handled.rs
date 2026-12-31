@@ -42,7 +42,8 @@ fn local_state_is_read_as_the_program_writes_it() {
     );
 }
 
-/// `shown` of a program is a list of names with numbers, which it prints.
+/// `shown` of a program is a list of lines, or of names with numbers, which it
+/// prints.
 pub fn gives(module: &str, printed: &str) {
     let module = module.replace("module Main", "module App.Calls");
     let shown = read(&module, |reader, _| {
@@ -56,7 +57,8 @@ pub fn gives(module: &str, printed: &str) {
             [Term::Lit(Lit::String(name)), Term::Lit(Lit::Int(n))] => format!("{name} {n}\n"),
             _ => panic!("a name with a number: {of}"),
         },
-        _ => panic!("a pair: {of}"),
+        Term::Lit(Lit::String(line)) => format!("{line}\n"),
+        _ => panic!("a line: {of}"),
     };
     assert_eq!(shown.iter().map(line).collect::<String>(), printed);
 }

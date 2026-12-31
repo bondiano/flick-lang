@@ -114,8 +114,9 @@ fn a_client_in_doubt_needs_an_answer_made_and_delivered() {
 
 /// The smaller model of `examples/verified-upload` has one action where the
 /// channel has several: a refusal is made and arrives at once, and so does its
-/// copy. It knows a copy of the first refusal alone, and an answer to a client
-/// in doubt says that the upload is stored.
+/// copy. It knows a copy of the first refusal alone, an answer to a client in
+/// doubt says that the upload is stored, and an attempt is open until its
+/// answer arrives, not until that is made.
 #[test]
 fn the_smaller_model_is_what_is_left_of_the_channel() {
     for (client, correlate) in [("volatile", true), ("faulty", false)] {
@@ -154,34 +155,30 @@ fn the_smaller_model_is_what_is_left_of_the_channel() {
     }
 }
 
-/// What the smaller model has of a state of the client with its channel.
+/// What the smaller model has of what the client and its channel show.
 struct Small {
     phase: String,
     issued: String,
     pending: Vec<String>,
     copies: Vec<String>,
-    ready: bool,
+    coming: Vec<String>,
 }
 
 impl Small {
-    fn of(state: &Term) -> Self {
-        let traffic = state.clone().field("wire").field("now");
-        let attempts = |label: &str| -> Vec<String> {
-            let Term::List(messages) = traffic.clone().field(label) else {
-                panic!("a list of messages: {label}");
+    fn of(shown: &Term) -> Self {
+        let field = |label: &str| shown.clone().field(label);
+        let attempts = |all: Term| -> Vec<String> {
+            let Term::List(attempts) = all else {
+                panic!("a list of attempts: {all}");
             };
-            let attempt = |message: Term| message.field("attempt").to_string();
-            messages.into_iter().map(attempt).collect()
-        };
-        let Term::Con(phase, _) = state.clone().field("client").field("phase") else {
-            panic!("a phase");
+            attempts.iter().map(Term::to_string).collect()
         };
         Small {
-            phase: phase.name,
-            issued: state.clone().field("issued").to_string(),
-            pending: attempts("pending"),
-            copies: attempts("again"),
-            ready: !attempts("coming").is_empty(),
+            phase: field("phase").to_string(),
+            issued: field("issued").to_string(),
+            pending: attempts(field("recipient").field("pending")),
+            copies: attempts(field("refused_again")),
+            coming: attempts(field("coming")),
         }
     }
 
@@ -215,7 +212,7 @@ impl Small {
                 }
                 actions.push(("Cancel", vec!["Cancel".to_owned()]));
             }
-            "Uncertain" if self.ready => actions.push(("Deliver", vec![arrives])),
+            "Uncertain" if !self.coming.is_empty() => actions.push(("Deliver", vec![arrives])),
             "Uncertain" => {
                 let stored = answer("Stored").expect("an attempt in doubt is open");
                 actions.push(("Create", vec![stored]));
@@ -226,14 +223,9 @@ impl Small {
     }
 
     fn shown(&self) -> String {
-        let Small {
-            phase,
-            issued,
-            pending,
-            ready,
-            ..
-        } = self;
-        let pending = pending.len();
-        format!("{phase} {issued} {pending} {} {ready}", self.copy())
+        let open = self.pending.len() + self.coming.len();
+        let ready = !self.coming.is_empty();
+        let Small { phase, issued, .. } = self;
+        format!("{phase} {issued} {open} {} {ready}", self.copy())
     }
 }

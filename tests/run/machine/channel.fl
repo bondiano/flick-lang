@@ -8,7 +8,6 @@ import Host
 import List
 import Machine.Channel as Channel exposing (Channel, Choice(..), Envelope, Exhausted(..), Place(..))
 import Machine.Service as Service exposing (Model(..), Ran, Session)
-import String
 
 type Party = Shop | Store | Stranger
 
@@ -79,47 +78,52 @@ let said seen =
   match seen with
   | None -> "waits"
   | Some Sent -> "sent"
-  | Some (NoNumber n) -> "no number \{n}"
+  | Some (NoNumber _) -> "no number left"
   | Some (Took Held) -> "held"
   | Some (Took Gone) -> "gone"
-  | Some (Stale n) -> "stale \{n}"
+  | Some (Stale _) -> "stale"
   | Some Forged -> "forged"
 
-numbers : List Int -> String
-let numbers items = "[" ++ (List.map ("\{_}") items |> String.join " ") ++ "]"
+/// 12 for the attempts 1 and 2.
+digits : List Int -> Int
+let digits = List.fold_left (fun all attempt -> all * 10 + attempt) 0
 
-/// A line for each step: what the shop saw, and the attempts in the channel.
-after : Way Int -> List Step -> List String
+/// What the shop saw, with the requests that are open, and where the answers
+/// are.
+line : Way Int -> Ran Traffic Int Seen -> List (String, Int)
+let line (Model { observe }) ran =
+  let { pending; coming; here; again } = observe ran.session.now
+  let answers = [("  coming", coming), ("  here", here), ("  may come again", again)]
+  let places = List.filter (fun (_, attempts) -> attempts != []) answers
+  [(said ran.result, digits pending)]
+    ++ List.map (fun (place, attempts) -> (place, digits attempts)) places
+
+after : Way Int -> List Step -> List (String, Int)
 let after way steps =
-  let (Model model) = way
-  line : String -> Session Traffic -> String
-  let line name session =
-    let { pending; coming; here; again } = model.observe session.now
-    "\{name}: open \{numbers pending}, coming \{numbers coming}, here \{numbers here}, again \{numbers again}"
   let rec go attempt session left =
     match left with
     | [] -> []
     | [Ask, ...rest] ->
       let ran = run way session (fun () -> reserve (attempt + 1))
-      [line (said ran.result) ran.session] ++ go (attempt + 1) ran.session rest
+      line way ran ++ go (attempt + 1) ran.session rest
     | [Look, ...rest] ->
       let ran = run way session (fun () -> look attempt)
-      [line (said ran.result) ran.session] ++ go attempt ran.session rest
+      line way ran ++ go attempt ran.session rest
     | [Forge, ...rest] ->
       let now = { ...session.now; here = session.now.here ++ [forged attempt] }
       go attempt { ...session; now } rest
     | [Way choice, ...rest] ->
       match Service.happen way session choice with
-      | None -> ["cannot happen"] ++ go attempt session rest
+      | None -> [("cannot happen", attempt)] ++ go attempt session rest
       | Some (next, _) -> go attempt next rest
   go 0 (Service.start way) steps
 
 two : Way Int
 let two = Channel.bounded { capacity = 2; attempts = 3; duplicates = true }
 
-shown : List String
+shown : List (String, Int)
 let shown =
-  ["a refusal comes twice, the second time while the next try is open"]
+  [("a refusal comes twice", 0)]
     ++ after two [
       Ask,
       Way (Create First Gone),
@@ -131,7 +135,7 @@ let shown =
       Look,
       Look,
     ]
-    ++ ["the shop gave up on a try, and its answer comes after that of the next"]
+    ++ [("an answer passes another", 0)]
     ++ after two [
       Ask,
       Ask,
@@ -142,7 +146,7 @@ let shown =
       Way (Deliver First),
       Look,
     ]
-    ++ ["no room for a third answer until one is read"]
+    ++ [("no room for a third answer", 0)]
     ++ after two [
       Ask,
       Ask,
@@ -156,9 +160,9 @@ let shown =
       Way (Create First Gone),
       Ask,
     ]
-    ++ ["from a stranger"]
+    ++ [("from a stranger", 0)]
     ++ after two [Ask, Forge, Look, Look]
-    ++ ["in order, and one is lost"]
+    ++ [("in order, and one is lost", 0)]
     ++ after
       (Channel.make {
         capacity = 2
@@ -180,4 +184,4 @@ let shown =
       ]
 
 main : Unit ->{Host.Console} Unit
-let main () = List.each Console.log shown
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

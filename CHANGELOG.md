@@ -122,7 +122,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   and the library's functions of lists. `Machine.Service` makes
   [a model of a service](docs/src/content/docs/reference/machine-spec.md#a-model-of-a-service)
   a value: late, lost and repeated answers are choices that a check tries in
-  every order.
+  every order. `model Wire = Channel.bounded { … }` in a `spec` gives the system
+  [a channel](docs/src/content/docs/reference/machine-spec.md#a-channel) for a
+  service that its client calls, and `fairness weak Wire.deliver` is of the
+  choices of that model.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
@@ -275,6 +278,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `flick lsp` keeps what it checked when a file is saved. Before, an editor
   that watches the files, as VS Code does, made it check the whole project
   again after each save.
+- An unknown name in a type is one error: the captures of its values, which
+  nothing can know then, are no second one (`FLICK-G001`).
 
 ## 0.5.0 — 2026-12-25
 

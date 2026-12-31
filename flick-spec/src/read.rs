@@ -244,7 +244,9 @@ impl<'a> Reader<'a> {
         };
         let numbers = numbers(taken);
         let mut running = self.running.iter().rev();
-        let before = running.find(|(of, _)| ptr::eq(*of, body));
+        // one without a name is inside itself only when one with a name is
+        let named = name.is_some();
+        let before = running.find(|(of, _)| named && ptr::eq(*of, body));
         if before.is_some_and(|(_, before)| !moves(before, &numbers)) {
             return Term::unsupported(what("a function that calls itself"), at);
         }
@@ -335,6 +337,9 @@ impl<'a> Reader<'a> {
             ExprKind::Ignore(value) => Term::Lit(Lit::Unit).after(&self.expr(value, env)),
             ExprKind::Lift(function, _) => self.expr(function, env),
             ExprKind::Storage(storage) => self.storage(storage, env, e.span),
+            // the scope that owns what a call acquires, and a check acquires nothing
+            ExprKind::ReadOwnerEvidence => Term::Lit(Lit::Unit),
+            ExprKind::WithOwnerEvidence(_, body) => self.expr(body, env),
             kind => Term::unsupported(noun(kind), e.span),
         }
     }

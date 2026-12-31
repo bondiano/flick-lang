@@ -32,9 +32,10 @@ pub fn model(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
 /// The last name of a path like `Host.Clock`, when it is of this kind.
 pub fn path(part: Part<'_>, last: TokenKind) -> Option<Token> {
     let (end, before) = part.tokens.split_last()?;
-    let mut before = before.chunks_exact(2);
-    let named = before.all(|two| two[0].kind == TokenKind::Con && part.text(two[1]) == ".");
-    (named && before.remainder().is_empty() && end.kind == last).then_some(*end)
+    let (before, rest) = before.as_chunks::<2>();
+    let named =
+        (before.iter()).all(|[con, dot]| con.kind == TokenKind::Con && part.text(*dot) == ".");
+    (named && rest.is_empty() && end.kind == last).then_some(*end)
 }
 
 /// The last name of a service.

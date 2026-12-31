@@ -1,29 +1,38 @@
-a refusal comes twice, the second time while the next try is open
-sent: open [1], coming [], here [], again []
-gone: open [], coming [], here [], again [1]
-sent: open [2], coming [], here [], again [1]
-stale 1: open [2], coming [], here [], again []
-waits: open [2], coming [], here [], again []
-the shop gave up on a try, and its answer comes after that of the next
-sent: open [1], coming [], here [], again []
-sent: open [1 2], coming [], here [], again []
-gone: open [], coming [1], here [], again [1 2]
-stale 1: open [], coming [], here [], again [1 2]
-no room for a third answer until one is read
-sent: open [1], coming [], here [], again []
-sent: open [1 2], coming [], here [], again []
-sent: open [1 2 3], coming [], here [], again []
-cannot happen
-cannot happen
-held: open [2], coming [1], here [], again [3 1]
-no number 4: open [], coming [1 2], here [], again [3 1 2]
-from a stranger
-sent: open [1], coming [], here [], again []
-forged: open [1], coming [], here [], again []
-waits: open [1], coming [], here [], again []
-in order, and one is lost
-sent: open [1], coming [], here [], again []
-sent: open [1 2], coming [], here [], again []
-cannot happen
-cannot happen
-gone: open [], coming [], here [], again []
+a refusal comes twice 0
+sent 1
+gone 0
+  may come again 1
+sent 2
+  may come again 1
+stale 2
+waits 2
+an answer passes another 0
+sent 1
+sent 12
+gone 0
+  coming 1
+  may come again 12
+stale 0
+  may come again 12
+no room for a third answer 0
+sent 1
+sent 12
+sent 123
+cannot happen 3
+cannot happen 3
+held 2
+  coming 1
+  may come again 31
+no number left 0
+  coming 12
+  may come again 312
+from a stranger 0
+sent 1
+forged 1
+waits 1
+in order, and one is lost 0
+sent 1
+sent 12
+cannot happen 2
+cannot happen 2
+gone 0

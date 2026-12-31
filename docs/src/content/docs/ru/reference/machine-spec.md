@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "d7cdd1f33adf155f"
+source_hash: "583b55b36d594218"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -195,7 +195,7 @@ Rules in App.Rules
 следующим, — действия, а `step` говорит, как действие меняет каждую часть:
 
 ```flick
-module App.Line exposing (Action(..), Note(..), line)
+module App.Line exposing (Action(..), Note(..), line, sealed)
 
 import App.Upload as Upload exposing (Completion(..), Phase(..))
 import Machine exposing (Decision(..), Refusal(..))
@@ -366,6 +366,7 @@ type alias Answers packet note =
     Choice
     note
     { unread : Int }
+    {}
 
 /// So many copies come in all.
 answers : { copies : Int } -> Answers packet note
@@ -387,6 +388,7 @@ let answers { copies } =
         Some { state; notes = [] }
       | _ -> None
     observe = ({ unread = List.length _.here })
+    actions = {}
   }
 ```
 
@@ -444,6 +446,197 @@ let read (Model { operations }) issued session =
 
 Вызов, на который никто не отвечает, даёт `cannot check`, как и условия, которым
 он нужен. Программа работает по-прежнему.
+
+### Канал
+
+`Machine.Channel` — модель, которая подходит большинству клиентов: запросы уходят,
+другая сторона отвечает, когда захочет, ответы обгоняют друг друга, а копия может
+прийти много позже. Каждое сообщение несёт в `Envelope`, от кого оно и о чём.
+Ответ сохраняет `operation`, `attempt` и `command` своего запроса, копия — тоже.
+
+```flick
+module App.Sender exposing (Action(..), Answer(..), Note(..), volatile)
+
+import App.Line exposing (sealed)
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Channel as Channel exposing (Channel, Choice, Envelope, Exhausted(..))
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Machine.System as System exposing (System)
+
+type Party = Client | Store
+
+type Work = Save
+
+type Answer = Refused | Stored
+
+service Wire =
+  send : Envelope Party Work Unit ->{; Exhausted} Unit
+  receive : Unit -> Envelope Party Work Answer
+
+type Did = Sent | NoNumber | Took Answer | Old Int
+
+/// The program sends an attempt.
+save : Int ->{Wire; Exhausted} Did
+let save attempt =
+  Wire.send {
+    sender = Client
+    recipient = Store
+    operation = Save
+    attempt
+    command = 0
+    body = ()
+  }
+  Sent
+
+/// The program waits for an answer and looks whose it is.
+admit : Int ->{Wire} Did
+let admit issued =
+  let answer = Wire.receive ()
+  if answer.attempt == issued then Took answer.body else Old answer.attempt
+
+type Action = Publish | Wire (Choice Answer)
+
+type Note = Stale Int
+
+type alias Way = Channel Party Work Unit Answer Note
+
+type alias Traffic = Channel.Traffic Party Work Unit Answer
+
+type alias World = { client : Upload.State; issued : Int; wire : Session Traffic }
+
+type alias View = { phase : Phase; issued : Int; recipient : { pending_count : Int } }
+
+/// A step of the program, whose calls the channel answers.
+ran : Way -> Session Traffic -> (Unit ->{Wire; Exhausted} Did) -> Ran Traffic Note Did
+let ran (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let wire = {
+      send = Service.ask calls operations.send
+      receive = Service.ask calls operations.receive
+    }
+    try provide Wire wire { program () } with
+    | Exhausted _ -> NoNumber
+  )
+
+/// What arrived goes to the client at once.
+arrived : Way -> World -> Decision World Note Unit
+let arrived way world =
+  let { session; result } = ran way world.wire (fun () -> admit world.issued)
+  let next = { ...world; wire = session }
+  match result with
+  | Some (Old attempt) -> Accepted next [Stale attempt]
+  | Some (Took answer) ->
+    let completion = if answer == Stored then CommitConfirmed else CommitRejected
+    match Upload.complete world.client completion with
+    | Accepted client _ -> Accepted { ...next; client } []
+    | Rejected _ -> Accepted next []
+  | _ -> Accepted world []
+
+step : Way -> World -> Action -> Decision World Note Unit
+let step way world action =
+  match action with
+  | Wire choice ->
+    match Service.happen way world.wire choice with
+    | Some (wire, _) -> arrived way { ...world; wire }
+    | None -> Rejected Unhandled
+  | Publish ->
+    let issued = world.issued + 1
+    let { session; result } = ran way world.wire (fun () -> save issued)
+    match (Upload.step world.client Upload.Publish, result) with
+    | (Accepted client _, Some Sent) -> Accepted { client; issued; wire = session } []
+    | _ -> Rejected Unhandled
+
+seen : Way -> World -> View
+let seen (Model { observe }) world = {
+  phase = (Upload.observe world.client).phase
+  issued = world.issued
+  recipient = { pending_count = List.length (observe world.wire.now).pending }
+}
+
+/// The system takes its models in one record, by the names of the services.
+volatile : { wire : Way } -> System World Action Note Unit View
+let volatile models =
+  System.make {
+    initial = { client = sealed; issued = 0; wire = Service.start models.wire }
+    step = step models.wire
+    observe = seen models.wire
+    done = fun world ->
+      match (Upload.observe world.client).phase with
+      | Published -> true
+      | Sealed -> world.issued == 3
+      | _ -> false
+  }
+```
+
+Система, которой нужны модели, — функция от одной записи. Её поля задают
+предложения `model` после `adapter`: `wire` для `Wire`:
+
+```flick
+module App.SenderRules exposing (SenderRules)
+
+import App.Sender as Sender exposing (Answer(..))
+import App.Upload as Upload
+import Machine.Channel as Channel exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec SenderRules for Upload {
+  adapter Sender.volatile
+  model Wire = Channel.bounded { capacity = 2; attempts = 3; duplicates = true }
+
+  scenario "a copy of the first refusal" {
+    start
+    send Publish
+    send Wire (Create First Refused)
+    send Wire (Deliver First)
+    send Publish
+    send Wire (Repeat First)
+    send Wire (Deliver First)
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+
+  temporal "an attempt ends" =
+    phase Publishing leads_to (phase Sealed or phase Published)
+
+  fairness weak Wire.create
+  fairness weak Wire.deliver
+}
+```
+
+| Выбор | Что происходит |
+| - | - |
+| `Create place reply` | другая сторона отвечает на один из открытых запросов |
+| `Deliver place` | ответ приходит, и его возвращает `receive` |
+| `Repeat place` | в путь уходит копия ответа |
+| `Lose place` | ответ теряется в пути |
+
+Место, от `First` до `Fourth`, считается от самого старого. Поэтому ответ обгоняет
+не больше трёх других. `Channel.bounded` ничего не теряет и доставляет в любом
+порядке. `Channel.make` принимает ещё `in_order` и `losses`.
+
+- `capacity` считает ответы, которые клиент ещё не прочитал. Пока места нет, другая
+  сторона держит запрос у себя и копии не приходят.
+- `send` завершается ошибкой `Exhausted`, если номер попытки больше `attempts`.
+  Номера не повторяются, когда новые кончились.
+- Канал отдаёт старые ответы и копии как есть. Нужен ли ответ, решает клиент, и
+  именно это проверяет спецификация.
+- Что открыто у другой стороны, не зависит от мнения клиента. `observe` модели
+  показывает это в `pending`.
+- `fairness weak Wire.deliver` — обещание о выборах, которые модель так называет,
+  здесь это все `Deliver`. Модель перечисляет их в `actions`. Действие системы с
+  этими выборами носит имя сервиса: `Wire (Choice Answer)`. Доставка не означает,
+  что кто-то ответил: `Wire.create` — отдельное обещание.
+
+Пока модели нет, пишите `model Wire = todo`: проект работает, спецификация говорит
+`cannot check`, а программа запускается.
+
+Модель говорит, что может случиться, а не что делает настоящая сеть. Здесь
+`Publish` сразу передаёт запрос другой стороне: опоздавший или потерянный запрос —
+это ответ, который опоздал или не появился.
 
 ## Что должно случиться в конце концов
 
