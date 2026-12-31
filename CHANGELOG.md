@@ -25,6 +25,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
+- A function with a parameter marked `~` takes a task also where another module
+  passes it on: a call through that module no longer ends in `FLICK-E003`.
 - An edit in a large project checks less. A module is checked again only when
   something its check read has changed, so a new module or an edit of
   `flick.toml` that no check reads leaves the rest alone, and an undone edit

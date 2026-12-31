@@ -13,6 +13,7 @@ use flick_plugin::snake;
 
 use crate::iface::{self, Export};
 use crate::query::Fingerprint;
+use crate::types::{implicit_package_of, lang};
 
 use super::{Checking, Decl, Interface, K, Loaded, Node, comparable_copy};
 
@@ -36,7 +37,11 @@ impl Words {
         let codecs = (words.iter())
             .filter(|word| word.starts_with(char::is_uppercase))
             .map(|ty| snake(ty).into());
-        Self(codecs.chain(words.iter().map(|word| (*word).into())).collect())
+        Self(
+            codecs
+                .chain(words.iter().map(|word| (*word).into()))
+                .collect(),
+        )
     }
 
     pub(super) fn fingerprint(&self) -> Fingerprint {
@@ -66,9 +71,11 @@ impl Parts {
         }
         let (rest, values) = split(interface);
         let told = |part: &Interface| Some(Fingerprint::of(&serde_json::to_vec(part).ok()?));
-        // a check goes on to the modules that any of the types mention
+        // a check goes on to the modules that any of the types mention, when it
+        // has not begun with them
         let mut mentioned: Vec<String> = (iface::support::dependencies(interface).into_iter())
             .map(|entity| entity.module)
+            .filter(|of| *of != interface.module && implicit_package_of(of).is_none())
             .collect();
         mentioned.dedup();
         let rest = told(&rest)?;
@@ -113,14 +120,19 @@ pub(super) fn split(interface: &Interface) -> (Interface, BTreeMap<String, Inter
     }
 
     let mut rest = Arc::unwrap_or_clone(comparable_copy(interface));
-    let tagged: HashSet<&str> = (interface.tags.values().flatten())
-        .map(|(name, _)| name.as_str())
+    // a role and the pure form of a value stand for names no text has
+    let tagged = interface.tags.values().flatten().map(|(name, _)| name);
+    let helpers = (interface.pure_impls.iter()).flat_map(|(_, helpers)| helpers);
+    let found: HashSet<&str> = tagged
+        .chain(helpers.map(|(name, _)| name))
+        .map(String::as_str)
+        .chain(lang::table().values_of(&interface.module))
         .collect();
     let alone = |export: &&Export| {
         let name = &export.entity.name;
         matches!(export.decl, Decl::Let | Decl::Foreign | Decl::Blocked)
             && name.chars().all(in_word)
-            && !tagged.contains(name.as_str())
+            && !found.contains(name.as_str())
     };
     let mut values: BTreeMap<String, Interface> = (interface.exports.iter().filter(alone))
         .map(|export| (export.entity.name.clone(), Interface::default()))
@@ -202,4 +214,26 @@ fn takes_modules(node: &Node) -> bool {
             | K::PackExpr
             | K::UnpackExpr
     ) || node.nodes().any(takes_modules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+    use crate::types::{builtins, lang};
+
+    /// What the compiler finds without a name in the text is in no value alone.
+    #[test]
+    fn a_role_and_a_pure_form_are_read_by_every_importer() {
+        let mut found = 0;
+        for interface in builtins() {
+            let (_, values) = split(interface);
+            let forms = (interface.pure_impls.iter()).flat_map(|(_, forms)| forms);
+            let forms = forms.map(|(name, _)| name.as_str());
+            for name in lang::table().values_of(&interface.module).chain(forms) {
+                assert!(!values.contains_key(name), "{}.{name}", interface.module);
+                found += 1;
+            }
+        }
+        assert!(found > 50, "{found} of them");
+    }
 }
