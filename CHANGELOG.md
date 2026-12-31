@@ -227,6 +227,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- `flick lsp` keeps what it checked when a file is saved. Before, an editor
+  that watches the files, as VS Code does, made it check the whole project
+  again after each save.
 
 ## 0.5.0 — 2026-12-25
 
