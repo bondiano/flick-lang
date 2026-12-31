@@ -37,9 +37,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   other targets refuse them.
 - A Go function can [read or write the bytes of a pool's slot in place](docs/src/content/docs/reference/ffi.md#bytes-in-place),
   as a `[]byte` that is exactly the lent range, or take the whole slot and
-  return it later. A foreign function that takes a `Range` or a `Writer` has the
-  row `mut u` alone, `retention call` and `reviewed`; a wider row, which some
-  passed before, is `FLICK-F001`.
+  return it later.
+- **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
+  wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
+  `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
