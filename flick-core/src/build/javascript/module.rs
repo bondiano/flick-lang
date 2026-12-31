@@ -23,6 +23,8 @@ use crate::iface::Namespace;
 use crate::implicit_packages::is_official_package;
 #[cfg(feature = "native-js")]
 use crate::ir;
+#[cfg(feature = "native-project")]
+use crate::parallel::parallel;
 #[cfg(feature = "native-js")]
 use crate::project::Compiled;
 #[cfg(feature = "native-project")]
@@ -275,7 +277,7 @@ pub fn shared_files(
 /// Preserve native source-map path rules as frontend data for a component.
 #[cfg(feature = "native-project")]
 pub fn source_path(settings: &Settings<'_>, output: &str, file: FileId) -> String {
-    source_path_in(settings, &map_dir(settings, output), file)
+    relative_source(&map_dir(settings, output), &source(settings, file))
 }
 
 /// The directory the source map of `output` is written to: the source paths
@@ -288,13 +290,39 @@ pub fn map_dir(settings: &Settings<'_>, output: &str) -> PathBuf {
         .map_or_else(|| settings.out_dir.to_path_buf(), Path::to_path_buf)
 }
 
-/// The source path of `file` in a source map written to `map_dir`.
+/// The source paths of `files` in the source maps written to each of
+/// `map_dirs`.
 #[cfg(feature = "native-project")]
-pub fn source_path_in(settings: &Settings<'_>, map_dir: &Path, file: FileId) -> String {
+pub fn source_paths(
+    settings: &Settings<'_>,
+    map_dirs: &[PathBuf],
+    files: &[FileId],
+) -> Vec<Vec<String>> {
+    let sources: Vec<_> = files.iter().map(|&file| source(settings, file)).collect();
+    let dirs: Vec<usize> = (0..map_dirs.len()).collect();
+    parallel(&dirs, |at| {
+        let paths = sources.iter();
+        paths
+            .map(|source| relative_source(&map_dirs[at], source))
+            .collect()
+    })
+}
+
+/// The path of a source file, normalized, or the name of one without a path.
+#[cfg(feature = "native-project")]
+fn source(settings: &Settings<'_>, file: FileId) -> Result<PathBuf, String> {
     let source = (settings.source_path)(file);
     if Path::new(&source).is_absolute() {
-        specifier(map_dir, &normalize(Path::new(&source)))
+        Ok(normalize(Path::new(&source)))
     } else {
-        source
+        Err(source)
+    }
+}
+
+#[cfg(feature = "native-project")]
+fn relative_source(map_dir: &Path, source: &Result<PathBuf, String>) -> String {
+    match source {
+        Ok(path) => specifier(map_dir, path),
+        Err(name) => name.clone(),
     }
 }

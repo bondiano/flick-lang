@@ -9,12 +9,14 @@ use emit::{Context, typed_options};
 mod module;
 pub use module::shared_files;
 #[cfg(feature = "native-project")]
-pub use module::{map_dir, source_path, source_path_in};
+pub use module::{map_dir, source_path, source_paths};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 
+use std::collections::HashSet;
+
 use super::{
-    Backend, Settings, builtin_modules_of, effects, specifier, unconfirmed_host_stack,
+    Backend, Settings, builtin_module_at, effects, specifier, unconfirmed_host_stack,
     unconfirmed_no_alloc,
 };
 use crate::codegen::{self, Resolved};
@@ -89,8 +91,13 @@ pub fn module_paths(compilation: &Compilation, typescript: bool) -> impl Fn(&str
 }
 
 /// Host-resolved foreign specifiers as plain data. A component never needs
-/// a filesystem lookup or a callback to the compiler to reproduce them.
-pub fn foreign_inputs(compilation: &Compilation, settings: &Settings) -> Vec<Resolved> {
+/// a filesystem lookup or a callback to the compiler to reproduce them. Of the
+/// built-in modules only those `used` names are read.
+pub fn foreign_inputs(
+    compilation: &Compilation,
+    settings: &Settings,
+    used: impl Fn(&str) -> bool,
+) -> Vec<Resolved> {
     let path = module_paths(compilation, settings.typescript);
     let foreign = |module: &str, spec: &str| {
         if compilation.shipped_foreign(module, spec).is_some() {
@@ -100,14 +107,17 @@ pub fn foreign_inputs(compilation: &Compilation, settings: &Settings) -> Vec<Res
         }
     };
     let own = compilation.modules.iter().map(|m| &*m.ir);
+    let builtin = (types::builtin_sources().iter().enumerate())
+        .filter(|(_, (name, _))| used(name))
+        .filter_map(|(at, _)| builtin_module_at(at, settings.backend == Backend::Rt))
+        .map(|lowered| &lowered.module);
+    let mut seen = HashSet::new();
     let mut out: Vec<Resolved> = Vec::new();
-    for module in own.chain(builtin_modules_of(settings.backend == Backend::Rt)) {
+    for module in own.chain(builtin) {
         for item in &module.items {
             if let ir::ItemKind::Foreign(f) = &item.kind
                 && let Some(spec) = f.binding.from()
-                && !out
-                    .iter()
-                    .any(|r| r.module == module.name && r.spec == spec)
+                && seen.insert((module.name.as_str(), spec))
             {
                 out.push(Resolved {
                     module: module.name.clone(),

@@ -15,6 +15,7 @@ use flick_core::build;
 use flick_core::codegen;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{self, Target};
+use flick_core::parallel::parallel;
 use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
@@ -57,6 +58,7 @@ mod program;
 #[cfg(test)]
 mod projection_tests;
 mod projections;
+mod reachability;
 mod reached;
 mod resources;
 mod storage;
@@ -71,9 +73,10 @@ mod units_tests;
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
 pub(super) use plugin_effects::plugin_effects;
+use program::build_program;
 pub(super) use program::{PreparedProgram, check_program, reference_program};
-use program::{Reachability, build_program};
 pub(super) use projections::attach_plugin_projections_into;
+use reachability::Reachability;
 pub(crate) use resources::path_option_files;
 pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
@@ -275,9 +278,12 @@ impl Prepared {
             .collect();
         let path = build::javascript_module_paths(compilation, output.typescript);
         let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
-        for module in &compilation.modules {
-            let interface = &interfaces[module.name.as_str()];
-            let text = iface::write(interface)?;
+        let own: Vec<usize> = (0..compilation.modules.len()).collect();
+        let texts = parallel(&own, |at| {
+            iface::write(&interfaces[compilation.modules[at].name.as_str()])
+        });
+        for (module, text) in compilation.modules.iter().zip(texts) {
+            let text = text?;
             let input = wants_interfaces.then(|| {
                 self.input(
                     format!("interface/{}", module.name),

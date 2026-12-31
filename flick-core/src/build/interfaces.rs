@@ -1,6 +1,8 @@
 //! Final published interfaces, shared by every target and plain-data preparation.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
 use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -8,6 +10,7 @@ use super::abi::interface_without_dependencies;
 #[cfg(feature = "native-project")]
 use crate::iface;
 use crate::iface::{Interface, Target};
+use crate::parallel::parallel;
 use crate::project::Compilation;
 #[cfg(feature = "native-project")]
 use crate::project::{machines, published_machine};
@@ -20,18 +23,19 @@ pub fn published_interfaces<'a>(
 ) -> Result<BTreeMap<&'a str, Interface>, String> {
     let modules = &compilation.modules;
     #[cfg(not(target_arch = "wasm32"))]
-    let checked_interfaces = |name: &str| {
-        modules
-            .iter()
-            .find(|module| module.name == name)
-            .map(|module| module.interface.clone())
-    };
+    let by_name: HashMap<&str, &Interface> = (modules.iter())
+        .map(|module| (module.name.as_str(), &module.interface))
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let checked_interfaces = |name: &str| by_name.get(name).copied().cloned();
     #[cfg(target_arch = "wasm32")]
     let _ = package;
     // `extend`, not `collect`: collecting compiles a sort of these large
     // entries into the wasm compiler
     let mut published_interfaces: BTreeMap<&str, Interface> = BTreeMap::new();
-    published_interfaces.extend(modules.iter().map(|module| {
+    let all: Vec<usize> = (0..modules.len()).collect();
+    published_interfaces.extend(parallel(&all, |at| {
+        let module = &modules[at];
         #[cfg(not(target_arch = "wasm32"))]
         let mut published = interface_without_dependencies(
             &module.ir,
@@ -59,10 +63,12 @@ pub fn published_interfaces<'a>(
             }
         }
         // Hash only finalized ABI, including backend availability, exactly as published.
-        let fingerprints: BTreeMap<&str, String> = published_interfaces
-            .iter()
-            .map(|(name, interface)| Ok((*name, iface::fingerprint(interface)?)))
-            .collect::<Result<_, String>>()?;
+        let fingerprints: BTreeMap<&str, String> = parallel(&all, |at| {
+            let name = modules[at].name.as_str();
+            Ok((name, iface::fingerprint(&published_interfaces[name])?))
+        })
+        .into_iter()
+        .collect::<Result<_, String>>()?;
         for module in modules {
             let published = published_interfaces
                 .get_mut(module.name.as_str())

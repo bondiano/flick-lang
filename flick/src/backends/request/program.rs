@@ -12,14 +12,17 @@ use std::sync::Arc;
 use flick_backend::{Descriptor, Entry, Environment, Symbol};
 use flick_core::build::{self, LoweredBuiltin};
 use flick_core::iface::{self, Interface};
+use flick_core::parallel::parallel;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::{ir, types};
 use flick_ir::{FileMap, LangItem, ModuleView, ProgramView, VERSION};
 
 use super::edges::{
-    cached_builtin_edges_of, collect_builtin_edges, referenced_builtins, select_builtins_parallel,
+    cached_builtin_edges_of, collect_builtin_edges, decode_builtins, named_builtins,
+    reached_by_edges, referenced_builtins,
 };
+use super::reachability::Reachability;
 use super::reached::with_items;
 use crate::commands::build::BuildPlan;
 use crate::toolchain;
@@ -114,76 +117,6 @@ impl PreparedProgram {
     }
 }
 
-/// Extra reachability inputs beyond the project's own compiled modules.
-pub(super) struct Reachability<'a> {
-    /// When true (`--declarations`), include every non-shadowed built-in module.
-    pub(super) all_builtins: bool,
-    /// When true (`--typescript`), also follow type-only interface dependencies
-    /// so generated `import type` lines always resolve within the request graph.
-    pub(super) include_type_deps: bool,
-    /// Extra root module names: entry modules, entry runners, test roots, and
-    /// any inspected built-in module.
-    pub(super) extra_roots: Vec<&'a str>,
-    /// Environment root handler edges `(service_module, handler_module)`.
-    pub(super) root_handlers: Vec<(&'a str, &'a str)>,
-    /// Lang items declared on the program (`Program.lang`).
-    pub(super) lang: Vec<LangItem>,
-}
-
-impl<'a> Reachability<'a> {
-    /// Build reachability inputs for a normal build request (`Prepared`) or `--emit-ir`.
-    pub(super) fn for_request(
-        compilation: &Compilation,
-        output: &'a BuildPlan,
-        entries: &'a [Entry],
-        test_roots: &'a [Symbol],
-        environment: &Environment,
-        descriptor: Option<&Descriptor>,
-    ) -> Self {
-        let own: Vec<&str> = compilation
-            .modules
-            .iter()
-            .map(|m| m.name.as_str())
-            .collect();
-        let lang = ir::lang_items_of(&own);
-        let mut extra_roots: Vec<&str> = Vec::new();
-        for entry in entries {
-            extra_roots.push(entry.symbol.module.as_str());
-            if let Some(runner) = &entry.runner {
-                extra_roots.push(runner.as_str());
-            }
-        }
-        for root in test_roots {
-            extra_roots.push(root.module.as_str());
-        }
-        if let Some(inspect) = &output.inspect_module {
-            extra_roots.push(inspect.as_str());
-        }
-        let root_handlers = descriptor.map_or_else(Vec::new, |desc| {
-            let services: Vec<&str> = desc
-                .handled_services
-                .iter()
-                .filter(|entry| {
-                    entry.environment.backend == environment.backend
-                        && entry.environment.platform == environment.platform
-                })
-                .flat_map(|entry| entry.services.iter().map(String::as_str))
-                .collect();
-            build::target_preflight::std_root_handlers_for(services)
-                .into_iter()
-                .map(|(service_module, _, handler_module, _)| (service_module, handler_module))
-                .collect()
-        });
-        Self {
-            all_builtins: output.extras.dts || output.options.flag("declarations"),
-            include_type_deps: output.typescript,
-            extra_roots,
-            root_handlers,
-            lang,
-        }
-    }
-}
-
 /// Computes which built-in modules are included in the request program, loading
 /// and decoding ONLY the reachable built-in modules on demand via
 /// [`build::builtin_module_at`].
@@ -227,19 +160,27 @@ pub(super) fn select_builtins(
         .map(|(i, &name)| (name, i))
         .collect();
     let mut in_set: HashSet<&str> = own_names;
-    if let Some(edge_rows) = edges
-        && env.is_none()
-    {
-        return select_builtins_parallel(
-            stages_by_class,
+    let named = named_builtins(compilation, &builtin_index);
+    if let Some(edge_rows) = edges {
+        let needed = reached_by_edges(
             interfaces,
             compilation,
             reachability,
             &builtin_names,
             &builtin_index,
+            &named,
             edge_rows,
-            in_set,
+            in_set.clone(),
         );
+        let decoded = decode_builtins(&needed, stages_by_class);
+        // another `@native` clause names other modules: the walk below finds
+        // those it shares with the edges decoded
+        if env.is_none() {
+            for (idx, lowered) in needed.into_iter().zip(decoded) {
+                selected[idx] = lowered.map(|lowered| (lowered, lowered.module_for_cow(None)));
+            }
+            return selected;
+        }
     }
     let mut pending: Vec<usize> = Vec::new();
 
@@ -271,7 +212,10 @@ pub(super) fn select_builtins(
             mark(&item.module, &mut selected, &mut in_set, &mut pending);
         }
     }
-    for module in &compilation.modules {
+    for (module, named) in compilation.modules.iter().zip(&named) {
+        for &idx in named {
+            mark(builtin_names[idx], &mut selected, &mut in_set, &mut pending);
+        }
         for imp in &module.imports {
             mark(imp, &mut selected, &mut in_set, &mut pending);
         }
@@ -281,9 +225,6 @@ pub(super) fn select_builtins(
         for q in &module.interface.qualifiers {
             mark(q, &mut selected, &mut in_set, &mut pending);
         }
-        module.ir.each_referenced_module(&mut |dep| {
-            mark(dep, &mut selected, &mut in_set, &mut pending);
-        });
         if reachability.include_type_deps {
             for entity in iface::referenced_entities(&module.interface) {
                 mark(&entity.module, &mut selected, &mut in_set, &mut pending);
@@ -340,6 +281,17 @@ fn module_has_spans(module: &ir::Module) -> bool {
     !module.items.is_empty() || !module.preambles.is_empty() || !module.exports.host.is_empty()
 }
 
+/// The files the spans of `module` name, each where it is first met.
+fn files_of(module: &ir::Module) -> Vec<FileId> {
+    let mut files = Vec::new();
+    module.each_span(&mut |span| {
+        if files.last() != Some(&span.file) && !files.contains(&span.file) {
+            files.push(span.file);
+        }
+    });
+    files
+}
+
 /// Builds a borrowed [`PreparedProgram`] containing own modules and the
 /// reachable built-in modules selected by `reachability`, remapping spans to
 /// `Program.files` without cloning module IR.
@@ -361,17 +313,19 @@ pub(super) fn build_program(
     let mut names: HashSet<String> = HashSet::with_capacity(modules.capacity());
 
     // Own modules: borrow via `Arc::clone` and map spans in first-seen file order.
-    for own in &compilation.modules {
+    let own: Vec<usize> = (0..compilation.modules.len()).collect();
+    let spans = parallel(&own, |at| files_of(&compilation.modules[at].ir));
+    for (own, files) in compilation.modules.iter().zip(spans) {
         let mut local_map: BTreeMap<FileId, FileId> = BTreeMap::new();
-        own.ir.each_span(&mut |span| {
-            let mapped = *seen_files.entry(span.file).or_insert_with(|| {
+        for file in files {
+            let mapped = *seen_files.entry(file).or_insert_with(|| {
                 let id = FileId::new(u32::try_from(file_names.len()).expect("file count fits u32"));
-                source_files.push(span.file);
-                file_names.push(sources.get(span.file).path.clone());
+                source_files.push(file);
+                file_names.push(sources.get(file).path.clone());
                 id
             });
-            local_map.entry(span.file).or_insert(mapped);
-        });
+            local_map.insert(file, mapped);
+        }
         let files = if local_map.is_empty() {
             FileMap::Identity
         } else if local_map.len() == 1 {
