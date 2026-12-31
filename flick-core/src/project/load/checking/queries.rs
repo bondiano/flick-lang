@@ -13,12 +13,14 @@ use super::facts::{
 };
 use super::look::{Look, Owner};
 use super::order::{Before, imports};
-use super::reads::{Parts, Words};
 #[cfg(feature = "native-project")]
 use super::stored;
 use super::world::World;
 use super::{Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view};
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
+#[cfg(test)]
+use crate::types::named::pruned;
+use crate::types::named::{Parts, Words};
 
 type Read<'r, 'a> = Reads<'r, Checking<'a>>;
 
@@ -214,7 +216,7 @@ impl Look for Tracked<'_, '_> {
                 || (self.by_name && matches!(placed, Shared::BuiltIn(_))))
         {
             let words = self.or_stop(self.reads.peek::<Names>(self.path))?;
-            return Some(super::reads::pruned(&placed, &words).into());
+            return Some(pruned(&placed, &words).into());
         }
         Some(placed)
     }

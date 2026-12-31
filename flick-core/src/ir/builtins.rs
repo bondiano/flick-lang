@@ -14,14 +14,8 @@ use crate::clock::{micros, timed};
 use crate::diagnostics::Diagnostic;
 use crate::iface::Interface;
 #[cfg(not(slim))]
-use crate::plugin::derive::builtin_expansion;
-#[cfg(not(slim))]
 use crate::resolve;
 use crate::source::FileId;
-#[cfg(not(slim))]
-use crate::source::SourceMap;
-#[cfg(not(slim))]
-use crate::syntax;
 use crate::world::PerWorld;
 use crate::{ir, types};
 
@@ -116,87 +110,32 @@ impl LoweredBuiltin {
     }
 }
 
+#[cfg(slim)]
 fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
-    #[cfg(slim)]
-    {
-        types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
-            let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
-            let declarations = typing.declarations.clone();
-            lowered.builtin = true;
-            lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
-            ir::fill_exports(&mut lowered, interface);
-            LoweredBuiltin {
-                module: lowered,
-                source: BuiltinSource {
-                    name: format!("<builtin>/{}.fl", module.name),
-                    text: module.text.to_owned(),
-                },
-                alternatives: Vec::new(),
-                declarations: LoweredBuiltin::eager_decl(declarations),
-            }
-        })
-        .expect("built-in index checked")
-    }
-    #[cfg(not(slim))]
-    {
-        let sources_table = types::builtin_sources();
-        let (name, text) = sources_table[idx];
-        let interfaces = types::builtins_of(stages_by_class);
-        let before = &interfaces[..idx];
-        let mut sources = SourceMap::default();
-        let file = sources.add(format!("<builtin>/{name}.fl"), text);
-        let parse = syntax::parse(text, file);
-        let module_syntax = resolve::module_syntax(&parse.tree, text, file);
-        let (expansion, _) = builtin_expansion(text, file, &parse.tree, name, &module_syntax);
-        let module = resolve::Module {
-            name,
-            file,
-            text: expansion.as_ref().map_or(text, |e| &e.text),
-            tree: expansion.as_ref().map_or(&parse.tree, |e| &e.tree),
-            syntax: &module_syntax,
-            generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
-        };
-        let imported = |m: &str| before.iter().find(|i| i.module == m).cloned();
-        let (mut interface, _) = resolve::resolve(&module, &imported);
-        let local = |n: &str| sources_table.iter().any(|(m, _)| *m == n);
-        let options = types::Options {
-            local: &local,
-            limits: types::Limits::default(),
-            no_let_assert: false,
-            thresholds: types::Thresholds::default(),
-            watched: types::Watched::none(),
-            stages_by_class,
-            foreign_backend: types::ForeignBackendSpec::default_js(),
-            validate_foreign_metadata: true,
-            native_overrides: Some(types::NativeOverrideEnv::builtins()),
-            plugin_attributes: &[],
-        };
-        let (_, typing) =
-            types::check_builtin_typed(&module, &imported, before, options, &mut interface);
-        let (mut lowered, local_schemes) =
-            ir::lower_with_local_schemes(&module, &typing).expect("built-in modules compile");
-        let mut declarations = typing.declarations.clone();
-        if !local_schemes.is_empty() {
-            Arc::make_mut(&mut declarations).local_schemes = local_schemes;
-        }
+    types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
+        let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
+        let declarations = typing.declarations.clone();
         lowered.builtin = true;
         lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
-        ir::fill_exports(&mut lowered, &interfaces[idx]);
-        let mut alternatives =
-            ir::native_alternatives(&module, &typing).expect("built-in modules compile");
-        for alternative in &mut alternatives {
-            alternative.each_span_mut(&mut |span| span.file = FileId::new(0));
-        }
+        ir::fill_exports(&mut lowered, interface);
         LoweredBuiltin {
             module: lowered,
             source: BuiltinSource {
                 name: format!("<builtin>/{}.fl", module.name),
                 text: module.text.to_owned(),
             },
-            alternatives,
+            alternatives: Vec::new(),
             declarations: LoweredBuiltin::eager_decl(declarations),
         }
-    }
+    })
+    .expect("built-in index checked")
+}
+
+#[cfg(not(slim))]
+fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
+    let lowered = lower_builtins_at(stages_by_class, &[idx]);
+    let lowered = lowered.unwrap_or_else(|problem| panic!("{problem}"));
+    lowered.into_iter().next().expect("the module of a place")
 }
 
 #[cfg(not(slim))]
@@ -310,12 +249,10 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
     })
 }
 
-/// [`types::try_builtins`] for a run that goes on to read the bundle: one
-/// full check of each module both finds what is wrong with it and lowers it.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface], String> {
-    let interfaces = types::check_builtins_interface_only(stages_by_class);
-    types::install_builtins(stages_by_class, interfaces);
+/// Lowers all the built-in modules for a run that goes on to read the bundle:
+/// one full check of each both finds what is wrong with it and lowers it.
+#[cfg(not(slim))]
+pub fn try_builtin_bundle(stages_by_class: bool) -> Result<(), String> {
     let bundle = lower_builtins(stages_by_class)?;
     MODULES[usize::from(stages_by_class)].get_or_init(|| {
         if let Some(store) = MODULE_STORE.get() {
@@ -323,7 +260,7 @@ pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface],
         }
         bundle
     });
-    Ok(types::builtins_of(stages_by_class))
+    Ok(())
 }
 
 pub type BuiltinEdges = Vec<Vec<usize>>;
@@ -422,52 +359,48 @@ struct Lowered {
     declarations: Arc<Interface>,
 }
 
-/// Checks each built-in module against the interfaces before it, on the
-/// available cores, and lowers it; or what the first one that does not check
-/// says.
+/// Checks the built-in modules at `places`, which go up, each against the
+/// interfaces before it, on the available cores, and lowers them; or what the
+/// first one that does not check says. Their spans are of the file `file`
+/// gives for the place.
 #[cfg(not(slim))]
-fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
-    let (bundle, elapsed) = timed(|| {
-        let interfaces = types::builtins_of(stages_by_class);
-        let lower = |module: &resolve::Module, typing: &types::Typing, found: &[Diagnostic]| {
-            if !found.is_empty() {
-                return None;
-            }
-            let (module_ir, local_schemes) =
-                ir::lower_with_local_schemes(module, typing).expect("built-in modules compile");
-            let mut declarations = typing.declarations.clone();
-            if !local_schemes.is_empty() {
-                Arc::make_mut(&mut declarations).local_schemes = local_schemes;
-            }
-            Some(Lowered {
-                file: module.file,
-                source: BuiltinSource {
-                    name: format!("<builtin>/{}.fl", module.name),
-                    text: module.text.to_owned(),
-                },
-                module: module_ir,
-                alternatives: ir::native_alternatives(module, typing)
-                    .expect("built-in modules compile"),
-                declarations,
-            })
-        };
-        let checked = types::check_after(interfaces, stages_by_class, false, &lower);
-        let mut modules = Vec::with_capacity(checked.len());
-        let mut sources = Vec::with_capacity(checked.len());
-        let mut all_alternatives = Vec::with_capacity(checked.len());
-        let mut all_declarations = Vec::with_capacity(checked.len());
-        for (i, mut checked) in checked.into_iter().enumerate() {
+fn lower_at<R>(
+    stages_by_class: bool,
+    places: &[usize],
+    file: impl Fn(usize) -> FileId,
+    mut each: impl FnMut(Lowered) -> R,
+) -> Result<Vec<R>, String> {
+    let interfaces = types::builtins_of(stages_by_class);
+    let lower = |module: &resolve::Module, typing: &types::Typing, found: &[Diagnostic]| {
+        if !found.is_empty() {
+            return None;
+        }
+        let (module_ir, local_schemes) =
+            ir::lower_with_local_schemes(module, typing).expect("built-in modules compile");
+        let mut declarations = typing.declarations.clone();
+        if !local_schemes.is_empty() {
+            Arc::make_mut(&mut declarations).local_schemes = local_schemes;
+        }
+        Some(Lowered {
+            file: module.file,
+            source: BuiltinSource {
+                name: format!("<builtin>/{}.fl", module.name),
+                text: module.text.to_owned(),
+            },
+            module: module_ir,
+            alternatives: ir::native_alternatives(module, typing)
+                .expect("built-in modules compile"),
+            declarations,
+        })
+    };
+    let checked = types::check_after(interfaces, places, stages_by_class, false, &lower);
+    (places.iter().zip(checked))
+        .map(|(&i, mut checked)| {
             if let Some(problem) = types::problem_of(i, &mut checked.diagnostics, interfaces) {
                 return Err(problem);
             }
-            let Lowered {
-                file: checked_in,
-                source,
-                mut module,
-                mut alternatives,
-                declarations,
-            } = checked.value.expect("a module without errors lowers");
-            let file = FileId::new(u32::try_from(i).expect("built-in source count fits u32"));
+            let mut lowered = checked.value.expect("a module without errors lowers");
+            let (checked_in, file) = (lowered.file, file(i));
             let mut relocate = |span: &mut flick_ir::Span| {
                 assert_eq!(
                     span.file, checked_in,
@@ -475,29 +408,64 @@ fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
                 );
                 span.file = file;
             };
-            module.each_span_mut(&mut relocate);
-            for alternative in &mut alternatives {
+            lowered.module.each_span_mut(&mut relocate);
+            for alternative in &mut lowered.alternatives {
                 alternative.each_span_mut(&mut relocate);
             }
             assert_eq!(
-                module.name, checked.interface.module,
+                lowered.module.name, checked.interface.module,
                 "a module and its interface"
             );
-            module.builtin = true;
-            ir::fill_exports(&mut module, &checked.interface);
-            modules.push(module);
-            sources.push(source);
-            all_alternatives.push(alternatives);
-            all_declarations.push(declarations);
-        }
-        Ok(BuiltinModules {
+            lowered.module.builtin = true;
+            ir::fill_exports(&mut lowered.module, &checked.interface);
+            Ok(each(lowered))
+        })
+        .collect()
+}
+
+/// The built-in modules at `places`, which go up, checked and lowered; or what
+/// the first one that does not check says.
+#[cfg(not(slim))]
+pub fn lower_builtins_at(
+    stages_by_class: bool,
+    places: &[usize],
+) -> Result<Vec<LoweredBuiltin>, String> {
+    lower_at(
+        stages_by_class,
+        places,
+        |_| FileId::new(0),
+        |lowered| LoweredBuiltin {
+            module: lowered.module,
+            source: lowered.source,
+            alternatives: lowered.alternatives,
+            declarations: LoweredBuiltin::eager_decl(lowered.declarations),
+        },
+    )
+}
+
+/// All the built-in modules, lowered; or what the first one that does not
+/// check says.
+#[cfg(not(slim))]
+fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
+    let (bundle, elapsed) = timed(|| {
+        let all: Vec<usize> = (0..types::builtin_sources().len()).collect();
+        let file = |i| FileId::new(u32::try_from(i).expect("built-in source count fits u32"));
+        let mut bundle = (vec![], vec![], vec![], vec![]);
+        lower_at(stages_by_class, &all, file, |lowered| {
+            bundle.0.push(lowered.module);
+            bundle.1.push(lowered.source);
+            bundle.2.push(lowered.alternatives);
+            bundle.3.push(lowered.declarations);
+        })?;
+        let (modules, sources, alternatives, declarations) = bundle;
+        Ok::<_, String>(BuiltinModules {
             modules,
             sources,
-            alternatives: all_alternatives,
-            declarations: LazyLock::new(Box::new(move || all_declarations)),
+            alternatives,
+            declarations: LazyLock::new(Box::new(move || declarations)),
         })
     });
-    let bundle: BuiltinModules = bundle?;
+    let bundle = bundle?;
     debug!(
         modules = bundle.modules.len(),
         ?elapsed,

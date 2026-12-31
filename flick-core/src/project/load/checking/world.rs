@@ -2,77 +2,16 @@
 //! of them without an import, so an edit of one would reach every module.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
 
 #[cfg(test)]
 use super::Shown;
 use super::facts::{MODE, Setting, WORLD};
 use super::queries::Names;
-#[cfg(test)]
-use super::reads::pruned;
-use super::reads::{Parts, Words};
 use super::{Checking, Interface, Loaded, types};
-use crate::parallel::parallel;
 use crate::query::{Fingerprint, Query, Reads, Stopped};
-use crate::types::lang;
-use crate::world::PerWorld;
-
-/// The built-in modules taken apart: all they say but their values, and the
-/// values of each name.
-struct BuiltIn {
-    rest: Fingerprint,
-    values: HashMap<String, Fingerprint>,
-}
-
-impl BuiltIn {
-    fn of(interfaces: &[Interface]) -> Self {
-        let all: Vec<usize> = (0..interfaces.len()).collect();
-        let parts = parallel(&all, |i| Parts::of(&interfaces[i]));
-        let mut rest = vec![
-            types::packages_outline().to_le_bytes().to_vec(),
-            format!("{:?}", lang::table()).into_bytes(),
-        ];
-        let mut values: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for (interface, parts) in interfaces.iter().zip(parts) {
-            rest.push(interface.module.clone().into_bytes());
-            // one that has no parts is of use to nobody by a name
-            let Some(parts) = parts else {
-                rest.push(serde_json::to_vec(interface).unwrap_or_default());
-                continue;
-            };
-            rest.push(parts.rest.0.to_vec());
-            for (name, value) in parts.values {
-                let of = values.entry(name).or_default();
-                of.extend(interface.module.as_bytes());
-                of.extend(value.0);
-            }
-        }
-        Self {
-            rest: Fingerprint::of_parts(rest.iter().map(Vec::as_slice)),
-            values: (values.into_iter())
-                .map(|(name, of)| (name, Fingerprint::of(&of)))
-                .collect(),
-        }
-    }
-
-    fn known(stages_by_class: bool) -> &'static Self {
-        static KNOWN: [PerWorld<BuiltIn>; 2] = [PerWorld::new(), PerWorld::new()];
-        KNOWN[usize::from(stages_by_class)]
-            .get_or_init(|| Self::of(types::builtins_of(stages_by_class)))
-    }
-
-    /// What tells two sets of them apart for a module that has `words`.
-    fn seen_by(&self, words: &Words) -> Fingerprint {
-        let mut seen: Vec<(&str, &Fingerprint)> = (words.iter())
-            .filter_map(|word| Some((word, self.values.get(word)?)))
-            .collect();
-        seen.sort_unstable();
-        let seen = seen
-            .iter()
-            .flat_map(|(name, of)| [name.as_bytes(), &of.0[..]]);
-        Fingerprint::of_parts([&self.rest.0[..]].into_iter().chain(seen))
-    }
-}
+use crate::types::Before;
+#[cfg(test)]
+use crate::types::named::{Words, pruned};
 
 /// What the module at a path can tell of the built-in ones.
 pub(super) struct World;
@@ -86,7 +25,7 @@ impl<'a> Query<Checking<'a>> for World {
         reads.fingerprint::<Setting>(WORLD)?;
         reads.fingerprint::<Setting>(MODE)?;
         let words = reads.get::<Names>(path)?;
-        Ok(BuiltIn::known(reads.context.stages_by_class).seen_by(&words))
+        Ok(Before::all(reads.context.stages_by_class).seen_by(&words))
     }
 
     fn fingerprint(value: &Fingerprint) -> Option<Fingerprint> {

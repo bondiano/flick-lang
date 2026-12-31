@@ -10,7 +10,7 @@ pub use crate::project::builtins::{
     builtin_modules, builtin_modules_of, keep_builtin_modules,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::project::builtins::{builtin_preflight_of, try_builtin_bundle};
+pub use crate::project::builtins::{builtin_preflight_of, lower_builtins_at, try_builtin_bundle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::project::target_preflight::BuiltinPreflight;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "native-js"))]

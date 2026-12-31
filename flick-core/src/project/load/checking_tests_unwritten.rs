@@ -1,5 +1,6 @@
 //! What a check finds of other modules without a name of it in the text.
 
+use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 

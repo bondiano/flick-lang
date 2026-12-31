@@ -161,7 +161,8 @@ fn check_builtins_on_cores(
     // a std that does not check leaks them once, before its command stops
     let interfaces: &'static [Interface] =
         Vec::leak(check_builtins_interface_only(stages_by_class));
-    let checked = check_after(interfaces, stages_by_class, true, &|_, _, _| ());
+    let all: Vec<usize> = (0..modules.len()).collect();
+    let checked = check_after(interfaces, &all, stages_by_class, true, &|_, _, _| ());
     let reports = (checked.into_iter().enumerate())
         .map(|(i, checked)| {
             let (name, text) = modules[i];
@@ -174,7 +175,7 @@ fn check_builtins_on_cores(
 }
 
 /// What `diagnostics`, the full check of the built-in module `i`, mean for
-/// a run, as [`try_builtins`] says it.
+/// a run.
 #[cfg(not(slim))]
 pub(crate) fn problem_of(
     i: usize,
@@ -190,7 +191,7 @@ pub(crate) fn problem_of(
 /// Checks pre-validated built-in modules for their exported interfaces only,
 /// skipping signed value bodies, instance method bodies, proofs, laws and
 /// contracts.
-pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
+fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
     let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
         diagnostics.retain(|d| !ALLOWED.contains(&d.code));
         if let Some(first) = diagnostics.first() {
@@ -210,27 +211,6 @@ pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interf
     )
 }
 
-/// [`builtins_of`], or what the first module of an implicit package that does not
-/// check says: a project or `FLICK_STD_PATH` may name a package of another
-/// compiler. A core module that does not check is still a bug of this one.
-pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], String> {
-    let slot = &BUILTINS[usize::from(stages_by_class)];
-    if let Some(&done) = slot.get() {
-        return Ok(done);
-    }
-    #[cfg(not(slim))]
-    if parallel::cores() > 1 {
-        let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
-        for (name, diagnostics) in reports {
-            if let Some(problem) = unfit(name, &diagnostics) {
-                return Err(problem);
-            }
-        }
-        return Ok(*slot.get_or_init(|| interfaces));
-    }
-    try_builtins_in_turn(slot, stages_by_class)
-}
-
 /// What the first diagnostic of an implicit module that does not check
 /// means; a core module that does not check is a bug of this compiler.
 fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
@@ -242,31 +222,6 @@ fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
         );
     };
     Some(format!("`{name}` of `{package}`: {}", first.message))
-}
-
-/// [`try_builtins`] one module after another, as wasm32 and one core check.
-fn try_builtins_in_turn(
-    slot: &'static PerWorld<&'static [Interface]>,
-    stages_by_class: bool,
-) -> Result<&'static [Interface], String> {
-    let mut problem = None;
-    let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
-        diagnostics.retain(|d| !ALLOWED.contains(&d.code));
-        if let Some(unfit) = unfit(name, &diagnostics) {
-            problem.get_or_insert(unfit);
-        }
-    };
-    let done = check_reporting(
-        builtin_sources(),
-        &mut report,
-        stages_by_class,
-        true,
-        &mut |_, _| {},
-    );
-    match problem {
-        Some(problem) => Err(problem),
-        None => Ok(*slot.get_or_init(|| Vec::leak(done))),
-    }
 }
 
 /// The warnings the built-in modules may have: `flick check --fix` has to get
@@ -475,12 +430,21 @@ pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {
     })
 }
 
+#[cfg(not(slim))]
+#[path = "builtins_again.rs"]
+mod again;
 #[path = "builtins_lazy.rs"]
 mod lazy;
 #[cfg(not(slim))]
 #[path = "builtins_parallel.rs"]
 mod parallel;
 
+#[cfg(not(slim))]
+pub(crate) use again::Before;
+#[cfg(not(slim))]
+pub use again::{
+    BuiltinRead, builtin_reads, check_builtins_at, install_builtins_read, take_builtins,
+};
 pub use lazy::check_one_for_lowering;
 #[cfg(not(slim))]
 pub use parallel::{Checked, check_after};
