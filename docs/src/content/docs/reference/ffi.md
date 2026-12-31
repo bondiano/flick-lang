@@ -500,7 +500,7 @@ let key () =
   buffer
 
 send : JsValue -> Js.Buffer.Buffer ->{IO} Result (BufferError, Js.Buffer.Buffer) Unit
-let send worker buffer = Js.Buffer.transfer worker buffer
+let send = Js.Buffer.transfer
 ```
 
 | What the host does | What to pass |

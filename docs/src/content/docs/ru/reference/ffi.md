@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "efc3f73fb1f05956"
+source_hash: "e8006f151734c43b"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -518,7 +518,7 @@ let key () =
   buffer
 
 send : JsValue -> Js.Buffer.Buffer ->{IO} Result (BufferError, Js.Buffer.Buffer) Unit
-let send worker buffer = Js.Buffer.transfer worker buffer
+let send = Js.Buffer.transfer
 ```
 
 | Что делает хост | Что передавать |
