@@ -1,0 +1,204 @@
+//! `Bytes` that cross a JavaScript binding are a `Uint8Array` of the host's
+//! own, and what a host gives is copied: neither side sees a later write of
+//! the other or the rest of a larger buffer.
+//!
+//! Ignored by default because it runs Node; runs in `just e2e-tests`.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use common::{APP, flick_in, project};
+use serde_json::Value;
+
+const EXPECTED: &str = "\
+whole=Uint8Array [1,2,3,4] at 0 of 4
+slice=Uint8Array [2,3] at 0 of 2
+empty=Uint8Array [] at 0 of 0
+list=Uint8Array [2,3] at 0 of 2; Uint8Array [1,2,3,4] at 0 of 4
+field=part Uint8Array [2,3] at 0 of 2
+optional=Uint8Array [2,3] at 0 of 2, nothing
+kept=Uint8Array [9,9,9,9] at 0 of 4, here [1, 2, 3, 4]
+callback=3
+given=[1, 2, 3] [[90], [91]] Some [92, 93]
+none=true
+pooled=[97, 98, 99] Uint8Array [97,98,99] at 0 of 3
+view=[8, 9]
+same=[2, 3]
+tracking=[4, 4, 4] | [4, 4, 4]
+empty=[] | []
+shared=[6, 6] | [6, 6]
+detached=DETACHED | DETACHED
+cut off=DETACHED | DETACHED
+cut off view=DETACHED | DETACHED
+words=OTHER | OTHER
+list=OTHER | OTHER
+";
+
+const DETACHED: &str =
+    "TypeError: the bytes of the host are gone: their buffer was detached or cut off";
+const OTHER: &str = "TypeError: `Bytes` come from a `Uint8Array` or a `DataView`";
+
+/// Builds and runs the program with both runtimes and both profiles, and
+/// compares what it prints. Gives the last project.
+fn prints(name: &str, main: &str, host: &str, expected: &str) -> PathBuf {
+    let mut last = PathBuf::new();
+    for runtime in ["rt", "effect"] {
+        let config = format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n");
+        let root = project(
+            &format!("{name}_{runtime}"),
+            &[
+                ("flick.toml", &config),
+                ("src/App/Main.fl", main),
+                ("src/App/host.mjs", host),
+            ],
+        );
+        for profile in ["debug", "release"] {
+            let build = flick_in(&root, &["build", "--declarations", "--profile", profile]);
+            let err = String::from_utf8_lossy(&build.stderr);
+            assert!(build.status.success(), "{runtime} {profile}:\n{err}");
+            let run = Command::new("node")
+                .arg(root.join("dist/flick-main.js"))
+                .current_dir(&root)
+                .output()
+                .expect("node executes");
+            let err = String::from_utf8_lossy(&run.stderr);
+            assert!(run.status.success(), "{runtime} {profile}:\n{err}");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                expected,
+                "{runtime} {profile}"
+            );
+        }
+        last = root;
+    }
+    last
+}
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn bytes_are_copied_both_ways() {
+    let expected = EXPECTED
+        .replace("DETACHED", DETACHED)
+        .replace("OTHER", OTHER);
+    let host = include_str!("js_bytes/host.mjs");
+    prints(
+        "js_bytes",
+        include_str!("js_bytes/Main.fl"),
+        host,
+        &expected,
+    );
+}
+
+/// What a host does with the memory of a `Js.Buffer`: in place, as a copy of
+/// what cannot be lent, and for good.
+const LOANS: &str = r#"filled=Ok "[7,7,7,7] of 4", before [0, 0, 0, 0]
+same=Ok true
+empty=Ok "[] of 0"
+failed=Error: the disk is gone [9, 9, 7, 7]
+part=refused after 0
+local=refused after 0, copied [9, 7]
+overlap=refused after 0
+stolen=refused after 0
+callback=Ok 26, then 104
+pool=refused after 0, copied true [7, 7, 7] [6, 6, 6, 6, 6, 6, 6, 6], back (false, true) [6, 6, 6, 6, 6, 7, 7, 7]
+buffer=[1, 2, 3, 4]
+view=[1, 2, 3, 4]
+data view=[1, 2, 3, 4]
+resizable=[5, 5, 5, 5]
+part=TypeError: the view has 3 of the 4 bytes of its buffer
+shared=TypeError: only an `ArrayBuffer`, or a view of one, can change its owner
+wasm=TypeError: the host does not move this memory
+detached=TypeError: the `ArrayBuffer` has been detached already
+text=TypeError: only an `ArrayBuffer`, or a view of one, can change its owner
+pooled=true
+alias=[7, 7] and 0 bytes left
+open=gone, [1,2,3]
+none=TypeError: port.postMessage is not a function, kept [1, 2, 3]
+refuses=Error: no room, kept [1, 2, 3]
+closed=gone, nothing
+cloned=[1,2,3], here [9, 9, 9]
+worked=[3, 4, 5]
+stopped=gone
+late=timed out, then [77,77]
+"#;
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
+    let host = include_str!("js_loans/host.mjs");
+    let root = prints("js_loans", include_str!("js_loans/Main.fl"), host, LOANS);
+    let types = fs::read_to_string(root.join("dist/_flick/Js/Buffer.d.ts")).expect("declarations");
+    assert!(
+        types.contains("make: (arg: number) => $Effect.Effect<ArrayBuffer, never, never>;"),
+        "{types}"
+    );
+}
+
+/// Loans that no runtime takes: a wider row, a kept range, and memory used
+/// after it changed its owner.
+const REFUSED: &str = "\
+module App.Main exposing (..)
+
+import Buffer.Range exposing (Range)
+import Bytes exposing (Bytes)
+import Js.Buffer
+import UInt8
+
+noisy : Range u UInt8 ->{IO, mut u} Int
+foreign noisy from \"./host.mjs\" \"f\"
+  retention call
+  reviewed \"host@1.0.0\"
+
+calling : Range u UInt8 -> (Int ->{mut u} Int) ->{mut u} Int
+foreign calling from \"./host.mjs\" \"f\"
+  retention call
+  reviewed \"host@1.0.0\"
+
+kept : Range u UInt8 ->{mut u} Int
+foreign kept from \"./host.mjs\" \"f\"
+  reviewed \"host@1.0.0\"
+
+twice : JsValue -> Js.Buffer.Buffer ->{IO, State} Bytes
+let twice port buffer =
+  ignore (Js.Buffer.transfer port buffer)
+  Js.Buffer.to_bytes buffer
+
+main : Unit ->{IO} Unit
+let main () = ()
+";
+
+#[test]
+fn both_runtimes_refuse_what_is_no_loan() {
+    for runtime in ["rt", "effect"] {
+        let root = project(
+            &format!("js_loans_refused_{runtime}"),
+            &[
+                (
+                    "flick.toml",
+                    &format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n"),
+                ),
+                ("src/App/Main.fl", REFUSED),
+            ],
+        );
+        let checked = flick_in(&root, &["check", "--diagnostics", "json"]);
+        let err = String::from_utf8(checked.stderr).expect("UTF-8");
+        let codes: Vec<String> = err
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|d| d["severity"] == "error")
+            .map(|d| d["code"].as_str().expect("a code").to_owned())
+            .collect();
+        let expected = [
+            "FLICK-F001",
+            "FLICK-F001",
+            "FLICK-F001",
+            // `kept` says nothing of its retention
+            "FLICK-F002",
+            "FLICK-T106",
+        ];
+        assert_eq!(codes, expected, "{runtime}:\n{err}");
+    }
+}

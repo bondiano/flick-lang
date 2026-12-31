@@ -3,7 +3,8 @@
 // `Some`, `None`, `Ok` and `Err` build on Effect.
 import type { Option as CoreOption, Result as CoreResult } from "@flick-lang/runtime/core/data";
 import * as Core from "@flick-lang/runtime/core/bytes";
-import type { Option, Result } from "effect";
+import { bytesWithin } from "@flick-lang/runtime/core/host_bytes";
+import { Effect, type Option, type Result } from "effect";
 
 import { err, none, ok, some } from "./data.ts";
 
@@ -21,3 +22,10 @@ export const bytesFromList = (list: ReadonlyArray<number>): Result.Result<Bytes,
   result(Core.bytesFromList(list));
 export const bytesDecodeUtf8 = (value: Bytes): Option.Option<string> => option(Core.bytesDecodeUtf8(value));
 export const bytesDecodeBase64Url = (text: string): Option.Option<Bytes> => option(Core.bytesDecodeBase64Url(text));
+
+const map = (ran: unknown, f: (value: unknown) => unknown): unknown =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what runs here is an effect
+  Effect.map(ran as Effect.Effect<unknown>, f);
+
+/** `Bytes` inside other data at a foreign call. */
+export const hostBytes = /*#__PURE__*/ bytesWithin({ some, ok, err, after: map, task: map });

@@ -150,24 +150,26 @@ fn refusals(target: &str, source: &str) -> Vec<String> {
 
 #[test]
 fn only_bytes_that_are_a_parameter_of_their_own_reach_a_host_in_place() {
-    let go = refusals("go", REFUSED);
-    let reasons = [
+    let mut reasons = vec![
         ("Range u Int32", "only elements of type `UInt8`"),
         ("Writer u a", "only elements of type `UInt8`"),
         ("Range u UInt8", "a parameter of their own"),
         ("Lease t m n UInt8", "a parameter of their own"),
     ];
-    assert_eq!(go.len(), reasons.len(), "{go:#?}");
-    for (message, (ty, reason)) in go.iter().zip(reasons) {
+    refused("go", &reasons);
+    // JavaScript gets no slot of a pool at all, as `taken` asks for too
+    let slot = ("Lease t m n UInt8", "the memory of all slots");
+    reasons.pop();
+    reasons.insert(0, slot);
+    reasons.push(slot);
+    refused("js", &reasons);
+}
+
+fn refused(target: &str, reasons: &[(&str, &str)]) {
+    let messages = refusals(target, REFUSED);
+    assert_eq!(messages.len(), reasons.len(), "{messages:#?}");
+    for (message, (ty, reason)) in messages.iter().zip(reasons) {
         assert!(message.contains(&format!("`{ty}`")), "{message}");
         assert!(message.contains(reason), "{message}");
     }
-    // a table without entries for them refuses every range
-    let js = refusals("js", REFUSED);
-    assert_eq!(js.len(), 3, "{js:#?}");
-    assert!(
-        js.iter()
-            .all(|m| m.contains("outside the `flick.javascript-ffi`")),
-        "{js:#?}"
-    );
 }

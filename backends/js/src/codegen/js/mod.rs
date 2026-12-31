@@ -54,6 +54,7 @@ mod function;
 mod generator;
 mod group;
 mod handle;
+mod host_bytes;
 mod imports;
 #[cfg(feature = "release-opt")]
 mod in_place;
