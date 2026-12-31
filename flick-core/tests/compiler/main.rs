@@ -60,3 +60,5 @@ pub mod vm_graphics;
 pub mod vm_graphics_commands;
 #[cfg(feature = "native-project")]
 pub mod waits;
+#[cfg(feature = "native-project")]
+pub mod witnesses;

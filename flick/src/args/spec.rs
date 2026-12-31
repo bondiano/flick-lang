@@ -45,6 +45,32 @@ pub struct VerifyArguments {
     /// Print what was found as JSON, for `flick spec replay` and other tools.
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub checker: CheckerArguments,
+}
+
+#[derive(Args)]
+pub struct CheckerArguments {
+    /// What answers whether a condition holds: Flick itself, or TLC, a program
+    /// for Java that Flick neither has nor installs.
+    #[arg(long, value_enum, default_value_t = Backend::Flick)]
+    pub backend: Backend,
+    /// The `tla2tools.jar` of TLC 1.8.0. By default the file that `FLICK_TLC`
+    /// names.
+    #[arg(long, value_name = "FILE")]
+    pub tlc: Option<PathBuf>,
+    /// How many seconds TLC has for each condition.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+    pub timeout: u64,
+    /// Keep the modules, what TLC said and the runs it found in this directory.
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Backend {
+    Flick,
+    Tlc,
 }
 
 #[derive(Args)]

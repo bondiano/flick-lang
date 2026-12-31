@@ -1,0 +1,182 @@
+//! `flick spec verify --backend tlc`: what Flick makes of the answers of TLC.
+//! All but the last test run a script in the place of Java.
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::thread;
+
+use flick_explore::Report;
+use serde_json::Value;
+
+use super::spec_policy::{described, spec};
+use crate::common::{example, write_script};
+
+/// Puts a script in the place of Java, and a file in that of TLC.
+fn java(dir: &Path, answers: &str) {
+    let bin = dir.join("java/bin");
+    fs::create_dir_all(&bin).expect("dir");
+    fs::create_dir_all(dir.join("temp")).expect("dir");
+    let version = "[ \"$1\" = -version ] && { echo 'openjdk version \"0\"' >&2; exit; }";
+    let script = format!("#!/bin/sh\n{version}\necho 'TLC2 Version 9 (rev: 1)'\n{answers}\n");
+    write_script(&bin.join("java"), &script);
+    fs::write(dir.join("tla2tools.jar"), "not a jar").expect("write");
+}
+
+/// Verifies `name` with what [`java`] put there.
+fn ask(dir: &Path, name: &str, more: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
+    command.args(["spec", "verify", name, "--backend", "tlc"]);
+    command.args(more).current_dir(dir);
+    command.env("JAVA_HOME", dir.join("java"));
+    command.env("FLICK_TLC", dir.join("tla2tools.jar"));
+    command.env("TMPDIR", dir.join("temp"));
+    command.output().expect("flick runs")
+}
+
+fn said(out: &Output) -> String {
+    let texts = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
+    texts.concat()
+}
+
+const HOLDS: &str = "echo 'Model checking completed. No error has been found.'";
+
+#[test]
+fn without_tlc_or_java_nothing_is_checked() {
+    let dir = example("verified-upload", "examples/verified-upload-no-tlc");
+    let run = |vars: &[(&str, &str)], part: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
+        command.args(["spec", "verify", "--backend", "tlc"]);
+        command.env_remove("FLICK_TLC").envs(vars.iter().copied());
+        let out = command.current_dir(&dir).output().expect("flick runs");
+        assert_eq!(out.status.code(), Some(2));
+        let said = said(&out);
+        assert!(said.contains(part) && !said.contains("verified"), "{said}");
+    };
+    run(&[], "no TLC to run: name the `tla2tools.jar`");
+    run(&[("FLICK_TLC", "none.jar")], "none.jar");
+    let java = [("FLICK_TLC", "flick.toml"), ("JAVA_HOME", "nowhere")];
+    run(&java, "TLC needs Java: nowhere/bin/java");
+    // Flick itself needs neither
+    spec(&dir, &["verify", "UploadSafety"], 0);
+}
+
+#[test]
+fn an_answer_that_cannot_be_trusted_does_not_pass() {
+    let dir = example("verified-upload", "examples/verified-upload-odd-tlc");
+    let trace = |i: usize| format!("FaultyClient.Asked_{i}.trace.json");
+    fs::create_dir_all(dir.join("out")).expect("dir");
+    let cut = format!("echo '{{\"counterexample\":' > {}", trace(2));
+    // what is said of `one outstanding commit` and of `no deadlock`
+    for ([first, second], whys) in [
+        (
+            [HOLDS, "true"],
+            [
+                "TLC finds that it holds, and Flick finds a run that breaks it",
+                "TLC: it said nothing of the condition",
+            ],
+        ),
+        // the run of another time is no answer
+        (
+            ["exit 12", &format!("{cut}; exit 12")],
+            [
+                &*trace(1),
+                "the machine does not make the run of TLC: no JSON",
+            ],
+        ),
+        (
+            [
+                "echo 'Error: unrecognized option'; exit 1",
+                &format!("{cut}; exec sleep 60"),
+            ],
+            ["TLC: Error: unrecognized option", "TLC did not end in 1 s"],
+        ),
+    ] {
+        let answers = format!("case \"$*\" in\n*Asked_1*) {first};;\n*) {second};;\nesac");
+        java(&dir, &answers);
+        fs::write(dir.join("out").join(trace(1)), "{}").expect("write");
+        let out = ask(&dir, "FaultyClient", &["--out", "out", "--timeout", "1"]);
+        assert_eq!(out.status.code(), Some(1), "{answers}");
+        let said = said(&out);
+        assert!(said.contains("0 passed, 2 failed"), "{answers}: {said}");
+        for why in whys {
+            assert!(said.contains(why), "{answers}: {said}");
+        }
+    }
+}
+
+/// What TLC says that holds is what Flick finds; the file tells who was asked.
+#[test]
+fn evidence_names_the_checker_that_was_asked() {
+    let dir = example("verified-upload", "examples/verified-upload-two-tlc");
+    java(&dir, HOLDS);
+    let one = || ask(&dir, "UploadSafety", &["--json"]);
+    let [first, second] = thread::scope(|scope| {
+        [scope.spawn(one), scope.spawn(one)].map(|run| run.join().expect("a run"))
+    });
+    assert!(first.status.success(), "{}", said(&first));
+    assert_eq!(first.stdout, second.stdout);
+    let temp = fs::read_dir(dir.join("temp")).expect("read dir");
+    assert_eq!(temp.count(), 0, "nothing is left");
+
+    let text = String::from_utf8(first.stdout).expect("UTF-8");
+    described(&text);
+    let mut asked = Report::read(&text).expect("a file");
+    let checker = asked.checker.take().expect("a checker");
+    assert_eq!(
+        (&*checker.name, &*checker.version, &*checker.runtime),
+        ("TLC", "9 (rev: 1)", "openjdk version \"0\"")
+    );
+    let [own, _] = spec(&dir, &["verify", "UploadSafety", "--json"], 0);
+    assert_eq!(asked, Report::read(&own).expect("a file"));
+}
+
+/// The real TLC, which `FLICK_TLC` has to name.
+#[test]
+#[ignore = "needs Java and TLC"]
+fn tlc_answers_as_flick_does() {
+    let dir = example("verified-upload", "examples/verified-upload-tlc");
+    // an answer is always written, and nobody has to bring it
+    let rules = dir.join("src/Shop/Rules.fl");
+    let text = fs::read_to_string(&rules).expect("read");
+    let silent = &text[text.find("spec SilentStore").expect("a spec")..];
+    let silent = &silent[..silent.find("\n}\n").expect("its end") + 3];
+    let starved = silent
+        .replace("SilentStore", "StarvedClient")
+        .replace("weak Deliver", "weak Create");
+    let text = text.replacen("exposing (", "exposing (StarvedClient, ", 1) + "\n" + &starved;
+    fs::write(&rules, text).expect("write");
+
+    let kinds = |text: &str| -> Vec<Value> {
+        let file: Value = serde_json::from_str(text).expect("JSON");
+        let records = file["records"].as_array().expect("records").iter();
+        let kind = |of: &Value| {
+            let property = &of["claim"]["property"];
+            [
+                &property["spec"],
+                &property["name"],
+                &of["evidence"]["kind"],
+            ]
+            .map(Value::clone)
+        };
+        records.map(|record| kind(record).into()).collect()
+    };
+    let [own, _] = spec(&dir, &["verify", "--json"], 1);
+    let [asked, _] = spec(&dir, &["verify", "--json", "--backend", "tlc"], 1);
+    described(&asked);
+    assert_eq!(kinds(&own), kinds(&asked));
+    for (name, kind) in [
+        ("FaultyClient", "counterexample"),
+        ("SilentStore", "lasso"),
+        ("StarvedClient", "lasso"),
+    ] {
+        let found = kinds(&asked);
+        assert!(
+            found.iter().any(|one| one[0] == name && one[2] == kind),
+            "{found:?}"
+        );
+    }
+    fs::write(dir.join("found.json"), &asked).expect("write");
+    let [again, _] = spec(&dir, &["replay", "found.json"], 1);
+    assert!(again.contains("9 the same, 0 not; 3 not enough"), "{again}");
+}

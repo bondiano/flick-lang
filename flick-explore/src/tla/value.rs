@@ -5,6 +5,7 @@
 
 use flick_ir::{Arith, BinOp, Lit, Num};
 use flick_spec::{Given, Term};
+use serde_json::{Value, json};
 
 /// The expression for a term. `state` stands for what a condition is given.
 /// An error names what TLA+ cannot say, or TLC cannot compute.
@@ -50,6 +51,30 @@ pub fn expression(term: &Term, state: &str) -> Result<String, String> {
     })
 }
 
+/// A value as TLC writes it in JSON. None for one that a module cannot have.
+pub fn written(term: &Term) -> Option<Value> {
+    let all = |terms: &[Term]| terms.iter().map(written).collect::<Option<Vec<_>>>();
+    Some(match term {
+        Term::Lit(Lit::Bool(value)) => json!(value),
+        Term::Lit(Lit::String(value)) => json!(value),
+        Term::Lit(Lit::Unit) => json!([]),
+        Term::Lit(lit) => json!(number(lit)?.parse::<i32>().ok()?),
+        Term::Con(con, fields) => {
+            let mut parts = vec![json!(con.name)];
+            parts.extend(all(fields)?);
+            json!(parts)
+        }
+        Term::Tuple(items) | Term::List(items) => json!(all(items)?),
+        Term::Record(fields) if fields.is_empty() => json!([]),
+        Term::Record(fields) => {
+            let fields =
+                (fields.iter()).map(|(label, value)| Some((label.clone(), written(value)?)));
+            Value::Object(fields.collect::<Option<_>>()?)
+        }
+        _ => return None,
+    })
+}
+
 const fn operator(op: BinOp) -> Option<&'static str> {
     Some(match op {
         BinOp::Or => "\\/",
@@ -75,9 +100,20 @@ fn literal(lit: &Lit) -> Result<String, String> {
         Lit::Bool(value) => return Ok(if *value { "TRUE" } else { "FALSE" }.to_owned()),
         Lit::Unit => return Ok("<<>>".to_owned()),
         Lit::String(value) => return text(value),
-        Lit::Float(_) | Lit::Float32(_) => {
-            return Err(format!("{}, a `Float`", Term::Lit(lit.clone())));
-        }
+        lit => number(lit).ok_or_else(|| format!("{}, a `Float`", Term::Lit(lit.clone())))?,
+    };
+    match digits.parse::<i32>() {
+        // the number without its sign is too large for TLC
+        Ok(i32::MIN) => Ok(format!("(-{} - 1)", i32::MAX)),
+        Ok(x) if x < 0 => Ok(format!("({x})")),
+        Ok(_) => Ok(digits),
+        Err(_) => Err(format!("{digits}, which TLC has no number for")),
+    }
+}
+
+/// The digits of a whole number.
+fn number(lit: &Lit) -> Option<String> {
+    Some(match lit {
         Lit::Int(x) => x.to_string(),
         Lit::Int8(x) => x.to_string(),
         Lit::Int16(x) => x.to_string(),
@@ -87,14 +123,8 @@ fn literal(lit: &Lit) -> Result<String, String> {
         Lit::UInt32(x) => x.to_string(),
         Lit::UInt64(x) => x.to_string(),
         Lit::BigInt(digits) => digits.clone(),
-    };
-    match digits.parse::<i32>() {
-        // the number without its sign is too large for TLC
-        Ok(i32::MIN) => Ok(format!("(-{} - 1)", i32::MAX)),
-        Ok(x) if x < 0 => Ok(format!("({x})")),
-        Ok(_) => Ok(digits),
-        Err(_) => Err(format!("{digits}, which TLC has no number for")),
-    }
+        Lit::Bool(_) | Lit::Unit | Lit::String(_) | Lit::Float(_) | Lit::Float32(_) => return None,
+    })
 }
 
 /// A string of TLA+, whose characters are those that every keyboard has.

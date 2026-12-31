@@ -1146,8 +1146,8 @@ java -cp tla2tools.jar tlc2.TLC UploadSafety
 ```
 
 TLC needs Java and a file of
-[its release](https://github.com/tlaplus/tlaplus/releases). Flick neither
-installs nor runs them. The command writes four files for each spec:
+[its release](https://github.com/tlaplus/tlaplus/releases). Flick does
+not install them. The command writes four files for each spec:
 
 | File | Holds |
 | - | - |
@@ -1184,6 +1184,49 @@ module. Its digest changes with the machine, the client, the models and the
 conditions, and stays when the source is only laid out anew. JSON Schemas
 describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
 [the description](https://flick-lang.dev/schemas/system-v1.json).
+
+### Asking TLC in one command
+
+`flick spec verify --backend tlc` does all of this for each condition and gives
+the same report, exit code and [policy](#what-ci-needs-to-pass) as
+a search of Flick:
+
+```sh
+flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
+```
+
+| Option | Means |
+| - | - |
+| `--tlc <file>` | the `tla2tools.jar` of TLC 1.8.0, by default the file that `FLICK_TLC` names. Java is `java` of `PATH`, or that of `JAVA_HOME` |
+| `--timeout <seconds>` | how long TLC may take for one condition, by default 300 |
+| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`); without it they are deleted |
+
+- A run that TLC finds is not shown as TLC wrote it. The machine makes it again
+  from its inputs, and each state and command has to be the one that TLC has.
+  Then Flick asks the condition itself. If anything differs, the answer is an
+  `error` that names the first difference.
+- A run may repeat a state for ever: TLC gives the state where nothing happens
+  any more, or the step that leads back. Flick checks that `fairness` permits it.
+- No answer in time is `inconclusive`, and so is a condition that the module
+  cannot ask. An answer that Flick has a run against is an `error`. None of them
+  passes.
+- `--json` names the program under `checker`: its version, the SHA-256 of its
+  file, the version of Java and the options. The records can be replayed without
+  Java: `flick spec replay found.json`.
+
+The file of release 1.8.0 is built anew from time to time under the same name,
+so record the SHA-256 of the one you use. In CI:
+
+```yaml
+- uses: actions/setup-java@v5
+  with: { distribution: temurin, java-version: 21 }
+- run: |
+    curl -fsSLo tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+    flick spec verify --backend tlc --tlc tla2tools.jar --out tla --json > evidence.json
+- if: always()
+  uses: actions/upload-artifact@v7
+  with: { name: tlc, path: "tla\nevidence.json" }
+```
 
 ## Comparing a recorded run
 

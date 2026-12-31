@@ -1,12 +1,36 @@
 //! `flick spec export`: each spec as a module of TLA+ in files of its own.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
+use flick_core::project::SystemDescription;
+use flick_explore::tla::Exported;
 use flick_spec::Place;
+use serde::Serialize;
 
 use super::{Report, title};
+
+/// Writes the module, its configuration, the map and the description.
+pub fn write(out: &Path, system: &SystemDescription, exported: &Exported) -> Result<(), String> {
+    fn json(value: &impl Serialize) -> String {
+        serde_json::to_string_pretty(value).expect("a value has JSON") + "\n"
+    }
+    for (kind, text) in [
+        ("tla", &exported.module),
+        ("cfg", &exported.config),
+        ("map.json", &json(&exported.map)),
+        ("system.json", &json(system)),
+    ] {
+        let path = out.join(format!("{}.{kind}", exported.map.module));
+        fs::write(&path, text).map_err(|why| failed(&path, &why))?;
+    }
+    Ok(())
+}
+
+pub fn failed(path: &Path, why: &io::Error) -> String {
+    format!("{}: {why}", path.display())
+}
 
 impl Report<'_> {
     /// Writes the files into `out`. Whether every spec has its module; an error
@@ -19,8 +43,7 @@ impl Report<'_> {
                 twice.value.named()
             ));
         }
-        let failed = |path: &Path, why| format!("{}: {why}", path.display());
-        fs::create_dir_all(out).map_err(|why| failed(out, why))?;
+        fs::create_dir_all(out).map_err(|why| failed(out, &why))?;
         let mut reader = self.code.reader();
         let mut good = true;
         for of in &self.specs {
@@ -41,16 +64,7 @@ impl Report<'_> {
                 }
             };
             let map = &exported.map;
-            let json = |value| serde_json::to_string_pretty(&value).expect("a value has JSON");
-            for (kind, text) in [
-                ("tla", exported.module.clone()),
-                ("cfg", exported.config.clone()),
-                ("map.json", json(serde_json::json!(map)) + "\n"),
-                ("system.json", json(serde_json::json!(system)) + "\n"),
-            ] {
-                let path = out.join(format!("{}.{kind}", map.module));
-                fs::write(&path, text).map_err(|why| failed(&path, why))?;
-            }
+            write(out, &system, &exported)?;
             println!(
                 "  {}, {}: {}",
                 super::count(map.states, "state"),

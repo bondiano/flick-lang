@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "5631b6082708df5f"
+source_hash: "f37576a4b9f4b6a8"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -1151,7 +1151,7 @@ java -cp tla2tools.jar tlc2.TLC UploadSafety
 
 TLC нужны Java и файл из
 [его выпуска](https://github.com/tlaplus/tlaplus/releases). Flick их не
-устанавливает и не запускает. Для каждой спецификации команда записывает четыре
+устанавливает. Для каждой спецификации команда записывает четыре
 файла:
 
 | Файл | Что в нём |
@@ -1191,6 +1191,50 @@ Flick обходит состояния и записывает готовый �
 остаётся прежним, если изменилась только вёрстка исходника. Форматы
 [карты](https://flick-lang.dev/schemas/tla-v1.json) и
 [описания](https://flick-lang.dev/schemas/system-v1.json) заданы схемами JSON.
+
+### Как спросить TLC одной командой
+
+`flick spec verify --backend tlc` делает всё это для каждого условия. Отчёт, код
+завершения и [требования](#что-требовать-в-ci) те же, что при поиске самого
+Flick:
+
+```sh
+flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
+```
+
+| Параметр | Значение |
+| - | - |
+| `--tlc <file>` | файл `tla2tools.jar` из TLC 1.8.0, по умолчанию тот, что указан в `FLICK_TLC`. Java берётся из `PATH` или из `JAVA_HOME` |
+| `--timeout <seconds>` | сколько секунд есть у TLC на одно условие, по умолчанию 300 |
+| `--out <dir>` | куда сохранить модули, вывод TLC (`UploadSafety.Asked_1.log`) и найденные прогоны (`UploadSafety.Asked_1.trace.json`); без этого параметра они удаляются |
+
+- Прогон, найденный TLC, не показывается в том виде, в каком его записал TLC.
+  Автомат выполняет его заново по входам, и каждое состояние и каждая команда
+  должны совпасть с записанными. Затем Flick сам проверяет условие. Если что-то
+  не совпало, ответом будет `error` с первым расхождением.
+- Прогон может вечно повторять состояние: TLC указывает состояние, где больше
+  ничего не происходит, или шаг, который ведёт назад. Flick проверяет, что
+  `fairness` это допускает.
+- Если TLC не ответил вовремя или модуль не может выразить условие, результат —
+  `inconclusive`. Если у Flick есть прогон, который опровергает ответ TLC,
+  результат — `error`. Ни один из них не засчитывается.
+- В `--json` программа названа в поле `checker`: версия, SHA-256 её файла, версия
+  Java и параметры. Повторить записи можно без Java: `flick spec replay
+  found.json`.
+
+Файл выпуска 1.8.0 время от времени собирают заново под тем же именем, поэтому
+записывайте SHA-256 того, которым пользуетесь. В CI:
+
+```yaml
+- uses: actions/setup-java@v5
+  with: { distribution: temurin, java-version: 21 }
+- run: |
+    curl -fsSLo tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+    flick spec verify --backend tlc --tlc tla2tools.jar --out tla --json > evidence.json
+- if: always()
+  uses: actions/upload-artifact@v7
+  with: { name: tlc, path: "tla\nevidence.json" }
+```
 
 ## Как сверить записанный прогон
 

@@ -10,7 +10,7 @@ use crate::machines::compiled;
 
 /// `Left` and `Right` do the same. The number that they count does not show,
 /// and `Report` leaves the state as it is.
-const BELL: &str = "module App.Upload exposing (..)
+pub const BELL: &str = "module App.Upload exposing (..)
 
 import Machine exposing (Decision(..))
 
@@ -33,7 +33,7 @@ let model = Machine.make { initial = Make Quiet 0; step; observe = fun (Make pha
 let machine = Machine.checked { model; publish = true }
 ";
 
-const RULES: &str = "module App.Rules exposing (..)
+pub const RULES: &str = "module App.Rules exposing (..)
 
 import App.Upload as Upload
 import Machine.Spec exposing (plugin spec)

@@ -36,6 +36,9 @@ pub struct Report {
     pub version: u32,
     /// What made the file.
     pub tool: Tool,
+    /// The checker outside Flick that was asked, when one was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
     /// The specs that nothing was checked of.
     pub unread: Vec<Unread>,
     pub records: Vec<Record>,
@@ -54,6 +57,21 @@ pub struct Unread {
 pub struct Tool {
     pub name: String,
     pub version: String,
+}
+
+/// A program that answered for Flick, with all that its answer depends on
+/// beside the module it was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checker {
+    pub name: String,
+    /// As it says itself.
+    pub version: String,
+    /// The SHA-256 of its file.
+    pub digest: String,
+    /// What it runs on, as `openjdk version "21.0.5"`.
+    pub runtime: String,
+    pub options: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +390,7 @@ impl Report {
             format: FORMAT.to_owned(),
             version: VERSION,
             tool,
+            checker: None,
             unread: Vec::new(),
             records,
         }
