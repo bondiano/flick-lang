@@ -472,17 +472,6 @@ impl Heap {
 
     /// The exact unbounded literal spelling; arithmetic is outside this
     /// memory interpreter, but its allocated payload is reference-counted.
-    pub fn bytes(&self, value: &Value) -> Result<&[u8], Error> {
-        self.admit_ordinary(value)?;
-        let Value::Object(id) = value else {
-            return Err(Error::PatternKind("bytes"));
-        };
-        match &self.object(id.id)?.data {
-            Data::Bytes(buf) => Ok(buf),
-            _ => Err(Error::PatternKind("bytes")),
-        }
-    }
-
     pub fn bigint(&self, value: &Value) -> Result<&str, Error> {
         self.admit_ordinary(value)?;
         let Value::Object(id) = value else {
