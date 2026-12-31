@@ -1,4 +1,4 @@
-/// The ways a Go program may take memory from its heap, a function for each.
+/// The ways a program may take memory from the heap, a function for each.
 /// `<case> <rounds>` as the arguments runs one of them, so two runs of
 /// different length tell what a single round takes.
 module Allocations exposing (main)
@@ -6,6 +6,7 @@ module Allocations exposing (main)
 import Arena
 import Buffer exposing (Managed)
 import BufferPool exposing (Slot)
+import Bytes exposing (Bytes)
 import Fail
 import Host
 import Int
@@ -136,6 +137,16 @@ let reserved n total = scope {
 lent : Int -> Int ->{State} Int
 let lent n total = if n == 0 then total else lent (n - 1) (reserved 1 (step total n))
 
+// Four bytes in sight, and behind them the block of a million they are part of.
+short : Bytes
+let short =
+  match Bytes.from_list (List.initialize 1048576 (% 256)) with
+  | Ok all -> Option.with_default Bytes.empty (Bytes.slice 0 4 all)
+  | Err _ -> Bytes.empty
+
+kept : Int -> Int -> Int
+let kept n total = if n == 0 then total else kept (n - 1) (step total (Bytes.length short))
+
 cases : List (String, Int ->{State} Int)
 let cases = [
   ("direct", direct _ 1),
@@ -150,6 +161,7 @@ let cases = [
   ("error", halves 1 _ 1),
   ("reserved", reserved _ 1),
   ("lent", lent _ 1),
+  ("short view", kept _ 1),
 ]
 
 main : Unit ->{Host.Arguments, Host.Console, State; AppError} Unit
