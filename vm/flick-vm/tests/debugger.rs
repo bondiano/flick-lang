@@ -5,6 +5,8 @@
 
 #[path = "debugger/attach_client.rs"]
 mod attach_client;
+#[path = "debugger/attach_peers.rs"]
+mod attach_peers;
 #[path = "debugger/attached.rs"]
 mod attached;
 mod debugger_support;

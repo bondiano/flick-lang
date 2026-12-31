@@ -126,7 +126,12 @@ pub(super) struct Client {
 pub(super) type Answer = Result<Value, String>;
 
 impl Client {
-    pub(super) fn connect(at: &(SocketAddr, PathBuf)) -> Self {
+    fn connect(at: &(SocketAddr, PathBuf)) -> Self {
+        Self::enter(at).expect("a client with the token")
+    }
+
+    /// Connects with the token, which fails while there is another client.
+    pub(super) fn enter(at: &(SocketAddr, PathBuf)) -> Result<Self, String> {
         let token = fs::read_to_string(&at.1).expect("the token");
         let writer = TcpStream::connect(at.0).expect("connect");
         let reader = BufReader::new(writer.try_clone().expect("the other end"));
@@ -135,10 +140,8 @@ impl Client {
             writer,
             next: 0,
         };
-        client
-            .call("auth", &json!({ "token": token.trim() }))
-            .expect("a client with the token");
-        client
+        client.call("auth", &json!({ "token": token.trim() }))?;
+        Ok(client)
     }
 
     pub(super) fn send(&mut self, method: &str, params: &Value) -> u64 {

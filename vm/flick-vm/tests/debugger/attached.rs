@@ -1,17 +1,14 @@
 //! A client that controls `main` over the attach protocol: what it stops on,
 //! and that the program never waits for a client that is not there.
 
-use std::io::BufReader;
-use std::net::TcpStream;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use flick_core::repl::framing::read_json_frame;
 use flick_vm::attach::AttachConfig;
 use flick_vm::session::ExecutionTier;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::attach_client::{DESK, SPIN, free, run};
+use super::attach_client::{Client, DESK, SPIN, free, run};
 use super::debugger_support::{TIERS, compile};
 
 /// The first line of each stop of `main` at a step.
@@ -265,11 +262,8 @@ fn only_the_client_that_claimed_control_has_it() {
             assert_eq!(pause, Err("claim control first".to_owned()));
             host.control.store(true, Ordering::Release);
             client.call("debug/claim", &json!({})).expect("control");
-            let mut other = TcpStream::connect(host.at.0).expect("connect");
-            let frame: Value = read_json_frame(&mut BufReader::new(&mut other))
-                .expect("read the refusal")
-                .expect("a refusal");
-            assert_eq!(frame["error"]["message"], "attach session already active");
+            let other = Client::enter(&host.at).err();
+            assert_eq!(other.as_deref(), Some("attach session already active"));
             let release = client.call("debug/release", &json!({})).expect("release");
             assert_eq!(release["state"], "Running");
             host.interrupt.store(true, Ordering::Release);
@@ -298,6 +292,8 @@ fn a_paused_program_steps_shows_its_values_and_answers_requests() {
                     unknown,
                     Err("no module of the program was read from `Other.fl`".to_owned())
                 );
+                let part = json!({ "Break": { "Line": { "file": "n.fl", "line": 1 } } });
+                assert!(client.command(&part).is_err(), "a part of a name");
                 let first = client.stopped().expect("a stop");
                 assert!(
                     first.starts_with("stopped at breakpoint 1 in Main.spin"),
