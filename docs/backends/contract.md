@@ -761,6 +761,14 @@ call when the program is wrong or when an option needs all of it at once; the
 host then drops the units and calls `check-target` and `generate`, whose
 diagnostics are the ones reported.
 
+| The descriptor has | The host sends | Of an edit |
+| - | - | - |
+| no `flick.units.*` for the profile | the whole program, `check-target` and `generate` | everything runs |
+| `flick.units.debug` or `flick.units.release` at `0.1.0`, and the component exports the interface | the modules, `summarize`, `plan` and `emit` | the calls whose input changed run |
+| the same, but the component does not export the interface | nothing: the component is refused when it is loaded | |
+| the same at another version, or a capability the host does not know | the whole program | everything runs |
+| not a capability that the program requires | the whole program; the diagnostic names the capability (`FLICK-P012` from `flick check`) | |
+
 The CLI keeps the answers in its content store, in a few packs for each project
 and target. `--timings` counts the modules summarized and the units emitted. The
 official `flick/js` component emits debug builds of applications in units;
