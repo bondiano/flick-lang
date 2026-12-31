@@ -13,6 +13,11 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A callback that gets a handle of another function's private storage, as in
+  `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
+  the handle that it returns or stores is refused with `FLICK-T007` or
+  `FLICK-G001`. Before, such a closure read the storage after its block had
+  ended.
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
