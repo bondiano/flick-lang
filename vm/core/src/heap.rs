@@ -25,6 +25,7 @@ use crate::native_handle::NativeHandle;
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 use crate::ref_collection::RefSchedule;
 use crate::sandbox::{Capability, LimitKind};
+use crate::shared_bytes::SharedBytes;
 
 mod local_array;
 pub mod patterns;

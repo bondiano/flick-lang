@@ -1,14 +1,14 @@
-//! Operators on numbers and reads of byte sequences, straight on `FlatHeap`
-//! values: neither copies an operand into a cold heap.
+//! Operators on numbers, and reads and slices of byte sequences, straight on
+//! `FlatHeap` values: none copies an operand into a cold heap.
 
 use std::cmp::Ordering;
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::BytesIntrinsic;
 use flick_core::numeric::{Num, int8_arith, int16_arith, uint8_arith, uint16_arith, uint32_arith};
-use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
-use flick_vm_stdlib::primitives::{float_arith, float32_arith};
+use flick_vm_core::{Error, FuelCounter};
+use flick_vm_stdlib::primitives::{float_arith, float32_arith, slice_bytes};
 
 use super::flat_hamt_hash::{alloc_option_none, alloc_option_some, flat_charge};
 
@@ -90,7 +90,7 @@ pub(super) fn immediate_float(value: f64) -> Option<FlatVal> {
     FlatVal::try_from_float(if value.is_nan() { f64::NAN } else { value })
 }
 
-/// The length of a byte sequence and the byte at an index.
+/// The length of a byte sequence, the byte at an index and a slice.
 pub(super) fn try_eval_bytes_flat(
     heap: &mut FlatHeap,
     op: BytesIntrinsic,
@@ -103,6 +103,7 @@ pub(super) fn try_eval_bytes_flat(
         BytesIntrinsic::At => Some(byte_at(heap, args[0], args[1], fuel).and_then(|byte| {
             byte.ok_or(Error::UnsupportedOperation("a byte outside its sequence"))
         })),
+        BytesIntrinsic::Slice => Some(bytes_slice(heap, args[0], args[1], args[2], fuel)),
         _ => None,
     }
 }
@@ -121,6 +122,27 @@ fn bytes_get(
 ) -> Result<FlatVal, Error> {
     match byte_at(heap, index, bytes, fuel)? {
         Some(byte) => alloc_option_some(heap, byte),
+        None => alloc_option_none(heap),
+    }
+}
+
+fn bytes_slice(
+    heap: &mut FlatHeap,
+    start: FlatVal,
+    end: FlatVal,
+    bytes: FlatVal,
+    fuel: &mut u64,
+) -> Result<FlatVal, Error> {
+    flat_charge(fuel, 1)?;
+    let (Some(start), Some(end)) = (start.as_int(), end.as_int()) else {
+        return Err(Error::ExpectedInt);
+    };
+    let bytes = heap.shared_bytes(bytes)?;
+    match slice_bytes(bytes, start, end, &mut FuelCounter(fuel))? {
+        Some(part) => {
+            let part = heap.alloc_bytes(part);
+            alloc_option_some(heap, part)
+        }
         None => alloc_option_none(heap),
     }
 }

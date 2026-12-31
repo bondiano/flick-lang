@@ -259,7 +259,7 @@ fn offscreen_buffer_and_padded_texture_roundtrip_via_host_ops() {
     );
 
     let pattern = vec![1, 2, 3, 4, 10, 20, 30, 40, 99, 98, 97, 96, 255, 0, 128, 64];
-    let payload = heap.allocate(Data::Bytes(pattern.clone()));
+    let payload = heap.allocate(Data::Bytes(pattern.clone().into()));
     let wr = run(
         &mut heap,
         H::GraphicsBufferWrite,

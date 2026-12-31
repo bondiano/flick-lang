@@ -6,6 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use flick_core::ir::Lit;
 use flick_core::ir::memory::BytesIntrinsic;
+use flick_vm_core::SharedBytes;
 
 use super::list_ops::{expect_int, slice_reps};
 use super::{Data, Error, Fuel, Heap, Value, charge};
@@ -18,7 +19,7 @@ pub(super) fn run(
 ) -> Result<Value, Error> {
     charge(fuel, 1)?;
     match op {
-        BytesIntrinsic::Empty => Ok(heap.allocate(Data::Bytes(Vec::new()))),
+        BytesIntrinsic::Empty => Ok(heap.allocate(Data::Bytes(Vec::new().into()))),
         BytesIntrinsic::Length => {
             let len = heap.bytes(&args[0])?.len();
             Ok(Value::Int(i32::try_from(len).unwrap_or(i32::MAX)))
@@ -46,24 +47,24 @@ pub(super) fn run(
         BytesIntrinsic::Slice => bytes_slice(heap, &args[0], &args[1], &args[2], fuel),
         BytesIntrinsic::FromList => bytes_from_list(heap, &args[0], fuel),
         BytesIntrinsic::ToList => {
-            let buf = heap.bytes(&args[0])?.to_vec();
+            let buf = heap.shared_bytes(&args[0])?.clone();
             charge(fuel, buf.len())?;
             byte_list(heap, &buf)
         }
         BytesIntrinsic::EncodeUtf8 => {
             let text = heap.string_lossy(&args[0])?;
             charge(fuel, text.len())?;
-            Ok(heap.allocate(Data::Bytes(text.into_bytes())))
+            Ok(heap.allocate(Data::Bytes(text.into_bytes().into())))
         }
         BytesIntrinsic::DecodeUtf8 => {
-            let buf = heap.bytes(&args[0])?.to_vec();
+            let buf = heap.shared_bytes(&args[0])?.clone();
             charge(fuel, buf.len())?;
             decode_utf8_opt(heap, &buf)
         }
         BytesIntrinsic::EncodeBase64Url => {
-            let buf = heap.bytes(&args[0])?.to_vec();
+            let buf = heap.shared_bytes(&args[0])?.clone();
             charge(fuel, buf.len())?;
-            let encoded = URL_SAFE_NO_PAD.encode(&buf);
+            let encoded = URL_SAFE_NO_PAD.encode(&*buf);
             heap.literal(&Lit::String(encoded))
         }
         BytesIntrinsic::DecodeBase64Url => {
@@ -71,7 +72,7 @@ pub(super) fn run(
             charge(fuel, text.len())?;
             match decode_base64url(&text) {
                 Some(bytes) => {
-                    let val = heap.allocate(Data::Bytes(bytes));
+                    let val = heap.allocate(Data::Bytes(bytes.into()));
                     heap.construct("Prelude.Option.Some", vec![val])
                 }
                 None => heap.construct("Prelude.Option.None", vec![]),
@@ -124,17 +125,28 @@ fn bytes_slice(
 ) -> Result<Value, Error> {
     let start = expect_int(start_val)?;
     let end = expect_int(end_val)?;
-    let buf = heap.bytes(bytes_val)?;
-    let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
+    let Some(part) = slice_bytes(heap.shared_bytes(bytes_val)?, start, end, fuel)? else {
         return heap.construct("Prelude.Option.None", vec![]);
     };
-    if hi < lo || hi > buf.len() {
-        return heap.construct("Prelude.Option.None", vec![]);
-    }
-    let slice = buf[lo..hi].to_vec();
-    charge(fuel, slice.len())?;
-    let val = heap.allocate(Data::Bytes(slice));
+    let val = heap.allocate(Data::Bytes(part));
     heap.construct("Prelude.Option.Some", vec![val])
+}
+
+/// The bytes from `start` up to `end`, for as much fuel as it copies bytes.
+pub fn slice_bytes(
+    bytes: &SharedBytes,
+    start: i32,
+    end: i32,
+    fuel: Fuel<'_>,
+) -> Result<Option<SharedBytes>, Error> {
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return Ok(None);
+    };
+    let len = end.saturating_sub(start);
+    if end <= bytes.len() && !bytes.shares(len) {
+        charge(fuel, len)?;
+    }
+    Ok(bytes.slice(start..end))
 }
 
 fn bytes_from_list(heap: &mut Heap, list_val: &Value, fuel: Fuel<'_>) -> Result<Value, Error> {
@@ -155,7 +167,7 @@ fn bytes_from_list(heap: &mut Heap, list_val: &Value, fuel: Fuel<'_>) -> Result<
         }
         out.push(u8::try_from(n).expect("0..=255"));
     }
-    let val = heap.allocate(Data::Bytes(out));
+    let val = heap.allocate(Data::Bytes(out.into()));
     heap.construct("Prelude.Result.Ok", vec![val])
 }
 
