@@ -523,6 +523,7 @@ codegen/transient_sessions
 codegen/library_loops
 runtime/resource_report
 machine/channel
+machine/clock
 machine/editor
 machine/inspect
 machine/inspect_fault

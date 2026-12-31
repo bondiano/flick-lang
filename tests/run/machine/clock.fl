@@ -1,0 +1,156 @@
+/// `Machine.Clock`: a client sets timers and reads the time. The clock goes on
+/// and a timer goes off as the choices say, and the same choices print the same
+/// lines on every target. Nothing here sleeps or reads the time of the computer.
+module Main exposing (main, shown)
+
+import Console
+import Host
+import List
+import Machine.Clock as Clock exposing (Choice(..), Clock, NoTimer(..), Place(..), Time)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+type Seen = Timed Int | NoneLeft | Cancelled Int | TooLate Int | Woke Int | Read Bool
+
+set : Int ->{Timer; NoTimer} Seen
+let set after = Timed (Timer.set after)
+
+cancel : Int ->{Timer} Seen
+let cancel number = if Timer.cancel number then Cancelled number else TooLate number
+
+look : Unit ->{Timer} Seen
+let look () = Woke (Timer.fired ())
+
+/// The reads are of one moment, so much after the start, in both units.
+read : (Float, BigInt) ->{Host.Clock} Seen
+let read (millis, nanos) =
+  let of_day = Host.Clock.current_time_millis () == 1700000000000.0 + millis
+  let exact = Host.Clock.current_time_nanos () == 1700000000000000000n + nanos
+  Read (of_day && exact && Host.Clock.monotonic_time_nanos () == nanos)
+
+type Step = Set Int | Cancel Int | Look | Reads (Float, BigInt) | Now Choice
+
+run : Clock Unit -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} Seen) -> Ran Time Unit Seen
+let run (Model { operations }) session client =
+  Service.run session (fun calls ->
+    let clock = {
+      current_time_millis = Service.ask calls operations.current_time_millis
+      current_time_nanos = Service.ask calls operations.current_time_nanos
+      monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+    }
+    let timer = {
+      set = Service.ask calls operations.set
+      cancel = Service.ask calls operations.cancel
+      fired = Service.ask calls operations.fired
+    }
+    try provide Host.Clock clock, Timer timer { client () } with
+    | NoTimer -> NoneLeft
+  )
+
+said : Option Seen -> (String, Int)
+let said seen =
+  match seen with
+  | None -> ("  waits", 0)
+  | Some (Timed number) -> ("  set", number)
+  | Some NoneLeft -> ("  no number left", 0)
+  | Some (Cancelled number) -> ("  cancelled", number)
+  | Some (TooLate number) -> ("  too late to cancel", number)
+  | Some (Woke number) -> ("  woken by", number)
+  | Some (Read right) -> ("  the reads agree", if right then 1 else 0)
+
+after : Clock Unit -> List Step -> List (String, Int)
+let after clock steps =
+  let (Model { observe }) = clock
+  let rec go session left =
+    match left with
+    | [] -> []
+    | [Now choice, ...rest] ->
+      match Service.happen clock session choice with
+      | None -> [("  cannot happen", 0)] ++ go session rest
+      | Some (next, _) ->
+        let line = if choice == Advance then [("  now", (observe next.now).now)] else []
+        line ++ go next rest
+    | [step, ...rest] ->
+      let client () =
+        match step with
+        | Set millis -> set millis
+        | Cancel number -> cancel number
+        | Reads passed -> read passed
+        | Look | Now _ -> look ()
+      let ran = run clock session client
+      [said ran.result] ++ go ran.session rest
+  go (Service.start clock) steps
+
+punctual : Clock Unit
+let punctual =
+  Clock.virtual { epoch = 1700000000; moments = [40]; horizon = 100; timers = 3; late = false }
+
+tardy : Clock Unit
+let tardy =
+  Clock.virtual { epoch = 1700000000; moments = [40]; horizon = 100; timers = 3; late = true }
+
+shown : List (String, Int)
+let shown =
+  [("only a choice moves the time", 0)]
+    ++ after punctual [
+      Reads (0.0, 0n),
+      Reads (0.0, 0n),
+      Now Advance,
+      Reads (40.0, 40000000n),
+      Set 60,
+      Now Advance,
+      Reads (100.0, 100000000n),
+      Now Advance,
+    ]
+    ++ [("two timers are due at once", 0)]
+    ++ after punctual [
+      Set 40,
+      Set 40,
+      Now Advance,
+      Now Advance,
+      Now (Fire Second),
+      Look,
+      Now (Fire First),
+      Look,
+      Look,
+    ]
+    ++ [("cancelled and set again", 0)]
+    ++ after punctual [
+      Set 40,
+      Cancel 1,
+      Set 40,
+      Now Advance,
+      Now (Fire First),
+      Cancel 2,
+      Look,
+      Now (Fire First),
+    ]
+    ++ [("at once, too late and no more", 0)]
+    ++ after punctual [
+      Set 0,
+      Now (Fire First),
+      Look,
+      Set 101,
+      Set (-5),
+      Set 1,
+      Now (Fire First),
+      Look,
+      Now Advance,
+      Now Advance,
+    ]
+    ++ [("the clock goes on past a timer", 0)]
+    ++ after tardy [
+      Set 10,
+      Now Advance,
+      Now Advance,
+      Now (Fire First),
+      Reads (40.0, 40000000n),
+      Look,
+    ]
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

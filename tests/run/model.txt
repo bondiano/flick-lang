@@ -206,6 +206,7 @@ codegen/compound_assign
 codegen/private_recursion
 codegen/library_loops
 machine/channel
+machine/clock
 machine/nested_upload
 machine/order
 machine/service

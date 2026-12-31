@@ -453,6 +453,7 @@ codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/channel
+machine/clock
 machine/editor
 machine/inspect
 machine/inspect_fault

@@ -1,0 +1,180 @@
+/// Time as a model of the clock that a client reads and of the timers that it
+/// sets. It stands still while the client works: to go on is a choice, and so
+/// is that a timer goes off. A check finds what happens when an answer and a
+/// deadline come at once, or when a timer goes off that was cancelled too late.
+/// That time is up says nothing of the work it was for, which may be done.
+module Machine.Clock exposing (
+  Actions,
+  Choice(..),
+  Clock,
+  NoTimer(..),
+  Operations,
+  Place(..),
+  Settings,
+  Time,
+  Timer,
+  View,
+  virtual,
+)
+
+import BigInt
+import Int
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply)
+import Option
+
+/// Times are whole milliseconds, which each read gives exactly.
+type alias Settings = {
+  /// When the clock starts, in seconds since 1970-01-01 UTC.
+  epoch : Int
+  /// Where the clock may stop, in milliseconds from the start. It also stops
+  /// when a timer is due.
+  moments : List Int
+  /// The clock does not go past this, in milliseconds from the start. A timer
+  /// that is due later never goes off, so what a check finds is of runs that
+  /// take no longer.
+  horizon : Int
+  /// So many timers can be set in all: `NoTimer` after them. No number of a
+  /// timer comes twice.
+  timers : Int
+  /// Whether the clock may go on while a timer is due, which then goes off
+  /// late.
+  late : Bool
+}
+
+/// There is no number left for another timer.
+type error NoTimer = NoTimer
+
+/// `due` is in milliseconds from the start.
+type alias Timer = { number : Int; due : Int }
+
+type alias Time = {
+  /// Milliseconds from the start.
+  now : Int
+  /// How many timers were set.
+  set : Int
+  /// Those that did not go off, by the time when they are due and then by their
+  /// number.
+  waiting : List Timer
+  /// The numbers of those that did and that the client did not read yet.
+  fired : List Int
+}
+
+/// Which of the timers that are due, from the one that was due first. Of two
+/// that are due at once, either goes off first.
+type Place = First | Second | Third | Fourth
+
+/// What may happen by itself.
+type Choice =
+  /// The clock goes on to the next place where it may stop.
+  | Advance
+  /// A timer that is due goes off.
+  | Fire Place
+
+/// The reads are those of `Host.Clock`, and none of them moves the clock. A
+/// program has no service for the timers in the library: a client declares one
+/// of its own with the operations that it needs.
+type alias Operations note = {
+  current_time_millis : Time -> Unit -> (Change Time note, Reply (Errors none) Float)
+  current_time_nanos : Time -> Unit -> (Change Time note, Reply (Errors none) BigInt)
+  monotonic_time_nanos : Time -> Unit -> (Change Time note, Reply (Errors none) BigInt)
+  /// A timer that is due after so many milliseconds. Gives its number, which no
+  /// other timer has.
+  set : Time -> Int -> (Change Time note, Reply NoTimer Int)
+  /// Whether the timer was cancelled. One that went off already was not, also
+  /// when the client did not read that yet.
+  cancel : Time -> Int -> (Change Time note, Reply (Errors none) Bool)
+  /// Waits for a timer to go off and gives its number.
+  fired : Time -> Unit -> (Change Time note, Reply (Errors none) Int)
+}
+
+/// `waiting` and `fired` are the numbers of timers.
+type alias View = { now : Int; waiting : List Int; fired : List Int }
+
+/// Which choices are of one kind, for a `fairness` clause.
+type alias Actions = { advance : Choice -> Bool; fire : Choice -> Bool }
+
+type alias Clock note = Model Time (Operations note) Choice note View Actions
+
+/// A clock that only the choices of a check move.
+virtual : Settings -> Clock note
+let virtual settings =
+  Model {
+    initial = { now = 0; set = 0; waiting = []; fired = [] }
+    operations = {
+      current_time_millis = fun time () -> Service.returns time (millis settings.epoch time.now)
+      current_time_nanos = fun time () -> Service.returns time (nanos settings.epoch time.now)
+      monotonic_time_nanos = fun time () -> Service.returns time (nanos 0 time.now)
+      set = started settings
+      cancel = fun time number ->
+        let (own, others) = List.partition (_.number == number) time.waiting
+        Service.returns { ...time; waiting = others } (own != [])
+      fired = fun time () ->
+        match time.fired with
+        | [first, ...rest] -> Service.returns { ...time; fired = rest } first
+        | [] -> Service.waits time
+    }
+    happen = fun time choice ->
+      let next =
+        match choice with
+        | Advance -> advanced settings time
+        | Fire place -> gone_off place time
+      Option.map (fun state -> { state; notes = [] }) next
+    observe = fun time -> {
+      now = time.now
+      waiting = List.map .number time.waiting
+      fired = time.fired
+    }
+    actions = {
+      advance = (== Advance)
+      fire = (!= Advance)
+    }
+  }
+
+/// Whole numbers this small are exact as a `Float`.
+millis : Int -> Int -> Float
+let millis epoch now = Int.to_float epoch * 1000.0 + Int.to_float now
+
+nanos : Int -> Int -> BigInt
+let nanos epoch now =
+  millis epoch now |> BigInt.from_number |> Option.with_default 0n |> (* 1000000n)
+
+started : Settings -> Time -> Int -> (Change Time note, Reply NoTimer Int)
+let started settings time after =
+  let number = time.set + 1
+  let due = if after <= settings.horizon - time.now then time.now + Int.max 0 after else never
+  let (before, later) = List.partition (_.due <= due) time.waiting
+  if number > settings.timers then
+    Service.fails time NoTimer
+  else
+    Service.returns { ...time; set = number; waiting = before ++ [{ number; due }] ++ later } number
+
+/// Later than every horizon.
+never : Int
+let never = 2147483647
+
+due : Time -> List Timer
+let due time = List.filter (_.due <= time.now) time.waiting
+
+advanced : Settings -> Time -> Option Time
+let advanced settings time =
+  let stops = settings.moments ++ List.map .due time.waiting
+  let ahead = List.filter (fun stop -> stop > time.now && stop <= settings.horizon) stops
+  match ahead with
+  | [first, ...rest] when settings.late || due time == [] ->
+    Some { ...time; now = List.fold_left Int.min first rest }
+  | _ -> None
+
+gone_off : Place -> Time -> Option Time
+let gone_off place time =
+  let at =
+    match place with
+    | First -> 0
+    | Second -> 1
+    | Third -> 2
+    | Fourth -> 3
+  match List.at at (due time) with
+  | Some timer ->
+    let waiting = List.filter (_.number != timer.number) time.waiting
+    Some { ...time; waiting; fired = time.fired ++ [timer.number] }
+  | None -> None

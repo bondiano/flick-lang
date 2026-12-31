@@ -4,6 +4,7 @@ Machine
 Machine.System
 Machine.Service
 Machine.Channel
+Machine.Clock
 Machine.Spec
 Machine.Trace
 Machine.Inspect
