@@ -22,6 +22,7 @@ use crate::common::{example, flick_in};
 struct Program {
     child: Child,
     address: String,
+    target: String,
 }
 
 impl Drop for Program {
@@ -49,7 +50,12 @@ impl Program {
             .and_then(|at| at.strip_suffix("/machines"))
             .unwrap_or_else(|| panic!("{target}: {said:?}"))
             .to_owned();
-        Program { child, address }
+        let target = target.to_owned();
+        Program {
+            child,
+            address,
+            target,
+        }
     }
 
     fn asked(&self, question: &Value) -> Value {
@@ -90,11 +96,11 @@ impl Program {
                 }
                 after = line["at"].clone();
             }
-            let first = |name: &str| machines.iter().find(|one| one["name"] == name);
-            let (cat, dog) = (
-                first("cat-1").expect("a cat"),
-                first("dog-1").expect("a dog"),
-            );
+            let first = |name: &str| {
+                (machines.iter().find(|one| one["name"] == name))
+                    .unwrap_or_else(|| panic!("{}: no {name} in {page}", self.target))
+            };
+            let (cat, dog) = (first("cat-1"), first("dog-1"));
             if [cat, dog].iter().all(|one| one["ended"] == true) && after == page["last"] {
                 return [("cat", cat), ("dog", dog)]
                     .map(|(name, one)| {
