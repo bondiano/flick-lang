@@ -5,6 +5,7 @@ module Model exposing (
   Picked(..),
   Problem,
   Status(..),
+  aim,
   answer,
   at_cursor,
   choose,
@@ -14,12 +15,14 @@ module Model exposing (
   fold,
   item_box,
   key,
+  lead,
   matching,
   neighbours,
   pick,
   place_of,
   problem_at,
   problems,
+  question,
   reading,
   search,
   stale,
@@ -30,6 +33,8 @@ module Model exposing (
 import Chart exposing (Arrow, Card, Chart, Label, Reading, Row)
 import Graph exposing (Drawing, Place, Range, Reply, Rule, Target(..))
 import Layout exposing (Box)
+import Run
+import Sim exposing (Sim)
 
 type Picked = Nobody | InState String | AtRule String
   deriving Eq, Show
@@ -64,6 +69,7 @@ type alias Model = {
   /// Where the cursor is in a text that the compiler has not answered about.
   cursor : Option { text : String; at : Place }
   chart : Option Chart
+  sim : Sim
 }
 
 first : Bool -> Model
@@ -84,6 +90,7 @@ let first ru = {
   problems = []
   cursor = None
   chart = None
+  sim = Sim.first
 }
 
 key : Drawing -> String
@@ -140,7 +147,16 @@ let settle m =
 /// unless it is of another file.
 edited : String -> String -> Model -> Model
 let edited file current m =
-  if file == m.file then { ...m; current } else { ...first m.ru; file; current; near = m.near }
+  if file == m.file then
+    { ...m; current }
+  else
+    {
+      ...first m.ru
+      file
+      current
+      near = m.near
+      sim = Sim.toggle m.sim.on Sim.first
+    }
 
 /// The answer of the compiler about `text`, which the editor may not have any
 /// more: then a later answer comes.
@@ -172,13 +188,38 @@ let answer text reply m =
             chosen
             picked = if known then m.picked else Nobody
             folded = if known then m.folded else []
+            sim = if known then m.sim else Sim.toggle m.sim.on Sim.first
           }
         match m.cursor with
         | Some cursor -> at_cursor cursor.text cursor.at drawn
         | None -> drawn
 
 choose : String -> Model -> Model
-let choose chosen m = redraw { ...m; chosen; picked = Nobody; folded = [] }
+let choose chosen m =
+  redraw { ...m; chosen; picked = Nobody; folded = []; sim = Sim.toggle m.sim.on Sim.first }
+
+/// Changes the run that the reader leads.
+lead : (Sim -> Sim) -> Model -> Model
+let lead change m = { ...m; sim = change m.sim }
+
+/// Fills in the event of a picked rule next.
+aim : Picked -> Model -> Model
+let aim picked m =
+  let rule =
+    match picked with
+    | AtRule id -> reading m |> Option.bind (rule_of _ id)
+    | InState _ | Nobody -> None
+  match rule with
+  | Some { channel = "event"; input } when m.sim.on -> lead (Sim.aim None input) m
+  | _ -> m
+
+/// What the compiler is asked to run, while the reader leads a machine.
+question : Model -> Option String
+let question m =
+  match drawing m with
+  | Some one when m.sim.on && Option.is_some one.graph ->
+    Some (Run.question one.module_name one.name (Sim.choices m.sim))
+  | _ -> None
 
 /// Picks a state or a rule, and opens the states around it.
 pick : Picked -> Model -> Model

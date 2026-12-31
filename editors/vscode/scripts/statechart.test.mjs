@@ -260,3 +260,34 @@ test("closing the panel leaves nothing behind, and no file opens none", async ()
   assert.equal(empty.panels.length, 0);
   assert.match(empty.told[0], /Open a Flick file/);
 });
+
+test("a run of a machine is asked for and answered under its number", async () => {
+  const editor = file("/work/Order.fl", "text");
+  const h = harness(editor);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  (await h.asked(1)).resolve({ version: 1, errors: false, machines: [] });
+  const led = { module: "Order", name: "Order", choices: [] };
+  const simulate = (number, source = "text") =>
+    h.events.message.fire({ about: "simulate", number, source, run: JSON.stringify(led) });
+
+  simulate(1);
+  const first = await h.asked(2);
+  assert.equal(first.method, "flick/simulate");
+  assert.deepEqual(first.params, { textDocument: { uri: "file:///work/Order.fl" }, run: led });
+  simulate(2);
+  assert.equal(first.token.cancelled, true, "a later run ends the one before");
+  first.resolve({ version: 1, digest: "old" });
+  (await h.asked(3)).resolve({ version: 1, digest: "new" });
+  await sleep(0);
+  assert.deepEqual(h.about("ran"), [{ about: "ran", number: 2, reply: '{"version":1,"digest":"new"}' }]);
+
+  simulate(3, "an older text");
+  simulate(4);
+  (await h.asked(4)).reject(Object.assign(new Error("unknown method"), { code: -32601 }));
+  await sleep(0);
+  assert.deepEqual(h.about("stuck"), [
+    { about: "stuck", number: 3, why: "the file has changed" },
+    { about: "stuck", number: 4, why: "the Flick language server is older than this view" },
+  ]);
+});

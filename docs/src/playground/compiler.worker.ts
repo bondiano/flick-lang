@@ -130,6 +130,7 @@ export type Operation =
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
   | { readonly action: "format"; readonly source: string }
   | { readonly action: "machines"; readonly source: string }
+  | { readonly action: "simulate"; readonly source: string; readonly run: string }
   | {
       readonly action: "register_plugin";
       readonly package: string;
@@ -423,6 +424,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         break;
       }
       case "machines":
+      case "simulate":
         throw new Error("Another worker reads the machines of a module");
       case "register_plugin": {
         const { session } = around;

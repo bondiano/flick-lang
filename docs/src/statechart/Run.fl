@@ -1,0 +1,337 @@
+/// A run of a machine that the reader leads, as the compiler answers it, and
+/// the question that it answers.
+module Run exposing (
+  Answer,
+  Choice,
+  Command,
+  Field,
+  Form(..),
+  Forms,
+  Held,
+  Inner,
+  Looked,
+  Made,
+  Moment,
+  Part,
+  Reply,
+  Run,
+  Step,
+  Stopped,
+  Waits,
+  question,
+  quoted,
+  read,
+)
+
+import Codec
+import Flick.Defect exposing (defect)
+import Graph exposing (Unread, first_issue, invalid, unread_json)
+import Json
+import Result
+import Schema
+
+/// What a reader fills in for a value of one type.
+type Form
+  = /// The least and the most of its type, when it has them.
+    Whole (Option String) (Option String)
+  | Number
+  | Text
+  | Truth
+  | Nothing
+  | Several Form
+  | Tuple (List Form)
+  | Record (List Field)
+  | /// A constructor of the type that `Forms.types` has under this name.
+    Choose String
+  | /// Nobody can write a value of this type.
+    Closed String
+  deriving Eq, Schema
+
+type alias Field = { label : String; form : Form }
+  deriving Schema
+
+type alias Made = { name : String; fields : List Form }
+  deriving Schema
+
+type alias Forms = {
+  events : List Made
+  completions : List Made
+  types : List (String, List Made)
+} deriving Schema
+
+/// A command by the step that asked for it, where the start is 0, and by its
+/// place among those of the step.
+type alias Command = { step : Int; place : Int }
+  deriving Schema
+
+type alias Held = { label : String; value : String }
+  deriving Schema
+
+/// What the machine shows of a state.
+type alias Moment = { phase : String; fields : List Held }
+  deriving Schema
+
+type alias Looked = { state : String; rule : Option String; answer : String }
+  deriving Schema
+
+/// Leaving a state, the rule itself, or entering a state.
+type alias Part = { of : String; state : Option String; commands : List String }
+  deriving Schema
+
+/// One rule: that for the input, or for an event that the machine raised.
+type alias Inner = {
+  channel : String
+  input : String
+  looked : List Looked
+  parts : List Part
+  waiting : List String
+  after : Moment
+} deriving Schema
+
+/// `is` tells which of the others it has.
+type alias Answer = {
+  is : String
+  why : Option String
+  event : Option String
+  queue : Option Int
+  microsteps : Option Int
+  again : Option Int
+} deriving Schema
+
+type alias Step = {
+  channel : String
+  input : String
+  of : Option Command
+  answer : Answer
+  after : Moment
+  /// Something changed that the machine does not show.
+  hidden : Bool
+  commands : List String
+  inside : List Inner
+} deriving Schema
+
+/// A command that may have an outcome, until the step after which it is late.
+type alias Waits = {
+  command : Command
+  text : String
+  outcomes : List String
+  settled : Option Int
+} deriving Schema
+
+/// Why the choices after the last step were not run.
+type alias Stopped = { is : String; why : Option String; at : List String; what : Option String }
+  deriving Schema
+
+type alias Run = {
+  forms : Forms
+  start : Moment
+  asked : List Part
+  steps : List Step
+  awaited : List Waits
+  stopped : Option Stopped
+  scenario : String
+} deriving Schema
+
+type alias Reply = { digest : Option String; run : Option Run; unsupported : Option Unread }
+  deriving Schema
+
+/// What the machine is given: an event, or an outcome `of` a command. The
+/// input is JSON.
+type alias Choice = { of : Option Command; input : String }
+
+/// A view asks and reads, so what it has read has no wire form.
+unwritten : a -> b
+let unwritten _ = defect "a view does not write a run"
+
+empty : Unit -> List a
+let empty () = []
+
+no : Unit -> Bool
+let no () = false
+
+decoded : PureCodec Json a -> Json -> Result SchemaError a
+let decoded wire value = Codec.decode_result wire (Json.to_unknown value)
+
+all : (a -> Result e b)^c -> List a -> Result e (List b)
+let all read items =
+  let add found item =
+    Result.bind (fun found -> Result.map (List.append found [_]) (read item)) found
+  List.fold_left add (Ok []) items
+
+/// What an object has under a name, read as `wire`.
+under : String -> PureCodec Json a -> List (String, Json) -> Option a
+let under name wire entries =
+  List.find (fun (one, _) -> one == name) entries
+  |> Option.bind (fun (_, value) -> Result.to_option (decoded wire value))
+
+form_of : Json -> Result SchemaError Form
+let rec form_of value =
+  decoded (Codec.entries Json.json) value
+  |> Result.bind (fun entries ->
+    let text = under _ String.json entries
+    let many name = under name (Codec.list Json.json) entries |> Option.with_default []
+    match text "kind" with
+    | Some "whole" -> Ok (Whole (text "least") (text "most"))
+    | Some "number" -> Ok Number
+    | Some "text" -> Ok Text
+    | Some "truth" -> Ok Truth
+    | Some "nothing" -> Ok Nothing
+    | Some "list" ->
+      match under "of" Json.json entries with
+      | Some of -> Result.map Several (form_of of)
+      | None -> invalid "a list of nothing"
+    | Some "tuple" -> Result.map Tuple (all form_of (many "of"))
+    | Some "record" -> Result.map Record (all field_of (many "fields"))
+    | Some "choice" -> Ok (Choose (Option.with_default "" (text "ty")))
+    | _ -> Ok (Closed (Option.with_default "" (text "ty")))
+  )
+
+field_of : Json -> Result SchemaError Field
+let rec field_of value =
+  decoded (Codec.entries Json.json) value
+  |> Result.bind (fun entries ->
+    match (under "label" String.json entries, under "form" Json.json entries) with
+    | (Some label, Some form) -> Result.map (fun form -> { label; form }) (form_of form)
+    | _ -> invalid "a field without a label"
+  )
+
+form_json : PureCodec Json Form
+let form_json = Codec.transform_result form_of unwritten Json.json
+
+made_json : PureCodec Json Made
+let made_json = codec Made.schema {
+  name = field "name" String.json
+  fields = field "fields" (Codec.list form_json) |> on_missing empty
+}
+
+forms_json : PureCodec Json Forms
+let forms_json = codec Forms.schema {
+  events = field "events" (Codec.list made_json)
+  completions = field "completions" (Codec.list made_json)
+  types = field "types" (Codec.entries (Codec.list made_json))
+}
+
+command_json : PureCodec Json Command
+let command_json = codec Command.schema { step = field "step" Int.json; place = field "place" Int.json }
+
+held_json : PureCodec Json Held
+let held_json = codec Held.schema { label = field "label" String.json; value = field "value" String.json }
+
+moment_json : PureCodec Json Moment
+let moment_json = codec Moment.schema {
+  phase = field "phase" String.json
+  fields = field "fields" (Codec.list held_json)
+}
+
+looked_json : PureCodec Json Looked
+let looked_json = codec Looked.schema {
+  state = field "state" String.json
+  rule = optional_field "rule" String.json
+  answer = field "answer" String.json
+}
+
+texts : PureCodec Json (List String)
+let texts = Codec.list String.json
+
+part_json : PureCodec Json Part
+let part_json = codec Part.schema {
+  of = field "of" String.json
+  state = optional_field "state" String.json
+  commands = field "commands" texts
+}
+
+inner_json : PureCodec Json Inner
+let inner_json = codec Inner.schema {
+  channel = field "channel" String.json
+  input = field "input" String.json
+  looked = field "looked" (Codec.list looked_json)
+  parts = field "parts" (Codec.list part_json)
+  waiting = field "waiting" texts
+  after = field "after" moment_json
+}
+
+answer_json : PureCodec Json Answer
+let answer_json = codec Answer.schema {
+  is = field "is" String.json
+  why = optional_field "why" String.json
+  event = optional_field "event" String.json
+  queue = optional_field "queue" Int.json
+  microsteps = optional_field "microsteps" Int.json
+  again = optional_field "again" Int.json
+}
+
+step_json : PureCodec Json Step
+let step_json = codec Step.schema {
+  channel = field "channel" String.json
+  input = field "input" String.json
+  of = optional_field "of" command_json
+  answer = field "answer" answer_json
+  after = field "after" moment_json
+  hidden = field "hidden" Codec.bool |> on_missing no
+  commands = field "commands" texts
+  inside = field "inside" (Codec.list inner_json)
+}
+
+waits_json : PureCodec Json Waits
+let waits_json = codec Waits.schema {
+  command = field "command" command_json
+  text = field "text" String.json
+  outcomes = field "outcomes" texts
+  settled = optional_field "settled" Int.json
+}
+
+stopped_json : PureCodec Json Stopped
+let stopped_json = codec Stopped.schema {
+  is = field "is" String.json
+  why = optional_field "why" String.json
+  at = field "at" texts |> on_missing empty
+  what = optional_field "what" String.json
+}
+
+run_json : PureCodec Json Run
+let run_json = codec Run.schema {
+  forms = field "forms" forms_json
+  start = field "start" moment_json
+  asked = field "asked" (Codec.list part_json)
+  steps = field "steps" (Codec.list step_json)
+  awaited = field "awaited" (Codec.list waits_json)
+  stopped = optional_field "stopped" stopped_json
+  scenario = field "scenario" String.json
+}
+
+reply_json : PureCodec Json Reply
+let reply_json =
+  codec Reply.schema {
+    digest = optional_field "digest" String.json
+    run = optional_field "run" run_json
+    unsupported = optional_field "unsupported" unread_json
+  }
+  |> ignore_extra_fields
+
+/// Reads the answer of the compiler, or tells the first thing wrong in it.
+read : String -> Result String Reply
+let read text =
+  Json.parse text
+  |> Result.bind (Codec.decode_result reply_json)
+  |> Result.map_err first_issue
+
+/// A text as JSON.
+quoted : String -> String
+let quoted text =
+  Codec.encode_result String.json text
+  |> Result.map Json.stringify
+  |> Result.with_default "\"\""
+
+choice : Choice -> String
+let choice one =
+  let of =
+    match one.of with
+    | Some { step; place } -> "\"of\":{\"step\":\{step},\"place\":\{place}},"
+    | None -> ""
+  "{\{of}\"input\":\{one.input}}"
+
+/// Asks for the run of these choices on a machine.
+question : String -> String -> List Choice -> String
+let question module_name name choices =
+  let all = String.join "," (List.map choice choices)
+  "{\"module\":\{quoted module_name},\"name\":\{quoted name},\"choices\":[\{all}]}"

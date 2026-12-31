@@ -84,7 +84,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   and invariants, and `Machine.Inspect` tells why an event was decided so.
   The playground and VS Code draw
   [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
-  where a picked rule is picked in the source as well.
+  where a picked rule is picked in the source as well, and
+  [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
+  without carrying out a command.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.

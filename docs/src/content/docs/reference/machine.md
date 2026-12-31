@@ -560,6 +560,44 @@ another one of the project has errors, the last chart without them stays, and a
 line above it says so. A machine that the file imports is drawn too, but has no
 place in the source to go to.
 
+### Leading a machine by hand
+
+**Simulate** opens a panel under the chart that runs the machine. It asks
+nobody: a command is shown and never carried out, so there is no server to
+start and nothing to undo.
+
+Choose an event, fill in what it holds and send it. The panel then shows:
+
+- whether the machine accepted the input, refused it or came to a fault, and
+  why. A refusal and a fault leave the state as it was;
+- the state and its data, with what changed, and the commands in their order;
+- which states were asked for a rule, from the inner one out, and which
+  condition did not hold;
+- for a chart with states inside states, the exits, the rule and the entries,
+  and the internal events that still wait.
+
+A completion is no event, so it is not in the list of events. Every command that
+may have an outcome is listed under **Outcomes of commands**. An outcome for a
+command that had one already never reaches the machine, as in
+[a program](#results-of-commands).
+
+The history holds every input of the run. Pick one to look at the state after
+it. An input that you give there starts another run beside the first, so you can
+compare what comes of `Cancel` with what comes of `CommitConfirmed`. **Into the
+step** goes through the parts of a step, and the buttons after **On to the
+next** stop at a refusal, a fault, a terminal state or the picked rule.
+
+After an edit the same inputs are given to the machine as it is now. If one of
+them no longer fits, the run ends before it and the panel says so. A run has at
+most 500 inputs. A type that hides its constructors cannot be filled in, and a
+machine of a package runs only if the package has `publish model`.
+
+**Scenario for a spec** writes the run down for a
+[`spec` block](../machine-spec/#scenarios). It says what the machine did, not
+what it should do: correct the expectations before you keep it. The module of
+the spec has to import the constructors inside the inputs, and `Machine` if the
+run has a fault.
+
 ## Not in the block
 
 There are no timers, no regions that are active side by side, no history and no
