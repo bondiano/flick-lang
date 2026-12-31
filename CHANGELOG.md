@@ -46,6 +46,12 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
   On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
   other targets refuse them.
+- A Go function can [read or write the bytes of a pool's slot in place](docs/src/content/docs/reference/ffi.md#bytes-in-place),
+  as a `[]byte` that is exactly the lent range, or take the whole slot and
+  return it later.
+- **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
+  wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
+  `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
