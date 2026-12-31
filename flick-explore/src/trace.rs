@@ -8,12 +8,13 @@
 //! The file says only what its writer, the adapter, put there: that all of it
 //! agrees says nothing of another run.
 
+mod decided;
 mod file;
 
 use std::collections::BTreeMap;
 
 use flick_ir::TypeRef;
-use flick_spec::{Channel, Decision, Machine, Reader, Term};
+use flick_spec::{Channel, Machine, Reader, Term};
 use serde::{Deserialize, Serialize};
 
 use crate::awaited::Awaited;
@@ -21,7 +22,7 @@ use crate::explored::Explored;
 use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence};
 use crate::steps::walk;
-use crate::value::{alike, refusal, refused, shown};
+use crate::value::shown;
 
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
 
@@ -73,10 +74,18 @@ pub struct Seen {
     pub sent: usize,
     /// The outcomes that came after the last one an attempt can have.
     pub late: usize,
+    /// The decisions that the program did not keep.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub undone: usize,
     /// The values that the adapter left out.
     pub redacted: usize,
     /// The attempts that no recorded outcome settled.
     pub open: Vec<String>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_none(count: &usize) -> bool {
+    *count == 0
 }
 
 /// A command of an accepted turn.
@@ -93,6 +102,8 @@ struct Checker<'m> {
     machine: &'m Machine,
     state: Term,
     view: Term,
+    /// The state that each turn left and what it shows, after those of the start.
+    past: Vec<(Term, Term)>,
     turn: usize,
     /// How many lines came before the end.
     lines: usize,
@@ -110,11 +121,14 @@ struct Checker<'m> {
 /// Decides every input of `trace` again, up to the first line that is not as
 /// the machine has it.
 pub fn check(machine: &Machine, trace: &Trace) -> Checked {
-    let view = machine.show(&machine.initial);
+    let state = machine.initial.clone();
+    let view = machine.show(&state);
+    let view = view.unwrap_or(Term::Record(Vec::new()));
     let mut checker = Checker {
         machine,
-        state: machine.initial.clone(),
-        view: view.unwrap_or(Term::Record(Vec::new())),
+        past: vec![(state.clone(), view.clone())],
+        state,
+        view,
         turn: 0,
         lines: 0,
         lost: matches!(trace.lines.last(), Some((_, Line::End { lines, .. })) if *lines >= trace.lines.len()),
@@ -232,6 +246,12 @@ impl Checker<'_> {
                 self.seen.late += 1;
                 Ok(())
             }
+            Line::Undone {
+                after,
+                input,
+                decided,
+                ..
+            } => self.undone(number, *after, input, decided),
             Line::Gap(why) => Err(Verdict::Incomplete {
                 line: number,
                 why: why.clone(),
@@ -332,23 +352,8 @@ impl Checker<'_> {
                 (Channel::Completion, outcome, Some(of))
             }
         };
-        let unsupported = |what: String| Verdict::Incomplete {
-            line,
-            why: format!("the machine cannot be read there: {what}"),
-        };
-        let rule = self.machine.rule(channel, &self.view, &value);
-        self.transition = rule.map(|rule| format!("{}+{}", rule.phase, rule.input));
-        let decision = self.machine.decide(channel, &self.state, &value);
-        let (answer, state, view) = match decision.map_err(|why| unsupported(why.what))? {
-            Decision::Accepted { state, commands } => {
-                let view = (self.machine.show(&state)).map_err(|why| unsupported(why.what))?;
-                (Answer::Accepted(commands), state, view)
-            }
-            Decision::Rejected(why) => {
-                let (state, view) = (self.state.clone(), self.view.clone());
-                (Answer::Rejected(why), state, view)
-            }
-        };
+        let before = (self.state.clone(), self.view.clone());
+        let (answer, state, view) = self.decide(line, channel, before, &value)?;
         self.seen.turns += 1;
         self.occurrences.push(Occurrence {
             channel,
@@ -359,30 +364,17 @@ impl Checker<'_> {
             answer: answer.clone(),
             inside: Vec::new(),
         });
-        match (&answer, decided) {
-            (
-                Answer::Accepted(expected),
-                Decided::Took {
-                    view: seen,
-                    commands,
-                },
-            ) => {
-                self.same(line, "the new state", seen, &self.machine.view, &view)?;
-                self.commands(line, commands, expected)?;
-            }
-            (Answer::Rejected(why), Decided::Refused(reason)) => {
-                self.seen.rejected += 1;
-                self.reason(line, reason, why)?;
-            }
-            (Answer::Rejected(why), Decided::Took { .. }) => {
-                let expected = format!("rejected as `{why}`");
-                return Err(self.differs(line, "the decision", "accepted", &expected));
-            }
-            (_, Decided::Refused(_)) => {
-                return Err(self.differs(line, "the decision", "rejected", "accepted"));
-            }
-            (Answer::Stale, Decided::Took { .. }) => unreachable!("no decision is stale"),
+        if matches!(
+            (&answer, decided),
+            (Answer::Rejected(_), Decided::Refused(_))
+        ) {
+            self.seen.rejected += 1;
         }
+        self.compare(line, &answer, &view, decided)?;
+        if let Answer::Accepted(commands) = &answer {
+            self.seen.commands += commands.len();
+        }
+        self.past.push((state.clone(), view.clone()));
         (self.state, self.view) = (state, view);
         if let Answer::Accepted(commands) = &answer {
             let own = of.map(|of| self.attempts[of]);
@@ -411,52 +403,6 @@ impl Checker<'_> {
             };
             self.asked.insert((self.turn, n), asked);
         }
-    }
-
-    /// Whether a recorded value is what the machine has there.
-    fn same(
-        &mut self,
-        line: usize,
-        what: &str,
-        said: &Said,
-        ty: &TypeRef,
-        expected: &Term,
-    ) -> Result<(), Verdict> {
-        match said {
-            Said::Redacted(_) => self.seen.redacted += 1,
-            Said::Shown(text)
-                if shown(self.machine, ty, text).is_some_and(|seen| alike(&seen, expected)) => {}
-            Said::Shown(text) => {
-                return Err(self.differs(line, what, text, &expected.to_string()));
-            }
-        }
-        Ok(())
-    }
-
-    fn reason(&mut self, line: usize, said: &Said, why: &Term) -> Result<(), Verdict> {
-        let Said::Shown(text) = said else {
-            self.seen.redacted += 1;
-            return Ok(());
-        };
-        let expected = refused(why);
-        if refusal(self.machine, text).as_ref() == Some(&expected) {
-            Ok(())
-        } else {
-            Err(self.differs(line, "the reason", text, &expected))
-        }
-    }
-
-    fn commands(&mut self, line: usize, said: &[Said], asked: &[Term]) -> Result<(), Verdict> {
-        if said.len() != asked.len() {
-            let [recorded, expected] = [said.len(), asked.len()].map(|n| n.to_string());
-            return Err(self.differs(line, "the number of commands", &recorded, &expected));
-        }
-        for (i, (said, asked)) in said.iter().zip(asked).enumerate() {
-            let what = format!("command {}", i + 1);
-            self.same(line, &what, said, &self.machine.command, asked)?;
-        }
-        self.seen.commands += asked.len();
-        Ok(())
     }
 
     fn sent(&mut self, line: usize, turn: usize, n: usize, name: &str) -> Result<(), Verdict> {

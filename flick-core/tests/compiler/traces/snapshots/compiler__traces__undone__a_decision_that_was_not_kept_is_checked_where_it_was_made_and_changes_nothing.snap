@@ -1,0 +1,28 @@
+---
+source: flick-core/tests/compiler/traces/undone.rs
+expression: found
+---
+the next writer was first
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open [], 1 undone
+the store failed, and then took it
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open [], 2 undone
+an outcome that comes again
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open [], 1 undone
+a refusal
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open [], 1 undone
+other commands
+  differs in line 6, turn 3, Sealed+Publish: the number of commands, not kept
+    recorded 1
+    expected 2
+decided on the state of another turn
+  differs in line 6, turn 4, Publishing+Publish: the decision, not kept
+    recorded accepted
+    expected rejected as `Unhandled`
+after a turn that is to come
+  incomplete at line 5: turn 4, on which it was decided, is not before it
+an input left out
+  incomplete at line 5: the input is left out: private
+runs a command of it
+  differs in line 6, turn 3, no rule: a command
+    recorded attempt a0 runs command 2 of turn 4
+    expected that turn asked for no such command

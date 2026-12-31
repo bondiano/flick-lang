@@ -168,7 +168,7 @@ impl<'a> Specs<'a> {
                         return Err(format!("the file is of no run: line {line}: {why}"));
                     }
                     first = Some(match &checked.verdict {
-                        Verdict::Differs(it) => review.reviewed.step_of(it.line),
+                        Verdict::Differs(it) => review.reviewed.differs_in(it.line),
                         _ => usize::MAX,
                     });
                     let evidence = checked.evidence(machine, adapter);
