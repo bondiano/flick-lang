@@ -10,6 +10,9 @@ valid argument, and `catch` to be used on a mode that can fail. Backend-declared
 adapter words (such as `this`, `variadic`, and `cancel signal` /
 `cancel context` on `flick/js` and `flick/go`, or custom words declared by
 another backend) are validated against the binding by that backend.
+A function that takes a `Range` or a `Writer` only borrows its elements: its
+row is the `mut u` of that loan and nothing else, and it has `retention call`
+and `reviewed` ([elements in place](../../ffi/#storage-mutation-borrowing-and-retention-at-the-boundary)).
 `foreign sync` and `foreign async` are words of before: without a mode word
 the signature tells how the host is called.
 

@@ -61,8 +61,9 @@ words (`arity`, `catch`, `retention`, `nullable`, `optional`, `reviewed`,
 `catch-lang-item`, `entries` of `value-abi-entry` with `conversion`
 (`none`/`copy`/`view`) and `direction` (`in`/`out`/`both`), `unsupported` of
 `value-abi-refusal`, `fallback-reason`, and `admits-copied-data`) lets each
-backend publish its versioned value-ABI table keyed by lang item and structural
-type constructor (`tuple`, `function`). The handshake (`validate_value_abi`)
+backend publish its versioned value-ABI table keyed by lang item, structural
+type constructor (`tuple`, `function`) and elements a host reaches in place
+(`range`, `writer`, `lease`). The handshake (`validate_value_abi`)
 rejects malformed semver versions, duplicate or unknown keys, and `"record"` /
 `"adt"` entries (records and ADTs have no stable layout across backends). The
 type checker validates every direct `foreign` declaration and selected `@native`

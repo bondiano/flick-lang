@@ -242,6 +242,9 @@ impl AbiCheck<'_, '_> {
             return;
         };
 
+        if self.check_bytes(ty, module, name, &args, direction, depth) {
+            return;
+        }
         if let Some(lang) = lang_of_con(module, name)
             && self.check_lang_item(ty, lang, &args, direction, depth)
         {

@@ -304,8 +304,9 @@ to a plain function pointer or a wasm `funcref`.
 ## Value ABI
 
 Each backend component may publish a versioned value-ABI table in its WIT
-descriptor (`descriptor.value-abi`), keyed by built-in lang item and structural
-type constructor (`tuple`, `function`). Each entry names the Flick type, host
+descriptor (`descriptor.value-abi`), keyed by built-in lang item, structural
+type constructor (`tuple`, `function`) and elements a host reaches in place
+(`range`, `writer`, `lease`). Each entry names the Flick type, host
 type, conversion (`none`, `copy`, or `view`), and permitted direction (`in`,
 `out`, or `both`), alongside the backend's opaque fallback type and host
 `catch` error type.
@@ -381,6 +382,9 @@ Rendered directly from the `flick/go` backend descriptor:
 | `bytes` | `Bytes` | `[]byte` | `copy` | `both` | Freshly copied Go `[]byte` slice; host mutations never alias immutable Flick `Bytes` |
 | `list` | `List a` | `[]T` | `copy` | `both` | Freshly copied Go slice `[]T` with recursive element conversion; host mutations never alias Flick `List` |
 | `option` | `Option a` | `*T or (T, bool)` | `copy` | `both` | Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption |
+| `range` | `Range u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read until the call returns; the slice has no room after them, so an append copies |
+| `writer` | `Writer u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts |
+| `lease` | `Lease t m n UInt8` | `[]byte or []byte, func()` | `view` | `in` | The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it |
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
@@ -463,7 +467,7 @@ order on encoding and canonicalize the decoded structural record.
 Ordinary immutable records always cross untrusted foreign calls as deep copies:
 a host mutation of the copy cannot change the Flick original. Mutable or
 atomic storage records cannot cross external foreign bindings unwrapped
-(`FLICK-F002`); use one of three explicit boundary contracts instead:
+(`FLICK-F002`); use one of these explicit boundary contracts instead:
 
 - **Snapshot copy:** pass an ordinary immutable record (or read incoming
   `JsValue` through `Js.snapshot` / `Js.snapshot_with`) when the host only
@@ -482,6 +486,16 @@ atomic storage records cannot cross external foreign bindings unwrapped
   forbids `Async` (`FLICK-F002`). On direct Go (`flick.go-ffi`) and C
   (`flick.c-ffi`) value-ABI bindings that cannot uphold Flick's storage
   representation, `Local` and `Owned` are refused with `FLICK-F013`.
+- **Elements in place (`Range u a`, `Writer u a`):** a foreign function that
+  takes a range of a [loan](../buffers/#ranges-in-place) borrows its elements
+  until it returns, and is the only host function the callback of a loan can
+  call. Its row is `mut u` and no other service or error, `u` is the region of
+  each range it takes, and it has `retention call` and
+  `reviewed "<fingerprint>"`. Its result and its other parameters have no
+  region, so nothing gives the loan back, and a callback among them has no row.
+  Anything else is `FLICK-F001`. Of the official backends only `flick/go` gives
+  a host [bytes in place](#bytes-in-place); the others refuse a range with
+  `FLICK-F013`.
 - **Callbacks and opaque handles:** direct non-`effect` external bindings
   reject suspending `Async` callbacks (use `Js.promise_callback` or
   `foreign effect`) and reject `retention owner` on callbacks using local
@@ -691,6 +705,70 @@ A panic is a defect unless handled by `catch`. Foreign metadata annotations
 `flickrt` runtime helpers (`OptVal`, `CatchForeign`, `CallMethod`, `WrapCallback`).
 The Go representation of values is not a stable interface yet: a Go file follows
 the compiler it is built with.
+
+### Bytes in place
+
+A direct binding gets the `UInt8` elements of a
+[range](../buffers/#ranges-in-place) or of a leased slot as a `[]byte` over
+the elements themselves, without a copy:
+
+```flick ignore bytes in place need the Go target
+# import Buffer exposing (RangeError)
+# import Buffer.Range exposing (Range)
+# import BufferPool exposing (Lease, Slot)
+# import UInt8
+#
+hex : Range u UInt8 ->{mut u} String
+foreign hex from "encoding/hex" "EncodeToString"
+  retention call
+  reviewed "go1.26"
+
+in_hex : Slot u n UInt8 ->{mut u} Result RangeError String
+let in_hex = BufferPool.lend _ 0 16 hex
+
+send : Lease t m n UInt8 ->{IO} Unit
+foreign send from "example.com/queue" "Send"
+  owned 0
+  retention call
+  reviewed "queue@1.2.0"
+```
+
+| Parameter | What Go gets | Until when |
+| - | - | - |
+| `Range u UInt8` or `Writer u UInt8` with `retention call` | `[]byte` | The call returns |
+| `Lease t m n UInt8` with `retention call` | `[]byte`, the whole slot | The call returns. The scope of the lease also waits for an `Async` call that was interrupted |
+| `Lease t m n UInt8` with `owned i` and `retention call` | `[]byte, func()`, the whole slot and what returns it | Go calls the function |
+
+- The slice is exactly the range and has no room after it, so an `append`
+  copies. An empty range is an empty slice, not `nil`.
+- Go cannot forbid a write to a `[]byte`. That the function writes only to the
+  bytes of a `Writer`, and that neither it nor a goroutine it starts uses the
+  bytes after the call, is what `reviewed` stands for. Nothing checks it.
+- A call whose `Writer` shares an element with another range of the same call
+  is a defect, and the Go function does not run.
+- A slot that Go takes with `owned` leaves its scope. The close of the scope
+  does not return it, any goroutine may call the function that does, and a
+  second call does nothing. The Go function must also call it when it fails or
+  is cancelled; after a panic nobody returns the slot. The bytes stay valid
+  after the arena closed, and keep the whole block of the arena in memory.
+- Only elements of type `UInt8` are bytes in place, and only as a parameter of
+  their own: a range inside a list or a record, and a range or a lease in a
+  result, is `FLICK-F013`. A loan has no error in its row, so its Go function
+  cannot return an `error`; one that borrows a lease can.
+- `Bytes` is always a copy. Pass it to Go code that keeps or changes what it
+  gets: `Bytes.from_list (List.map UInt8.to_int (Range.to_list range))` no
+  longer depends on the slot.
+
+A loan costs the same for any length: 416 bytes in 9 allocations for the
+callback and the range, none of them in the conversion to `[]byte`. A copy of
+4 KiB is one allocation of 4096 bytes, so for a few hundred bytes a copy that
+exists already is the cheaper argument.
+
+A Go file beside the module gets a `flickrt.Value` and asks for the bytes:
+`flickrt.LentBytes(loan)` for a range or a writer,
+`flickrt.ApartBytes(writer, others...)` for the check of shared elements,
+`flickrt.LeaseBytes(lease)` for a slot and `flickrt.LeaseRelease(lease)` to take
+it from its scope.
 
 ## The vm target
 

@@ -1,0 +1,156 @@
+// What keeps a foreign function with the row `mut u` from being a loan: each
+// missing part, and each way for region `u` to leave the call.
+module App.ByteLoansFail exposing (..)
+
+import Buffer.Range exposing (Range, Writer)
+import BufferPool exposing (Slot)
+import UInt8
+
+no_retention : Range u UInt8 ->{mut u} Int
+foreign no_retention from "./host.mjs" "sum"
+  reviewed "./host.mjs@1.0.0"
+
+unreviewed : Range u UInt8 ->{mut u} Int
+foreign unreviewed from "./host.mjs" "sum"
+  retention call
+
+kept_by_owner : Range u UInt8 ->{mut u} Int
+foreign kept_by_owner from "./host.mjs" "sum"
+  retention owner
+  reviewed "./host.mjs@1.0.0"
+
+handed_over : Range u UInt8 ->{mut u} Int
+foreign handed_over from "./host.mjs" "sum"
+  owned 0
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+no_range : Int ->{mut u} Int
+foreign no_range from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+a_slot : Slot u n UInt8 ->{mut u} Int
+foreign a_slot from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+other_region : Range v UInt8 ->{mut u} Int
+foreign other_region from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+two_regions : Range v UInt8 -> Writer u UInt8 ->{mut u} Unit
+foreign two_regions from "./host.mjs" "copy"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+nested : List (Range u UInt8) ->{mut u} Int
+foreign nested from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+nested_beside : Range u UInt8 -> Option (Writer u UInt8) ->{mut u} Int
+foreign nested_beside from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+type error Refused = Refused
+
+fails : Range u UInt8 ->{mut u; Refused} Int
+foreign fails from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+open_row : Range u UInt8 ->{mut u | r} Int
+foreign open_row from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+with_io : Range u UInt8 ->{IO, mut u} Int
+foreign with_io from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+never_runs : Range u UInt8 -> Range u UInt8
+foreign pure never_runs from "./host.mjs" "same"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+runs_later : Range u UInt8 ->{mut u} Int ->{mut u} Int
+foreign runs_later from "./host.mjs" "sum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+returned : Range u UInt8 ->{mut u} Range u UInt8
+foreign returned from "./host.mjs" "same"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+type alias Kept (u : Region) = { bytes : Range u UInt8; size : Int }
+
+in_a_record : Writer u UInt8 ->{mut u} Kept u
+foreign in_a_record from "./host.mjs" "keep"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+in_a_closure : Range u UInt8 ->{mut u} (Unit ->{mut u} Int)
+foreign in_a_closure from "./host.mjs" "later"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+in_a_list_of_closures : Range u UInt8 ->{mut u} List (Unit ->{mut u} Int)
+foreign in_a_list_of_closures from "./host.mjs" "later"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+in_an_error : Range u UInt8 ->{mut u} Result (Range u UInt8) Int
+foreign in_an_error from "./host.mjs" "check"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+callback_with_the_loan : Range u UInt8 -> (Unit ->{mut u} Int)^c ->{mut u} Int
+foreign callback_with_the_loan from "./host.mjs" "call"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+callback_with_a_row : Range u UInt8 -> (Int ->{IO} Int)^c ->{mut u} Int
+foreign callback_with_a_row from "./host.mjs" "call"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+callback_with_any_row : Range u UInt8 -> List (Int ->{r} Int) ->{mut u} Int
+foreign callback_with_any_row from "./host.mjs" "call"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+callback_over_the_loan : Range u UInt8 -> (Range u UInt8 -> Int) ->{mut u} Int
+foreign callback_over_the_loan from "./host.mjs" "call"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+//~ FLICK-F001 @10:1-11:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F002 @10:1-11:30 may hold the capabilities of a scope
+//~ FLICK-F001 @14:1-15:17 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @18:1-20:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @23:1-26:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @29:1-31:30 cannot be Sync
+//~ FLICK-F001 @34:1-36:30 cannot be Sync
+//~ FLICK-F001 @39:1-41:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @44:1-46:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @49:1-51:30 cannot be Sync
+//~ FLICK-F001 @54:1-56:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @61:1-63:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @66:1-68:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @71:1-73:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @76:1-78:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @81:1-83:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @86:1-88:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @93:1-95:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @98:1-100:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @103:1-105:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @108:1-110:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @113:1-115:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @118:1-120:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @123:1-125:30 only borrows the elements of a `Range u` or `Writer u`
+//~ FLICK-F001 @128:1-130:30 only borrows the elements of a `Range u` or `Writer u`
