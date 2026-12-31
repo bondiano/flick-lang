@@ -52,7 +52,7 @@ fn a_file_that_somebody_may_write_is_refused() {
 #[cfg(unix)]
 #[test]
 fn a_file_that_lost_its_end_is_an_error() {
-    let path = file("shorter", &[7; 20_000]);
+    let path = file("shorter", &vec![7; 20_000]);
     let map = MappedFile::open(&path).expect("map");
     writable(&path).set_len(100).expect("truncate");
     // even for bytes that are still there, since the file is another one now

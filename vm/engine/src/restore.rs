@@ -63,7 +63,7 @@ impl Tables {
     }
 
     /// Verifies the program as [`Self::restore`] does, with the bodies left on
-    /// `shelf`: it reads one at a time and keeps none. A body stays there until a
+    /// `store`: it reads one at a time and keeps none. A body stays there until a
     /// run first calls its function, but those under a `@no_alloc` promise come
     /// into memory now. `returns` says how many values each function returns.
     ///
@@ -72,14 +72,14 @@ impl Tables {
     pub fn restore_on(
         mut self,
         returns: Vec<usize>,
-        shelf: &Arc<dyn Shelf>,
+        store: &Arc<dyn Shelf>,
     ) -> Result<Prepared, BytecodeVerifyError> {
         let signatures = mem::take(&mut self.signatures);
         if returns.len() != signatures.len() {
             return Err(BytecodeVerifyError::module("functions without a signature"));
         }
         let functions = signatures.into_iter().zip(returns).collect();
-        self.complete(Functions::shelved(functions, shelf))
+        self.complete(Functions::shelved(functions, store))
     }
 
     fn complete(self, functions: Functions) -> Result<Prepared, BytecodeVerifyError> {

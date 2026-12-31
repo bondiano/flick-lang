@@ -16,7 +16,7 @@
 //! any pointer width.
 
 use std::iter;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::path::Path;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use flick_core::ir::memory::{MemorySpan, Name};
 use flick_vm_engine::BytecodeVerifyError;
 use flick_vm_engine::functions::{Body, Shelf, Signature};
 use flick_vm_engine::restore::Tables;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_map::MappedFile;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -265,7 +265,7 @@ impl PreparedImage {
     /// # Errors
     /// When the file cannot be mapped or is no whole prepared image of this
     /// compiler.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub fn map(path: &Path) -> Result<Self, ImageError> {
         let file = MappedFile::open(path).map_err(|err| ImageError::Vm(err.to_string()))?;
         Self::open(Arc::new(file))

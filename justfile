@@ -254,6 +254,7 @@ feature-check-core:
 
 feature-check-vm:
     cargo clippy -p flick-vm-alloc --all-targets -- -D warnings
+    cargo clippy -p flick-vm-map --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --features wasmtime -- -D warnings

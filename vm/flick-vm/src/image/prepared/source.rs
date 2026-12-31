@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_map::MappedFile;
 
 use crate::image::ImageError;
@@ -59,7 +59,7 @@ impl<S: ImageSource + ?Sized> ImageSource for Arc<S> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 impl ImageSource for MappedFile {
     fn len(&self) -> usize {
         self.len()

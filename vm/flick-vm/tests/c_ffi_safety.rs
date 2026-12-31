@@ -100,6 +100,7 @@ fn contains_unsafe_keyword_token(code_only: &str) -> bool {
 
 const VM_CRATES: &[&str] = &[
     "alloc",
+    "map",
     "heap",
     "core",
     "stdlib",
@@ -113,6 +114,7 @@ const VM_CRATES: &[&str] = &[
 /// The audited files that may use `unsafe`.
 const UNSAFE_FILES: &[&str] = &[
     "alloc/src/system.rs",
+    "map/src/mapped.rs",
     "heap/src/reserve.rs",
     "host/src/ffi/raw.rs",
 ];

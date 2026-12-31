@@ -25,6 +25,7 @@ facade (`flick-vm`).
 ```text
 flick-scalar (../flick-scalar: no_std, no dependencies, verified with Aeneas)
 flick-vm-alloc (no dependencies, wasm32-clean; unsafe strictly in system.rs)
+flick-vm-map (non-wasm32; unsafe strictly in mapped.rs)
 flick-vm-heap (wasm32-clean without `pinned`; unsafe strictly in reserve.rs)
   ▲
 flick-vm-core (forbid(unsafe_code), wasm32-clean)
@@ -50,6 +51,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   the bytes a process has. The `flick-vm` binary installs it, and only a run
   with `FLICK_MEMORY` starts the count (`memory_log.rs` of the facade). `unsafe`
   stays in `src/system.rs`, its `GlobalAlloc`.
+- `map/` (`flick-vm-map`) — `MappedFile`, a read-only mapping of a prepared
+  image for `flick-vm run --mapped`. Its bytes can change, so it gives only
+  copies and never a reference. `unsafe` stays in `src/mapped.rs`.
 - `heap/` (`flick-vm-heap`) — the word buffer of the flat heap (`HeapWords`):
   a `Vec` that `pin()` moves once into reserved address space, after which
   growth never moves a word (`pinned` feature, 64-bit Unix and Windows).
@@ -144,6 +148,8 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     verifiers. `image/prepared/` is the `.fvb` format of bytecode: a change of
     an instruction or a table changes its version (`layout.rs`), and what
     follows from the code is derived in `engine/src/restore.rs`, never read.
+    A mapped image leaves code on a `Shelf` (`engine/src/functions.rs`): what
+    runs at a start asks `Functions::look`, since an index keeps the function.
   - `src/plugins/` (`vm-plugins` feature) — `flick:vm-plugin@0.1.0` component
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
@@ -193,12 +199,13 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 ## Rules
 
 - Keep every `.rs` file across all VM crates
-  (`vm/{alloc,heap,core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
+  (`vm/{alloc,map,heap,core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
   (`flick-vm/tests/c_ffi_safety.rs` enforces this); split at coherent module
   boundaries rather than growing monolithic files.
 - Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,kernel,reference,engine,flick-vm}`.
   Isolate all `unsafe` strictly to `vm/host/src/ffi/raw.rs`,
-  `vm/heap/src/reserve.rs` and `vm/alloc/src/system.rs`, each block with an adjacent `// SAFETY:` comment
+  `vm/heap/src/reserve.rs`, `vm/alloc/src/system.rs` and
+  `vm/map/src/mapped.rs`, each block with an adjacent `// SAFETY:` comment
   (`flick-vm/tests/c_ffi_safety.rs` enforces this). In `vm/c/`, keep an adjacent
   `// SAFETY:` comment on every `unsafe` block, wrap every
   `#[unsafe(no_mangle)] pub extern "C" fn` in `catch_unwind` (`ffi_status`,

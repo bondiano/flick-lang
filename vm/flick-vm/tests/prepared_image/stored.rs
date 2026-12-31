@@ -94,19 +94,12 @@ let main =
 fn a_run_reads_only_the_functions_that_it_calls() {
     let file = file_of(TWO_WAYS);
     let image = open(&file);
-    let names = |code: usize| {
-        let bytecode = image.bytecode();
-        (bytecode.functions.params(code)).map(<[usize]>::len)
-    };
-    let count = (0..).take_while(|&code| names(code).is_some()).count();
-    let is_unread = || {
-        image
-            .bytecode()
-            .functions
-            .in_memory()
-            .all(|it| it.is_none())
-    };
-    assert!(is_unread(), "a start keeps no code");
+    let functions = &image.bytecode().functions;
+    assert!(
+        functions.in_memory().all(|it| it.is_none()),
+        "a start keeps no code"
+    );
+    let count = functions.len();
     file.take_reads();
     let (value, _) = run_prepared(image.clone(), false, &sandbox(None));
     assert_eq!(value, "\"small\"");

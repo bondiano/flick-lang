@@ -17,7 +17,7 @@ mod cli {
     use std::path::Path;
     use std::process::ExitCode;
 
-    use flick_vm::image::{PreparedImage, VmImage};
+    use flick_vm::image::{ImageError, PreparedImage, VmImage};
     use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
@@ -125,6 +125,18 @@ Options for `run`:
                     .map(|value| (name, Some(value)))
             }
         })
+    }
+
+    /// The prepared image in `file`, whose code stays there.
+    #[cfg(feature = "native-host")]
+    fn map_image(file: &Path) -> Result<PreparedImage, ImageError> {
+        PreparedImage::map(file)
+    }
+
+    #[cfg(not(feature = "native-host"))]
+    fn map_image(_: &Path) -> Result<PreparedImage, ImageError> {
+        let why = "this build of the VM cannot map a file";
+        Err(ImageError::Vm(why.to_owned()))
     }
 
     #[expect(
@@ -303,7 +315,7 @@ Options for `run`:
         });
         if is_mapped || PreparedImage::is_one(&bytes) {
             let read = if is_mapped {
-                PreparedImage::map(file)
+                map_image(file)
             } else {
                 PreparedImage::decode(&bytes)
             };
