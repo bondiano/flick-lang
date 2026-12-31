@@ -77,12 +77,12 @@ let write i value = mut {
   | None -> -1
   | Some b ->
     let alias = b
-    let before = LocalBuffer.freeze b
+    let before = LocalBuffer.to_list b
     let ok =
       match Buffer.fin four i with
       | Some index -> LocalBuffer.write alias index value
       | None -> LocalBuffer.set alias i value
-    let snapshot = LocalBuffer.freeze b
+    let snapshot = LocalBuffer.to_list b
     let used = LocalBuffer.length alias
     let changed = overwrite b
     let digits =

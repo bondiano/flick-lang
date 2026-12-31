@@ -270,7 +270,32 @@ let join left right =
   else
     Err (NonAdjacent, a, b)
 
-/// Consumes `arr` and returns its elements in `[start, end)` order.
+/// The elements `arr` has now, which nothing changes any more, and the handle.
+/// The list is a copy.
+snapshot : DeepImmutable a => OwnedArray a ->{State} (List a, OwnedArray a)
+let snapshot arr = borrow arr raw_slice_to_list
+
+/// Another array with the elements of `arr`, with storage and an owner of its
+/// own, and the handle. An array of `Owned` elements has no clone: each of them
+/// has one owner.
+clone : DeepImmutable a => OwnedArray a ->{State} (OwnedArray a, OwnedArray a)
+let clone arr =
+  let (xs, arr) = snapshot arr
+  (raw_from_list xs, arr)
+
+/// Consumes `arr` and returns its elements in `[start, end)` order as contents
+/// nothing changes any more: the owner is gone and the elements are immutable.
+/// It says nothing about whether the storage is copied.
+freeze : DeepImmutable a => OwnedArray a ->{State} List a
+let freeze arr = raw_into_list arr
+
+/// An array with the elements of `xs` and storage of its own, so no write to it
+/// reaches `xs`.
+thaw : DeepImmutable a => List a ->{Alloc} OwnedArray a
+let thaw xs = raw_from_list xs
+
+/// Consumes `arr` and returns its elements in `[start, end)` order. The list may
+/// hold `Owned` elements, which `freeze` does not admit.
 into_list : forall (affine a). OwnedArray a ->{State} List a
 let into_list arr = raw_into_list arr
 
