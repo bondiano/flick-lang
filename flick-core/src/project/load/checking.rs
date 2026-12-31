@@ -259,6 +259,13 @@ impl ModuleCache {
             .collect()
     }
 
+    /// The parse kept for the module at `path`.
+    #[cfg(all(test, feature = "ide", feature = "native-project"))]
+    pub(super) fn parse_of(&self, path: &str) -> Option<Arc<Tree>> {
+        let (.., (tree, _)) = self.parses.get(Path::new(path))?;
+        Some(Arc::clone(tree))
+    }
+
     /// The parse kept of `path`, if it is of this file, text, and head
     /// catalog; of a store, the outline that the project at `root` has of the
     /// text.

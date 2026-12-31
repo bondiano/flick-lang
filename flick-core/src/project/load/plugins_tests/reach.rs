@@ -17,6 +17,8 @@ use crate::plugin::reach::Outside;
 use crate::project::Host;
 use crate::project::config::Grants;
 use crate::project::load::compile;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+use crate::project::load::{Mode, ModuleCache, run};
 use crate::source::SourceMap;
 
 /// Files in memory and one variable, `TOKEN`; no snapshot answers.
@@ -142,6 +144,80 @@ fn a_granted_file_is_read_and_a_change_to_it_expands_again() {
     let (ir, found) = built(&host, reads(&["notes"]));
     assert!(found.is_empty(), "{found:?}");
     assert!(ir.contains("\"second\""), "{ir}");
+}
+
+/// The text, the parse of it and what a plugin makes of its blocks are three
+/// things: an edit runs again what depends on it, and no more.
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[test]
+fn an_editor_parses_for_a_text_and_expands_for_what_a_block_reads() {
+    const PATH: &str = "/p/src/App/Main.fl";
+    let world = Arc::new(World::default());
+    let host = reaching("read_file \"notes/a.txt\" {}", &world);
+    let text = host.files.borrow()[Path::new(PATH)].clone();
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    let said = |cache: Option<&mut ModuleCache>| {
+        let mut sources = SourceMap::default();
+        let mut project = library(&mut sources);
+        project
+            .config
+            .plugins
+            .insert("pairs".into(), reads(&["notes"]));
+        let (roots, mode) = (roots(), Mode::Analyze);
+        let output = run(
+            &host,
+            &mut sources,
+            Some(&project),
+            &roots,
+            mode,
+            cache,
+            None,
+        );
+        let shown: Vec<_> = (output.diagnostics.iter())
+            .map(|d| show(&sources, d))
+            .collect();
+        let main = output.analyzed.first().expect("the module");
+        let code = main.expansion.as_ref().map(|made| made.text.clone());
+        (shown, code.expect("the code"), main.interface.clone())
+    };
+    // each step: how often the plugin expands, whether the text is parsed,
+    // and which of what the check reads of the module are others
+    let mut step = |expands: usize, parses: bool, renewed: &[&str]| {
+        let (before, parse) = (host.calls().1, cache.parse_of(PATH));
+        let kept = said(Some(&mut cache));
+        assert_eq!(host.calls().1 - before, expands);
+        let same = (parse.zip(cache.parse_of(PATH))).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b));
+        assert_eq!(same, !parses);
+        let report = cache.report().expect("a report");
+        let asked: Vec<&str> = (report.renewed.iter())
+            .filter(|renewed| renewed.question.of == "App.Main" && renewed.because.is_none())
+            .map(|renewed| &*renewed.question.query)
+            .collect();
+        assert_eq!(asked, renewed);
+        // the host keeps what a plugin gave, which a clean run is not to see
+        let saved = host
+            .store
+            .as_ref()
+            .map(|store| store.replace(HashMap::new()));
+        assert_eq!(kept, said(None));
+        if let (Some(store), Some(saved)) = (&host.store, saved) {
+            store.replace(saved);
+        }
+        assert_eq!(kept.0, [""; 0]);
+        kept.1
+    };
+    assert!(step(1, true, &[]).contains("\"refused: "));
+    world.write("/p/notes/a.txt", "first");
+    assert!(step(1, false, &["shape"]).contains("\"first\""));
+    assert!(step(0, false, &[]).contains("\"first\""));
+    world.write("/p/notes/a.txt", "second");
+    assert!(step(1, false, &["shape"]).contains("\"second\""));
+    // a line of space before the block moves it, and its plugin gives the same
+    host.write(PATH, &text.replace("\nnote :", "\n\nnote :"));
+    assert!(step(0, true, &["shape", "source"]).contains("\"second\""));
+    world.files.lock().expect("files").clear();
+    assert!(step(1, false, &["shape"]).contains("\"refused: "));
 }
 
 #[test]

@@ -361,6 +361,10 @@ include!("checking_tests_ported_package.rs");
 #[cfg(feature = "ide")]
 include!("checking_tests_support.rs");
 
+#[cfg(all(feature = "contracts", feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_evidence.rs"]
+mod evidence;
+
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_histories.rs"]
 mod histories;
