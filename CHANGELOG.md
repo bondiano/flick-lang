@@ -31,6 +31,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - A project with a warning is cached like any other. Before, one warning made
   every `flick build` and `flick test` compile again and every `flick check`
   check that module again. The cached run says the same warnings.
+- Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
+  `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
+  another mutable buffer. `OwnedArray.freeze` takes the only owner.
+  `Buffer.Local.freeze` took none and is `Buffer.Local.to_list` now.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
