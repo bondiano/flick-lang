@@ -16,7 +16,9 @@ use crate::iface::{Interface, MachineModel, Namespace};
 use crate::ir::builtins::builtin_module_of;
 use crate::ir::identity::{CodeRef, ValueId, closed_code};
 use crate::source::FileId;
-use crate::types::{NativeOverrideEnv, builtin_sources, builtins_of};
+#[cfg(feature = "ide")]
+use crate::types::builtins_of;
+use crate::types::{NativeOverrideEnv, builtin_sources};
 use crate::world::PerWorld;
 
 /// A value that a package marks with a label, as a `machine` block gives one.
@@ -135,6 +137,7 @@ impl<'a> Descriptions<'a> {
     }
 
     /// Whether code outside the module may name the constructors of its type.
+    #[cfg(feature = "ide")]
     pub(super) fn shows(&self, module: &str, ty: &str) -> bool {
         let own = self.modules.iter().find(|m| m.ir.name == module);
         let own = own.map(|m| &m.interface);
