@@ -13,7 +13,7 @@ pub use js::{ModuleFormat, js_with_format};
 pub use js::{collect_adapter_stubs, js, relative};
 #[cfg(feature = "release-opt")]
 pub use js::{
-    collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for, program_layouts,
+    collect_sync_calls, direct_methods, exported_worker, exported_worker_for, program_layouts,
 };
 #[cfg(feature = "component")]
 pub use lexical::js_parts_with_format;
@@ -32,8 +32,9 @@ use flick_ir::{Module, TypeDecl};
 /// All type declarations across a program, indexed by `(module_name, type_name)`.
 pub type TypeDecls<'a> = HashMap<(&'a str, &'a str), &'a TypeDecl>;
 
-/// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`.
-pub type SyncForeigns = HashMap<(String, String), (usize, usize)>;
+/// The dictionaries and arity of the functions, by module and name, whose full
+/// call at a Sync stage gives its value at once.
+pub type SyncCalls = HashMap<(String, String), (usize, usize)>;
 
 /// Collects every type declaration across `modules` for closed-type codegen.
 pub fn collect_type_decls(modules: &[Module]) -> TypeDecls<'_> {
@@ -125,7 +126,7 @@ pub struct Options<'a> {
     pub types: Option<&'a TypeDecls<'a>>,
     /// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`
     /// that return plain values directly on `rt` without yielding.
-    pub sync_foreigns: Option<&'a SyncForeigns>,
+    pub sync_calls: Option<&'a SyncCalls>,
 }
 
 #[cfg(feature = "release-opt")]

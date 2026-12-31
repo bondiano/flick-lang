@@ -1,32 +1,78 @@
-//! Direct bounds-checked `match` lowering for `List.get` and `String.code_at`
-//! in JS release builds.
+//! Direct bounds-checked `match` lowering for `List.get`, `String.code_at` and
+//! `Local.Array.get_option` in JS release builds.
 
 use flick_ir::Lit;
 use flick_pretty::docvec;
 
 use super::Gen;
-use super::call::{DirectGet, direct_get_call};
+use super::call::pure_call_parts;
 use super::doc::{After, Before, Head, Js, Stmt, block_js};
 use super::names;
 use crate::codegen::Known;
-use crate::ir::{Arm, Expr, Pat};
+use crate::ir::{Arm, Expr, ExprKind, Pat};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Indexed {
+    List,
+    StringCode,
+    /// Its elements change: a read stays before every later write.
+    Array,
+}
+
+/// A read of the element `idx` of `src`, if it has one.
+#[derive(Clone, Copy)]
+pub(super) struct DirectGet<'e> {
+    pub(super) of: Indexed,
+    pub(super) idx: &'e Expr,
+    pub(super) src: &'e Expr,
+    /// Whether `src` is evaluated before `idx`.
+    pub(super) src_first: bool,
+}
+
+pub(super) fn direct_get_call<'e>(e: &'e Expr, lang: &Known<'_>) -> Option<DirectGet<'e>> {
+    if let (head, spine) = e.spine()
+        && let (ExprKind::Global { module, name, .. }, [(src, _), (idx, _)]) =
+            (&head.kind, spine.as_slice())
+        && module == "Local.Array"
+        && name == "get_option"
+        && lang.builtin(module)
+    {
+        return Some(DirectGet {
+            of: Indexed::Array,
+            idx,
+            src,
+            src_first: true,
+        });
+    }
+    let (head, args, src_first) = pure_call_parts(e, lang)?;
+    let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
+        return None;
+    };
+    let of = match (module.as_str(), name.as_str()) {
+        ("List.Core" | "List", "at") => Indexed::List,
+        ("String", "char_code_at") => Indexed::StringCode,
+        _ => return None,
+    };
+    Some(DirectGet {
+        of,
+        idx,
+        src,
+        src_first,
+    })
+}
 
 impl<'d> Gen<'_, 'd> {
     fn eval_direct_get_parts(&mut self, get: DirectGet<'_>) -> (Js<'d>, Js<'d>, bool) {
-        let (idx_e, src_e, piped, is_string) = match get {
-            DirectGet::List { idx, src, piped } => (idx, src, piped, false),
-            DirectGet::StringCode { idx, src, piped } => (idx, src, piped, true),
-        };
-        let (idx_js, src_js) = if piped {
-            let v = self.ordered_spilled(&[src_e, idx_e]);
+        let (idx_js, src_js) = if get.src_first {
+            let v = self.ordered_spilled(&[get.src, get.idx]);
             (v[1], v[0])
         } else {
-            let v = self.ordered(&[idx_e, src_e]);
+            let v = self.ordered(&[get.idx, get.src]);
             (v[0], v[1])
         };
         let i = self.spill(idx_js);
         let s = self.spill(src_js);
-        (i, s, is_string)
+        (i, s, get.of == Indexed::StringCode)
     }
 
     fn direct_get_cond_and_read(&self, i: Js<'d>, s: Js<'d>, is_string: bool) -> (Js<'d>, Js<'d>) {

@@ -1,10 +1,10 @@
-//! Tail calls, as every backend finds them: the full pure calls in tail
+//! Tail calls, as every backend finds them: the full calls in tail
 //! position of a function of itself or of the members of its group, and the
 //! groups of top-level functions that call each other in tail position. A
 //! backend makes them jumps, so recursion through them needs no stack.
 
 use flick_ir::Dict;
-use flick_ir::{BinOp, Expr, ExprKind, Item, ItemKind, Param, Pat, Stage};
+use flick_ir::{BinOp, Expr, ExprKind, Item, ItemKind, Param, Pat, Stage, StorageOp};
 
 /// A function a tail call may jump to: its name and the dictionaries of its
 /// constraints, by the names `Dict::Given` gives them, which a call passes
@@ -24,11 +24,29 @@ pub enum Callee {
 /// Which calls a backend can jump for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Calls {
-    /// Pure calls only: a runtime call of the JS target runs in a generator.
-    Pure,
-    /// Runtime and Sync calls too, whose last stage is a direct call, as on
-    /// the go target.
+    /// Pure and Sync calls only: a runtime call of the Effect adapter runs
+    /// in a generator.
+    Sync,
+    /// Runtime calls too, whose last stage is a direct call, as on the go
+    /// target.
     Direct,
+}
+
+impl Calls {
+    fn last(self, stage: Stage) -> bool {
+        self == Self::Direct || stage != Stage::Runtime
+    }
+}
+
+/// The body of a function without the region of the caller it works on, which
+/// leaves nothing to do after a tail call.
+pub fn in_region(body: &Expr) -> &Expr {
+    match &body.kind {
+        ExprKind::Storage(storage) if matches!(storage.op, StorageOp::RegionParam { .. }) => {
+            &storage.operands[0]
+        }
+        _ => body,
+    }
 }
 
 /// The target of the top-level function `name` of `module`.
@@ -40,7 +58,7 @@ pub fn target(module: &str, name: &str) -> Target {
 }
 
 /// The parameters and body of a top-level function without dictionaries
-/// whose stages are pure, but for the last one with `Calls::Direct`.
+/// whose stages before the last are pure.
 pub fn function(item: &Item, calls: Calls) -> Option<(&str, &[Param], &Expr)> {
     match &item.kind {
         ItemKind::Value {
@@ -52,18 +70,16 @@ pub fn function(item: &Item, calls: Calls) -> Option<(&str, &[Param], &Expr)> {
                     ..
                 },
             ..
-        } if dicts.is_empty() && jumpable(params, calls) => Some((name, params, body)),
+        } if dicts.is_empty() && jumpable(params, calls) => Some((name, params, in_region(body))),
         _ => None,
     }
 }
 
 /// Whether a function of `params` can loop on its tail calls.
 pub fn jumpable(params: &[Param], calls: Calls) -> bool {
-    let before_last = &params[..params.len().saturating_sub(1)];
-    match calls {
-        Calls::Pure => params.iter().all(|p| p.stage == Stage::Pure),
-        Calls::Direct => before_last.iter().all(|p| p.stage == Stage::Pure),
-    }
+    params.split_last().is_none_or(|(last, before)| {
+        calls.last(last.stage) && before.iter().all(|p| p.stage == Stage::Pure)
+    })
 }
 
 /// A top-level function a tail call may jump to: its name, parameters and
@@ -184,8 +200,8 @@ impl Scc<'_> {
     }
 }
 
-/// The member a full call of one of `members` calls, and its arguments:
-/// a pure one, or with `Calls::Direct` one whose last stage may run.
+/// The member a full call of one of `members` calls, and its arguments. Only
+/// the last stage of the call may be other than pure.
 pub fn self_call<'e>(
     e: &'e Expr,
     members: &[(Target, usize)],
@@ -195,7 +211,7 @@ pub fn self_call<'e>(
     let mut args = Vec::with_capacity(spine.len());
     for (i, &(arg, stage)) in spine.iter().enumerate() {
         // the type of the callee fixes the stage of a full call's last arrow
-        let last = i + 1 == spine.len() && calls == Calls::Direct;
+        let last = i + 1 == spine.len() && calls.last(stage);
         if stage != Stage::Pure && !last {
             return None;
         }

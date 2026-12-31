@@ -47,7 +47,7 @@ fn emit(text: &str, release: bool, labels: Labels, typescript: bool) -> super::O
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options)
 }
@@ -78,7 +78,7 @@ fn on_rt_with_bridge(text: &str, effect_bridge: EffectBridge) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }

@@ -246,9 +246,20 @@ self call that passes exactly its own class dictionaries. A recursive call
 with different dictionaries remains a call; this is not a general promise
 to eliminate every recursive call.
 
-A pure loop is synchronous: stack safety does not make a long computation
-cooperative or cancellable. Runtime recursion instead runs through Effect
-steps, preserving scheduling and interruption.
+A function over local state, whose last stage is `->{mut s}`, returns its
+value at once too, so its tail call to itself is a loop on both targets:
+
+```flick
+squares : Local.Array.Array s Int -> Int ->{mut s} Int
+let squares xs i =
+  if Local.Array.try_set xs i (i * i) then squares xs (i + 1) else i
+```
+
+A typed error in that stage makes it runtime recursion again.
+
+A pure loop is synchronous, and so is one over local state: stack safety does
+not make a long computation cooperative or cancellable. Runtime recursion
+instead runs through Effect steps, preserving scheduling and interruption.
 
 
 ## Services
@@ -1027,10 +1038,24 @@ JS cannot tell the element types apart at run time, so in release the worker
 `name$n` of a function that makes arrays of one of its type parameters takes
 one argument more, the typed array for it: `make$2(n, 0, Uint8Array)`. A
 caller of any type passes on its own, and a call without the argument, as
-through the curried function, makes an ordinary array. V8 reads and writes the
-two at about the same speed up to four kinds of array in one program. With
-more, the shared code of `Local.Array` sees too many kinds: a read can take
-1.5 times as long and a write four times.
+through the curried function, makes an ordinary array.
+
+A release build reads and writes at the call itself: a full call of
+`Local.Array.{length, get, get_option, set, try_set}` or of
+`BufferPool.{read, write}` becomes the check of the index and the access
+`a[i]`, and only an index outside the array reaches the function, which fails
+as in a debug build. So each access sees the one kind of array its own code
+works on: a program with six kinds reads an element in about 1 ns, where the
+shared functions took 7 to 15. A function marked `@optimize(size)` keeps the
+calls, and so does an access written as a pipe.
+
+The storage of an arena or a pool is one `ArrayBuffer` on JS. Each type of
+element has one typed array over the whole of it, made at the first use, and a
+buffer or a slot is that array with the index of its first element and its
+length. A lease is a new object for each loan. Its return, or the close of the
+owner, takes the array away from it, so an old lease reads nothing of the next
+holder. When the arena closes, all its buffers and leases let go of the block;
+the garbage collector takes it back when it runs, not at that moment.
 
 A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs

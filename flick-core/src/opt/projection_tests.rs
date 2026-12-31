@@ -222,7 +222,7 @@ fn with_lib_edited(lib: &str, app: &str, edit: impl FnOnce(&mut Module)) -> Stri
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }

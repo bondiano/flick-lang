@@ -1,6 +1,7 @@
 // A scoped storage owner and nonowning indexed views. Host mirrors clear
 // their strong storage edges deterministically; counted reclamation is
 // checked independently by flick-model, not by host garbage collection.
+import { item } from "../internal.ts";
 import { err, none, ok, type Option, type Result, some } from "./data.ts";
 
 export class Arena {
@@ -53,15 +54,47 @@ export const arenaGet = (value: ArenaValue): unknown => value.read();
 export const SLOT_BYTES = 16;
 // An ArrayBuffer starts on at least an 8-byte boundary.
 const BASE_ALIGNMENT = 8;
-// Element codes of `Arena.Element`: u8 u16 u32 i32 i64 f32 f64.
-export const WIDTHS = [1, 2, 4, 4, 8, 4, 8];
+
+/** One view of the whole block of an arena, for all its elements of a type. */
+export type Items = Uint8Array | Uint16Array | Uint32Array | Int32Array | BigInt64Array | Float32Array | Float64Array;
+// By the element codes of `Arena.Element`: u8 u16 u32 i32 i64 f32 f64.
+const VIEWS = [Uint8Array, Uint16Array, Uint32Array, Int32Array, BigInt64Array, Float32Array, Float64Array];
+
+/** The width of the elements of `spec` and the alignment it asks for, if they are valid. */
+export const layoutOf = (spec: number): { readonly width: number; readonly align: number } | undefined => {
+  const align = Math.floor(spec / 8);
+  const width = VIEWS[spec % 8]?.BYTES_PER_ELEMENT;
+  return width === undefined || align < width || (align & (align - 1)) !== 0 ? undefined : { width, align };
+};
+
+const wide = (value: unknown): bigint => {
+  if (typeof value !== "bigint") throw new TypeError("an arena element of 64 bits is a bigint");
+  return value;
+};
+const narrow = (value: unknown): number => {
+  if (typeof value !== "number") throw new TypeError("an arena element is a number");
+  return value;
+};
+
+/** Sets the elements `from` until `to` of `items`, each to `value`. */
+export const fillItems = (items: Items, value: unknown, from: number, to: number): void => {
+  if (items instanceof BigInt64Array) items.fill(wide(value), from, to);
+  else items.fill(narrow(value), from, to);
+};
+
+/** What an arena takes its block from when it closes. */
+export interface Placed {
+  retire(): void;
+}
 
 /**
  * An arena whose requests draw from one block reserved at creation. A refused
  * request changes nothing: not the block, the slots or the remaining budget.
  */
 export class PlacedArena extends Arena {
-  #block: DataView | undefined;
+  #block: ArrayBuffer | undefined;
+  readonly #views: Array<Items | undefined> = [];
+  #placed: Array<Placed> = [];
   readonly budget: number;
   /** The end of the payload in the block, padding included. */
   offset = 0;
@@ -69,12 +102,17 @@ export class PlacedArena extends Arena {
 
   constructor(block: ArrayBuffer) {
     super();
-    this.#block = new DataView(block);
+    this.#block = block;
     this.budget = block.byteLength;
   }
 
   get remaining(): number {
     return this.budget - this.offset - SLOT_BYTES * this.requests;
+  }
+
+  /** The first byte at or after the payload that is a multiple of `align`. */
+  start(align: number): number {
+    return this.offset + ((align - (this.offset % align)) % align);
   }
 
   place(value: unknown): Result<ArenaValue, unknown> {
@@ -85,78 +123,70 @@ export class PlacedArena extends Arena {
   }
 
   buffer(spec: number, count: number, fill: unknown): Option<ArenaBuffer> {
-    const align = Math.floor(spec / 8);
-    const code = spec % 8;
-    const width = WIDTHS[code];
-    if (width === undefined || align < width || (align & (align - 1)) !== 0 || !Number.isSafeInteger(count) || count < 0) return none;
-    const start = this.offset + ((align - (this.offset % align)) % align);
-    const bytes = count * width;
+    const layout = layoutOf(spec);
+    if (layout === undefined || !Number.isSafeInteger(count) || count < 0) return none;
+    const start = this.start(layout.align);
+    const bytes = count * layout.width;
     if (start - this.offset + bytes + SLOT_BYTES > this.remaining) return none;
+    const items = this.view(spec);
+    const first = start / layout.width;
+    fillItems(items, fill, first, first + count);
     this.offset = start + bytes;
     this.requests += 1;
-    const buffer = new ArenaBuffer(this, start, count, code);
-    for (let i = 0; i < count; i++) buffer.write(i, fill);
+    const buffer = new ArenaBuffer(items, first, count);
+    this.adopt(buffer);
     return some(buffer);
   }
 
-  /** The block, while the arena is open. */
-  block(): DataView {
+  /** The view of the block for the elements of `spec`, made once. */
+  view(spec: number): Items {
     if (this.#block === undefined) throw new Error("arena is closed");
-    return this.#block;
+    const code = spec % 8;
+    const made = this.#views[code];
+    if (made !== undefined) return made;
+    const View = item(VIEWS, code);
+    return (this.#views[code] = new View(this.#block, 0, Math.floor(this.budget / View.BYTES_PER_ELEMENT)));
+  }
+
+  /** Has `placed` give up its storage when the arena closes. */
+  adopt(placed: Placed): void {
+    this.#placed.push(placed);
   }
 
   override close(): void {
     super.close();
     this.#block = undefined;
+    this.#views.length = 0;
+    for (const placed of this.#placed) placed.retire();
+    this.#placed = [];
   }
 }
 
-/** Fixed-width elements in a placed arena's block, little-endian on every target. */
-export class ArenaBuffer {
-  readonly arena: PlacedArena;
-  readonly start: number;
+/**
+ * Fixed-width elements in the block of a placed arena. Release code reads and
+ * writes `items[first + i]` in place, with an index the program checked.
+ */
+export class ArenaBuffer implements Placed {
+  /** The arena's view, until the storage goes back to the arena or its pool. */
+  items: Items | undefined;
+  readonly first: number;
   readonly count: number;
-  readonly code: number;
 
-  constructor(arena: PlacedArena, start: number, count: number, code: number) {
-    this.arena = arena;
-    this.start = start;
+  constructor(items: Items, first: number, count: number) {
+    this.items = items;
+    this.first = first;
     this.count = count;
-    this.code = code;
   }
 
-  #at(index: number): number {
+  retire(): void {
+    this.items = undefined;
+  }
+
+  /** The view, to use at `index`. */
+  at(index: number): Items {
+    if (this.items === undefined) throw new Error("the storage of the buffer is closed or was returned");
     if (!Number.isSafeInteger(index) || index < 0 || index >= this.count) throw new Error("arena buffer index out of range");
-    return this.start + index * (WIDTHS[this.code] ?? 0);
-  }
-
-  read(index: number): unknown {
-    const block = this.arena.block();
-    const at = this.#at(index);
-    switch (this.code) {
-      case 0: return block.getUint8(at);
-      case 1: return block.getUint16(at, true);
-      case 2: return block.getUint32(at, true);
-      case 3: return block.getInt32(at, true);
-      case 4: return block.getBigInt64(at, true);
-      case 5: return block.getFloat32(at, true);
-      default: return block.getFloat64(at, true);
-    }
-  }
-
-  write(index: number, value: unknown): void {
-    const block = this.arena.block();
-    const at = this.#at(index);
-    if (typeof value === "bigint") return block.setBigInt64(at, value, true);
-    if (typeof value !== "number") throw new TypeError("an arena element is a number");
-    switch (this.code) {
-      case 0: return block.setUint8(at, value);
-      case 1: return block.setUint16(at, value, true);
-      case 2: return block.setUint32(at, value, true);
-      case 3: return block.setInt32(at, value, true);
-      case 5: return block.setFloat32(at, value, true);
-      default: return block.setFloat64(at, value, true);
-    }
+    return this.items;
   }
 }
 
@@ -179,14 +209,19 @@ export const arenaPlace = (arena: PlacedArena, value: unknown): Result<ArenaValu
 export const arenaBufferIn = (arena: PlacedArena, spec: number, count: number, fill: unknown): Option<ArenaBuffer> =>
   arena.buffer(spec, count, fill);
 export const arenaCapacity = (buffer: ArenaBuffer): number => buffer.count;
-export const arenaRead = (buffer: ArenaBuffer, index: number): unknown => buffer.read(index);
-export const arenaWrite = (buffer: ArenaBuffer, index: number, value: unknown): void => buffer.write(index, value);
+export const arenaRead = (buffer: ArenaBuffer, index: number): unknown => buffer.at(index)[buffer.first + index];
+export const arenaWrite = (buffer: ArenaBuffer, index: number, value: unknown): void => {
+  const items = buffer.at(index);
+  if (items instanceof BigInt64Array) items[buffer.first + index] = wide(value);
+  else items[buffer.first + index] = narrow(value);
+};
 export const arenaElements = (buffer: ArenaBuffer): Array<unknown> => {
   const out: Array<unknown> = [];
-  for (let i = 0; i < buffer.count; i++) out.push(buffer.read(i));
+  for (let i = 0; i < buffer.count; i++) out.push(arenaRead(buffer, i));
   return out;
 };
 export const arenaAlignment = (buffer: ArenaBuffer): number => {
-  const low = buffer.start & -buffer.start;
-  return buffer.start === 0 || low > BASE_ALIGNMENT ? BASE_ALIGNMENT : low;
+  const start = buffer.first * (buffer.items?.BYTES_PER_ELEMENT ?? 0);
+  const low = start & -start;
+  return start === 0 || low > BASE_ALIGNMENT ? BASE_ALIGNMENT : low;
 };
