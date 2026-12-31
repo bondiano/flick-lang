@@ -5,9 +5,9 @@ use crate::machine::{Channel, Machine, Outcome, Rule};
 use crate::term::{Given, Place, Term, Unsupported};
 use crate::text::phase_of;
 
-/// A value with more parts and letters than this is not computed further: one
-/// that doubles in each step would soon fill the memory.
-const LARGEST: usize = 1_000_000;
+/// A value that takes more bytes than this is not computed further: one that
+/// doubles in each step would soon fill the memory.
+const LARGEST: usize = 100_000_000;
 
 /// What the machine makes of one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,12 +119,12 @@ pub fn one_rule(
 /// The term that the code at `at` gives, when it is a value. One of too many
 /// parts inside each other would end the stack of whoever walks over it.
 pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
-    let large = term.is_value() && term.is_flat() && term.weight() > LARGEST;
+    let large = term.is_value() && term.is_flat() && term.bytes() > LARGEST;
     if term.is_value() && term.is_flat() && !large {
         return Ok(term);
     }
     let what = if large {
-        "a value of more than a million parts"
+        "a value of more than 100 MB"
     } else if term.is_value() {
         "a value of too many parts inside each other"
     } else if term.holds_function() {
@@ -136,4 +136,20 @@ pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
         what: what.into(),
         at,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use flick_ir::Lit;
+
+    use super::*;
+
+    #[test]
+    fn a_value_that_fills_the_memory_is_not_computed() {
+        let of = |letters| Term::Lit(Lit::String("a".repeat(letters)));
+        let at = Place::default;
+        assert!(known(of(LARGEST - 100), at()).is_ok());
+        let refused = known(of(LARGEST), at()).expect_err("too large");
+        assert_eq!(refused.what, "a value of more than 100 MB");
+    }
 }

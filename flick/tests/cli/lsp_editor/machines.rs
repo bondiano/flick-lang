@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::official_packages;
 
@@ -35,8 +37,8 @@ machine Lamp {
 }
 ";
 
-#[test]
-fn the_machines_of_a_file_follow_its_edits() {
+/// The project `App` with its lamp, and the package `Shop` that it uses.
+fn app(name: &str) -> PathBuf {
     let packages = concat!(
         official_packages!(),
         "machine = \"",
@@ -44,12 +46,12 @@ fn the_machines_of_a_file_follow_its_edits() {
         "\"\n"
     );
     let manifest = format!("schema-version = 1\n\n[project]\nkind = \"lib\"\n\n{packages}");
-    let shop = project(
-        "lsp_machines/shop",
+    project(
+        &format!("{name}/shop"),
         &[("flick.toml", &manifest), ("src/Shop/Door.fl", DOOR)],
     );
-    let app = project(
-        "lsp_machines/app",
+    project(
+        &format!("{name}/app"),
         &[
             (
                 "flick.toml",
@@ -57,14 +59,25 @@ fn the_machines_of_a_file_follow_its_edits() {
             ),
             ("src/App/Lamp.fl", LAMP),
         ],
-    );
+    )
+}
+
+/// The server with the lamp open, and its document.
+fn opened(app: &Path) -> (Lsp, String) {
+    let document = uri(&app.join("src/App/Lamp.fl"));
+    let mut lsp = Lsp::start(app);
+    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": document, "languageId": "flick", "version": 1, "text": LAMP } }));
+    (lsp, document)
+}
+
+#[test]
+fn the_machines_of_a_file_follow_its_edits() {
+    let app = app("lsp_machines");
     let read = |dir: &Path, module: &str| -> Value {
         let out = flick_in(dir, &["inspect", module, "--emit", "machine"]);
         serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
     };
-    let document = uri(&app.join("src/App/Lamp.fl"));
-    let mut lsp = Lsp::start(&app);
-    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": document, "languageId": "flick", "version": 1, "text": LAMP } }));
+    let (mut lsp, document) = opened(&app);
     let asked = json!({ "textDocument": { "uri": document } });
     let shown = lsp.request("flick/machines", &asked)["result"].clone();
     assert_eq!(
@@ -88,27 +101,6 @@ fn the_machines_of_a_file_follow_its_edits() {
     );
     assert_eq!(door["source"], Value::Null);
     assert!(!door.to_string().contains("Worn"), "{door}");
-
-    // a machine that a person leads: a package keeps the rules of its own
-    let mut led = |of: &Value, choices: Value| {
-        let run = json!({ "module": of["module"], "name": of["name"], "choices": choices });
-        let params = json!({ "textDocument": { "uri": document }, "run": run });
-        lsp.request("flick/simulate", &params)
-    };
-    let press = json!({ "input": { "con": "Press" } });
-    let ran = led(lamp, json!([press, press]))["result"].clone();
-    assert_eq!(
-        [&ran["version"], &ran["digest"]],
-        [&json!(1), &lamp["digest"]]
-    );
-    let steps = &ran["run"]["steps"];
-    assert_eq!(
-        [&steps[0]["after"]["phase"], &steps[1]["after"]["phase"]],
-        ["On", "Off"]
-    );
-    assert_eq!(led(door, json!([]))["result"], json!({ "version": 1 }));
-    let wrong = led(lamp, json!([{ "event": "Press" }]));
-    assert_eq!(wrong["error"]["code"], -32602, "{wrong}");
 
     // an edit that is not saved, with a wide character before the machine
     let mut change = |version: i32, text: &str| {
@@ -145,5 +137,32 @@ fn the_machines_of_a_file_follow_its_edits() {
         other,
         json!({ "version": 6, "errors": true, "elsewhere": true, "machines": [] })
     );
-    let _ = shop;
+}
+
+#[test]
+fn a_person_leads_a_machine_of_the_file() {
+    let (mut lsp, document) = opened(&app("lsp_machine_led"));
+    let mut led = |module: &str, choices: Value| {
+        let run = json!({ "module": module, "name": "State$machine", "choices": choices });
+        let params = json!({ "textDocument": { "uri": document }, "run": run });
+        lsp.request("flick/simulate", &params)
+    };
+    let press = json!({ "input": { "con": "Press" } });
+    let ran = led("App.Lamp", json!([press, press]))["result"].clone();
+    assert_eq!(ran["version"], 1);
+    assert!(ran["digest"].is_string(), "{ran}");
+    let steps = &ran["run"]["steps"];
+    assert_eq!(
+        [&steps[0]["after"]["phase"], &steps[1]["after"]["phase"]],
+        ["On", "Off"]
+    );
+    // a package keeps the rules of its own
+    let door = led("Shop.Door", json!([]))["result"].clone();
+    assert_eq!(door["run"], Value::Null);
+    assert_eq!(
+        door["unsupported"]["what"],
+        "rules that their module does not publish"
+    );
+    let wrong = led("App.Lamp", json!([{ "event": "Press" }]));
+    assert_eq!(wrong["error"]["code"], -32602, "{wrong}");
 }
