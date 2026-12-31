@@ -165,15 +165,15 @@ fn cost(name: String, options: &[CanonicalOption]) -> Figure {
     let through = |it: &CanonicalOption| {
         matches!(it, CanonicalOption::Memory(_) | CanonicalOption::Realloc(_))
     };
-    let (bytes, basis, source) = if !options.iter().any(through) {
-        let source = "the component copies nothing into the memory".to_owned();
-        (Some(0), Basis::Exact, source)
-    } else {
+    let (bytes, basis, source) = if options.iter().any(through) {
         let source = format!(
             "as much as the values of the call need: {}",
             uses.join(", ")
         );
         (None, Basis::Unknown, source)
+    } else {
+        let source = "the component copies nothing into the memory".to_owned();
+        (Some(0), Basis::Exact, source)
     };
     Figure {
         name,

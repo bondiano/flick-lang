@@ -66,6 +66,13 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   also behind WIT. A stack that is too deep stops it; before, it wrote over
   data. Debug builds of `flick/native` run a loop over a `mut` region in
   constant stack.
+- **Refused now:** `flick/native` counts a call of a function of its runtime that
+  is not known to take no memory as an allocation, so it refuses some
+  `@no_alloc` functions it let pass before.
+  `--memory-report` shows the stack of a `native` WebAssembly module, the
+  `Static.area` values of a library and what
+  [the adapters of a component](docs/src/content/docs/reference/cli.md#memory-profile-and-report)
+  copy.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
