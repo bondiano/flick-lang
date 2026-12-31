@@ -365,6 +365,23 @@ fn a_name_of_two_typescript_types_blocks_what_uses_it() {
 /// An opaque type is what TypeScript knows it as when something outside
 /// the declarations can name it: an export of the package, or a global.
 #[test]
+fn bytes_of_the_host_are_bytes() {
+    let surface = r#"{"package": "p", "version": "1.0.0", "declarations": "p/index.d.ts", "exports": [
+  {"name": "zip", "local": "zip", "kind": "function", "fingerprint": "sha256:a",
+   "signatures": [{"params": [{"name": "parts", "optional": false, "rest": false,
+     "type": {"k": "array", "element": {"k": "handle", "name": "Uint8Array"}}}],
+     "this": false, "typeParams": [], "result": {"k": "handle", "name": "Uint8Array"}}]}]}"#;
+    let surface = Surface::parse(surface).expect("surface parses");
+    let text = generate(&surface, &Policy::default(), None, "P.Generated").text;
+    assert!(text.contains("\nimport Bytes\n"), "{text}");
+    assert!(
+        text.contains("\nzip : List Bytes.Bytes ->{IO} Bytes.Bytes\n"),
+        "{text}"
+    );
+    assert!(!text.contains("type Uint8Array"), "{text}");
+}
+
+#[test]
 fn an_opaque_type_has_the_form_typescript_names_it_by() {
     use crate::source::SourceMap;
     use crate::syntax;
