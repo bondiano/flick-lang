@@ -30,7 +30,7 @@ pub const LONGEST: usize = 500;
 /// Nor is an input after steps that already have this many bytes of JSON.
 const LARGEST: usize = 4_000_000;
 
-/// Runs the choices from the start of the machine, up to the first that it
+/// Runs the choices from the start of the model, up to the first that it
 /// cannot be given.
 pub fn simulate(
     inputs: Inputs<'_>,
@@ -38,10 +38,9 @@ pub fn simulate(
     levels: Option<&Levels>,
     choices: &[Choice],
 ) -> Result<Simulated, Unsupported> {
-    let machine = inputs.machine;
-    let model = Explored::Machine(machine);
-    let state = machine.initial.clone();
-    let shown = machine.show(&state)?;
+    let model = inputs.model;
+    let state = model.initial().clone();
+    let shown = model.show(reader, &state)?;
     let commands = model.asked()?;
     let start = moment(inputs, &shown);
     let mut run = Run {
@@ -60,7 +59,11 @@ pub fn simulate(
         _ if run.size > LARGEST => Some(Stopped::TooLong),
         _ => run.take(choice).err(),
     });
-    let entered = entering(machine, &active(&start.phase), 0);
+    let entered = match model {
+        Explored::Machine(machine) => entering(machine, &active(&start.phase), 0),
+        // the machine has started before the system did
+        Explored::System(_) => Vec::new(),
+    };
     Ok(Simulated {
         forms: inputs.forms(),
         asked: parts(entered, &texts(inputs, &commands)),
@@ -99,13 +102,19 @@ pub struct Given {
 
 impl Run<'_, '_, '_> {
     fn take(&mut self, choice: &Choice) -> Result<(), Stopped> {
-        let channel = match choice.of {
-            Some(_) => Channel::Completion,
-            None => Channel::Event,
+        let channel = if choice.of.is_some() || choice.free {
+            Channel::Completion
+        } else {
+            Channel::Event
         };
         let input = self.inputs.read(channel, &choice.input);
         let input = input.map_err(Stopped::Unfit)?;
-        let late = match choice.of {
+        let of = if choice.free {
+            self.waits(&input)
+        } else {
+            choice.of
+        };
+        let late = match of {
             Some(command) => self.late(command, &input)?,
             None => None,
         };
@@ -118,7 +127,7 @@ impl Run<'_, '_, '_> {
         let mut step = Step {
             channel,
             input: given.input.to_string(),
-            of: choice.of,
+            of,
             answer: Answer::Accepted,
             after: moment(inputs, &self.shown),
             hidden: false,
@@ -136,7 +145,7 @@ impl Run<'_, '_, '_> {
                 step.after = moment(inputs, &shown);
                 step.hidden = self.shown == shown && self.state != state;
                 (self.state, self.shown) = (state, shown);
-                self.settle(choice.of, &given.commands);
+                self.settle(of, &given.commands);
                 self.asks(self.steps.len() + 1, &given.commands);
             }
         }
@@ -144,6 +153,16 @@ impl Run<'_, '_, '_> {
         self.size += size(&step);
         self.steps.push((given, step));
         Ok(())
+    }
+
+    /// The first command that waits for the outcome.
+    fn waits(&self, outcome: &Term) -> Option<Command> {
+        let Term::Con(con, _) = outcome else {
+            return None;
+        };
+        let mut waits = self.awaited.iter().filter(|one| !one.awaited.settled);
+        let of = waits.find(|one| one.outcomes.contains(&con.name))?;
+        Some(of.command)
     }
 
     /// Why an outcome of the command never reaches the machine, if it does not.
@@ -165,8 +184,7 @@ impl Run<'_, '_, '_> {
         given: &mut Given,
         step: &mut Step,
     ) -> Result<Option<(Term, Term)>, Unsupported> {
-        let machine = self.inputs.machine;
-        let model = Explored::Machine(machine);
+        let model = self.inputs.model;
         let followed = model.followed(channel, &self.state, &given.input);
         let followed = followed.transpose()?;
         if let Some(followed) = &followed {
@@ -225,7 +243,7 @@ impl Run<'_, '_, '_> {
                 Ok(None)
             }
             Decision::Accepted { state, commands } => {
-                let shown = machine.show(&state)?;
+                let shown = model.show(self.reader, &state)?;
                 if step.inside.is_empty() {
                     let (before, was) = (self.state.clone(), self.shown.clone());
                     let asked = (channel, &before, &was, &given.input);
@@ -251,7 +269,9 @@ impl Run<'_, '_, '_> {
         let machine = inputs.machine;
         let before = phase(machine, shown);
         let after = moment(inputs, after);
-        let looked = self.levels.and_then(|levels| {
+        // a system asks its machine where nobody sees it
+        let levels = (self.levels).filter(|_| matches!(inputs.model, Explored::Machine(_)));
+        let looked = levels.and_then(|levels| {
             let at = (channel, &*before);
             levels.looked(self.reader, &machine.outline, at, (state, input))
         });
@@ -302,7 +322,10 @@ impl Run<'_, '_, '_> {
 
     /// Keeps the commands of a step that may have an outcome.
     fn asks(&mut self, step: usize, commands: &[Term]) {
-        let machine = self.inputs.machine;
+        // what a system tells of is no command that waits
+        let Explored::Machine(machine) = self.inputs.model else {
+            return;
+        };
         for (place, command) in commands.iter().enumerate() {
             let Term::Con(con, _) = command else { continue };
             let outcomes = machine.settles.iter().filter(|(_, of)| **of == con.name);
@@ -323,11 +346,17 @@ impl Run<'_, '_, '_> {
     }
 }
 
+/// Empty for a system that shows no `phase`.
 fn phase(machine: &Machine, shown: &Term) -> String {
-    phase_of(&machine.phases, &shown.clone().field("phase"))
+    match shown {
+        Term::Record(fields) if fields.iter().any(|(label, _)| label == "phase") => {
+            phase_of(&machine.phases, &shown.clone().field("phase"))
+        }
+        _ => String::new(),
+    }
 }
 
-fn moment(inputs: Inputs<'_>, shown: &Term) -> Moment {
+pub(crate) fn moment(inputs: Inputs<'_>, shown: &Term) -> Moment {
     let phase = phase(inputs.machine, shown);
     let shown = inputs.seen(shown);
     let fields = match &shown {
@@ -335,7 +364,11 @@ fn moment(inputs: Inputs<'_>, shown: &Term) -> Moment {
         _ => &[],
     };
     let rest = fields.iter().filter(|(label, _)| label != "phase");
-    let written = Path(&shown.clone().field("phase")).to_string();
+    let written = if phase.is_empty() {
+        String::new()
+    } else {
+        Path(&shown.clone().field("phase")).to_string()
+    };
     let held = |label: &str, value: String| Held {
         label: label.to_owned(),
         value,
@@ -350,9 +383,8 @@ fn moment(inputs: Inputs<'_>, shown: &Term) -> Moment {
 
 /// The active states of a phase, the outermost first.
 fn active(phase: &str) -> Vec<String> {
-    let around = successors(Some(phase), |at| {
-        at.rsplit_once('.').map(|(around, _)| around)
-    });
+    let inner = Some(phase).filter(|phase| !phase.is_empty());
+    let around = successors(inner, |at| at.rsplit_once('.').map(|(around, _)| around));
     let mut names: Vec<_> = around.map(str::to_owned).collect();
     names.reverse();
     names
@@ -398,7 +430,7 @@ fn parts(from: Vec<Asks>, commands: &[String]) -> Vec<Part> {
     from.into_iter().map(part).collect()
 }
 
-fn texts(inputs: Inputs<'_>, terms: &[Term]) -> Vec<String> {
+pub(crate) fn texts(inputs: Inputs<'_>, terms: &[Term]) -> Vec<String> {
     let seen = terms.iter().map(|term| inputs.seen(term).to_string());
     seen.collect()
 }
@@ -407,7 +439,7 @@ fn size(part: &impl Serialize) -> usize {
     serde_json::to_vec(part).map_or(0, |text| text.len())
 }
 
-fn halt(inputs: Inputs<'_>, fault: &Fault) -> Answer {
+pub(crate) fn halt(inputs: Inputs<'_>, fault: &Fault) -> Answer {
     match fault {
         Fault::QueueFull { queue } => Answer::QueueFull { queue: *queue },
         Fault::EventRefused { event, reason } => Answer::EventRefused {

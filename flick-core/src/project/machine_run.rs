@@ -1,6 +1,7 @@
 //! A run of a machine that a person leads in a view of one file, for the
 //! browser and for an editor.
 
+use flick_explore::Explored;
 use flick_explore::form::Inputs;
 use flick_explore::simulate::{Choice, Simulated, simulate};
 use flick_spec::{Levels, Machine, Place, Unsupported};
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::load::Analysis;
 use super::machine_drawing::Unread;
+use super::machine_review::{Named, Opened, Review, Specs};
 use super::machines::{Descriptions, FoundMachine, published};
 use crate::source::{FileId, SourceMap};
 
@@ -18,6 +20,12 @@ pub struct Led {
     pub module: String,
     pub name: String,
     pub choices: Vec<Choice>,
+    /// The system with the machine as a part, when the choices are of that.
+    #[serde(default)]
+    pub system: Option<Named>,
+    /// A file with a run, which says what machine and what choices it is of.
+    #[serde(default)]
+    pub file: Option<Opened>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -30,11 +38,18 @@ pub struct Replayed {
     /// The code of the machine that has no description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<Unread>,
+    /// What the file says, if there was one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    /// Why there is nothing to go through in the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
-/// Gives the machine its choices. There is neither a run nor a reason when the
-/// program does not have the machine. One of another module runs only if that
-/// publishes its rules and names all that its chart shows.
+/// Gives the machine its choices, or those of a file. There is neither a run
+/// nor a reason when the program does not have the machine. One of another
+/// module runs only if that publishes its rules and names all that its chart
+/// shows.
 pub fn replayed(
     analysis: &Analysis,
     sources: &SourceMap,
@@ -47,40 +62,92 @@ pub fn replayed(
     let Some(viewed) = viewed.and_then(|one| modules.find(|m| m.name == one.name)) else {
         return Replayed::default();
     };
-    let found = code
-        .machines()
-        .into_iter()
-        .find(|found| found.value.module == led.module && found.value.name == led.name);
+    let hides = |module: &str, ty: &str| {
+        module != "Prelude" && module != viewed.ir.name && !code.shows(module, ty)
+    };
+    let machines = code.machines();
+    // most runs are of a machine alone
+    let specs = if led.file.is_some() || led.system.is_some() {
+        code.specs()
+    } else {
+        Vec::new()
+    };
+    let known = Specs {
+        machines: &machines,
+        specs: &specs,
+    };
+    let mut reader = code.reader();
+    let (picked, mut reading) = (led.system.as_ref(), None);
+    if let Some(opened) = &led.file {
+        match known.read(&mut reader, opened, picked, &hides) {
+            Ok(read) => reading = Some(read),
+            Err(why) => {
+                return Replayed {
+                    refused: Some(why),
+                    ..Replayed::default()
+                };
+            }
+        }
+    }
+    let mut named = machines.iter();
+    let found = match &reading {
+        Some(reading) => Some(reading.found),
+        None => {
+            named.find(|found| found.value.module == led.module && found.value.name == led.name)
+        }
+    };
     let Some(found) = found else {
         return Replayed::default();
     };
+    let on = match &reading {
+        Some(_) => None,
+        None => picked.and_then(|system| known.on(&mut reader, system)),
+    };
     let ran = found.machine.as_ref().map_err(Clone::clone);
     let ran = ran.and_then(|machine| {
-        if let Some(what) = withheld(analysis, &viewed.name, &found, machine) {
-            return Err(Unsupported {
-                what: what.to_owned(),
-                at: Place::default(),
-            });
+        let refused = |what: &str| Unsupported {
+            what: what.to_owned(),
+            at: Place::default(),
+        };
+        if let Some(what) = withheld(analysis, &viewed.name, found, machine) {
+            return Err(refused(what));
         }
-        let mut reader = code.reader();
+        let spec = reading.as_ref().and_then(|reading| reading.spec.as_ref());
+        let system = spec
+            .or(on.as_ref())
+            .and_then(|spec| spec.spec.system.as_ref());
+        if system.is_none() && picked.is_some() {
+            return Err(refused("a system that no spec is checked on"));
+        }
         let chart = found.chart.as_ref();
         let levels = chart.and_then(|chart| Levels::new(&mut reader, (&chart.code, &chart.name)));
         let inputs = Inputs {
+            model: system.map_or(Explored::Machine(machine), Explored::System),
             machine,
-            hides: &|module, ty| {
-                module != "Prelude" && module != viewed.ir.name && !code.shows(module, ty)
-            },
+            hides: &hides,
         };
-        simulate(inputs, &mut reader, levels.as_ref(), &led.choices)
+        let choices = match &reading {
+            Some(reading) => &reading.review.reviewed.choices,
+            None => &led.choices,
+        };
+        simulate(inputs, &mut reader, levels.as_ref(), choices)
     });
     let (run, unsupported) = match ran {
         Ok(run) => (Some(run), None),
         Err(why) => (None, Some(Unread::new(&why, viewed.file, sources))),
     };
+    let review = reading.map(|mut reading| {
+        if let Some(run) = &run {
+            (reading.review.reviewed).compare(run, reading.first);
+        }
+        reading.review
+    });
     Replayed {
-        digest: found.digest,
+        digest: found.digest.clone(),
         run,
         unsupported,
+        review,
+        refused: None,
     }
 }
 

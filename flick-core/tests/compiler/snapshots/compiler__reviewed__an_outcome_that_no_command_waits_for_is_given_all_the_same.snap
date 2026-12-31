@@ -1,0 +1,19 @@
+---
+source: flick-core/tests/compiler/reviewed.rs
+expression: out
+---
+Rules: never published [Again]
+  counterexample
+  0. -: - Writing bytes=0 []
+  1. Append { count = 1 }: accepted Writing bytes=1 []
+  2. Seal: accepted Sealed bytes=1 []
+  3. Publish: accepted Publishing bytes=1 [Audit, Commit 1]
+  4. CommitConfirmed: accepted Published bytes=1 []
+Rules: never published [Lost]
+  counterexample
+≠ 0. -: - Publishing bytes=1 []
+≠ 1. CommitConfirmed: accepted Published bytes=1 []
+     now: Rejected { why: "Unhandled" } Writing bytes=0 []
+Changed("the machine")
+Changed("the property")
+Unknown("no spec `Rules` in App.Rules")

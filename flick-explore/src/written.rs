@@ -4,13 +4,14 @@
 use std::fmt::Write as _;
 
 use flick_ir::Lit;
-use flick_spec::Term;
+use flick_spec::{Channel, Term};
 
 use crate::form::Inputs;
 use crate::simulate::{Answer, Command, Given, Moment, Step, Waits};
 
 /// The scenario of these steps, each with what it was given. It says nothing
-/// of a value that the code of a spec could not write.
+/// of a value that the code of a spec could not write, and there is none of a
+/// run with an outcome that no command waits for.
 pub fn written(
     inputs: Inputs<'_>,
     (start, asked): (&Moment, &[Term]),
@@ -18,6 +19,10 @@ pub fn written(
     awaited: &[Waits],
     ended: &Term,
 ) -> String {
+    let free = |step: &Step| step.channel == Channel::Completion && step.of.is_none();
+    if steps.iter().any(|(_, step)| free(step)) {
+        return String::new();
+    }
     let named: Vec<&Waits> = (awaited.iter())
         .filter(|one| steps.iter().any(|(_, step)| step.of == Some(one.command)))
         .collect();

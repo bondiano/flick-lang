@@ -1,5 +1,7 @@
 //! What a run by hand is given and what it comes to, as a view gets it.
 
+use std::ops::Not;
+
 use flick_spec::{Channel, Looked};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,12 +10,16 @@ use crate::awaited::Awaited;
 use crate::form::{Forms, Unfit};
 
 /// One input that a person chose.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choice {
     /// The command that this is what became of. An event has none.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<Command>,
+    /// An outcome of the first command that waits for it, and of none if no one
+    /// does: a search takes any outcome to come at any time.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub free: bool,
     /// As [`Inputs::read`] takes it.
     pub input: Value,
 }
@@ -40,7 +46,8 @@ pub struct Simulated {
     /// Why the choices after the last step are no part of the run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
-    /// The run as a scenario of a spec.
+    /// The run as a scenario of a spec. Empty when it has an outcome that no
+    /// command waits for, since no scenario can say that.
     pub scenario: String,
 }
 

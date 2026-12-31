@@ -12,7 +12,7 @@ use crate::specs::{read, scenarios, upload};
 mod flat;
 mod names;
 
-const DESK: &str = include_str!("charts/Desk.fl");
+pub const DESK: &str = include_str!("charts/Desk.fl");
 
 /// The `Editor` of `tests/run/machine/editor.fl`, as a module.
 pub fn editor() -> String {

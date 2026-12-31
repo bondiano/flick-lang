@@ -19,33 +19,33 @@ const NONE: &str = "spec None for Upload {
 }
 ";
 
-fn shown(text: &str) -> Value {
+pub fn shown(text: &str) -> Value {
     json!({ "_tag": "Shown", "_0": text })
 }
 
-fn hidden() -> Value {
+pub fn hidden() -> Value {
     json!({ "_tag": "Redacted", "_0": "private" })
 }
 
-fn event(text: &str) -> Value {
+pub fn event(text: &str) -> Value {
     json!({ "_tag": "Event", "_0": shown(text) })
 }
 
-fn outcome(attempt: &str, text: &str) -> Value {
+pub fn outcome(attempt: &str, text: &str) -> Value {
     json!({ "_tag": "Outcome", "_0": { "attempt": attempt, "was": shown(text) } })
 }
 
-fn took(phase: &str, bytes: i32, commands: &[&str]) -> Value {
+pub fn took(phase: &str, bytes: i32, commands: &[&str]) -> Value {
     let commands: Vec<_> = commands.iter().copied().map(shown).collect();
     let view = shown(&format!("{{ bytes = {bytes}, phase = {phase} }}"));
     json!({ "_tag": "Took", "_0": { "view": view, "commands": commands } })
 }
 
-fn refused(why: &str) -> Value {
+pub fn refused(why: &str) -> Value {
     json!({ "_tag": "Refused", "_0": shown(why) })
 }
 
-fn turn(turn: usize, input: &Value, decided: &Value) -> Value {
+pub fn turn(turn: usize, input: &Value, decided: &Value) -> Value {
     json!({ "_tag": "Turn", "_0": { "turn": turn, "input": input, "decided": decided } })
 }
 
@@ -57,13 +57,13 @@ fn late(attempt: &str, text: &str) -> Value {
     json!({ "_tag": "Late", "_0": { "attempt": attempt, "outcome": shown(text) } })
 }
 
-fn end(turns: usize, lines: usize) -> Value {
+pub fn end(turns: usize, lines: usize) -> Value {
     json!({ "_tag": "End", "_0": { "turns": turns, "lines": lines } })
 }
 
 /// The first line of a file, then a commit that is rejected, one that nobody
 /// knows the end of, and one more while the answer to the first comes twice.
-fn run() -> Vec<Value> {
+pub fn run() -> Vec<Value> {
     let publishing = took("Publishing", 2, &["Audit", "Commit 2"]);
     vec![
         json!({
@@ -98,7 +98,7 @@ fn run() -> Vec<Value> {
     ]
 }
 
-fn text(lines: &[Value]) -> String {
+pub fn text(lines: &[Value]) -> String {
     let lines: Vec<_> = lines.iter().map(Value::to_string).collect();
     lines.join("\n") + "\n"
 }

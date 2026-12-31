@@ -6,6 +6,8 @@
 //! evidence. A reader that did not make the file must still run it again on
 //! the machine and the spec, since a file can say anything.
 
+use std::fmt;
+
 use flick_spec::{Channel, Reader, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -333,6 +335,12 @@ impl Graph {
     fn flaw(&self) -> Option<&'static str> {
         let reached = self.depth < self.states && self.states <= self.steps.saturating_add(1);
         (!reached).then_some("more states than its steps can reach")
+    }
+}
+
+impl fmt::Display for Tool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.name, self.version)
     }
 }
 
