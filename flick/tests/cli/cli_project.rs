@@ -476,12 +476,11 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
         checked >= 4,
         "expected at least 4 modules checked, got {checked}: {err}"
     );
-    let saved_count = fs::read_dir(cache.join("flick/modules"))
-        .expect("modules cache dir")
-        .count();
+    let graphs = common::module_cache_files(&cache, common::GRAPHS);
     assert_eq!(
-        saved_count, 4,
-        "all 4 plugin/derive modules persisted: {err}"
+        graphs.len(),
+        2,
+        "a graph and the outlines tell of all: {err}"
     );
 
     // Warm run in a separate CLI process restores all 4 modules without checking.

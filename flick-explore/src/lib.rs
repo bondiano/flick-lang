@@ -9,6 +9,7 @@ pub mod form;
 mod inputs;
 mod inside;
 mod record;
+pub mod review;
 mod runs;
 mod scenario;
 mod search;

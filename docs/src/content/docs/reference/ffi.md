@@ -304,8 +304,9 @@ to a plain function pointer or a wasm `funcref`.
 ## Value ABI
 
 Each backend component may publish a versioned value-ABI table in its WIT
-descriptor (`descriptor.value-abi`), keyed by built-in lang item and structural
-type constructor (`tuple`, `function`). Each entry names the Flick type, host
+descriptor (`descriptor.value-abi`), keyed by built-in lang item, structural
+type constructor (`tuple`, `function`) and elements a host reaches in place
+(`range`, `writer`, `lease`). Each entry names the Flick type, host
 type, conversion (`none`, `copy`, or `view`), and permitted direction (`in`,
 `out`, or `both`), alongside the backend's opaque fallback type and host
 `catch` error type.
@@ -358,6 +359,9 @@ Rendered directly from the `flick/js` backend descriptor:
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -381,6 +385,9 @@ Rendered directly from the `flick/go` backend descriptor:
 | `bytes` | `Bytes` | `[]byte` | `copy` | `both` | Freshly copied Go `[]byte` slice; host mutations never alias immutable Flick `Bytes` |
 | `list` | `List a` | `[]T` | `copy` | `both` | Freshly copied Go slice `[]T` with recursive element conversion; host mutations never alias Flick `List` |
 | `option` | `Option a` | `*T or (T, bool)` | `copy` | `both` | Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption |
+| `range` | `Range u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read until the call returns; the slice has no room after them, so an append copies |
+| `writer` | `Writer u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts |
+| `lease` | `Lease t m n UInt8` | `[]byte or []byte, func()` | `view` | `in` | The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it |
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
@@ -430,7 +437,7 @@ value of a `Promise` or `Effect`, and what a callback is given or returns.
 JS may sort the array it got in place or change an object it returned
 earlier; the Flick value stays as it was. Primitives, `JsValue`, opaque types
 and functions pass as they are, and a callback without data keeps its
-identity.
+identity. `Bytes` cross as a [`Uint8Array`](#bytes-on-javascript).
 
 `Js.Array` exposes mutable JS arrays through effectful operations.
 `Js.Array.from_list` copies a Flick list into a JS array, and
@@ -458,12 +465,83 @@ emits keys in canonical order, and decoding any JSON object key order produces
 a canonical structural record; `codec` blocks keep their declared wire key
 order on encoding and canonicalize the decoded structural record.
 
+### Bytes on JavaScript
+
+`Bytes` are immutable, so a host never gets the bytes themselves. It gets a
+copy in a `Uint8Array` of its own, and what it returns is copied too: its
+visible bytes alone, from a `Uint8Array`, a Node `Buffer` or a `DataView`. A
+later write on either side does not reach the other. The same holds inside
+lists, options, records and results, for the value of a `Promise`, and for what
+a callback takes and gives. A view whose buffer was detached or cut off fails
+the call, and `catch` gets the error. Nothing is converted inside a `JsValue`,
+an opaque type, a type variable or a data type of your own: there the host has
+an object it cannot look into.
+
+To let a host work on bytes in place, keep them in a `Js.Buffer`: one
+`ArrayBuffer` with one owner. Its bytes are lent as a slot of
+[`BufferPool`](../buffers/#ranges-in-place), and a range of all of them reaches
+the host as a `Uint8Array` over the memory itself:
+
+```flick
+# import Buffer.Range exposing (Writer)
+# import BufferPool
+# import Js.Buffer exposing (BufferError)
+# import UInt8
+#
+randomize : Writer u UInt8 ->{mut u} Unit
+foreign randomize from inline "(bytes) => { crypto.getRandomValues(bytes); }"
+  retention call
+  reviewed "web-crypto"
+
+key : Unit ->{State} Js.Buffer.Buffer
+let key () =
+  let buffer = Js.Buffer.make 32
+  ignore (Js.Buffer.borrow buffer (BufferPool.lend_writer _ 0 32 randomize))
+  buffer
+
+send : JsValue -> Js.Buffer.Buffer ->{IO} Result (BufferError, Js.Buffer.Buffer) Unit
+let send = Js.Buffer.transfer
+```
+
+| What the host does | What to pass |
+| - | - |
+| Keeps the bytes, or needs few of them | `Bytes`, a copy |
+| Reads or writes them before it returns | `Range u UInt8` or `Writer u UInt8` over a whole `Js.Buffer`, with `retention call` and `reviewed` |
+| Works on them in an `Async` call, or may fail | `Js.Buffer.Buffer` with `retention call` and `reviewed`; the host gets the `ArrayBuffer` |
+| Keeps the memory for good | `Js.Buffer.Buffer` with `owned i` and `reviewed` |
+| Is a `Worker` or a `MessagePort` | `Js.Buffer.transfer` |
+
+- A view gives a host the whole `ArrayBuffer` under it, as `bytes.buffer`. A
+  range is therefore lent only when it covers its buffer. Any other range fails
+  before the call, the same in debug and in release: a part of a `Js.Buffer`, a
+  range of an arena or a `Buffer.Local`, and a slot of a pool, whose arena is
+  one buffer for all slots. A `Lease` of `UInt8` as a parameter is
+  `FLICK-F013`.
+- `Js.Buffer.copy_from buffer lease start` fills a buffer from a slot, and
+  `copy_to` copies it back when the host has written to it. `copy_range` gives
+  the `Bytes` of any range.
+- A call whose `Writer` is lent the same buffer as another range is a defect,
+  and the host function does not run. An empty range is an empty array of its
+  own.
+- That the host writes only to the bytes of a `Writer`, and that nothing uses
+  them after the call, is what `reviewed` stands for. A host that detaches the
+  memory of a loan is told on: the loan ends with a defect.
+- `Js.Buffer.transfer port buffer` posts the memory without a copy, and the
+  next message of the other side is the `ArrayBuffer`. When the host refuses
+  the message, `Err` gives the buffer back. `Ok` says that the memory left and
+  not that anyone received it: a closed port and a stopped worker take it too.
+  To send a clone and keep the owner, transfer `Js.Buffer.copy buffer`.
+- `Js.Buffer.adopt` takes the memory of an `ArrayBuffer`, or of a view of a
+  whole one, and detaches the host's own object. It refuses a part of a buffer,
+  shared memory, and memory that cannot move, as that of `WebAssembly.Memory`
+  and the pool of Node's `Buffer`; the host's object then stays as it was.
+
 ### Storage mutation, borrowing, and retention at the boundary
 
 Ordinary immutable records always cross untrusted foreign calls as deep copies:
 a host mutation of the copy cannot change the Flick original. Mutable or
 atomic storage records cannot cross external foreign bindings unwrapped
-(`FLICK-F002`); use one of three explicit boundary contracts instead:
+(`FLICK-F002`); use one of these explicit boundary contracts instead:
 
 - **Snapshot copy:** pass an ordinary immutable record (or read incoming
   `JsValue` through `Js.snapshot` / `Js.snapshot_with`) when the host only
@@ -482,6 +560,17 @@ atomic storage records cannot cross external foreign bindings unwrapped
   forbids `Async` (`FLICK-F002`). On direct Go (`flick.go-ffi`) and C
   (`flick.c-ffi`) value-ABI bindings that cannot uphold Flick's storage
   representation, `Local` and `Owned` are refused with `FLICK-F013`.
+- **Elements in place (`Range u a`, `Writer u a`):** a foreign function that
+  takes a range of a [loan](../buffers/#ranges-in-place) borrows its elements
+  until it returns, and is the only host function the callback of a loan can
+  call. Its row is `mut u` and no other service or error, `u` is the region of
+  each range it takes, and it has `retention call` and
+  `reviewed "<fingerprint>"`. Its result and its other parameters have no
+  region, so nothing gives the loan back, and a callback among them has no row.
+  Anything else is `FLICK-F001`. Of the official backends `flick/go` gives a
+  host the bytes of [any range](#bytes-in-place), and `flick/js` those of a
+  [whole `Js.Buffer`](#bytes-on-javascript); the others refuse a range with
+  `FLICK-F013`.
 - **Callbacks and opaque handles:** direct non-`effect` external bindings
   reject suspending `Async` callbacks (use `Js.promise_callback` or
   `foreign effect`) and reject `retention owner` on callbacks using local
@@ -692,6 +781,70 @@ A panic is a defect unless handled by `catch`. Foreign metadata annotations
 The Go representation of values is not a stable interface yet: a Go file follows
 the compiler it is built with.
 
+### Bytes in place
+
+A direct binding gets the `UInt8` elements of a
+[range](../buffers/#ranges-in-place) or of a leased slot as a `[]byte` over
+the elements themselves, without a copy:
+
+```flick ignore bytes in place need the Go target
+# import Buffer exposing (RangeError)
+# import Buffer.Range exposing (Range)
+# import BufferPool exposing (Lease, Slot)
+# import UInt8
+#
+hex : Range u UInt8 ->{mut u} String
+foreign hex from "encoding/hex" "EncodeToString"
+  retention call
+  reviewed "go1.26"
+
+in_hex : Slot u n UInt8 ->{mut u} Result RangeError String
+let in_hex = BufferPool.lend _ 0 16 hex
+
+send : Lease t m n UInt8 ->{IO} Unit
+foreign send from "example.com/queue" "Send"
+  owned 0
+  retention call
+  reviewed "queue@1.2.0"
+```
+
+| Parameter | What Go gets | Until when |
+| - | - | - |
+| `Range u UInt8` or `Writer u UInt8` with `retention call` | `[]byte` | The call returns |
+| `Lease t m n UInt8` with `retention call` | `[]byte`, the whole slot | The call returns. The scope of the lease also waits for an `Async` call that was interrupted |
+| `Lease t m n UInt8` with `owned i` and `retention call` | `[]byte, func()`, the whole slot and what returns it | Go calls the function |
+
+- The slice is exactly the range and has no room after it, so an `append`
+  copies. An empty range is an empty slice, not `nil`.
+- Go cannot forbid a write to a `[]byte`. That the function writes only to the
+  bytes of a `Writer`, and that neither it nor a goroutine it starts uses the
+  bytes after the call, is what `reviewed` stands for. Nothing checks it.
+- A call whose `Writer` shares an element with another range of the same call
+  is a defect, and the Go function does not run.
+- A slot that Go takes with `owned` leaves its scope. The close of the scope
+  does not return it, any goroutine may call the function that does, and a
+  second call does nothing. The Go function must also call it when it fails or
+  is cancelled; after a panic nobody returns the slot. The bytes stay valid
+  after the arena closed, and keep the whole block of the arena in memory.
+- Only elements of type `UInt8` are bytes in place, and only as a parameter of
+  their own: a range inside a list or a record, and a range or a lease in a
+  result, is `FLICK-F013`. A loan has no error in its row, so its Go function
+  cannot return an `error`; one that borrows a lease can.
+- `Bytes` is always a copy. Pass it to Go code that keeps or changes what it
+  gets: `Bytes.from_list (List.map UInt8.to_int (Range.to_list range))` no
+  longer depends on the slot.
+
+A loan costs the same for any length: 416 bytes in 9 allocations for the
+callback and the range, none of them in the conversion to `[]byte`. A copy of
+4 KiB is one allocation of 4096 bytes, so for a few hundred bytes a copy that
+exists already is the cheaper argument.
+
+A Go file beside the module gets a `flickrt.Value` and asks for the bytes:
+`flickrt.LentBytes(loan)` for a range or a writer,
+`flickrt.ApartBytes(writer, others...)` for the check of shared elements,
+`flickrt.LeaseBytes(lease)` for a slot and `flickrt.LeaseRelease(lease)` to take
+it from its scope.
+
 ## The vm target
 
 On [`--target vm`](../vm/) (with the `ffi` Cargo feature, on Linux, macOS and Windows), `foreign` bindings with
@@ -863,6 +1016,7 @@ error too. Nothing is inferred that a declaration cannot show: a call is
 | `string`, `number`, `boolean`, `bigint` | `String`, `Float`, `Bool`, `BigInt` |
 | `void`, `undefined` result | `Unit` |
 | `any`, `unknown` | `JsValue`; refused with `strict = true` |
+| `Uint8Array` | `Bytes`, [a copy](#bytes-on-javascript) in both directions |
 | `T[]`, `[A, B]` | `List T`, `(A, B)` |
 | `x?: T`, `x: T \| undefined` | `Option T` with `optional i` |
 | `...xs: T[]` | `List T` with `variadic` |

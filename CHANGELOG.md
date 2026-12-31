@@ -11,7 +11,7 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 
 - A debug build for JS emits again only the modules an edit reaches, and writes
   the files a clean build writes. After an edit of one function in a project of
-  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
+  22,000 lines it takes 0.4 to 0.5 s, not 0.9. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
@@ -25,6 +25,14 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   15 times faster in a release build. A function over local state that calls
   itself last is a loop, on Go too; before, some 6,000 calls ended in
   `RangeError` on JS. The refusal of a returned lease holds here as well.
+- An edit in a large project checks less. A module is checked again only when
+  something its check read has changed, so a new module or an edit of
+  `flick.toml` that no check reads leaves the rest alone, and an undone edit
+  takes its earlier result. In a project of 22k lines `flick check` after an
+  edit in a function body takes about 70 ms, not 160.
+  [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
+  read that differs. The old `modules/` directory of the user cache is no longer
+  used and can be deleted.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
@@ -42,6 +50,20 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
   On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
   other targets refuse them.
+- A Go function can [read or write the bytes of a pool's slot in place](docs/src/content/docs/reference/ffi.md#bytes-in-place),
+  as a `[]byte` that is exactly the lent range, or take the whole slot and
+  return it later.
+- **What JavaScript gets changes:** `Bytes` at a foreign call are a
+  [`Uint8Array`](docs/src/content/docs/reference/ffi.md#bytes-on-javascript),
+  copied both ways. Before, a host got an object of the runtime and could return
+  only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
+- `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
+  place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
+- **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
+  wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
+  `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
+  A JavaScript function that takes a `Lease` of `UInt8` is `FLICK-F013`; a program
+  for a VM host needs `[build] target = "vm"`.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
@@ -102,7 +124,11 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
   where a picked rule is picked in the source as well, and
   [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
-  without carrying out a command.
+  without carrying out a command. They open
+  [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
+  too, show where the machine does something else, and
+  [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
+  that tells its lines with `Machine.Live` while it runs.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
@@ -245,6 +271,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- `flick lsp` keeps what it checked when a file is saved. Before, an editor
+  that watches the files, as VS Code does, made it check the whole project
+  again after each save.
 
 ## 0.5.0 — 2026-12-25
 

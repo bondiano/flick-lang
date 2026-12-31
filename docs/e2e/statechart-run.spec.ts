@@ -1,43 +1,11 @@
 // The simulator of the Machine tab: a person leads a machine by hand, and
 // nothing that the program does is done.
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { expect, test, type Page } from "@playwright/test";
 
 import { scanAccessibility } from "./a11y.ts";
-import { ready, replaceSource } from "./helpers.ts";
-import { openPanel, sent } from "./statechart-panel.ts";
-
-/** The machine of a runtime test, without the code that runs it there. */
-const program = (name: string): string => {
-  const source = readFileSync(path.join(import.meta.dirname, `../../tests/run/machine/${name}.fl`), "utf8");
-  const parts = [/^fits : [^]*?\n\n/m, /^machine [^]*?\n\}\n/m].map((part) => part.exec(source)?.[0] ?? "");
-  return `module Main exposing (..)\n\nimport Machine exposing (plugin machine)\n\n${parts.join("")}`;
-};
-
-const panel = (page: Page) => page.getByRole("region", { name: "Simulator" });
-const result = (page: Page) => panel(page).locator(".fc-result");
-const steps = (page: Page) => panel(page).locator(".fc-history li");
-const next = (page: Page) => panel(page).getByRole("region", { name: "Next event" });
-const button = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true });
-const active = (page: Page): Promise<string> =>
-  page.locator('#fp-machines svg .fc-card [aria-current="true"][id^="fc-s-"], #fp-machines svg [aria-current="true"][id^="fc-s-"]')
-    .evaluateAll((all) => [...new Set(all.map((one) => one.id.slice("fc-s-".length)))].join(" "));
-
-/** Opens the simulator on a program of the runtime tests. */
-const lead = async (page: Page, source: string, state: string): Promise<void> => {
-  await page.goto("/play/");
-  await ready(page);
-  // the example brings the package of the machines with it
-  await page.getByRole("button", { name: "Examples" }).click();
-  await page.getByRole("button", { name: "An order state machine", exact: true }).click();
-  await page.getByRole("button", { name: "Machine", exact: true }).click();
-  await replaceSource(page, source);
-  await expect(page.locator(`#fp-machines [id="fc-s-${state}"]`)).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Simulate", exact: true }).click();
-  await expect(result(page)).toContainText("Start", { timeout: 30_000 });
-};
+import { replaceSource } from "./helpers.ts";
+import { active, button, lead, next, panel, result, steps } from "./statechart-lead.ts";
+import { openPanel, program, sent } from "./statechart-panel.ts";
 
 /** Gives the machine an event, with the fields named by their labels. */
 const send = async (page: Page, event: string, fields: Readonly<Record<string, string>> = {}): Promise<void> => {

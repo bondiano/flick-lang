@@ -33,13 +33,13 @@ impl Session {
         def_spans: BTreeMap<Name, Span>,
     ) {
         let compiled = find_compiled_module(compilation, &module);
-        let interface = compiled.map_or_default(|m| m.interface.clone());
+        let interface = compiled.map_or_default(|m| (*m.interface).clone());
         let child_prefix = format!("{module}.");
         let sub_modules: Vec<Interface> = compilation
             .modules
             .iter()
             .filter(|m| m.name.starts_with(&child_prefix))
-            .map(|m| m.interface.clone())
+            .map(|m| (*m.interface).clone())
             .collect();
         let deps: BTreeSet<(String, String)> =
             compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));

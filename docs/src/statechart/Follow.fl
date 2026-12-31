@@ -1,0 +1,299 @@
+/// A running program that the reader follows: what its machines have told so
+/// far, each as the file that the program could have written, and what to ask
+/// it for next. The program is asked again and again, and is told nothing.
+module Follow exposing (
+  Follow,
+  Machine,
+  Trouble(..),
+  at,
+  asking,
+  failed,
+  first,
+  goes_on,
+  not_taken,
+  pause,
+  question,
+  reach,
+  shown,
+  start,
+  stop,
+  took,
+)
+
+import Codec
+import EqHash
+import HashSet
+import Json
+import List
+import Machine.Live as Live exposing (Answer(..), Page, Told, Watched)
+import Machine.Trace as Trace exposing (Line(..), Said(..))
+import Result
+import String
+
+/// A machine of the program. `key` tells it from those of another start.
+type alias Machine = {
+  key : String
+  id : Int
+  name : String
+  /// Its file so far, with a gap for the lines that did not come.
+  text : String
+  /// How many lines after the first are in it, or in a gap of it.
+  lines : Int
+  /// How many of them it has, where a gap is one.
+  kept : Int
+  /// How many the program has told of it.
+  told : Int
+  turns : Int
+  /// What the last turn led to, which is known without the lines.
+  now : Option Said
+  ended : Bool
+  /// The program has given its place in the list to another one, and no line
+  /// of it comes after this one. Then it is not here any more either.
+  gone : Option Int
+}
+
+/// Why nothing more comes for now.
+type Trouble =
+  /// It lets nobody read, or not with this key.
+  | Shut
+  /// What came is no answer that this view knows.
+  | Strange
+  /// Nothing came, and why.
+  | Silent String
+  deriving Eq, Show
+
+type alias Follow = {
+  /// The form is there.
+  open_ : Bool
+  address : String
+  key : String
+  on : Bool
+  /// It has answered since the reader began to follow it.
+  answers : Bool
+  /// The number of the last question.
+  asked : Int
+  /// The address that the machines are of, and the last question before the
+  /// first one to it.
+  source : String
+  since : Int
+  /// What tells this start of the program from another one, and the last line
+  /// that came of it.
+  run : Option String
+  after : Int
+  /// The program has told more than that.
+  more : Bool
+  again : Bool
+  machines : List Machine
+  left_out : Int
+  trouble : Option Trouble
+}
+
+first : Follow
+let first = {
+  open_ = false
+  address = "http://127.0.0.1:4600/machines"
+  key = ""
+  on = false
+  answers = false
+  asked = 0
+  source = ""
+  since = 0
+  run = None
+  after = 0
+  more = false
+  again = false
+  machines = []
+  left_out = 0
+  trouble = None
+}
+
+/// Shows the form or puts it away. What is followed goes on.
+shown : Bool -> Follow -> Follow
+let shown open_ f = { ...f; open_ }
+
+/// Where the program answers.
+at : String -> Follow -> Follow
+let at address f = { ...f; address }
+
+reach : String -> Follow -> Follow
+let reach key f = { ...f; key }
+
+/// Follows the program of the address from the first line that it still has.
+/// The one that was followed before goes on where the reader left it.
+start : Follow -> Follow
+let start f =
+  let address = String.trim f.address
+  if address == f.source then
+    { ...f; address; on = true; answers = false; again = false; trouble = None }
+  else
+    {
+      ...first
+      open_ = true
+      address
+      key = f.key
+      on = true
+      asked = f.asked
+      source = address
+      since = f.asked
+    }
+
+/// What has come stays.
+stop : Follow -> Follow
+let stop f = { ...f; on = false; asked = f.asked + 1; trouble = None }
+
+/// The next question is on its way.
+asking : Follow -> Follow
+let asking f = { ...f; asked = f.asked + 1 }
+
+/// The text of the next question.
+question : Follow -> String
+let question { key; run; after } =
+  match Codec.encode_result Live.ask_codec { key; run; after } with
+  | Ok json -> Json.stringify json
+  // these types always have a form
+  | Err _ -> "null"
+
+/// The milliseconds before the next question.
+pause : Follow -> Int
+let pause f = if Option.is_some f.trouble then 2000 else if f.more then 0 else 500
+
+/// The most lines of one machine. A check of a file in a view ends long before.
+longest : Int
+let longest = 20000
+
+/// How many lines the program told that will not be taken.
+not_taken : Machine -> Int
+let not_taken one = if one.kept < longest then 0 else one.told - one.lines
+
+/// Whether more may come of the machine with this key.
+goes_on : String -> Follow -> Bool
+let goes_on key f =
+  f.on
+    && f.answers
+    && Option.is_none f.trouble
+    && List.any
+      (fun one -> one.key == key && not one.ended && Option.is_none one.gone && one.kept < longest)
+      f.machines
+
+with_text : String -> Machine -> Machine
+let with_text line one = { ...one; text = "\{one.text}\n\{line}"; kept = one.kept + 1 }
+
+/// Says in the file that lines are missing before number `line`.
+missing : Int -> Machine -> Machine
+let missing line one =
+  let count = line - one.lines - 1
+  if count <= 0 || one.kept >= longest then
+    one
+  else
+    let lines = if count == 1 then "1 line was" else "\{Int.to_string count} lines were"
+    let gap = Gap "\{lines} gone before the reader asked"
+    { ...with_text (Trace.line gap) one; lines = line - 1 }
+
+with_line : Machine -> Told -> Machine
+let with_line one line =
+  let one = missing line.line one
+  if line.line <= one.lines || one.kept >= longest then
+    one
+  else
+    { ...with_text line.text one; lines = line.line }
+
+/// A machine that the program had not listed before.
+found : Follow -> Page -> Watched -> Machine
+let found f page { id; name; start } = {
+  key = "\{Int.to_string f.since}/\{page.run}/\{Int.to_string id}"
+  id
+  name
+  text = start
+  lines = 0
+  kept = 0
+  told = 0
+  turns = 0
+  now = None
+  ended = false
+  gone = None
+}
+
+/// The number of the last line that a reader of this page has.
+reached : Page -> Int
+let reached page = List.last page.lines |> Option.map .at |> Option.with_default page.last
+
+with_lines : Page -> Machine -> Machine
+let with_lines page one = List.filter (_.id == one.id) page.lines |> List.fold_left with_line one
+
+/// What a page tells of a machine in its list. The last page may leave lines
+/// out that the program does not have any more.
+listed : Page -> Machine -> Watched -> Machine
+let listed page one now =
+  let one = with_lines page one
+  let one = if reached page == page.last then missing (now.lines + 1) one else one
+  { ...one; told = now.lines; turns = now.turns; now = now.view; ended = now.ended }
+
+/// Whether the file has the line that ends it.
+is_whole : Machine -> Bool
+let is_whole one =
+  let begin = String.last_index_of "\n" one.text |> Option.map (+ 1) |> Option.with_default 0
+  let last = String.slice begin (String.length one.text) one.text
+  match Json.parse last |> Result.bind (Codec.decode_result Trace.line_codec) with
+  | Ok (End _) -> true
+  | _ -> false
+
+/// What a page still tells of a machine that is not in the list any more. It
+/// had ended, so its last line is known.
+left : Page -> Machine -> Machine
+let left page one =
+  let until = Option.with_default page.last one.gone
+  let one = with_lines page one
+  let whole = is_whole one
+  let one = { ...one; gone = Some (if whole then 0 else until) }
+  if whole || reached page < until || one.kept >= longest then
+    one
+  else
+    with_text (Trace.line (Gap "the last lines were gone before the reader asked")) one
+
+/// What no feed answers: two machines with one number, or a page that has the
+/// reader ask for the same lines again.
+is_strange : Follow -> Page -> Bool
+let is_strange f page =
+  let ids = List.map .id page.machines
+  let after = if f.run == Some page.run then f.after else 0
+  HashSet.size (HashSet.from_list EqHash.canonical ids) < List.length ids
+    || reached page < page.last && reached page <= after
+
+with_answer : Answer -> Follow -> Follow
+let with_answer answer f =
+  match answer with
+  | Closed -> { ...f; trouble = Some Shut }
+  | Here page when not (is_strange f page) ->
+    let same = f.run == Some page.run
+    let known = if same then f.machines else []
+    let is_listed one = List.any (_.id == one.id) page.machines
+    let to_come one = Option.with_default true (Option.map (f.after <) one.gone)
+    let leaving = List.filter (fun one -> not (is_listed one) && to_come one) known
+    let of now = List.find (_.id == now.id) known |> Option.with_default (found f page now)
+    {
+      ...f
+      answers = true
+      run = Some page.run
+      after = reached page
+      more = reached page < page.last
+      again = not same && Option.is_some f.run || same && f.again
+      machines =
+        List.append
+          (List.map (fun now -> listed page (of now) now) page.machines)
+          (List.map (left page) leaving)
+      left_out = page.left_out
+      trouble = None
+    }
+  | Here _ | Unread -> { ...f; trouble = Some Strange }
+
+/// Takes in the text of an answer.
+took : String -> Follow -> Follow
+let took text f =
+  let read = Json.parse text |> Result.bind (Codec.decode_result Live.answer_codec)
+  match read with
+  | Ok answer -> with_answer answer f
+  | Err _ -> { ...f; trouble = Some Strange }
+
+/// No answer came.
+failed : String -> Follow -> Follow
+let failed why f = { ...f; trouble = Some (Silent why) }

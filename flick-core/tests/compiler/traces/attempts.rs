@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{end, event, late, outcome, run, sent, shown, text, turn, verdicts_of};
 use crate::specs::results;
 
-const WORKER: &str = "module App.Upload exposing (..)
+pub const WORKER: &str = "module App.Upload exposing (..)
 
 import Machine exposing (plugin machine)
 
@@ -36,7 +36,7 @@ machine Worker {
 
 /// What the machine took: the state it shows, whose `pending` is true when
 /// the phase has a `*`, and the commands.
-fn view(phase: &str, tries: i32) -> impl Fn(&[&str]) -> Value + use<> {
+pub fn view(phase: &str, tries: i32) -> impl Fn(&[&str]) -> Value + use<> {
     let (pending, phase) = (phase.ends_with('*'), phase.trim_end_matches('*'));
     let view = shown(&format!(
         "{{ pending = {pending}, phase = {phase}, tries = {tries} }}"
@@ -48,8 +48,13 @@ fn view(phase: &str, tries: i32) -> impl Fn(&[&str]) -> Value + use<> {
 }
 
 fn file(lines: &[Value]) -> String {
+    text(&whole(lines))
+}
+
+/// These lines between the first and the last of a file.
+pub fn whole(lines: &[Value]) -> Vec<Value> {
     let turns = lines.iter().filter(|line| line["_tag"] == "Turn").count();
-    text(&[&run()[..1], lines, &[end(turns, lines.len())]].concat())
+    [&run()[..1], lines, &[end(turns, lines.len())]].concat()
 }
 
 #[test]

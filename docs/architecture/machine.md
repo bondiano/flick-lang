@@ -116,8 +116,16 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
 | A program and its machine | Compared line by line up to the first difference. A gap, a hidden value or a missing end is not a difference, but it takes away `conforms`. The digest is the one of the machine the program was written against; with another one nothing is compared. | #927 |
-| What a record cannot say | Whether a state was stored or a command had an effect, and what the adapter left out. The assumption `adapter-tells-all` is in each claim, and the attempts that no outcome settles are listed. `End` counts the lines, so one that was lost on the way shows. A record without a turn shows nothing. | #927 |
+| What a record cannot say | Whether a command had an effect, and what the adapter left out. That a state was not stored it says only where the program tells so. The assumption `adapter-tells-all` is in each claim, and the attempts that no outcome settles are listed. `End` counts the lines, so one that was lost on the way shows. A record without a turn shows nothing. | #927 |
 | Two attempts of one command | The rule of a scenario says when an attempt is settled. While the same command, sent or not, waits for its first outcome, a second outcome of an attempt may be the one it waits for: the answer is `partial`. | #927, #1899, #1900 |
+
+| A decision that was not kept | A line of its own, `Undone`, with the last turn that the program knew of. It is checked in the state after that turn and changes nothing, so a writer that lost a race is no difference. | #2453 |
+| Following a running program | The program gives the lines of a record to a `Machine.Live.Feed`, so what a reader puts together is a file for `flick spec trace`. There is one format, and the compiler knows nothing of the feed. | #2453 |
+| Who waits | Nobody for a reader. The feed is a ring in memory that a line enters by one atomic step; a reader asks for the lines after the last one it has. Lines have two numbers, in the feed and in their machine, so a reader knows how many are gone and writes a `Gap`. The list of machines keeps the last view of each, the state to go on from. | #2453 |
+| How a reader gets in | The program makes a key and opens the feed. A wrong key and a closed feed have the same answer. A question has nothing that a machine could take. Without `values` neither a value nor a reason in the words of the program enters the feed, save that of a `Gap`. | #2453 |
+| The way to a reader | A text for a question and a text for its answer. The program has the route, so the package brings no server and a program without the feed has no code of it: `tools/bundle-size` checks that for JS. | #2453 |
+| What the view of a program checks | The whole record again, from its first line, each time that lines have come. A reader who looks at the newest step stays there; one who looks back is left alone. | #2453 |
+| What it does not show | Which machine started another one, and the machines of a program in one picture: a record is of one machine. A decision is told by the program after its rules have run, so inner steps are those that the machine takes now, not those that were seen. | #2453 |
 
 ## Expressions
 
@@ -223,6 +231,18 @@ only in it would be one to a search.
 - `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
   changed input, cut off, and for another machine.
 
+- `flick/tests/cli/spec_watch.rs`: the uploads of `examples/watched-upload`,
+  followed over HTTP while they run: two at once, a conflict, a failed commit, a
+  second attempt and a late answer. The record is the same on the VM, JS and Go
+  and in a release build, and `flick spec trace` accepts it.
+- `tests/run/machine/live.fl`: a reader that is late, falls behind, has a wrong
+  key and is locked out, on every target.
+- `docs/test/statechart/test/FollowTest.fl` and
+  `docs/e2e/statechart-follow.spec.ts`: what a page makes of the lines, of lost
+  ones, of another start, of a key that is taken away and of answers that no
+  feed gives, that nothing is asked while the page shows no program, and that an
+  input by hand stays on the page.
+
 ## Cost
 
 The order of `tests/run/machine/order.fl` in a program with one `step`, against
@@ -250,6 +270,19 @@ reads the project and searches nothing, so the rest is the search:
 A replay repeats the search, except for a counterexample, whose steps it walks. The
 file grows with the counterexamples and not with the states. The most memory was
 341 MB.
+
+A line of a running program, from the decision on, on 2026-12-31 (x86-64 Linux on a
+busy machine, best of 5 runs of 200,000 turns; a feed of 1,000 lines). A turn of the
+same upload without a feed takes 5 to 65 ns:
+
+| | Told without values | With values |
+| - | - | - |
+| Go, release | 0.7 µs | 0.5 µs |
+| JS, release | 0.7 µs | 0.7 µs |
+| JS, debug | 5.6 µs | 6.2 µs |
+| VM | 4.8 µs | 5.0 µs |
+
+A line becomes text only when a reader asks for it.
 
 ## Reference model and Lean
 

@@ -40,7 +40,7 @@ struct Output {
     #[cfg(feature = "ide")]
     analyzed: Vec<Analyzed>,
     #[cfg(all(feature = "ide", feature = "native-project"))]
-    ide_packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
+    ide_packages: BTreeMap<String, (Arc<Interface>, Option<PathBuf>)>,
     #[cfg(feature = "ide")]
     foreign_backend: types::ForeignBackendSpec,
     #[cfg(feature = "ide")]

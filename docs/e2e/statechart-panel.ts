@@ -3,6 +3,13 @@ import path from "node:path";
 
 import type { Page } from "@playwright/test";
 
+/** The machine of a runtime test, without the code that runs it there. */
+export const program = (name: string): string => {
+  const source = readFileSync(path.join(import.meta.dirname, `../../tests/run/machine/${name}.fl`), "utf8");
+  const parts = [/^fits : [^]*?\n\n/m, /^machine [^]*?\n\}\n/m].map((part) => part.exec(source)?.[0] ?? "");
+  return `module Main exposing (..)\n\nimport Machine exposing (plugin machine)\n\n${parts.join("")}`;
+};
+
 interface At { readonly line: number; readonly character: number }
 
 /** What the page tells the extension. */

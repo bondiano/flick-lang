@@ -3,15 +3,14 @@
 use std::fs;
 use std::path::Path;
 
-use flick_core::project::{FoundSpec, Marked};
+use flick_core::project::{Again, FoundSpec, KnownSpec};
 use flick_explore::{
-    At, Claim, Evidence, Explored, Form, Property, Record, Report as File, Search, Spec, Subject,
-    Tool, Unread, search,
+    At, Evidence, Explored, Form, Record, Report as File, Search, Tool, Unread, search,
 };
-use flick_spec::{Machine, Place, Reader};
+use flick_spec::{Place, Reader};
 
 use super::policy::Policy;
-use super::{Report, named, whole};
+use super::{Report, whole};
 
 /// Reads a file. An error says why there is nothing in it to replay.
 pub fn read(file: &Path) -> Result<File, String> {
@@ -33,39 +32,21 @@ pub fn print(records: Vec<Record>, unread: Vec<Unread>) {
     println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
 }
 
-/// The spec of a claim as the project has it now, with what a search finds.
+/// A spec as the project has it now, with what a search finds.
 struct Known<'a> {
-    machine: &'a Machine,
-    machines: (Subject, Option<Subject>),
-    of: Subject,
-    spec: Spec,
+    spec: KnownSpec<'a>,
     found: Option<Search>,
 }
 
-pub fn subject(module: &str, name: &str, digest: Option<&String>) -> Subject {
-    Subject {
-        module: module.to_owned(),
-        name: named(name).to_owned(),
-        digest: digest.cloned(),
-    }
-}
-
 impl Report<'_> {
-    fn known(&self, reader: &mut Reader<'_>, spec: &FoundSpec) -> Result<Known<'_>, String> {
+    fn known<'r>(
+        &'r self,
+        reader: &mut Reader<'_>,
+        spec: &'r FoundSpec,
+    ) -> Result<Known<'r>, String> {
         let read = self.read(reader, spec);
-        let (found, machine, read) = read.map_err(|why| self.say(&why, &Place::default()))?;
-        let of = |value: &Marked, digest| subject(&value.module, &value.name, digest);
-        let system = spec.system.as_ref();
-        Ok(Known {
-            machine,
-            machines: (
-                of(&found.value, found.digest.as_ref()),
-                system.map(|system| of(&system.value, system.digest.as_ref())),
-            ),
-            of: of(&spec.value, spec.digest.as_ref()),
-            spec: read,
-            found: None,
-        })
+        let spec = read.map_err(|why| self.say(&why, &Place::default()))?;
+        Ok(Known { spec, found: None })
     }
 
     /// Prints a record of each property. Whether all of them are what `policy`
@@ -79,7 +60,7 @@ impl Report<'_> {
             let known = match self.known(&mut reader, spec) {
                 Ok(known) => known,
                 Err(why) => {
-                    let spec_name = named(&spec.value.name).to_owned();
+                    let spec_name = spec.value.named().to_owned();
                     eprintln!("{spec_name}: {why}");
                     unread.push(Unread {
                         module: spec.value.module.clone(),
@@ -90,12 +71,13 @@ impl Report<'_> {
                     continue;
                 }
             };
+            let known = known.spec;
             let model = Explored::of(known.machine, &known.spec);
             let found = search(model, &mut reader, &known.spec);
             for (i, property) in known.spec.properties.iter().enumerate() {
                 let evidence = Evidence::new(model, &mut reader, &known.spec, &found, i);
                 if let Some(why) = policy.lacks(whole(spec), &property.name, &evidence) {
-                    eprintln!("{}: {}: {why}", known.of.name, property.name);
+                    eprintln!("{}: {}: {why}", spec.value.named(), property.name);
                     good = false;
                 }
                 records.push(Record {
@@ -135,7 +117,7 @@ impl Report<'_> {
         for record in &file.records {
             let claim = &record.claim.property;
             let of = (self.specs.iter())
-                .position(|s| s.value.module == claim.module && named(&s.value.name) == claim.spec);
+                .position(|s| s.value.module == claim.module && s.value.named() == claim.spec);
             let answer = match of.map(|i| &mut known[i]) {
                 _ if claim.form == Form::RecordedRun => self.trace_again(record),
                 None => Err(format!("no spec `{}` in {}", claim.spec, claim.module)),
@@ -178,31 +160,16 @@ impl Report<'_> {
 }
 
 impl Known<'_> {
-    fn claim(&self, property: &Property, reader: &mut Reader<'_>) -> Claim {
-        let of = (&self.of, &self.spec);
-        Claim::new(self.machines.clone(), of, property, reader)
-    }
-
     /// Checks one record again. An error says what is not as it was.
     fn replay(&mut self, record: &Record, reader: &mut Reader<'_>) -> Result<(), String> {
-        let name = &record.claim.property.name;
-        let i = (self.spec.properties.iter())
-            .position(|property| {
-                property.name == *name && property.rule.form() == record.claim.property.form
-            })
-            .ok_or_else(|| "the spec has no such condition".to_owned())?;
-        let property = &self.spec.properties[i];
-        if let Some(what) = record.claim.changed(&self.claim(property, reader)) {
-            return Err(format!("{what} is not the one that was checked"));
-        }
-        let spec = &self.spec;
-        let model = Explored::of(self.machine, spec);
-        if let Some(leads) = record.evidence.replays(model, reader, spec, property) {
-            let why = "its steps do not lead to where the condition does not hold";
-            return if leads { Ok(()) } else { Err(why.into()) };
-        }
-        let found = (self.found).get_or_insert_with(|| search(model, reader, spec));
-        if Evidence::new(model, reader, spec, found, i) == record.evidence {
+        let known = &self.spec;
+        let again = known.again(record, reader).map_err(|why| why.to_string())?;
+        let Again::Search(property) = again else {
+            return Ok(());
+        };
+        let model = Explored::of(known.machine, &known.spec);
+        let found = (self.found).get_or_insert_with(|| search(model, reader, &known.spec));
+        if Evidence::new(model, reader, &known.spec, found, property) == record.evidence {
             Ok(())
         } else {
             Err("the same search finds something else".into())

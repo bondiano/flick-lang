@@ -1,4 +1,3 @@
-use crate::iface::StaticMember;
 
 #[cfg(feature = "ide")]
 fn merge_inline_ide(output: &mut Output, child_output: &Output, child: &Loaded) {
@@ -39,14 +38,15 @@ fn merge_inline_lowering(
         local: &units.local,
     };
     // importers name the child's instances by what the parent publishes
-    to.published_instances(&mut output.interface);
-    to.published_instances(&mut output.exported);
+    to.published_instances(Arc::make_mut(&mut output.interface));
+    to.published_instances(Arc::make_mut(&mut output.exported));
     // Invalid child interfaces may contain unresolved error types, which are
     // not serializable. A module with errors cannot contribute executable IR
     // or model declarations to the compilation.
     if output
         .diagnostics
         .iter()
+        .chain(&output.refused)
         .any(|diagnostic| diagnostic.severity == Severity::Error)
     {
         return;
@@ -326,14 +326,14 @@ fn inline_unit(
         path: loaded.path.clone(),
         file: loaded.file,
         root: loaded.root.clone(),
-        parse: Arc::new(Parse {
+        parse: Arc::new(Tree::from(Parse {
             tree,
             diagnostics: if diagnostics {
                 loaded.parse.diagnostics.clone()
             } else {
                 Vec::new()
             },
-        }),
+        })),
         syntax: Arc::new(syntax),
         name,
         expansion: expansion.map(Arc::new),

@@ -425,7 +425,7 @@ fn load_compilation_into_vm_atomic(
 }
 
 fn build_compiled_module_types(compiled: &Compiled) -> (Interface, Vec<(MemoryName, Type)>) {
-    let mut view = compiled.interface.clone();
+    let mut view = compiled.interface.as_ref().clone();
     let mut schemes = Vec::new();
     for export in &compiled.declarations.exports {
         if !view.exports.iter().any(|e| e.entity == export.entity) {

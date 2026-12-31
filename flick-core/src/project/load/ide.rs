@@ -65,7 +65,7 @@ pub struct Analyzed {
     pub package: Option<String>,
     pub tree: SourceTree,
     pub typing: Arc<Typing>,
-    pub interface: Interface,
+    pub interface: Arc<Interface>,
     /// Its plugin blocks, whose plugins editors ask.
     pub editing: Vec<EditorBlock>,
     /// The module with its plugin blocks expanded, when it has any.
@@ -95,7 +95,7 @@ impl Analyzed {
         diagnostics.extend(self.typing.recursion_fixes(&self.tree, text, self.file));
     }
 
-    pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Interface) -> Self {
+    pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Arc<Interface>) -> Self {
         Analyzed {
             name: loaded.name.clone(),
             inline: false,
@@ -107,7 +107,7 @@ impl Analyzed {
                 _ => None,
             },
             tree: loaded.expansion.as_ref().map_or_else(
-                || SourceTree::Parsed(Arc::clone(&loaded.parse)),
+                || SourceTree::Parsed(Arc::clone(loaded.parse.parse())),
                 |e| SourceTree::Expanded(Arc::clone(e)),
             ),
             typing,
@@ -148,7 +148,7 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// External/saved package interfaces and their `.fl` or `.iface` file paths, by module name.
     #[cfg(feature = "native-project")]
-    pub packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
+    pub packages: BTreeMap<String, (Arc<Interface>, Option<PathBuf>)>,
     /// Foreign adapter words and type-form attributes declared by the active backend.
     pub foreign_backend: ForeignBackendSpec,
     /// Custom `@attributes` declared by active plugins.
@@ -354,7 +354,7 @@ pub fn analysis_fingerprint(compilation: &Compilation) -> Result<String, String>
 pub(super) fn collect_packages(
     loader: &super::Loader<'_>,
     analyze: bool,
-) -> BTreeMap<String, (Interface, Option<PathBuf>)> {
+) -> BTreeMap<String, (Arc<Interface>, Option<PathBuf>)> {
     if !analyze {
         return BTreeMap::new();
     }
@@ -367,7 +367,7 @@ pub(super) fn collect_packages(
                 .precompiled
                 .saved_path(name)
                 .or_else(|| iface.source.as_ref().map(PathBuf::from));
-            (name.clone(), (iface.clone(), path))
+            (name.clone(), (iface.clone().into_counted(), path))
         })
         .collect()
 }

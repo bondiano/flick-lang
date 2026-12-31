@@ -589,7 +589,7 @@ next** stop at a refusal, a fault, a terminal state or the picked rule.
 
 After an edit the same inputs are given to the machine as it is now. If one of
 them no longer fits, the run ends before it and the panel says so. A run has at
-most 500 inputs, and fewer when the state grows to megabytes.
+most 5000 inputs, and fewer when the state grows to megabytes.
 
 A type that hides its constructors cannot be filled in, and `_` stands for its
 values. A machine that the file imports runs only if its block has `publish
@@ -600,6 +600,136 @@ model` and its module exposes every name that the chart shows.
 what it should do: correct the expectations before you keep it. The module of
 the spec has to import the constructors inside the inputs, and `Machine` if the
 run has a fault.
+
+### Going through a result or a recorded run
+
+**Open a result or a trace…** in the same panel reads what
+`flick spec verify --json` or `flick spec trace --json`
+[wrote](../machine-spec/#keeping-what-was-found), or the
+[record of a run](../machine-spec/#comparing-a-recorded-run) itself. The file
+stays on your computer, and the program that ran is not needed. The machine in
+the editor gets the inputs of the file, and the panel shows:
+
+- what the file claims, with the bounds of a search and all that it takes as
+  given;
+- whether that is so of this program. Either it was checked again here, or only
+  the file says so, or the machine, the system or the condition is another one
+  now;
+- the first step where the machine does something else than the file says. The
+  history marks such steps with `≠`, and the panel opens at the first one;
+- for each step the input, the answer, the state, the commands and the names of
+  their attempts as the file has them, beside those of the machine now.
+
+A record that has a gap, no end or values left out is never called whole, and
+the panel names the line where the check ends. After a gap nobody knows the
+state, so the machine is not led further, and only the file tells of the rest. A
+record that is too long for a run in the panel, or whose states are too large
+for it, is compared up to there, while `flick spec trace` checks all of it.
+`flick spec replay` does the same for a result whose states are too large.
+
+The file has to be about a machine of the file in the editor or of a module that
+it imports. A value of a type that hides its constructors is compared like any
+other, and the machine still shows `_` for it.
+
+A counterexample to a `temporal` condition says which steps repeat, or that
+nothing more happens, and why each `fairness` clause is kept. If a spec is about
+[a system](../machine-spec/#a-machine-among-others), **Runs on** gives the same
+inputs to another one with the same actions. The run that breaks a faulty client
+then shows where the right one goes another way.
+
+An event that you send starts a run by hand from that step, and the file stays
+beside it. The playground has no module for a `spec`, so it checks a recorded
+run again, but not a result of `verify`: open that in
+[an editor](../editor/#statechart).
+
+### Following a running program
+
+A program can tell what its machines do while it runs. It gives the lines of a
+[record](../machine-spec/#comparing-a-recorded-run) to a `Machine.Live.Feed`
+instead of a file, and a reader who has the key asks for them:
+
+```flick
+module App.Watch exposing (feed, open_shop, routes)
+
+import Http.Method
+import Http.Router
+import Http.ServerError
+import Http.ServerRequest
+import Http.ServerResponse
+import Machine.Live as Live exposing (Feed)
+import Redacted
+
+/// `run` is a name that no other start of the program has.
+feed : String ->{Alloc} Feed
+let feed run = Live.make { run; lines = 1000; machines = 20; values = false }
+
+/// Nobody can read before this, and nobody after `Live.close`.
+open_shop : String -> Feed ->{State} Unit
+let open_shop key feed = Live.open_ (Redacted.make key) feed
+
+/// The feed opens no port. This is the route for it.
+routes : Feed -> Http.Router.Route {State, Async} {Http.ServerError.HttpServerError}
+let routes feed =
+  Http.Router.route (Some Http.Method.POST) "/machines" (fun request ->
+    Http.ServerResponse.text (Live.answer (Http.ServerRequest.text request) feed) {
+      ...Http.ServerResponse.defaults
+      contentType = Some "application/json"
+    }
+  )
+```
+
+`Live.follow { name; start } feed` adds a machine, where `start` is what
+`Trace.start` gives. `Live.tell line followed` adds a line of it, and
+`Live.finish` ends its record. Tell a line where the program does the thing: a
+`Turn` once the new state is stored, an `Undone` for a decision that was not, a
+`Sent` before the command runs.
+
+**Follow a running program…** in the simulator takes the address and the key.
+It lists the machines with their states. Choose one, and the chart goes on with
+it: each new step is checked against the machine in the editor, as in
+[a recorded run](#going-through-a-result-or-a-recorded-run), and the first
+difference is marked at once. Go back in the history to look at an earlier step.
+The program goes on, and **To the newest step** returns to it. **Copy the
+record** gives the text of the file. After **Stop following**, **Follow** with
+the same address goes on from the last line that you have.
+
+The view tells apart:
+
+- a command that the machine asked for, one that the program began to run, with
+  the name of the attempt, and one whose outcome is in the record. That a
+  command was asked for or sent does not show that it had an effect;
+- a decision that was stored, and one that was not, with the reason;
+- an outcome that the machine got, and one that came too late for it.
+
+The reader only looks:
+
+- Nothing that it sends reaches a machine, and an input that you give in the
+  panel stays there.
+- The program never waits for a reader. The feed keeps the last `lines` lines.
+  Whoever asks too late sees a gap in the record, and the check ends before it.
+  The list still has the present state of each machine.
+- The view asks only while the panel shows the program. Close the simulator or
+  open another tab of the result in the playground, and it waits: what the feed
+  drops until you are back is a gap.
+- With `values = false` no value leaves the program, and neither does the reason
+  of an `Undone` or a `Redacted`, which may have one in it. The reader sees the
+  turns, the names of the attempts and the reasons of a gap. With `true` all
+  that the lines show can be read, so leave out what is secret as `Redacted`.
+- The key goes over the network. The view asks only this computer over `http`,
+  and any other one over `https`. A reader with a wrong key, or after
+  `Live.close`, is told the same.
+
+A program that does not import `Machine.Live` has none of it. One that does pays
+for each line, also when nobody reads. The panel follows one program at a time,
+does not know which machine started another one, and keeps at most 20,000 lines
+of each. It checks the first 5000 inputs of a machine. In the playground the
+browser may ask whether the page may reach your computer, and the program has to
+allow it with the header `access-control-allow-origin`. In an editor the
+language extension asks, on the computer where the project is.
+
+[`examples/watched-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/watched-upload)
+runs two uploads at a time, with a conflict, a failed commit, a second attempt
+and a late answer.
 
 ## Not in the block
 

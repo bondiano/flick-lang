@@ -6,22 +6,31 @@ module Act exposing (
   copy,
   fit,
   fold,
+  follow,
   key,
   key_of,
   give,
+  input_id,
   lead,
+  open_file,
+  open_live,
+  put,
   select,
   serve,
   set_near,
   set_query,
   set_machine,
+  set_follow,
   simulate,
   switch,
+  turn_to,
   zoom_by,
 )
 
+import Follow exposing (Follow)
 import Graph exposing (Place)
 import Model exposing (Model, Picked(..), Problem)
+import Review
 import Run exposing (Choice)
 import Sim exposing (Sim)
 import Site
@@ -33,8 +42,9 @@ type Host
 
 type alias Handle = { host : Host; port : Site.Port Model }
 
-/// `about` is `text`, `answer`, `failed`, `cursor`, `problems`, `ran`, `stuck`
-/// or `resized`. An answer to a run has the `number` of its question.
+/// `about` is `text`, `answer`, `failed`, `cursor`, `problems`, `ran`, `stuck`,
+/// `file`, `refused`, `fed`, `unfed` or `resized`. An answer to a run, or of a
+/// program that is followed, has the `number` of its question.
 type alias Update = {
   about : String
   number : Int
@@ -44,6 +54,9 @@ type alias Update = {
   at : Place
   problems : List Problem
 }
+
+/// A question to a program, and the milliseconds before it.
+type alias Asked = { address : String; question : String; number : Int; pause : Int }
 
 foreign from "./host.ts" {
   /// The next thing that the page tells; it waits for one.
@@ -63,6 +76,17 @@ foreign from "./host.ts" {
   /// `stuck` with the number, and a later question ends this one.
   run_machine : Host -> String -> Int -> String ->{IO} Unit "runMachine"
     arity 4
+  /// Lets the reader choose a file. Its text comes as `file`, or why there is
+  /// none as `refused`.
+  choose_file : Host ->{IO} Unit "chooseFile"
+    arity 1
+  /// Asks a running program. The answer comes as `fed` or `unfed` with the
+  /// number, and a later question ends this one.
+  ask_program : Host -> Asked ->{IO} Unit "askProgram"
+    arity 2
+  /// Asks nothing more.
+  leave_program : Host ->{IO} Unit "leaveProgram"
+    arity 1
   write_clipboard : Host -> String ->{IO} Unit "writeClipboard"
     arity 2
   /// Moves the focus to the element with this id.
@@ -199,9 +223,87 @@ let give handle choice =
 
 /// Looks at another run.
 switch : Handle -> Int -> Action
-let switch handle line =
+let switch handle line = put handle (Sim.switch line)
+
+/// Changes the form for a program to follow.
+set_follow : Handle -> (Follow -> Follow) -> Action
+let set_follow handle change = act (fun () -> update handle (Model.follow change))
+
+ask_next : Handle ->{IO} Unit
+let ask_next handle =
+  let pause = Follow.pause (Site.snapshot handle.port).follow
+  update handle (Model.follow Follow.asking)
+  let follow = (Site.snapshot handle.port).follow
+  ask_program handle.host {
+    address = follow.address
+    question = Follow.question follow
+    number = follow.asked
+    pause
+  }
+
+/// Follows the program of the form, or leaves it.
+follow : Handle -> Bool -> Action
+let follow handle on =
   act (fun () ->
-    update handle (Model.lead (Sim.switch line))
+    if on then
+      update handle (Model.follow Follow.start)
+      ask_next handle
+    else
+      update handle (Model.follow Follow.stop)
+      leave_program handle.host
+  )
+
+/// Goes to a machine of the program that is followed.
+open_live : Handle -> Follow.Machine -> Action
+let open_live handle one =
+  act (fun () ->
+    let { sim } = Site.snapshot handle.port
+    let is_open = Sim.live sim == Some one.key && Option.is_some sim.run
+    update handle (Model.open_live one)
+    if is_open then refresh handle else ask handle
+  )
+
+/// Asks about what has come since the last question.
+refresh : Handle ->{IO} Unit
+let refresh handle =
+  let m = Site.snapshot handle.port
+  match Model.grown m with
+  | Some question ->
+    update handle (Model.lead Sim.refreshing)
+    run_machine handle.host m.text (Site.snapshot handle.port).sim.asked question
+  | None -> ()
+
+/// Takes in the answer of the program, and asks for what comes after it.
+fed : Handle -> Update ->{IO} Unit
+let fed handle one =
+  if (Site.snapshot handle.port).follow.asked == one.number then
+    let change = if one.about == "fed" then Follow.took one.reply else Follow.failed one.reply
+    update handle (Model.fed change)
+    refresh handle
+    ask_next handle
+
+/// Lets the reader open what a search found or a program recorded.
+open_file : Handle -> Action
+let open_file handle = act (fun () -> choose_file handle.host)
+
+/// The id of an input in the list of a run.
+input_id : Int -> String
+let input_id at = "fc-i-\{at}"
+
+/// Lists other inputs of the run, and moves the focus to one of them: the
+/// button that did it may be there no more.
+turn_to : Handle -> Int -> Action
+let turn_to handle at =
+  act (fun () ->
+    update handle (Model.lead (Sim.look at))
+    focus handle.host (input_id at)
+  )
+
+/// Changes what is asked of the compiler.
+put : Handle -> (Sim -> Sim) -> Action
+let put handle change =
+  act (fun () ->
+    update handle (Model.lead change)
     ask handle
   )
 
@@ -239,27 +341,51 @@ let key handle picked name =
   | "0" -> Some (fit handle)
   | _ -> None
 
-run_of : Update -> Result String Run.Reply
-let run_of one = if one.about == "ran" then Run.read one.reply else Err one.reply
+run_of : Update -> Result String Review.Reply
+let run_of one = if one.about == "ran" then Review.read one.reply else Err one.reply
+
+/// Takes in the answer about a run, which a file may turn to another machine.
+ran : Handle -> Update ->{IO} Unit
+let ran handle one =
+  let chosen = (Site.snapshot handle.port).chosen
+  update handle (Model.ran one.number (run_of one))
+  if (Site.snapshot handle.port).chosen != chosen then fit_now handle
+
+/// Takes in the file that the reader chose, or why it cannot be read.
+opened : Handle -> Update ->{IO} Unit
+let opened handle one =
+  if one.about == "file" then
+    update handle (Model.lead (Sim.open_file one.text))
+    ask handle
+  else
+    update handle (Model.lead (Sim.refuse one.reply))
+
+/// Takes in the machines of a text, or why they cannot be read.
+answered : Handle -> Update ->{IO} Unit
+let answered handle one =
+  let picked = (Site.snapshot handle.port).picked
+  if one.about == "failed" then
+    update handle (Model.answer one.text (Err one.reply))
+  else
+    relaid handle (Model.answer one.text (Graph.read one.reply))
+    if (Site.snapshot handle.port).picked != picked then uncover handle
+    // the same inputs to the machine as it is now
+    if not (Model.stale (Site.snapshot handle.port)) then ask handle
 
 /// Takes in what the page tells for as long as the view is there.
 serve : Handle ->{IO, Async} Unit
 let rec serve handle =
   let one = next handle.host
-  let picked () = (Site.snapshot handle.port).picked
-  let before = picked ()
   match one.about with
   | "text" -> update handle (Model.edited one.file one.text)
-  | "answer" ->
-    relaid handle (Model.answer one.text (Graph.read one.reply))
-    if picked () != before then uncover handle
-    // the same inputs to the machine as it is now
-    if not (Model.stale (Site.snapshot handle.port)) then ask handle
-  | "failed" -> update handle (Model.answer one.text (Err one.reply))
+  | "answer" | "failed" -> answered handle one
   | "problems" -> update handle (Model.problems one.problems)
   | "cursor" ->
+    let picked = (Site.snapshot handle.port).picked
     relaid_when_near handle (Model.at_cursor one.text one.at)
-    if picked () != before then uncover handle
-  | "ran" | "stuck" -> update handle (Model.lead (Sim.answer one.number (run_of one)))
+    if (Site.snapshot handle.port).picked != picked then uncover handle
+  | "ran" | "stuck" -> ran handle one
+  | "file" | "refused" -> opened handle one
+  | "fed" | "unfed" -> fed handle one
   | _ -> fit_now handle
   serve handle

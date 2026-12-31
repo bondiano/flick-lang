@@ -109,7 +109,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
@@ -184,7 +184,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
@@ -264,7 +264,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));

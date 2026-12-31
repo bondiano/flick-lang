@@ -30,6 +30,7 @@ pub mod plugin;
 pub mod project;
 #[cfg(feature = "ide")]
 pub mod projection;
+mod query;
 pub mod repl;
 pub mod resolve;
 mod scc;

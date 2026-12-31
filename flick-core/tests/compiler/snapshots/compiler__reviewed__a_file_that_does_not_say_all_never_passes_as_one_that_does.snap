@@ -1,0 +1,134 @@
+---
+source: flick-core/tests/compiler/reviewed.rs
+expression: out
+---
+== another guard
+by hand 1 [Changed("the machine")]
+  trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
+  3. Seal: accepted Sealed bytes=2 []
+  4. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 1 is a1
+  5. CommitRejected: accepted Sealed bytes=2 []
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+  7. CommitRejected: Late { why: "" } - []
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+  10. ResolvedPublished: accepted Published bytes=2 []
+  11. Seal: Rejected { why: "Terminal" } - []
+  up to line None because None
+== a gap
+by hand 1 [Again]
+  partial-trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
+  3. -: - - [] left out: the disk was full
+     not run
+  4. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 1 is a1
+     not run
+  5. CommitRejected: accepted Sealed bytes=2 []
+     not run
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+     not run
+  7. CommitRejected: Late { why: "" } - []
+     not run
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+     not run
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+     not run
+  10. ResolvedPublished: accepted Published bytes=2 []
+     not run
+  11. Seal: Rejected { why: "Terminal" } - []
+     not run
+  up to line Some(4) because Some("the disk was full")
+== a view and a command left out
+by hand 1 [Again]
+  partial-trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
+  3. Seal: accepted Sealed bytes=2 []
+  4. Publish: accepted - [Audit, ?] 1 is a1 left out: private left out: private
+  5. CommitRejected: accepted Sealed bytes=2 []
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+  7. CommitRejected: Late { why: "" } - []
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+  10. ResolvedPublished: accepted Published bytes=2 []
+  11. Seal: Rejected { why: "Terminal" } - []
+  up to line Some(16) because Some("the adapter left out 2 of the values")
+== an input left out
+by hand 1 [Again]
+  partial-trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. -: Rejected { why: "GuardFailed" } - [] left out: private
+     not run
+  3. Seal: accepted Sealed bytes=2 []
+     not run
+  4. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 1 is a1
+     not run
+  5. CommitRejected: accepted Sealed bytes=2 []
+     not run
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+     not run
+  7. CommitRejected: Late { why: "" } - []
+     not run
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+     not run
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+     not run
+  10. ResolvedPublished: accepted Published bytes=2 []
+     not run
+  11. Seal: Rejected { why: "Terminal" } - []
+     not run
+  up to line Some(3) because Some("the input is left out: private")
+== no end
+by hand 1 [Again]
+  partial-trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
+  3. Seal: accepted Sealed bytes=2 []
+  4. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 1 is a1
+  5. CommitRejected: accepted Sealed bytes=2 []
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+  7. CommitRejected: Late { why: "" } - []
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+  10. ResolvedPublished: accepted Published bytes=2 []
+  11. Seal: Rejected { why: "Terminal" } - []
+  up to line Some(15) because Some("the file has no end, so the run may have gone on")
+== a line lost
+by hand 1 [Again]
+  partial-trace
+  0. -: - - []
+  1. Append { count = 2 }: accepted Writing bytes=2 []
+  2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
+  3. Seal: accepted Sealed bytes=2 []
+  4. Publish: accepted Publishing bytes=2 [Audit, Commit 2]
+  5. CommitRejected: accepted Sealed bytes=2 []
+     not run
+  6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
+     not run
+  7. CommitRejected: Late { why: "" } - []
+     not run
+  8. OutcomeUnknown: accepted Uncertain bytes=2 []
+     not run
+  9. Cancel: Rejected { why: "Denied Pending" } - []
+     not run
+  10. ResolvedPublished: accepted Published bytes=2 []
+     not run
+  11. Seal: Rejected { why: "Terminal" } - []
+     not run
+  up to line Some(6) because Some("a line is lost, as the one that says attempt a1 was sent")
+== no start
+refused: neither what `flick spec` found nor the start of a recorded run
+== another version
+refused: version 2; this tool reads version 1
+== two runs
+refused: the file is of no run: line 17: there is more after the end
+== no file of ours
+refused: neither what `flick spec` found nor the start of a recorded run

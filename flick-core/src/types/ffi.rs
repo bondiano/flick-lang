@@ -8,6 +8,7 @@
 mod bridge_shape;
 mod group;
 pub(super) mod imply;
+mod loan;
 mod native;
 mod ownership;
 mod represented;
@@ -15,6 +16,8 @@ mod retention;
 pub(super) mod spec;
 #[cfg(not(slim))]
 mod value_abi;
+#[cfg(not(slim))]
+mod value_abi_bytes;
 #[cfg(not(slim))]
 mod value_abi_c;
 #[cfg(not(slim))]
@@ -44,6 +47,8 @@ pub(super) use pending::PendingForeign;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::slice;
+
+use bridge_shape::Walk;
 
 use super::Checker;
 use super::env::Form;
@@ -109,14 +114,13 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        if stages.contains(&Stage::Sync)
-            && !self.options.stages_by_class
-            && !self.storage_primitive(source_owner)
-        {
-            self.bad_meta(
-                decl,
-                "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
-            );
+        let refusal = if self.storage_primitive(source_owner) {
+            None
+        } else {
+            self.sync_refusal(&pending, &binders, &params, &stages, &body)
+        };
+        if let Some(refusal) = refusal {
+            self.bad_meta(decl, refusal);
         }
         let alternate = pending.native_override.is_none() && range(pending.span) != decl.range();
         let mode = if pending.native_override.is_some()
@@ -162,13 +166,14 @@ impl Checker<'_> {
         info.adapter.callbacks = self.foreign_callbacks(&params, arity);
         info.adapter.retention = retention;
         info.adapter.copies = self.copies(&params, &body, arity, &info.adapter.callbacks);
-        info.adapter.shapes = self.param_shapes(&params, arity);
+        let walk = Walk::new(self.is_trusted_foreign_source(source_owner));
+        info.adapter.shapes = self.param_shapes(&params, arity, walk);
         info.adapter.result_shape = self
             .call_result(&body, arity)
             .or_else(|| {
                 (arity == 0 && mode == ForeignMode::Pure).then(|| self.whnf_captured(&body).0)
             })
-            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, 0));
+            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, walk));
         self.check_foreign_regions(
             decl, scheme, &body, &binders, &params, &stages, retention, span,
         );
@@ -186,15 +191,17 @@ impl Checker<'_> {
             self.check_native_lends(scheme, &params, &info, span);
         }
         #[cfg(not(slim))]
-        self.check_pending_foreign_value_abi(
-            decl,
-            group.as_ref(),
-            pending.native_override.as_ref().map(|(r, _, _)| *r),
-            &info,
-            &params,
-            &body,
-            span,
-        );
+        if refusal.is_none() {
+            self.check_pending_foreign_value_abi(
+                decl,
+                group.as_ref(),
+                pending.native_override.as_ref().map(|(r, _, _)| *r),
+                &info,
+                &params,
+                &body,
+                span,
+            );
+        }
         if let Some((override_range, backend_id, enabled)) = pending.native_override {
             self.typing.native_overrides.push((
                 decl.range(),

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name;
-use flick_core::project;
+use flick_core::project::{self, TargetOverride};
 use flick_core::repl::lower_compilation;
 use flick_core::source::SourceMap;
 use flick_vm::image::{VmImage, build_static_image};
@@ -30,7 +30,7 @@ impl project::Host for MemHost {
     }
 }
 
-/// Checks one or more virtual Flick modules.
+/// Checks one or more virtual Flick modules for the target `vm`.
 pub fn check_modules(files: &[(&str, &str)]) -> (Vec<Diagnostic>, project::Compilation) {
     let mut map = BTreeMap::new();
     let mut roots = Vec::with_capacity(files.len());
@@ -40,8 +40,14 @@ pub fn check_modules(files: &[(&str, &str)]) -> (Vec<Diagnostic>, project::Compi
         roots.push(p);
     }
     let host = MemHost { files: map };
+    let target = TargetOverride {
+        target: Some("vm".to_owned()),
+        ..TargetOverride::default()
+    };
     let mut sources = SourceMap::default();
-    project::compile(&host, &mut sources, None, &roots)
+    let (diagnostics, compilation, _) =
+        project::compile_for(&host, &mut sources, None, &roots, None, Some(&target), None);
+    (diagnostics, compilation)
 }
 
 /// Compiles one or more virtual Flick modules into a standalone `.fvm` image
@@ -64,7 +70,11 @@ pub fn compile_library_image(files: &[(&str, &str)]) -> VmImage {
         }
     }
     let lowered = lower_compilation(&comp, &lowered_roots, false).expect("lower compilation");
-    let interfaces: Vec<Interface> = comp.modules.iter().map(|m| m.interface.clone()).collect();
+    let interfaces: Vec<Interface> = comp
+        .modules
+        .iter()
+        .map(|m| m.interface.as_ref().clone())
+        .collect();
     let declarations: Vec<&Interface> = comp
         .modules
         .iter()

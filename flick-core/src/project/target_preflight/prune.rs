@@ -320,7 +320,8 @@ fn prune_module(
 
     // Drop exports & re-exports pointing at unavailable modules, unavailable
     // facades, or tainted items.
-    module.interface.exports.retain(|export| {
+    let interface = Arc::make_mut(&mut module.interface);
+    interface.exports.retain(|export| {
         if unavailable.contains(&export.entity.module)
             || export.via.iter().any(|v| unavailable.contains(v))
         {

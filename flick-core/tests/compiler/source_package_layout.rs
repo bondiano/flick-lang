@@ -130,7 +130,7 @@ fn each_official_package_declares_the_packages_its_modules_import() {
             ),
             ("observability", vec!["http".to_owned(), "std".to_owned()]),
             ("cli", vec!["rpc".to_owned(), "std".to_owned()]),
-            ("js", vec![]),
+            ("js", vec!["std".to_owned()]),
             ("vm-host", vec!["std".to_owned()]),
         ]
     );

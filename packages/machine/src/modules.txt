@@ -5,3 +5,4 @@ Machine.System
 Machine.Spec
 Machine.Trace
 Machine.Inspect
+Machine.Live

@@ -14,8 +14,12 @@ mod inherit;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
+#[cfg(feature = "machines")]
+mod machine_claims;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_drawing;
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_review;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_run;
 #[cfg(feature = "machines")]
@@ -53,6 +57,8 @@ use fln_literals::is_valid_con;
 
 use crate::types::Type;
 
+#[cfg(feature = "native-project")]
+pub use crate::query::Values;
 pub use config::Config;
 #[cfg(not(slim))]
 pub use environment::official_backends;
@@ -73,9 +79,13 @@ pub use load::{
 #[cfg(feature = "contracts")]
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
-pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
+pub use load::{ModuleStore, SidecarMetadataMode, SidecarOptions};
+#[cfg(feature = "machines")]
+pub use machine_claims::{Again, KnownSpec, Stale};
 #[cfg(all(feature = "machines", feature = "ide"))]
 pub use machine_drawing::{Drawing, Drawings, drawings};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_review::{Named, Opened, Review, Standing};
 #[cfg(all(feature = "machines", feature = "ide"))]
 pub use machine_run::{Led, Replayed, replayed};
 #[cfg(feature = "machines")]

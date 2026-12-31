@@ -18,7 +18,7 @@ use std::sync::Arc;
 #[cfg(feature = "native-project")]
 use flick_plugin::Place;
 
-use super::Loader;
+use super::{Loader, Tree};
 use crate::diagnostics::Diagnostic;
 #[cfg(feature = "native-project")]
 use crate::diagnostics::codes;
@@ -38,7 +38,6 @@ use crate::source::FileId;
 use crate::source::Span;
 #[cfg(feature = "native-project")]
 use crate::syntax;
-use crate::syntax::Parse;
 
 /// The name a module at `path` under `dir` must declare: a `loaded` file's is
 /// that of the `.fl` file at its place.
@@ -123,7 +122,7 @@ impl Loader<'_> {
         file: FileId,
         loaded: bool,
         name: Option<&str>,
-    ) -> (Arc<Parse>, Arc<ModuleSyntax>) {
+    ) -> (Arc<Tree>, Arc<ModuleSyntax>) {
         #[cfg(feature = "native-project")]
         if loaded {
             return Self::unparsed(file, name.unwrap_or(""));
@@ -136,7 +135,7 @@ impl Loader<'_> {
     /// A loaded file before its plugin gives its code: no Flick of its own,
     /// and a header that exposes all the code will declare.
     #[cfg(feature = "native-project")]
-    fn unparsed(file: FileId, name: &str) -> (Arc<Parse>, Arc<ModuleSyntax>) {
+    fn unparsed(file: FileId, name: &str) -> (Arc<Tree>, Arc<ModuleSyntax>) {
         let at = Span::new(file, 0, 0);
         let all = Item {
             kind: ItemKind::All,
@@ -167,7 +166,7 @@ impl Loader<'_> {
             packages: None,
             ids: Ids::default(),
         };
-        (Arc::new(syntax::parse("", file)), Arc::new(syntax))
+        (Arc::new(syntax::parse("", file).into()), Arc::new(syntax))
     }
 
     /// The code of each module a plugin loads, from its file.
