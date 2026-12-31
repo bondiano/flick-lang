@@ -1,0 +1,159 @@
+//! A simulated run as a scenario of a spec, in the source of Flick. It says
+//! what the machine did, so whoever keeps it decides whether that is right.
+
+use std::fmt::Write as _;
+
+use flick_ir::Lit;
+use flick_spec::Term;
+
+use crate::simulate::{Answer, Command, Given, Halt, Moment, Step, Waits};
+
+/// The scenario of these steps, each with what it was given.
+pub fn written(
+    (start, asked): (&Moment, &[Term]),
+    steps: &[(Given, Step)],
+    awaited: &[Waits],
+    ended: &Term,
+) -> String {
+    let named: Vec<&Waits> = (awaited.iter())
+        .filter(|one| steps.iter().any(|(_, step)| step.of == Some(one.command)))
+        .collect();
+    let name = |command: Command| {
+        let at = named.iter().position(|one| one.command == command)?;
+        Some(format!("{}_{}", snake(&named[at].name), at + 1))
+    };
+    let mut lines = vec!["start".to_owned()];
+    let commands = |lines: &mut Vec<String>, step: usize, commands: &[Term]| {
+        if commands.is_empty() {
+            return;
+        }
+        let each = commands.iter().enumerate().map(|(place, command)| {
+            match name(Command { step, place }) {
+                Some(name) => format!("{} as {name}", source(command)),
+                None => source(command),
+            }
+        });
+        let each: Vec<_> = each.collect();
+        lines.push(format!("expect commands [{}]", each.join(", ")));
+    };
+    commands(&mut lines, 0, asked);
+    let mut phase = &start.phase;
+    for (i, (given, step)) in steps.iter().enumerate() {
+        let mut line = match step.of.and_then(name) {
+            Some(name) => format!("complete {name} {}", source(&given.input)),
+            None => format!("send {}", source(&given.input)),
+        };
+        let refused = match &step.answer {
+            Answer::Accepted => None,
+            Answer::Late(_) => Some(String::new()),
+            Answer::Rejected(_) => Some(given.refused.as_ref().map_or_else(String::new, reason)),
+            Answer::Fault(halt) => Some(stopped(halt)),
+        };
+        if let Some(why) = refused {
+            line.push_str(" expect rejected");
+            if !why.is_empty() {
+                write!(line, " {why}").expect("text");
+            }
+        }
+        lines.push(line);
+        commands(&mut lines, i + 1, &given.commands);
+        if step.after.phase != *phase {
+            phase = &step.after.phase;
+            lines.push(format!("expect phase {phase}"));
+        }
+    }
+    if let Term::Record(fields) = ended {
+        // only these have an equality for sure
+        let plain = fields
+            .iter()
+            .filter(|(_, value)| matches!(value, Term::Lit(lit) if finite(lit)));
+        lines.extend(
+            plain.map(|(label, value)| format!("expect state.{label} == {}", source(value))),
+        );
+    }
+    // as deep as it stands in the block of a spec
+    let mut text = "  scenario \"simulated\" {\n".to_owned();
+    for line in lines {
+        writeln!(text, "    {line}").expect("text");
+    }
+    text.push_str("  }\n");
+    text
+}
+
+const fn finite(lit: &Lit) -> bool {
+    match lit {
+        Lit::Float(x) => x.is_finite(),
+        Lit::Float32(x) => x.is_finite(),
+        _ => true,
+    }
+}
+
+/// The reason of a refusal, as a spec names it. A machine whose events may
+/// end in a fault has its own reasons inside a `Because`.
+fn reason(why: &Term) -> String {
+    match why {
+        Term::Con(why, held) => match &held[..] {
+            [Term::Con(of, held)] if of.module == "Machine" => {
+                let inside = held.first().map_or_else(String::new, |held| match held {
+                    Term::Con(fault, _) if of.name == "Unsettled" => {
+                        format!(" Machine.{}", fault.name)
+                    }
+                    reason => format!(" {}", atom(reason)),
+                });
+                format!("({} (Machine.{}{inside}))", why.name, of.name)
+            }
+            [reason] => format!("({} {})", why.name, atom(reason)),
+            _ => why.name.clone(),
+        },
+        _ => String::new(),
+    }
+}
+
+fn stopped(halt: &Halt) -> String {
+    let fault = match halt {
+        Halt::QueueFull { .. } => "QueueFull",
+        Halt::EventRefused { .. } => "EventRefused",
+        Halt::StepsExceeded { .. } | Halt::Cycle { .. } => "StepsExceeded",
+    };
+    format!("(Denied (Machine.Unsettled Machine.{fault}))")
+}
+
+/// A value as code: the text of a term is for a reader, and there a negative
+/// argument has no parentheses.
+fn source(value: &Term) -> String {
+    let all = |items: &[Term]| items.iter().map(source).collect::<Vec<_>>().join(", ");
+    match value {
+        Term::Con(con, held) => held.iter().fold(con.name.clone(), |text, held| {
+            format!("{text} {}", atom(held))
+        }),
+        Term::Tuple(items) => format!("({})", all(items)),
+        Term::List(items) => format!("[{}]", all(items)),
+        Term::Record(fields) => {
+            let fields = fields.iter();
+            let fields = fields.map(|(label, value)| format!("{label} = {}", source(value)));
+            format!("{{ {} }}", fields.collect::<Vec<_>>().join("; "))
+        }
+        other => other.to_string(),
+    }
+}
+
+fn atom(value: &Term) -> String {
+    let text = source(value);
+    let alone = match value {
+        Term::Con(_, held) => held.is_empty(),
+        _ => !text.starts_with('-'),
+    };
+    if alone { text } else { format!("({text})") }
+}
+
+/// The name of a constructor as that of a value.
+fn snake(name: &str) -> String {
+    let mut text = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            text.push('_');
+        }
+        text.extend(c.to_lowercase());
+    }
+    text
+}

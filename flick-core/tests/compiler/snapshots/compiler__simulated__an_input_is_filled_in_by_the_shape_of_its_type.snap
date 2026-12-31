@@ -1,0 +1,110 @@
+---
+source: flick-core/tests/compiler/simulated.rs
+expression: forms
+---
+{
+  "events": [
+    {
+      "name": "Send",
+      "fields": [
+        {
+          "kind": "record",
+          "fields": [
+            [
+              "size",
+              {
+                "kind": "choice",
+                "ty": "App.Upload.Size"
+              }
+            ],
+            [
+              "to",
+              {
+                "kind": "tuple",
+                "of": [
+                  {
+                    "kind": "text"
+                  },
+                  {
+                    "kind": "choice",
+                    "ty": "Prelude.Option Prelude.Int"
+                  }
+                ]
+              }
+            ],
+            [
+              "weight",
+              {
+                "kind": "number"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Sign",
+      "fields": [
+        {
+          "kind": "closed",
+          "ty": "App.Upload.Token"
+        }
+      ]
+    },
+    {
+      "name": "Ring"
+    }
+  ],
+  "completions": [],
+  "types": {
+    "App.Upload.Size": [
+      {
+        "name": "Small"
+      },
+      {
+        "name": "Box",
+        "fields": [
+          {
+            "kind": "record",
+            "fields": [
+              [
+                "sides",
+                {
+                  "kind": "list",
+                  "of": {
+                    "kind": "whole",
+                    "least": "0",
+                    "most": "255"
+                  }
+                }
+              ],
+              [
+                "width",
+                {
+                  "kind": "whole",
+                  "least": "-128",
+                  "most": "127"
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "Prelude.Option Prelude.Int": [
+      {
+        "name": "None"
+      },
+      {
+        "name": "Some",
+        "fields": [
+          {
+            "kind": "whole",
+            "least": "-2147483648",
+            "most": "2147483647"
+          }
+        ]
+      }
+    ]
+  }
+}
