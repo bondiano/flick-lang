@@ -11,7 +11,8 @@ use std::{panic, thread};
 
 use flick_ir::{ModuleChecker, ProgramView};
 
-use super::{ENCODE_STACK, Failure, Generated, preflight_handshake, snapshot};
+use super::{Failure, Generated, preflight_handshake, snapshot};
+use crate::call_stack::spawn_with_call_stack;
 use crate::request::{invalid_ir, program_files, validate_around, validate_source_spans_view};
 use crate::units::{BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, UNITS_CAPABILITY};
 use crate::{
@@ -210,7 +211,7 @@ impl Units<'_> {
                     summary: summary.value,
                 })
                 .collect();
-            self.call(|backend| backend.plan(&request, &summaries))
+            self.call_beside(|backend| backend.plan(&request, &summaries))
         })
     }
 
@@ -272,33 +273,52 @@ impl Units<'_> {
         Ok(Answered { value, ran: true })
     }
 
-    /// One call, together with its determinism replay.
-    fn call<T: PartialEq + Send>(
+    /// One call and then its determinism replay, on a thread of the pool.
+    /// Starting a thread for each replay took longer than the replays.
+    fn call<T: PartialEq>(
+        &self,
+        run: impl Fn(&dyn BackendUnits) -> Result<T, Vec<Diagnostic>>,
+    ) -> Result<T, Stop> {
+        let first = checked(self.backend, &run)?;
+        match self.replay {
+            Some(replay) => stable(first, &checked(replay, &run)?),
+            None => Ok(first),
+        }
+    }
+
+    /// One long call beside its determinism replay.
+    fn call_beside<T: PartialEq + Send>(
         &self,
         run: impl Fn(&dyn BackendUnits) -> Result<T, Vec<Diagnostic>> + Sync,
     ) -> Result<T, Stop> {
-        // a canceled build ends in the generation of the whole program
-        let run = |backend: &dyn BackendUnits| {
-            backend.check_cancelled()?;
-            run(backend)
-        };
         let Some(replay) = self.replay else {
-            return run(self.backend).map_err(|_| Stop::Refused);
+            return checked(self.backend, &run);
         };
         let (first, again) = thread::scope(|scope| {
-            let again = thread::Builder::new()
-                .stack_size(ENCODE_STACK)
-                .spawn_scoped(scope, || run(replay))
-                .expect("a thread for the determinism replay");
-            let first = run(self.backend);
+            let again = spawn_with_call_stack(scope, || checked(replay, &run));
+            let first = checked(self.backend, &run);
             let again = (again.join()).unwrap_or_else(|payload| panic::resume_unwind(payload));
             (first, again)
         });
-        match (first, again) {
-            (Ok(first), Ok(again)) if first == again => Ok(first),
-            (Ok(_), Ok(_)) => Err(Stop::Failed(Failure::Unstable)),
-            _ => Err(Stop::Refused),
-        }
+        stable(first?, &again?)
+    }
+}
+
+fn checked<T>(
+    backend: &dyn BackendUnits,
+    run: impl Fn(&dyn BackendUnits) -> Result<T, Vec<Diagnostic>>,
+) -> Result<T, Stop> {
+    // a canceled build ends in the generation of the whole program
+    (backend.check_cancelled())
+        .and_then(|()| run(backend))
+        .map_err(|_| Stop::Refused)
+}
+
+fn stable<T: PartialEq>(first: T, again: &T) -> Result<T, Stop> {
+    if first == *again {
+        Ok(first)
+    } else {
+        Err(Stop::Failed(Failure::Unstable))
     }
 }
 
