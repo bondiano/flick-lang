@@ -300,7 +300,7 @@ the call the answer that an action brings, so a check goes through the code that
 the program runs:
 
 ```flick
-module App.Client exposing (Packet(..), Taken(..), Wire(..), admit, taken)
+module App.Client exposing (Packet(..), Taken(..), Wire, admit, taken)
 
 import App.Upload as Upload exposing (Completion(..))
 

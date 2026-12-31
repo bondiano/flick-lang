@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "0ded09a8d007c36a"
+source_hash: "d7cdd1f33adf155f"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -305,7 +305,7 @@ verify` даёт каждое действие в каждом состояни�
 выполняет программа:
 
 ```flick
-module App.Client exposing (Packet(..), Taken(..), Wire(..), admit, taken)
+module App.Client exposing (Packet(..), Taken(..), Wire, admit, taken)
 
 import App.Upload as Upload exposing (Completion(..))
 
