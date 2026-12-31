@@ -91,6 +91,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.
+- On a page of `Ui` a `select` shows the option that the view marks `selected`,
+  also after the reader has picked another.
 - A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows

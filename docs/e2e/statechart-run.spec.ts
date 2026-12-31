@@ -174,7 +174,21 @@ test("an edit of the machine keeps the inputs and says what no longer fits", asy
   await expect(steps(page)).toHaveCount(4);
 });
 
-test("a long run stays quick in the browser and has an end", async ({ page }, info) => {
+test("the list of events follows the picked rule", async ({ page }) => {
+  await lead(page, program("upload"), "Writing");
+  const which = next(page).getByRole("combobox").first();
+  const pick = (id: string) => page.locator(`#fp-machines [id="fc-r-${id}"]`).click();
+  // what a person has picked in the list once is no longer moved by an attribute
+  await which.selectOption("Report");
+  await pick("Writing+Seal");
+  await expect(which).toHaveValue("Seal");
+  await pick("Writing+Report");
+  await expect(which).toHaveValue("Report");
+  await next(page).getByRole("button", { name: "Send" }).click();
+  await expect(result(page)).toContainText("1. Report");
+});
+
+test("a long run stays quick in the browser", async ({ page }, info) => {
   await lead(page, program("upload"), "Writing");
   await next(page).getByRole("combobox").first().selectOption("Report");
   const took: Array<number> = [];

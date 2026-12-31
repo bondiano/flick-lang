@@ -6,10 +6,13 @@ use std::fmt::Write as _;
 use flick_ir::Lit;
 use flick_spec::Term;
 
+use crate::form::Inputs;
 use crate::simulate::{Answer, Command, Given, Moment, Step, Waits};
 
-/// The scenario of these steps, each with what it was given.
+/// The scenario of these steps, each with what it was given. It says nothing
+/// of a value that the code of a spec could not write.
 pub fn written(
+    inputs: Inputs<'_>,
     (start, asked): (&Moment, &[Term]),
     steps: &[(Given, Step)],
     awaited: &[Waits],
@@ -22,9 +25,10 @@ pub fn written(
         let at = named.iter().position(|one| one.command == command)?;
         Some(format!("{}_{}", snake(&named[at].name), at + 1))
     };
+    let writes = |value: &Term| inputs.seen(value) == *value;
     let mut lines = vec!["start".to_owned()];
     let commands = |lines: &mut Vec<String>, step: usize, commands: &[Term]| {
-        if commands.is_empty() {
+        if commands.is_empty() || !commands.iter().all(writes) {
             return;
         }
         let each = commands.iter().enumerate().map(|(place, command)| {
@@ -47,7 +51,8 @@ pub fn written(
             Answer::Accepted => None,
             Answer::Late { .. } => Some(String::new()),
             Answer::Rejected { .. } => {
-                Some(given.refused.as_ref().map_or_else(String::new, reason))
+                let why = given.refused.as_ref().filter(|why| writes(why));
+                Some(why.map_or_else(String::new, reason))
             }
             Answer::QueueFull { .. } => Some(stopped("QueueFull")),
             Answer::EventRefused { .. } => Some(stopped("EventRefused")),

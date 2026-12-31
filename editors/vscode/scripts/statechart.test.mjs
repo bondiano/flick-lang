@@ -287,7 +287,25 @@ test("a run of a machine is asked for and answered under its number", async () =
   (await h.asked(4)).reject(Object.assign(new Error("unknown method"), { code: -32601 }));
   await sleep(0);
   assert.deepEqual(h.about("stuck"), [
+    { about: "stuck", number: 1, why: "another run was asked for" },
     { about: "stuck", number: 3, why: "the file has changed" },
     { about: "stuck", number: 4, why: "the Flick language server is older than this view" },
   ]);
+
+  // whatever ends a run, the page that waits for it is told
+  const last = () => h.about("stuck").at(-1);
+  simulate(5);
+  const older = await h.asked(5);
+  older.resolve({ version: 0, digest: "of the text before" });
+  await sleep(0);
+  assert.deepEqual(last(), { about: "stuck", number: 5, why: "the file has changed" });
+  simulate(6);
+  const open = await h.asked(6);
+  h.events.files.fire();
+  assert.equal(open.token.cancelled, true);
+  assert.deepEqual(last(), { about: "stuck", number: 6, why: "the file has changed" });
+  editor.document.isClosed = true;
+  simulate(7);
+  assert.deepEqual(last(), { about: "stuck", number: 7, why: "the file is closed" });
+  assert.equal(h.about("ran").length, 1);
 });

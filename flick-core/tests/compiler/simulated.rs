@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 use flick_core::project::Descriptions;
 use flick_core::source::SourceMap;
 use flick_explore::form::Inputs;
-use flick_explore::simulate::{Answer, Choice, Command, Held, Moment, Simulated, simulate};
+use flick_explore::simulate::{
+    Answer, Choice, Command, Held, LONGEST, Moment, Simulated, Stopped, simulate,
+};
 use flick_spec::Levels;
 use serde_json::{Value, json};
 
@@ -36,8 +38,8 @@ fn led(machine: &str, choices: &[Value]) -> Simulated {
     simulate(inputs, &mut reader, Some(&levels), &choices).expect("a run")
 }
 
-fn send(name: &str, fields: Value) -> Value {
-    json!({ "input": { "con": name, "fields": fields } })
+fn send(name: &str, fields: impl Into<Value>) -> Value {
+    json!({ "input": { "con": name, "fields": fields.into() } })
 }
 
 fn append(count: &str) -> Value {
@@ -269,4 +271,76 @@ fn an_input_is_filled_in_by_the_shape_of_its_type() {
         writeln!(wrong, "{:?}", run.stopped.expect("no input")).expect("text");
     }
     insta::assert_snapshot!(wrong);
+}
+
+const GROWING: &str = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+type Token = Token String
+type Grow a = One a | More (Grow (a, a))
+type Tree = Leaf | Fork Tree Tree
+
+machine Growing {
+  data { text : String; token : Token }
+  initial Idle { text = \"ab\"; token = Token \"key\" }
+  state Idle
+  event Put (Grow Bool) | Plant Tree | Double | Sign
+  command Signed Token
+  on Idle + Put _ -> stay
+  on Idle + Plant _ -> stay
+  on Idle + Double -> stay { text = data.text ++ data.text }
+  on Idle + Sign -> stay emit Signed data.token
+  otherwise reject
+}
+";
+
+#[test]
+fn a_type_that_grows_inside_itself_has_an_end() {
+    let leaf = json!({ "con": "Leaf" });
+    let fork = json!({ "con": "Fork", "fields": [leaf, leaf] });
+    let run = led(GROWING, &[send("Plant", vec![fork])]);
+    assert_eq!(run.steps.len(), 1);
+    // a type that holds itself as it is needs no such end
+    let forms = serde_json::to_value(&run.forms).expect("JSON");
+    let tree = json!([{ "name": "Leaf" }, { "name": "Fork", "fields": [{ "kind": "choice", "ty": "App.Upload.Tree" }, { "kind": "choice", "ty": "App.Upload.Tree" }] }]);
+    assert_eq!(forms["types"]["App.Upload.Tree"], tree);
+    let types = forms["types"].as_object().expect("types");
+    let grown = types
+        .keys()
+        .filter(|name| name.starts_with("App.Upload.Grow"));
+    assert_eq!(grown.count(), 8);
+    let made = types
+        .values()
+        .flat_map(|made| made.as_array().expect("made"));
+    let ends = made.filter(|made| made["name"] == "More" && made["fields"][0]["kind"] == "closed");
+    assert_eq!(ends.count(), 1);
+}
+
+#[test]
+fn a_run_ends_before_it_fills_the_memory() {
+    let double = || send("Double", json!([]));
+    let run = led(GROWING, &vec![double(); 40]);
+    assert!(run.steps.len() < 25, "{}", run.steps.len());
+    let stopped = run.stopped.expect("an end");
+    assert!(
+        matches!(&stopped, Stopped::TooLong | Stopped::Unknown { .. }),
+        "{stopped:?}"
+    );
+    let run = led(GROWING, &vec![send("Sign", json!([])); LONGEST + 1]);
+    assert_eq!(run.steps.len(), LONGEST);
+    assert_eq!(run.stopped, Some(Stopped::TooLong));
+}
+
+#[test]
+fn what_a_type_hides_is_shown_nowhere() {
+    let run = led(GROWING, &[send("Sign", json!([]))]);
+    let text = serde_json::to_string(&run).expect("JSON");
+    assert!(!text.contains("key"), "{text}");
+    assert_eq!(run.steps[0].commands, ["Signed _"]);
+    let token = run.start.fields.iter().find(|held| held.label == "token");
+    assert_eq!(token.expect("the field").value, "_");
+    // a spec could not write it either
+    assert!(!run.scenario.contains("Signed"), "{}", run.scenario);
+    kept(GROWING, &run);
 }

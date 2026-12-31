@@ -589,8 +589,11 @@ next** stop at a refusal, a fault, a terminal state or the picked rule.
 
 After an edit the same inputs are given to the machine as it is now. If one of
 them no longer fits, the run ends before it and the panel says so. A run has at
-most 500 inputs. A type that hides its constructors cannot be filled in, and a
-machine of a package runs only if the package has `publish model`.
+most 500 inputs, and fewer when the state grows to megabytes.
+
+A type that hides its constructors cannot be filled in, and `_` stands for its
+values. A machine that the file imports runs only if its block has `publish
+model` and its module exposes every name that the chart shows.
 
 **Scenario for a spec** writes the run down for a
 [`spec` block](../machine-spec/#scenarios). It says what the machine did, not

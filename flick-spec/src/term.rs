@@ -401,6 +401,14 @@ impl Term {
         1 + self.children().into_iter().map(Term::size).sum::<usize>()
     }
 
+    /// How many parts and letters a value has.
+    pub(crate) fn weight(&self) -> usize {
+        match self {
+            Term::Lit(Lit::String(text) | Lit::BigInt(text)) => 1 + text.len(),
+            _ => 1 + self.children().into_iter().map(Term::weight).sum::<usize>(),
+        }
+    }
+
     /// Whether a file can hold it. Readers of JSON stop at 128 levels, and a
     /// rule of an interface stands at the 11th.
     pub(crate) fn is_flat(&self) -> bool {

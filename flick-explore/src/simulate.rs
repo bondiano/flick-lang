@@ -3,188 +3,32 @@
 //! same choices give the same run, so whoever shows it keeps the choices and
 //! asks again for another end of them.
 
+mod told;
+
 use std::iter::successors;
 
 use flick_spec::outline::{Ask, Target};
 use flick_spec::{
-    Channel, Decision, Levels, Looked, Machine, Path, Place, Reader, Term, Unsupported, phase_of,
+    Channel, Decision, Levels, Machine, Path, Place, Reader, Term, Unsupported, phase_of,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 
 use crate::awaited::Awaited;
 use crate::explored::Explored;
-use crate::form::{Forms, Inputs, Unfit};
+use crate::form::Inputs;
 use crate::inside::Fault;
 use crate::value::refused;
 use crate::written::written;
 
+pub use told::{
+    Answer, Choice, Command, Held, Inner, Moment, Of, Part, Simulated, Step, Stopped, Waits,
+};
+
 /// More inputs than these are not run.
 pub const LONGEST: usize = 500;
 
-/// One input that a person chose.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Choice {
-    /// The command that this is what became of. An event has none.
-    #[serde(default)]
-    pub of: Option<Command>,
-    /// As [`Inputs::read`] takes it.
-    pub input: Value,
-}
-
-/// A command by the step that asked for it, where the start is 0 and the first
-/// input 1, and by its place among those of the step. It names a command of
-/// this run and nothing that an adapter could be given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Command {
-    pub step: usize,
-    pub place: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Simulated {
-    pub forms: Forms,
-    pub start: Moment,
-    /// What the start asks for, by the state whose entering does.
-    pub asked: Vec<Part>,
-    pub steps: Vec<Step>,
-    /// The commands whose outcome the machine may take, in their order.
-    pub awaited: Vec<Waits>,
-    /// Why the choices after the last step are no part of the run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stopped: Option<Stopped>,
-    /// The run as a scenario of a spec.
-    pub scenario: String,
-}
-
-/// What the machine shows of a state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Moment {
-    /// With the states around it, `Open.Dirty`.
-    pub phase: String,
-    pub fields: Vec<Held>,
-}
-
-/// A field of the state that is not the phase.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Held {
-    pub label: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Step {
-    pub channel: Channel,
-    pub input: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub of: Option<Command>,
-    pub answer: Answer,
-    pub after: Moment,
-    /// Whether the state changed in something that the machine does not show.
-    pub hidden: bool,
-    pub commands: Vec<String>,
-    /// The rules that were asked, one input after another: the first is this
-    /// one and the others are events that the machine raised.
-    pub inside: Vec<Inner>,
-}
-
-/// What became of an input. The state stays after all but the first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "is", rename_all = "kebab-case")]
-pub enum Answer {
-    Accepted,
-    /// Why, as a refusal of the machine.
-    Rejected {
-        why: String,
-    },
-    /// The command had its outcome, or was asked for again, so the machine
-    /// never saw this one.
-    Late {
-        why: &'static str,
-    },
-    /// More internal events wait than may.
-    QueueFull {
-        queue: usize,
-    },
-    /// The machine refuses an internal event.
-    EventRefused {
-        event: String,
-        why: String,
-    },
-    /// An event still waits after as many rules as may run.
-    StepsExceeded {
-        microsteps: usize,
-    },
-    /// The rules from this one on run again and again.
-    Cycle {
-        again: usize,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Inner {
-    pub channel: Channel,
-    pub input: String,
-    /// The states that were active, the innermost first, with what the rule of
-    /// each made of the input. Empty where the machine has no such rules.
-    pub looked: Vec<Looked>,
-    /// What the rule that took it asked for.
-    pub parts: Vec<Part>,
-    /// The internal events that wait after it.
-    pub waiting: Vec<String>,
-    /// The state after it, which is not the machine's while an event waits.
-    pub after: Moment,
-}
-
-/// One part of a rule: leaving states, the rule itself, entering states.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Part {
-    pub of: Of,
-    /// The state that is left or entered.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// What it asks for.
-    pub commands: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Of {
-    Exit,
-    Rule,
-    Entry,
-}
-
-/// A command that a completion may be of.
-#[derive(Debug, Clone, Serialize)]
-pub struct Waits {
-    pub command: Command,
-    pub text: String,
-    /// The names of the completions.
-    pub outcomes: Vec<String>,
-    /// The step after which any outcome of it is late.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub settled: Option<usize>,
-    #[serde(skip)]
-    pub(crate) name: String,
-    #[serde(skip)]
-    awaited: Awaited,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "is", rename_all = "kebab-case")]
-pub enum Stopped {
-    /// What was chosen is no input of the machine.
-    Unfit(Unfit),
-    /// It is an outcome of a command that the run has not, or not of that one.
-    NoCommand,
-    /// The rules have no description for it.
-    Unknown { what: String },
-    /// There are more than [`LONGEST`].
-    TooLong,
-}
+/// Nor is an input after steps that already have this many bytes of JSON.
+const LARGEST: usize = 4_000_000;
 
 /// Runs the choices from the start of the machine, up to the first that it
 /// cannot be given.
@@ -199,7 +43,7 @@ pub fn simulate(
     let state = machine.initial.clone();
     let shown = machine.show(&state)?;
     let commands = model.asked()?;
-    let start = moment(machine, &shown);
+    let start = moment(inputs, &shown);
     let mut run = Run {
         inputs,
         reader,
@@ -208,17 +52,25 @@ pub fn simulate(
         shown,
         awaited: Vec::new(),
         steps: Vec::new(),
+        size: 0,
     };
     run.asks(0, &commands);
     let stopped = choices.iter().enumerate().find_map(|(i, choice)| match i {
         LONGEST.. => Some(Stopped::TooLong),
+        _ if run.size > LARGEST => Some(Stopped::TooLong),
         _ => run.take(choice).err(),
     });
     let entered = entering(machine, &active(&start.phase), 0);
     Ok(Simulated {
         forms: inputs.forms(),
-        asked: parts(entered, &texts(&commands)),
-        scenario: written((&start, &commands), &run.steps, &run.awaited, &run.shown),
+        asked: parts(entered, &texts(inputs, &commands)),
+        scenario: written(
+            inputs,
+            (&start, &commands),
+            &run.steps,
+            &run.awaited,
+            &run.shown,
+        ),
         start,
         steps: run.steps.into_iter().map(|(_, step)| step).collect(),
         awaited: run.awaited,
@@ -234,6 +86,8 @@ struct Run<'m, 'r, 'a> {
     shown: Term,
     awaited: Vec<Waits>,
     steps: Vec<(Given, Step)>,
+    /// How many bytes the steps have for whoever asked.
+    size: usize,
 }
 
 /// What a step was given and what it made, before it became text.
@@ -255,7 +109,7 @@ impl Run<'_, '_, '_> {
             Some(command) => self.late(command, &input)?,
             None => None,
         };
-        let machine = self.inputs.machine;
+        let inputs = self.inputs;
         let mut given = Given {
             input,
             refused: None,
@@ -266,7 +120,7 @@ impl Run<'_, '_, '_> {
             input: given.input.to_string(),
             of: choice.of,
             answer: Answer::Accepted,
-            after: moment(machine, &self.shown),
+            after: moment(inputs, &self.shown),
             hidden: false,
             commands: Vec::new(),
             inside: Vec::new(),
@@ -279,14 +133,15 @@ impl Run<'_, '_, '_> {
                 .decide(channel, &mut given, &mut step)
                 .map_err(unknown)?;
             if let Some((state, shown)) = after {
-                step.after = moment(machine, &shown);
+                step.after = moment(inputs, &shown);
                 step.hidden = self.shown == shown && self.state != state;
                 (self.state, self.shown) = (state, shown);
                 self.settle(choice.of, &given.commands);
                 self.asks(self.steps.len() + 1, &given.commands);
             }
         }
-        step.commands = texts(&given.commands);
+        step.commands = texts(inputs, &given.commands);
+        self.size += size(&step);
         self.steps.push((given, step));
         Ok(())
     }
@@ -327,10 +182,18 @@ impl Run<'_, '_, '_> {
                 Some(Fault::StepsExceeded { microsteps }) => microsteps,
                 _ => followed.inside.len(),
             };
+            let mut inside = self.size;
             for (one, next) in followed.inside.iter().zip(&followed.states).take(run) {
+                if inside > LARGEST {
+                    return Err(Unsupported {
+                        what: "a step with more in it than a view can show".into(),
+                        at: Place::default(),
+                    });
+                }
                 let asked = (one.channel, &state, &shown, &one.input);
-                let waiting = texts(&one.waiting);
+                let waiting = texts(self.inputs, &one.waiting);
                 let inner = self.inner(asked, &one.after.shown, &one.commands, waiting);
+                inside += size(&inner);
                 step.inside.push(inner);
                 state = next.clone();
                 shown = one.after.shown.clone();
@@ -343,7 +206,7 @@ impl Run<'_, '_, '_> {
                     let inner = self.inner(asked, &shown, &[], waiting);
                     step.inside.push(inner);
                 }
-                step.answer = halt(fault);
+                step.answer = halt(self.inputs, fault);
                 return Ok(None);
             }
         }
@@ -355,7 +218,9 @@ impl Run<'_, '_, '_> {
                     let inner = self.inner(asked, &shown, &[], Vec::new());
                     step.inside.push(inner);
                 }
-                step.answer = Answer::Rejected { why: refused(&why) };
+                step.answer = Answer::Rejected {
+                    why: refused(&self.inputs.seen(&why)),
+                };
                 given.refused = Some(why);
                 Ok(None)
             }
@@ -382,9 +247,10 @@ impl Run<'_, '_, '_> {
         commands: &[Term],
         waiting: Vec<String>,
     ) -> Inner {
-        let machine = self.inputs.machine;
+        let inputs = self.inputs;
+        let machine = inputs.machine;
         let before = phase(machine, shown);
-        let after = moment(machine, after);
+        let after = moment(inputs, after);
         let looked = self.levels.and_then(|levels| {
             let at = (channel, &*before);
             levels.looked(self.reader, &machine.outline, at, (state, input))
@@ -414,9 +280,9 @@ impl Run<'_, '_, '_> {
         });
         Inner {
             channel,
-            input: input.to_string(),
+            input: inputs.seen(input).to_string(),
             looked,
-            parts: parts(from, &texts(commands)),
+            parts: parts(from, &texts(inputs, commands)),
             waiting,
             after,
         }
@@ -447,7 +313,7 @@ impl Run<'_, '_, '_> {
             let awaited = Awaited::new(machine, &self.state, &self.shown, con.name.clone());
             self.awaited.push(Waits {
                 command: Command { step, place },
-                text: command.to_string(),
+                text: self.inputs.seen(command).to_string(),
                 outcomes,
                 settled: awaited.settled.then_some(step),
                 name: con.name.clone(),
@@ -461,14 +327,15 @@ fn phase(machine: &Machine, shown: &Term) -> String {
     phase_of(&machine.phases, &shown.clone().field("phase"))
 }
 
-fn moment(machine: &Machine, shown: &Term) -> Moment {
-    let fields = match shown {
+fn moment(inputs: Inputs<'_>, shown: &Term) -> Moment {
+    let phase = phase(inputs.machine, shown);
+    let shown = inputs.seen(shown);
+    let fields = match &shown {
         Term::Record(fields) => fields.as_slice(),
         _ => &[],
     };
     let rest = fields.iter().filter(|(label, _)| label != "phase");
     let written = Path(&shown.clone().field("phase")).to_string();
-    let phase = phase(machine, shown);
     let held = |label: &str, value: String| Held {
         label: label.to_owned(),
         value,
@@ -531,16 +398,21 @@ fn parts(from: Vec<Asks>, commands: &[String]) -> Vec<Part> {
     from.into_iter().map(part).collect()
 }
 
-fn texts(terms: &[Term]) -> Vec<String> {
-    terms.iter().map(Term::to_string).collect()
+fn texts(inputs: Inputs<'_>, terms: &[Term]) -> Vec<String> {
+    let seen = terms.iter().map(|term| inputs.seen(term).to_string());
+    seen.collect()
 }
 
-fn halt(fault: &Fault) -> Answer {
+fn size(part: &impl Serialize) -> usize {
+    serde_json::to_vec(part).map_or(0, |text| text.len())
+}
+
+fn halt(inputs: Inputs<'_>, fault: &Fault) -> Answer {
     match fault {
         Fault::QueueFull { queue } => Answer::QueueFull { queue: *queue },
         Fault::EventRefused { event, reason } => Answer::EventRefused {
-            event: event.to_string(),
-            why: reason.to_string(),
+            event: inputs.seen(event).to_string(),
+            why: inputs.seen(reason).to_string(),
         },
         Fault::StepsExceeded { microsteps } => Answer::StepsExceeded {
             microsteps: *microsteps,

@@ -323,7 +323,7 @@ runs : Handle -> Model -> Ui
 let runs handle m =
   let one i line =
     toggle
-      "\{tr m.ru "Run" "Прогон"} \{Int.to_string (i + 1)}: \{line.end}"
+      "\{tr m.ru "Run" "Прогон"} \{Int.to_string (i + 1)}\{if line.end == "" then "" else ": \{line.end}"}"
       (i == m.sim.line)
       (Act.switch handle i)
   match m.sim.lines with
@@ -344,7 +344,7 @@ let stopped_text ru one =
       ru
       "No command waits for the next outcome any more."
       "Следующего исхода больше не ждёт ни одна команда."
-  | "too-long" -> tr ru "A run has no more steps than these." "Больше шагов в прогоне не бывает."
+  | "too-long" -> tr ru "A run may not be longer than this." "Длиннее этого прогон не бывает."
   | _ ->
     let what = Option.with_default "" one.what
     tr ru "The rules cannot be followed here: \{what}" "Дальше правила проследить нельзя: \{what}"
@@ -359,8 +359,8 @@ let notes m =
       Some
         (tr
           ru
-          "This machine cannot be run here: its package keeps the code of the rules to itself."
-          "Этот автомат здесь не запустить: его пакет не раскрывает код правил.")
+          "There is no run: the program has errors, or this machine is no longer in it."
+          "Прогона нет: в программе ошибки, или этого автомата в ней больше нет.")
     | Some why -> Some (tr ru "There is no run: \{why}" "Прогона нет: \{why}")
     | None -> None
   // a complaint about a field stands beside the field

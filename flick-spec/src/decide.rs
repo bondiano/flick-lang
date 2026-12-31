@@ -5,6 +5,10 @@ use crate::machine::{Channel, Machine, Outcome, Rule};
 use crate::term::{Given, Place, Term, Unsupported};
 use crate::text::phase_of;
 
+/// A value with more parts and letters than this is not computed further: one
+/// that doubles in each step would soon fill the memory.
+const LARGEST: usize = 1_000_000;
+
 /// What the machine makes of one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
@@ -115,10 +119,13 @@ pub fn one_rule(
 /// The term that the code at `at` gives, when it is a value. One of too many
 /// parts inside each other would end the stack of whoever walks over it.
 pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
-    if term.is_value() && term.is_flat() {
+    let large = term.is_value() && term.is_flat() && term.weight() > LARGEST;
+    if term.is_value() && term.is_flat() && !large {
         return Ok(term);
     }
-    let what = if term.is_value() {
+    let what = if large {
+        "a value of more than a million parts"
+    } else if term.is_value() {
         "a value of too many parts inside each other"
     } else if term.holds_function() {
         "a function as a part of a value"

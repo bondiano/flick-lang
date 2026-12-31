@@ -142,5 +142,10 @@ let rec filled handle m place form =
 /// The controls for what a constructor at a place holds.
 held_by : Handle -> Model -> String -> Made -> Ui
 let rec held_by handle m at one =
+  // values without labels of their own are told apart by their number
+  let label i =
+    if List.length one.fields > 1 then "\{one.name} \{Int.to_string (i + 1)}" else one.name
   Ui.fragment
-    (List.map (fun (at, form) -> filled handle m { label = one.name; at } form) (Sim.fields at one))
+    (List.map_indexed
+      (fun i (at, form) -> filled handle m { label = label i; at } form)
+      (Sim.fields at one))

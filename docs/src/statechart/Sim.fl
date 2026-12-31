@@ -12,6 +12,7 @@ module Sim exposing (
   back,
   choices,
   commands,
+  edited,
   fields,
   fill,
   first,
@@ -124,6 +125,17 @@ let give choice s =
 asking : Sim -> Sim
 let asking s = { ...s; asked = s.asked + 1; waiting = true }
 
+/// The text has changed, and an answer about the one before is worth nothing.
+/// The inputs stay: the next question is what comes of them now.
+edited : Sim -> Sim
+let edited s = {
+  ...s
+  lines = List.map (fun line -> { ...line; end = "" }) s.lines
+  asked = s.asked + 1
+  waiting = false
+  kept = None
+}
+
 steps : Sim -> List Step
 let steps s = Option.map .steps s.run |> Option.with_default []
 
@@ -142,7 +154,10 @@ let answer number reply s =
     s
   else
     match reply with
-    | Err why -> { ...taken_back done; problem = Some why }
+    | Err why ->
+      // without an input to take back, the run is of another line or machine
+      let run = if Option.is_some s.kept then s.run else None
+      { ...taken_back done; run; problem = Some why }
     | Ok { run = None; unsupported } -> {
       ...done
       run = None
@@ -161,10 +176,13 @@ let ran run kept s =
   let lines =
     List.map_indexed (fun i one -> if i == s.line then { ...one; end = end.phase } else one) s.lines
   let known name = List.any (_.name == name) run.forms.events
+  // what was typed for one type is nothing for another at the same place
+  let drafts = if Option.exists (_.forms == run.forms) s.run then s.drafts else HashMap.empty
   {
     ...s
     lines
     run = Some run
+    drafts
     kept = None
     at = if Option.is_some kept then count else Int.min s.at count
     input =
@@ -286,10 +304,7 @@ let meets goal step =
   | Refusal -> step.answer.is == "rejected" || step.answer.is == "late"
   | Fault -> not (List.contains step.answer.is ["accepted", "rejected", "late"])
   | Within states -> List.contains step.after.phase states
-  | Rule id ->
-    List.any
-      (List.any (fun one -> one.rule == Some id && one.answer == "taken") _.looked)
-      step.inside
+  | Rule id -> List.any (fun inner -> List.contains id (decided inner)) step.inside
 
 /// Goes on to the first later step that meets the goal, else to the end.
 run_on : Goal -> Sim -> Sim

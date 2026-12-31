@@ -148,7 +148,7 @@ let settle m =
 edited : String -> String -> Model -> Model
 let edited file current m =
   if file == m.file then
-    { ...m; current }
+    { ...m; current; sim = Sim.edited m.sim }
   else
     {
       ...first m.ru

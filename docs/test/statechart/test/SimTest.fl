@@ -2,6 +2,7 @@
 /// takes `Push` with a number and a side, and refuses it when it is shut.
 module SimTest
 
+import Index
 import Run
 import Sim exposing (Goal(..), Sim)
 import Test
@@ -95,6 +96,23 @@ suite "a run" {
     Test.check (Test.equal None (Option.map .at edited.unfit))
   }
 
+  test "an edit drops the open question and keeps what was given" {
+    let edited = Sim.look 1 three |> Sim.give knock |> Sim.asking |> Sim.edited
+    Test.check (Test.equal (false, [3, 2]) (edited.waiting, counts edited))
+    // the machine as it is now takes one of the two, and the other is no reason to go back
+    let wrong = ",\"stopped\":{\"is\":\"unfit\",\"why\":\"no-such\",\"at\":[]}"
+    let s = told [("accepted", "Shut")] wrong edited
+    Test.check (Test.equal ("Shut", [3, 2]) (phase s, counts s))
+    Test.check (Test.equal ["", "Shut"] (List.map .end s.lines))
+  }
+
+  test "a run that cannot be had is not shown as another" {
+    let asked = Sim.look 1 three |> Sim.give knock |> told [("accepted", "Ajar")] "" |> Sim.switch 0
+    let failed = Sim.asking asked
+    let s = Sim.answer failed.asked (Err "the file has changed") failed
+    Test.check (Test.equal ("none", Some "the file has changed") (phase s, s.problem))
+  }
+
   test "an answer to an earlier question is worth nothing" {
     let asked = Sim.asking (Sim.asking opened)
     let late = Sim.answer (asked.asked - 1) (Run.read (reply [("accepted", "Shut")] "")) asked
@@ -147,6 +165,14 @@ suite "filling in an input" {
     let sides = "[{\"con\":\"Left\",\"fields\":[]},{\"con\":\"Other\",\"fields\":[\"top\"]}]"
     let wanted = "{\"con\":\"Push\",\"fields\":[{\"by\":\"7\\\"\",\"sides\":\{sides}}]}"
     Test.check (Test.equal (Some wanted) (Sim.json filled |> Option.map .input))
+  }
+
+  test "what was typed goes with the types that it was typed for" {
+    Test.check (Test.equal "2" (Index.find "" "Push/sides" (told [] "" filled).drafts))
+    let other = String.replace_all "\"least\":\"0\"" "\"least\":\"1\"" (reply [] "")
+    let asked = Sim.asking filled
+    let retyped = Sim.answer asked.asked (Run.read other) asked
+    Test.check (Test.equal "" (Index.find "" "Push/sides" retyped.drafts))
   }
 
   test "a constructor that is not chosen is no value" {

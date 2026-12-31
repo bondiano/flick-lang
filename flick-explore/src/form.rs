@@ -5,11 +5,49 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use flick_ir::{IrType, Lit, TypeRef};
-use flick_spec::{Channel, Machine, Term};
+use flick_spec::{Channel, Con, Machine, Term};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::inputs::made;
+
+/// A type inside this many repeated names is taken for one that holds itself
+/// with ever larger arguments, and nobody fills in a value of it.
+const GROWN: usize = 8;
+
+/// A type by its module and its name, without its arguments.
+type Name = (String, String);
+
+/// The types that forms name and that are still to be looked into, each with
+/// the names of those around it.
+#[derive(Default)]
+struct Waiting {
+    types: Vec<(TypeRef, Vec<Name>)>,
+    known: BTreeSet<String>,
+    around: Vec<Name>,
+}
+
+impl Waiting {
+    /// Whether the type may be looked into, now or before.
+    fn takes(&mut self, ty: &TypeRef) -> bool {
+        let IrType::Named { module, name, .. } = &**ty else {
+            return false;
+        };
+        let named = ty.to_string();
+        if self.known.contains(&named) {
+            return true;
+        }
+        let mut around = self.around.clone();
+        around.push((module.clone(), name.clone()));
+        let different: BTreeSet<&Name> = around.iter().collect();
+        if around.len() - different.len() >= GROWN {
+            return false;
+        }
+        self.known.insert(named);
+        self.types.push((ty.clone(), around));
+        true
+    }
+}
 
 /// Numbers and texts come as text, a constructor as `{ "con", "fields" }`, a
 /// record as an object, a tuple and a list as an array.
@@ -41,7 +79,7 @@ pub enum Form {
         ty: String,
     },
     /// Nobody can fill it in: the module of the type hides its constructors,
-    /// or no value of it can be written.
+    /// no value of it can be written, or it holds itself without an end.
     Closed {
         ty: String,
     },
@@ -104,22 +142,19 @@ pub struct Inputs<'m> {
 impl Inputs<'_> {
     pub fn forms(self) -> Forms {
         let mut forms = Forms::default();
-        let mut known = BTreeSet::new();
-        let mut waiting = Vec::new();
+        let mut waiting = Waiting::default();
         let (event, completion) = (&self.machine.event, &self.machine.completion);
         forms.events = self.made(event, &mut waiting);
         forms.completions = self.made(completion, &mut waiting);
-        while let Some(ty) = waiting.pop() {
-            let name = ty.to_string();
-            if known.insert(name.clone()) {
-                let made = self.made(&ty, &mut waiting);
-                forms.types.insert(name, made);
-            }
+        while let Some((ty, around)) = waiting.types.pop() {
+            waiting.around = around;
+            let made = self.made(&ty, &mut waiting);
+            forms.types.insert(ty.to_string(), made);
         }
         forms
     }
 
-    fn made(self, ty: &TypeRef, waiting: &mut Vec<TypeRef>) -> Vec<Made> {
+    fn made(self, ty: &TypeRef, waiting: &mut Waiting) -> Vec<Made> {
         let made = made(&self.machine.types, ty).unwrap_or_default();
         made.into_iter()
             .map(|(con, fields)| Made {
@@ -134,7 +169,7 @@ impl Inputs<'_> {
             .collect()
     }
 
-    fn form(self, ty: &TypeRef, waiting: &mut Vec<TypeRef>) -> Form {
+    fn form(self, ty: &TypeRef, waiting: &mut Waiting) -> Form {
         match &**ty {
             IrType::Named { module, name, args } if module == "Prelude" => {
                 match (&**name, &args[..]) {
@@ -177,13 +212,44 @@ impl Inputs<'_> {
         }
     }
 
-    fn choice(self, ty: &TypeRef, waiting: &mut Vec<TypeRef>) -> Form {
+    fn choice(self, ty: &TypeRef, waiting: &mut Waiting) -> Form {
+        let some = made(&self.machine.types, ty).is_some_and(|made| !made.is_empty());
         let named = ty.to_string();
-        if made(&self.machine.types, ty).is_none_or(|made| made.is_empty()) {
-            return Form::Closed { ty: named };
+        if some && waiting.takes(ty) {
+            Form::Choice { ty: named }
+        } else {
+            Form::Closed { ty: named }
         }
-        waiting.push(ty.clone());
-        Form::Choice { ty: named }
+    }
+
+    /// The value as the code that sends inputs may know it: `_` stands for one
+    /// of a type that hides its constructors.
+    pub fn seen(self, value: &Term) -> Term {
+        let all = |items: &[Term]| items.iter().map(|item| self.seen(item)).collect();
+        match value {
+            Term::Con(con, _) if (self.hides)(&con.module, &con.ty) => {
+                let name = "_".to_owned();
+                Term::Con(
+                    Con {
+                        name,
+                        ..con.clone()
+                    },
+                    Vec::new(),
+                )
+            }
+            Term::Con(con, held) => Term::Con(con.clone(), all(held)),
+            Term::Tuple(items) => Term::Tuple(all(items)),
+            Term::List(items) => Term::List(all(items)),
+            Term::Record(fields) => {
+                let fields = fields.iter();
+                Term::Record(
+                    fields
+                        .map(|(label, value)| (label.clone(), self.seen(value)))
+                        .collect(),
+                )
+            }
+            value => value.clone(),
+        }
     }
 
     /// The input that was filled in.
