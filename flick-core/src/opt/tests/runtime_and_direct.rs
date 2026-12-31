@@ -53,7 +53,7 @@ fn known_instances_and_plain_foreigns_are_called_directly() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     let js = js(&ir, &options).code;
     assert!(js.contains("$m_Instances.$i_Show_Float$show(n)"), "{js}");
@@ -127,7 +127,7 @@ fn a_native_binding_with_a_schema_is_called_directly_on_flicks_runtime() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     // the runtime's own binding takes the schema as it is: no wrapper of its own
     let js = js(&ir, &options).code;
@@ -180,7 +180,7 @@ pub(super) fn release_rt_with_builtins(text: &str) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }

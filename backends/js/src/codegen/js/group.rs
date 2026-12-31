@@ -92,7 +92,7 @@ impl<'d> Gen<'_, 'd> {
         let generator = self.kernel && last == Stage::Runtime;
         let saved = (
             mem::replace(&mut self.generator, generator),
-            mem::replace(&mut self.sync, self.kernel && last == Stage::Sync),
+            mem::replace(&mut self.sync, last == Stage::Sync),
             self.tail.take(),
         );
         let mut cases = Vec::new();

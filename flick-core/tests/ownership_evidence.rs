@@ -112,7 +112,7 @@ fn emit_js_pair(module: &ir::Module, builtins: &[ir::Module]) -> (String, String
         lang: &lang,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     let debug_code = js(module, &debug_opts).code;
 

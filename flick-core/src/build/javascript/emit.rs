@@ -127,7 +127,7 @@ pub fn emit(
             types.insert((m.name.as_str(), decl.name.as_str()), decl);
         }
     }
-    let sync_foreigns = codegen::collect_sync_foreigns(
+    let sync_calls = codegen::collect_sync_calls(
         &all_modules,
         &resolved,
         settings.backend == Backend::Rt,
@@ -151,7 +151,7 @@ pub fn emit(
         lang: &known,
         adapter_stubs: Some(&adapter_stubs),
         types: Some(&types),
-        sync_foreigns: Some(&sync_foreigns),
+        sync_calls: Some(&sync_calls),
     };
     let primitives = settings
         .release

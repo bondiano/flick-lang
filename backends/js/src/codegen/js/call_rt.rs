@@ -3,8 +3,8 @@
 
 use flick_pretty::docvec;
 
-use super::call::{DirectGet, direct_get_call};
 use super::doc::{After, Before, Head, Js, call};
+use super::list_get_match::{Indexed, direct_get_call};
 use super::{Gen, names};
 use crate::ir::{Expr, ExprKind, Lit};
 
@@ -136,11 +136,11 @@ impl<'d> Gen<'_, 'd> {
 
     pub(super) fn emit_with_default(&mut self, fb: &Expr, val: &Expr, outer_piped: bool) -> Js<'d> {
         let a = self.a;
-        if let Some(get) = direct_get_call(val, self.options.lang) {
-            let (idx_e, src_e, get_piped, is_string) = match get {
-                DirectGet::List { idx, src, piped } => (idx, src, piped, false),
-                DirectGet::StringCode { idx, src, piped } => (idx, src, piped, true),
-            };
+        // a default after the read could write the element
+        if let Some(get) = direct_get_call(val, self.options.lang)
+            && !(outer_piped && get.of == Indexed::Array)
+        {
+            let (idx_e, src_e, get_piped) = (get.idx, get.src, get.src_first);
             let (fb_js, idx_js, src_js) = match (outer_piped, get_piped) {
                 (false, false) => {
                     let v = self.ordered(&[fb, idx_e, src_e]);
@@ -163,7 +163,7 @@ impl<'d> Gen<'_, 'd> {
             let fb_js = self.spill(fb_js);
             let i = self.spill(idx_js);
             let s = self.spill(src_js);
-            let read = if is_string {
+            let read = if get.of == Indexed::StringCode {
                 docvec![
                     a,
                     s.at(a, Before::Other, After::Other),
@@ -194,7 +194,12 @@ impl<'d> Gen<'_, 'd> {
                 fb_js.at(a, Before::Delimiter, After::Delimiter),
                 ")"
             ];
-            return Js::code(doc, Head::Paren, &[i, s, fb_js]);
+            let value = Js::code(doc, Head::Paren, &[i, s, fb_js]);
+            return if get.of == Indexed::Array {
+                self.fresh(value)
+            } else {
+                value
+            };
         }
         let unboxed = matches!(&val.kind, ExprKind::Local(l) if self.unboxed_options.contains(&names::ident(l)));
         let (fb_js, val_js) = if outer_piped {

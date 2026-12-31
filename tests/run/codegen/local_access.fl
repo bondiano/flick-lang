@@ -1,0 +1,56 @@
+// An access of a local array keeps its order among the writes and its answer
+// outside the bounds, also where it is made in place.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+// swaps by reading both before writing either
+swap : Int -> Int -> Local.Array.Array s a ->{mut s} Unit
+let swap i j a =
+  match (a[i], a[j]) with
+  | (Some x, Some y) ->
+    ignore (Local.Array.try_set a i y)
+    ignore (Local.Array.try_set a j x)
+  | _ -> ()
+
+next : Local.Array.Array s Int ->{mut s} Int
+let next counter =
+  let seen = Option.with_default 0 counter[0]
+  ignore (Local.Array.try_set counter 0 (seen + 1))
+  seen
+
+// each operand runs once, in the order written
+order : Unit -> (List Int, List Int)
+let order () = mut {
+  let counter = Local.Array.make 1 0
+  let a = Local.Array.from_list [10, 20, 30, 40]
+  let before = Option.with_default (next counter) a[next counter]
+  ignore (Local.Array.try_set a (next counter) (next counter))
+  let taken = a[0] |> Option.with_default (if Local.Array.try_set a 0 99 then 1 else 2)
+  swap 0 1 a
+  ([before, taken, next counter], Local.Array.to_list a)
+}
+
+outside : Int -> String
+let outside i = mut {
+  let a = Local.Array.from_list [1.5, 2.5]
+  try
+    a[1] = 3.5
+    let x = Local.Array.get a 1
+    a[i] = x
+    show (Local.Array.to_list a, Local.Array.length a)
+  with
+  | Local.Array.IndexError { index; length } ->
+    show (index, length, Local.Array.to_list a, a[i], Local.Array.try_set a i 0.0)
+}
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  say (show (order ()))
+  say (outside 0)
+  say (outside 2)
+  say (outside (0 - 1))

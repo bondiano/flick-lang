@@ -43,8 +43,8 @@ pub(super) fn generate(
     let adapter_stubs =
         codegen::collect_adapter_stubs(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let types = codegen::collect_type_decls(&data.program.modules);
-    let sync_foreigns =
-        codegen::collect_sync_foreigns(&data.program.modules, &data.foreign, data.rt, data.bridge);
+    let sync_calls =
+        codegen::collect_sync_calls(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let options = Options {
         builtins: &builtin_names,
         paths: Some(&data.paths),
@@ -60,7 +60,7 @@ pub(super) fn generate(
         lang: &lang,
         adapter_stubs: Some(&adapter_stubs),
         types: Some(&types),
-        sync_foreigns: Some(&sync_foreigns),
+        sync_calls: Some(&sync_calls),
     };
     let own = |name: &str| {
         request
