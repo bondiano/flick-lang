@@ -26,7 +26,7 @@ impl Heap {
             .try_reserve_exact(ArenaBlock::max_requests(budget))
             .ok()?;
         let slots = contents.capacity() * size_of::<Value>();
-        let block = block.counted(&self.reserved, slots);
+        let block = block.counted(&mut self.reserved, slots);
         let root = self.allocate(Data::Arena {
             execution,
             contents,
@@ -114,7 +114,7 @@ impl Heap {
         StorageBytes {
             objects: self.objects.capacity() * size_of::<Slot>(),
             metadata: self.free_list.capacity() * size_of::<usize>(),
-            backing: self.reserved.now(),
+            backing: Reserved::now(&self.reserved),
             machine: None,
         }
     }
@@ -124,7 +124,7 @@ impl Heap {
     #[must_use]
     pub fn storage(&self) -> StorageBytes {
         self.storage.most(StorageBytes {
-            backing: self.reserved.most(),
+            backing: Reserved::most(&self.reserved),
             ..self.storage_now()
         })
     }

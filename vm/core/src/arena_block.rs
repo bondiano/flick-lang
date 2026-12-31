@@ -4,9 +4,7 @@
 
 mod pools;
 
-use std::sync::Arc;
-
-use crate::storage_bytes::{Charge, Reserved};
+use crate::storage_bytes::{Charge, Count};
 
 /// The bytes each request charges for its slot record, on every target.
 pub const SLOT_BYTES: usize = 16;
@@ -105,8 +103,11 @@ impl ArenaBlock {
     /// Counts the block, and `slots` bytes for the values of its buffers, among
     /// what `heap` reserves for as long as it lives.
     #[must_use]
-    pub(crate) fn counted(mut self, heap: &Arc<Reserved>, slots: usize) -> Self {
-        self.charge = Some(Charge::new(heap, self.reserved_bytes() + slots));
+    pub(crate) fn counted(mut self, heap: &mut Count, slots: usize) -> Self {
+        self.charge = Some(Charge::new(
+            heap.get_or_insert_default(),
+            self.reserved_bytes() + slots,
+        ));
         self
     }
 

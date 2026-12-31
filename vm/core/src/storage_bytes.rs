@@ -92,13 +92,17 @@ pub(crate) struct Reserved {
     most: AtomicUsize,
 }
 
+/// The count of a heap, made with its first block: primitives run on heaps that
+/// live for one call and must not ask the system for anything.
+pub(crate) type Count = Option<Arc<Reserved>>;
+
 impl Reserved {
-    pub(crate) fn now(&self) -> usize {
-        self.now.load(Ordering::Relaxed)
+    pub(crate) fn now(count: &Count) -> usize {
+        (count.as_ref()).map_or(0, |it| it.now.load(Ordering::Relaxed))
     }
 
-    pub(crate) fn most(&self) -> usize {
-        self.most.load(Ordering::Relaxed)
+    pub(crate) fn most(count: &Count) -> usize {
+        (count.as_ref()).map_or(0, |it| it.most.load(Ordering::Relaxed))
     }
 }
 

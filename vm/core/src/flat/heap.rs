@@ -14,7 +14,7 @@ use crate::heap::ObjectId;
 use crate::heap::{ArenaView, Error, Stats};
 use crate::record_shapes::RecordShapeConfig;
 use crate::ref_collection::RefSchedule;
-use crate::storage_bytes::{MachineBytes, Reserved};
+use crate::storage_bytes::{Count, MachineBytes};
 
 use super::arena_views::FlatArenaView;
 use super::cold::ColdObject;
@@ -151,7 +151,7 @@ pub struct FlatHeap {
     pub(crate) scratch: ScratchState,
     pub ref_schedule: RefSchedule,
     pub(crate) edit_token_gen: u64,
-    pub(crate) reserved: Arc<Reserved>,
+    pub(crate) reserved: Count,
     /// The most the buffers of the machine on this heap took.
     pub(crate) machine: MachineBytes,
     /// What the buffers of the fibers that wait take now.
@@ -207,7 +207,7 @@ impl FlatHeap {
             scratch: ScratchState::default(),
             ref_schedule: RefSchedule::default(),
             edit_token_gen: 0,
-            reserved: Arc::default(),
+            reserved: None,
             machine: MachineBytes::default(),
             waiting: 0,
         }
