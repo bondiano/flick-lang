@@ -18,7 +18,7 @@ use crate::explored::Explored;
 use crate::inside::{Fault, Inner};
 use crate::search::{Finding, Met, Search, Stop, asked, waits};
 use crate::spec::{Property, Rule, Spec, is_like};
-use crate::steps::{Step, walk};
+use crate::steps::{Step, walk, walk_while};
 use crate::trace::{Difference, Seen};
 
 pub const FORMAT: &str = "flick-evidence";
@@ -290,7 +290,9 @@ impl Evidence {
             _ => return None,
         };
         let way: Vec<_> = known.iter().map(Step::given).collect();
-        let Some(walked) = walk(model, reader, &way).filter(|found| found.steps == *known) else {
+        // the first other step ends it, so the work grows with the file only
+        let same = |step: &Step| known.get(step.occurrence - 1) == Some(step);
+        let Some(walked) = walk_while(model, reader, &way, same) else {
             return Some(false);
         };
         if let Evidence::Unsettled {

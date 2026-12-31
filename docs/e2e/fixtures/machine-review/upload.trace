@@ -10,4 +10,4 @@
 {"_tag":"Turn","_0":{"turn":7,"input":{"_tag":"Outcome","_0":{"attempt":"commit-1","was":{"_tag":"Shown","_0":"CommitRejected"}}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ bytes = 2, phase = Sealed }"},"commands":[]}}}}
 {"_tag":"Turn","_0":{"turn":8,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Publish"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ bytes = 2, phase = Publishing }"},"commands":[{"_tag":"Shown","_0":"Audit"},{"_tag":"Shown","_0":"Commit 2"}]}}}}
 {"_tag":"Sent","_0":{"turn":8,"command":2,"attempt":"commit-3"}}
-{"_tag":"End","_0":{"turns":8,"lines":12}}
+{"_tag":"End","_0":{"turns":8,"lines":11}}

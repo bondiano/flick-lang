@@ -620,9 +620,15 @@ the editor gets the inputs of the file, and the panel shows:
 - for each step the input, the answer, the state, the commands and the names of
   their attempts as the file has them, beside those of the machine now.
 
-A record that has a gap, no end or values left out is never called whole. After
-a gap nobody knows the state, so the machine is not led further, and only the
-file tells of the rest.
+A record that has a gap, no end or values left out is never called whole, and
+the panel names the line up to which it was compared. After a gap nobody knows
+the state, so the machine is not led further, and only the file tells of the
+rest. A record that is too long for a run in the panel is compared up to there,
+while `flick spec trace` checks all of it.
+
+The file has to be about a machine of the file in the editor or of a module that
+it imports. A value of a type that hides its constructors is compared like any
+other, and the machine still shows `_` for it.
 
 A counterexample to a `temporal` condition says which steps repeat, or that
 nothing more happens, and why each `fairness` clause is kept. If a spec is about

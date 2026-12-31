@@ -1,0 +1,55 @@
+---
+source: flick-core/tests/compiler/reviewed/foreign.rs
+expression: out
+---
+== as it was
+by hand 1 [Again]
+  trace
+  0. -: - - []
+  1. Turn: accepted Open token=Token 42 [Log (Token 1)]
+  2. Turn: Rejected { why: "Denied (Held (Token 42))" } - []
+
+== another value
+by hand 1 [Again]
+  divergence
+  line 2: the new state: { phase = Open, token = Token 43 } | { phase = Open; token = _ }
+  0. -: - - []
+≠ 1. Turn: accepted Open token=Token 43 [Log (Token 1)]
+     now: accepted Open token=_ [Log _] (token)
+≠ 2. Turn: Rejected { why: "Denied (Held (Token 43))" } - []
+     now: Rejected { why: "Denied (Held _)" } Open token=_ [] (answer)
+
+== a command of another
+by hand 1 [Again]
+  divergence
+  line 2: command 1: Log (Token 2) | Log _
+  0. -: - - []
+≠ 1. Turn: accepted Open token=Token 42 [Log (Token 2)]
+     now: accepted Open token=_ [Log _] (command 0)
+  2. Turn: Rejected { why: "Denied (Held (Token 42))" } - []
+
+== a reason of another
+by hand 1 [Again]
+  divergence
+  line 3: the reason: Denied (Held (Token 43)) | Denied (Held _)
+  0. -: - - []
+  1. Turn: accepted Open token=Token 42 [Log (Token 1)]
+≠ 2. Turn: Rejected { why: "Denied (Held (Token 43))" } - []
+     now: Rejected { why: "Denied (Held _)" } Open token=_ [] (answer)
+
+== no refusal
+by hand 1 [Again]
+  divergence
+  line 3: the decision: accepted | rejected as `Denied (Held _)`
+  0. -: - - []
+  1. Turn: accepted Open token=Token 42 [Log (Token 1)]
+≠ 2. Turn: accepted Open token=Token 42 []
+     now: Rejected { why: "Denied (Held _)" } Open token=_ [] (answer)
+
+== a wrong input
+by hand 1 [Again]
+  divergence
+  line 2: the new state: { phase = Open, token = Token 1 } | { phase = Shut; token = _ }
+  0. -: - - []
+≠ 1. Try (Token 7): accepted Open token=Token 1 []
+     now: accepted Shut token=_ [] (phase)

@@ -227,7 +227,7 @@ let ran number reply m =
     )
   match other with
   | Some one when key one != m.chosen ->
-    redraw { ...next; chosen = key one; picked = Nobody; folded = [] }
+    redraw { ...next; chosen = key one; picked = Nobody; folded = []; sim = Sim.alone next.sim }
   | _ -> next
 
 /// What the compiler is asked to run, while the reader leads a machine.

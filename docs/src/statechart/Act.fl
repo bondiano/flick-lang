@@ -9,6 +9,7 @@ module Act exposing (
   key,
   key_of,
   give,
+  input_id,
   lead,
   open_file,
   put,
@@ -19,6 +20,7 @@ module Act exposing (
   set_machine,
   simulate,
   switch,
+  turn_to,
   zoom_by,
 )
 
@@ -212,6 +214,19 @@ let switch handle line = put handle (Sim.switch line)
 /// Lets the reader open what a search found or a program recorded.
 open_file : Handle -> Action
 let open_file handle = act (fun () -> choose_file handle.host)
+
+/// The id of an input in the list of a run.
+input_id : Int -> String
+let input_id at = "fc-i-\{at}"
+
+/// Lists other inputs of the run, and moves the focus to one of them: the
+/// button that did it may be there no more.
+turn_to : Handle -> Int -> Action
+let turn_to handle at =
+  act (fun () ->
+    update handle (Model.lead (Sim.look at))
+    focus handle.host (input_id at)
+  )
 
 /// Changes what is asked of the compiler.
 put : Handle -> (Sim -> Sim) -> Action

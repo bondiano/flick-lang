@@ -397,7 +397,7 @@ impl Term {
     }
 
     /// How many terms it is made of.
-    pub(crate) fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         1 + self.children().into_iter().map(Term::size).sum::<usize>()
     }
 

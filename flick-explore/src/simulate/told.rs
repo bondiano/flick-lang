@@ -2,7 +2,7 @@
 
 use std::ops::Not;
 
-use flick_spec::{Channel, Looked};
+use flick_spec::{Channel, Looked, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,6 +38,8 @@ pub struct Command {
 pub struct Simulated {
     pub forms: Forms,
     pub start: Moment,
+    #[serde(skip)]
+    pub(crate) shown: Term,
     /// What the start asks for, by the state whose entering does.
     pub asked: Vec<Part>,
     pub steps: Vec<Step>,
@@ -80,6 +82,19 @@ pub struct Step {
     /// The rules that were asked, one input after another: the first is this
     /// one and the others are events that the machine raised.
     pub inside: Vec<Inner>,
+    #[serde(skip)]
+    pub(crate) own: Own,
+}
+
+/// A step with all that types hide, for whoever compares it.
+#[derive(Debug, Clone)]
+pub struct Own {
+    pub input: Term,
+    pub refused: Option<Term>,
+    pub commands: Vec<Term>,
+    pub answer: Answer,
+    /// What the machine shows after it.
+    pub shown: Term,
 }
 
 /// What became of an input. The state stays after all but the first.

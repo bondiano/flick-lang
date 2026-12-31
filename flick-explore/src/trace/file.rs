@@ -86,6 +86,26 @@ pub struct Trace {
     pub lines: Vec<(usize, Line)>,
 }
 
+/// Why a file without a last line does not say all.
+pub(super) const NO_END: &str = "the file has no end, so the run may have gone on";
+
+impl Line {
+    /// What is not in the file right before this line, after so many turns and
+    /// lines.
+    pub(super) fn missing(&self, turns: usize, before: usize) -> Option<String> {
+        match self {
+            Line::Turn { turn, .. } if *turn != turns + 1 => {
+                Some(format!("turn {turn} comes after turn {turns}"))
+            }
+            Line::Gap(why) => Some(why.clone()),
+            Line::End { lines, .. } if *lines != before => Some(format!(
+                "the program wrote {lines} lines before it, and the file has {before}"
+            )),
+            _ => None,
+        }
+    }
+}
+
 impl Trace {
     /// The turns of one run have numbers that grow, and nothing is after its end.
     pub(super) fn in_order(&self) -> Result<(), Verdict> {
@@ -115,6 +135,25 @@ impl Trace {
             }
         }
         Ok(())
+    }
+
+    /// Whether the file has all lines of one run, whatever the machine does.
+    pub fn whole(&self) -> Result<(), Verdict> {
+        self.in_order()?;
+        let mut last = 0;
+        for (before, (line, of)) in self.lines.iter().enumerate() {
+            if let Some(why) = of.missing(last, before) {
+                return Err(Verdict::Incomplete { line: *line, why });
+            }
+            last += usize::from(matches!(of, Line::Turn { .. }));
+        }
+        match self.lines.last() {
+            Some((_, Line::End { .. })) => Ok(()),
+            last => Err(Verdict::Incomplete {
+                line: last.map_or(1, |(line, _)| *line),
+                why: NO_END.into(),
+            }),
+        }
     }
 
     /// Reads a file. An error says why it is no trace of this version. A last

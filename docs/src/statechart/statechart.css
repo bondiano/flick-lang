@@ -134,7 +134,7 @@
 .fc .fc-entry { min-height: 1.75rem; min-width: 0; padding: 0.125rem 0.5rem; border: 1px solid var(--fc-rule); border-radius: 4px; background: var(--fc-paper); color: inherit; font: inherit; }
 .fc .fc-entry[aria-invalid="true"], .fc .fc-select[aria-invalid="true"] { border-color: var(--fc-wrong); }
 .fc .fc-button.is-main { border-color: var(--fc-accent); font-weight: 600; }
-.fc .fc-button:disabled { opacity: 0.5; cursor: default; }
+.fc .fc-button:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 .fc .fc-held { margin: 0; border-collapse: collapse; font-family: var(--fc-mono); font-size: 0.75rem; }
 .fc .fc-held :is(th, td) { padding: 0.0625rem 0.75rem 0.0625rem 0; border: 0; background: none; font-weight: 400; text-align: left; vertical-align: top; }
 .fc-held .is-changed, .fc-inside .is-now { font-weight: 700; color: var(--fc-accent); }

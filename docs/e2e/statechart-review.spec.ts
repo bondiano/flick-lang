@@ -28,7 +28,8 @@ test("a recorded run opens at the step where the program did something else", as
   await open(page, "upload.trace", made("upload.trace"));
 
   await expect(said(page)).toContainText("The program did something else than the machine.");
-  await expect(said(page)).toContainText("The whole file was held against this machine again.");
+  await expect(said(page)).toContainText("About Upload of Main.");
+  await expect(said(page)).toContainText("The file was held against this machine again, up to the first difference.");
   await expect(said(page)).toContainText("Line 10, an outcome. In the file: CommitRejected taken as the outcome of attempt commit-1. The machine: it is late");
   await expect(said(page)).toContainText("No recorded outcome settles commit-2.");
   await expect(said(page)).toContainText("The adapter wrote what the program did, in that order, and marked what it left out.");
@@ -50,6 +51,11 @@ test("a recorded run opens at the step where the program did something else", as
   await expect(recorded(page).locator(".is-changed")).toHaveCount(0);
   await button(page, "To the first difference").click();
   await expect(result(page)).toContainText("7. CommitRejected");
+  await expect(button(page, "To the first difference"), "the keyboard goes on from here").toBeFocused();
+  await button(page, "To the end").click();
+  await expect(button(page, "To the end")).toBeDisabled();
+  await expect(button(page, "To the end")).toBeFocused();
+  await button(page, "To the first difference").click();
   expect(await scanAccessibility(page)).toEqual([]);
 
   // a run by hand goes on from here and leaves the file as it was
@@ -66,7 +72,7 @@ test("a file is not taken for one about another machine", async ({ page }) => {
   await lead(page, program("upload"), "Writing");
   // the end of the file is lost, with the turn that differs
   await open(page, "cut.trace", made("upload.trace").split("\n").slice(0, 7).join("\n"));
-  await expect(said(page)).toContainText("the record is not whole: the file has no end, so the run may have gone on");
+  await expect(said(page)).toContainText("Up to line 7 the record agrees with the machine, but that is not all of the run: the file has no end, so the run may have gone on");
   await expect(button(page, "To the first difference")).toHaveCount(0);
   await open(page, "upload.trace", made("upload.trace"));
   await expect(said(page)).toContainText("The program did something else than the machine.");
@@ -131,6 +137,7 @@ test("a long record is listed in parts", async ({ page }) => {
   const back = Date.now();
   await panel(page).getByRole("button", { name: "5000 inputs before" }).click();
   await expect(steps(page)).toHaveCount(100);
+  await expect(steps(page).last().getByRole("button"), "the button is there no more").toBeFocused();
   const moved = Date.now() - back;
   console.log(`5000 turns are read in ${read} ms, and a step in them takes ${moved} ms`);
   expect(read).toBeLessThan(15_000);

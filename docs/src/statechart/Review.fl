@@ -13,6 +13,7 @@ module Review exposing (
   Review,
   Seen,
   Standing,
+  Wrong,
   first_difference,
   question,
   read,
@@ -45,6 +46,12 @@ type alias Named = { module_name : String; name : String }
 type alias Sent = { place : Int; attempt : String }
   deriving Schema
 
+/// What of a step is something else: the answer, the fields of the state with
+/// `phase` for its name, and the places of commands. The compiler compares the
+/// values, which their texts may hide.
+type alias Wrong = { answer : Bool; fields : List String; commands : List Int }
+  deriving Schema
+
 /// What a file says of one input. The first is the start and has none.
 type alias Recorded = {
   input : Option String
@@ -59,6 +66,7 @@ type alias Recorded = {
   left_out : List String
   /// The machine does something else.
   differs : Bool
+  wrong : Wrong
 } deriving Schema
 
 /// `is` tells whether what the file says is so of this program.
@@ -93,6 +101,8 @@ type alias Facts = {
   fair : List Fair
   seen : Option Seen
   difference : Option Difference
+  /// The line up to which a trace was compared that does not say all.
+  line : Option Int
   why : Option String
 } deriving Schema
 
@@ -105,7 +115,9 @@ type alias Review = {
   at : Int
   unread : List String
   machine : Named
+  /// The system that got the inputs, and that of the claim if it is another.
   system : Option Named
+  claimed : Option Named
   systems : List Named
   standing : Standing
   facts : Facts
@@ -139,6 +151,13 @@ let named_json = codec Named.schema {
 sent_json : PureCodec Json Sent
 let sent_json = codec Sent.schema { place = field "place" Int.json; attempt = field "attempt" String.json }
 
+wrong_json : PureCodec Json Wrong
+let wrong_json = codec Wrong.schema {
+  answer = field "answer" Codec.bool
+  fields = field "fields" texts
+  commands = field "commands" (Codec.list Int.json)
+}
+
 recorded_json : PureCodec Json Recorded
 let recorded_json = codec Recorded.schema {
   input = optional_field "input" String.json
@@ -150,6 +169,7 @@ let recorded_json = codec Recorded.schema {
   sent = field "sent" (Codec.list sent_json)
   left_out = field "left_out" texts
   differs = field "differs" Codec.bool
+  wrong = field "wrong" wrong_json
 }
 
 standing_json : PureCodec Json Standing
@@ -205,6 +225,7 @@ let facts_json = codec Facts.schema {
   fair = field "fair" (Codec.list fair_json)
   seen = optional_field "seen" seen_json
   difference = optional_field "difference" difference_json
+  line = optional_field "line" Int.json
   why = optional_field "why" String.json
 }
 
@@ -222,6 +243,7 @@ let review_json =
     unread = field "unread" texts |> on_missing empty
     machine = field "machine" named_json
     system = optional_field "system" named_json
+    claimed = optional_field "claimed" named_json
     systems = field "systems" (Codec.list named_json)
     standing = field "standing" standing_json
     facts = field "facts" facts_json

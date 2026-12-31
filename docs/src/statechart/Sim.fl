@@ -8,6 +8,7 @@ module Sim exposing (
   Sim,
   after,
   aim,
+  alone,
   answer,
   asked,
   asking,
@@ -146,11 +147,16 @@ let with_line change s =
 another : Line -> Sim -> Sim
 let another line s = { ...s; lines = List.append s.lines [line]; line = List.length s.lines }
 
-/// Before an input or a file that may lead to no run.
+/// Before an input or a file that may lead to no run. While an answer is still
+/// to come, what was there before that question is all that is known to be good.
 keeping : Sim -> Sim
 let keeping s = {
   ...s
-  kept = Some { lines = s.lines; line = s.line; at = s.at }
+  kept =
+    if s.waiting && Option.is_some s.kept then
+      s.kept
+    else
+      Some { lines = s.lines; line = s.line; at = s.at }
   unfit = None
   part = None
 }
@@ -247,11 +253,10 @@ let answer number reply s =
     s
   else
     match reply with
-    | Err why ->
+    | Err why | Ok { refused = Some why } ->
       // without an input to take back, the run is of another line or machine
       let (run, review) = if Option.is_some s.kept then (s.run, s.review) else (None, None)
       { ...taken_back done; run; review; problem = Some why }
-    | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
     | Ok { run = None; unsupported; review } -> {
       ...done
       run = None
@@ -292,6 +297,10 @@ let ran run kept s =
         List.head run.forms.events |> Option.map .name |> Option.with_default ""
     of = None
   }
+
+/// Only this run, whose file is about another machine than the runs before.
+alone : Sim -> Sim
+let alone s = { ...s; lines = [line_of s]; line = 0 }
 
 /// Looks at the end of another run.
 switch : Int -> Sim -> Sim
@@ -404,7 +413,8 @@ run_on : Goal -> Sim -> Sim
 let run_on goal s =
   let count = List.length (steps s)
   let later = List.drop s.at (steps s) |> List.take_while (fun step -> not (meets goal step))
-  look (Int.min count (s.at + List.length later + 1)) s
+  // the reader may be behind the last step, where a file tells more
+  look (Int.max s.at (Int.min count (s.at + List.length later + 1))) s
 
 /// The state of the machine where the reader looks: inside a step it is not
 /// the one that the step ends in.

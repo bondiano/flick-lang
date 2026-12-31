@@ -17,6 +17,7 @@ by hand 1 [Changed("the machine")]
   9. Cancel: Rejected { why: "Denied Pending" } - []
   10. ResolvedPublished: accepted Published bytes=2 []
   11. Seal: Rejected { why: "Terminal" } - []
+  up to line None because None
 == a gap
 by hand 1 [Again]
   partial-trace
@@ -41,7 +42,7 @@ by hand 1 [Again]
      not run
   11. Seal: Rejected { why: "Terminal" } - []
      not run
-  because the disk was full
+  up to line Some(4) because Some("the disk was full")
 == a view and a command left out
 by hand 1 [Again]
   partial-trace
@@ -57,7 +58,7 @@ by hand 1 [Again]
   9. Cancel: Rejected { why: "Denied Pending" } - []
   10. ResolvedPublished: accepted Published bytes=2 []
   11. Seal: Rejected { why: "Terminal" } - []
-  because the adapter left out 2 of the values
+  up to line Some(16) because Some("the adapter left out 2 of the values")
 == an input left out
 by hand 1 [Again]
   partial-trace
@@ -83,7 +84,7 @@ by hand 1 [Again]
      not run
   11. Seal: Rejected { why: "Terminal" } - []
      not run
-  because the input is left out: private
+  up to line Some(3) because Some("the input is left out: private")
 == no end
 by hand 1 [Again]
   partial-trace
@@ -99,7 +100,7 @@ by hand 1 [Again]
   9. Cancel: Rejected { why: "Denied Pending" } - []
   10. ResolvedPublished: accepted Published bytes=2 []
   11. Seal: Rejected { why: "Terminal" } - []
-  because the file has no end, so the run may have gone on
+  up to line Some(15) because Some("the file has no end, so the run may have gone on")
 == a line lost
 by hand 1 [Again]
   partial-trace
@@ -122,7 +123,7 @@ by hand 1 [Again]
      not run
   11. Seal: Rejected { why: "Terminal" } - []
      not run
-  because a line is lost, as the one that says attempt a1 was sent
+  up to line Some(6) because Some("a line is lost, as the one that says attempt a1 was sent")
 == no start
 refused: neither what `flick spec` found nor the start of a recorded run
 == another version

@@ -29,16 +29,16 @@ Faulty: one outstanding commit [Again] on faulty
     expect state.issued == 3
     expect state.repeated == false
   }
-Faulty: one outstanding commit [Again] on volatile
+Faulty: one outstanding commit [Again] on volatile and not on faulty
   counterexample
   0. -: - Sealed answer=false issued=0 recipient={ pending_count = 0 } repeated=false []
   1. Publish: accepted Publishing answer=false issued=1 recipient={ pending_count = 1 } repeated=false [Sent 1]
   2. Reject: accepted Sealed answer=false issued=1 recipient={ pending_count = 0 } repeated=true []
   3. Publish: accepted Publishing answer=false issued=2 recipient={ pending_count = 1 } repeated=true [Sent 2]
 ≠ 4. RepeatFirst: accepted Sealed answer=false issued=2 recipient={ pending_count = 1 } repeated=false []
-     now: accepted Publishing answer=false issued=2 recipient={ pending_count = 1 } repeated=false [Stale 1]
+     now: accepted Publishing answer=false issued=2 recipient={ pending_count = 1 } repeated=false [Stale 1] (phase, command 0)
 ≠ 5. Publish: accepted Publishing answer=false issued=3 recipient={ pending_count = 2 } repeated=false [Sent 3]
-     now: Rejected { why: "Unhandled" } Publishing answer=false issued=2 recipient={ pending_count = 1 } repeated=false []
+     now: Rejected { why: "Unhandled" } Publishing answer=false issued=2 recipient={ pending_count = 1 } repeated=false [] (answer, issued, recipient, command 0)
 Silent: resolution [Again] on volatile
   lasso
   0. -: - Sealed answer=false issued=0 recipient={ pending_count = 0 } repeated=false []

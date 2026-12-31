@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::specs::{read, upload};
 
-mod attempts;
+pub mod attempts;
 mod refusals;
 
 const NONE: &str = "spec None for Upload {
@@ -49,11 +49,11 @@ pub fn turn(turn: usize, input: &Value, decided: &Value) -> Value {
     json!({ "_tag": "Turn", "_0": { "turn": turn, "input": input, "decided": decided } })
 }
 
-fn sent(turn: usize, command: usize, attempt: &str) -> Value {
+pub fn sent(turn: usize, command: usize, attempt: &str) -> Value {
     json!({ "_tag": "Sent", "_0": { "turn": turn, "command": command, "attempt": attempt } })
 }
 
-fn late(attempt: &str, text: &str) -> Value {
+pub fn late(attempt: &str, text: &str) -> Value {
     json!({ "_tag": "Late", "_0": { "attempt": attempt, "outcome": shown(text) } })
 }
 

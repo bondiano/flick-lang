@@ -3,7 +3,7 @@
 module Panel exposing (panel)
 
 import Act exposing (Handle)
-import Bits exposing (box, button, given, select, toggle)
+import Bits exposing (box, button, given, idle, select, toggle)
 import Chart exposing (Reading, guard_text, rules_of)
 import Fill exposing (held_by)
 import Found exposing (opener, overview, record)
@@ -198,12 +198,7 @@ let playback handle m reading =
   let ended = s.at >= count
   let go = Act.lead handle
   let ends = List.filter .terminal reading.graph.states |> List.map .name
-  let on label goal ready =
-    Ui.with_host
-      { ...Ui.host; class_name = Some "fc-button" }
-      (Ui.button { disabled = ended || not ready; on_click = fun _ -> go (Sim.run_on goal) } [
-        Ui.text label,
-      ])
+  let on label goal ready = idle (ended || not ready) [] (go (Sim.run_on goal)) label
   let rule =
     match m.picked with
     | AtRule id -> Some id
@@ -253,7 +248,7 @@ let history handle m =
     let mark = if other i then " ≠" else ""
     Ui.item [
       Ui.with_host
-        { ...Ui.host; class_name = Some base; aria_pressed = Some now }
+        { ...Ui.host; id = Some (Act.input_id i); class_name = Some base; aria_pressed = Some now }
         (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look i) } [
           Ui.span { class_name = if wrong || other i then "fc-wrong" else "" } [
             Ui.text "\{i}. \{text}\{mark}",
@@ -276,9 +271,7 @@ let history handle m =
       there
       (Ui.with_host
         { ...Ui.host; class_name = Some "fc-button" }
-        (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look at) } [
-          Ui.text text,
-        ]))
+        (Ui.button { disabled = false; on_click = fun _ -> Act.turn_to handle at } [Ui.text text]))
   if Option.is_none s.run && Option.is_none s.review then
     Ui.empty
   else
@@ -357,7 +350,7 @@ scenario : Handle -> Model -> Ui
 let scenario handle m =
   let ru = m.ru
   match m.sim.run with
-  | Some run when run.steps != [] ->
+  | Some run when run.scenario != "" ->
     Ui.tag "details" [] [
       Ui.tag "summary" [] [Ui.text (tr ru "Scenario for a spec" "Сценарий для spec")],
       line

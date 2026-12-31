@@ -26,7 +26,7 @@ by hand 1 [Again]
   2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
   3. Seal: accepted Sealed bytes=2 []
 ≠ 4. Publish: accepted Publishing bytes=2 [Audit, Commit 3] 1 is a1
-     now: accepted Publishing bytes=2 [Audit, Commit 2]
+     now: accepted Publishing bytes=2 [Audit, Commit 2] (command 1)
   5. CommitRejected: accepted Sealed bytes=2 []
   6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
   7. CommitRejected: Late { why: "" } - []
@@ -43,7 +43,7 @@ by hand 1 [Again]
   2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
   3. Seal: accepted Sealed bytes=2 []
 ≠ 4. Publish: accepted Publishing bytes=2 [Commit 2, Audit] 1 is a1
-     now: accepted Publishing bytes=2 [Audit, Commit 2]
+     now: accepted Publishing bytes=2 [Audit, Commit 2] (command 0, command 1)
   5. CommitRejected: accepted Sealed bytes=2 []
   6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
   7. CommitRejected: Late { why: "" } - []
@@ -64,9 +64,9 @@ by hand 1 [Again]
   6. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 0 is log 1 is a2
   7. CommitRejected: Late { why: "" } - []
 ≠ 8. CommitRejected: accepted Sealed bytes=2 []
-     now: Late { why: "it has its outcome already" } Publishing bytes=2 []
+     now: Late { why: "it has its outcome already" } Publishing bytes=2 [] (answer, phase)
 ≠ 9. Cancel: Rejected { why: "Denied Pending" } - []
-     now: accepted Uncertain bytes=2 []
+     now: accepted Uncertain bytes=2 [] (answer)
   10. ResolvedPublished: accepted Published bytes=2 []
   11. Seal: Rejected { why: "Terminal" } - []
 == an event after the end
@@ -85,4 +85,4 @@ by hand 1 [Again]
   9. Cancel: Rejected { why: "Denied Pending" } - []
   10. ResolvedPublished: accepted Published bytes=2 []
 ≠ 11. Seal: accepted Sealed bytes=2 []
-     now: Rejected { why: "Terminal" } Published bytes=2 []
+     now: Rejected { why: "Terminal" } Published bytes=2 [] (answer, phase)

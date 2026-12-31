@@ -13,13 +13,14 @@ use flick_spec::{
 };
 use serde::Serialize;
 
-use crate::awaited::Awaited;
+use crate::awaited::{Awaited, Here};
 use crate::explored::Explored;
 use crate::form::Inputs;
 use crate::inside::Fault;
 use crate::value::refused;
 use crate::written::written;
 
+use told::Own;
 pub use told::{
     Answer, Choice, Command, Held, Inner, Moment, Of, Part, Simulated, Step, Stopped, Waits,
 };
@@ -29,6 +30,14 @@ pub const LONGEST: usize = 5_000;
 
 /// Nor is an input after steps that already have this many bytes of JSON.
 const LARGEST: usize = 4_000_000;
+
+/// Nor one after states and commands of so many parts, counted again in each
+/// step: a view may see nothing of them.
+pub(crate) const PARTS: usize = 400_000;
+
+pub(crate) fn parts_of(state: &Term, commands: &[Term]) -> usize {
+    state.size() + commands.iter().map(Term::size).sum::<usize>()
+}
 
 /// Runs the choices from the start of the model, up to the first that it
 /// cannot be given.
@@ -48,15 +57,16 @@ pub fn simulate(
         reader,
         levels,
         state,
-        shown,
+        shown: shown.clone(),
         awaited: Vec::new(),
         steps: Vec::new(),
         size: 0,
+        parts: 0,
     };
     run.asks(0, &commands);
     let stopped = choices.iter().enumerate().find_map(|(i, choice)| match i {
         LONGEST.. => Some(Stopped::TooLong),
-        _ if run.size > LARGEST => Some(Stopped::TooLong),
+        _ if run.size > LARGEST || run.parts >= PARTS => Some(Stopped::TooLong),
         _ => run.take(choice).err(),
     });
     let entered = match model {
@@ -75,7 +85,8 @@ pub fn simulate(
             &run.shown,
         ),
         start,
-        steps: run.steps.into_iter().map(|(_, step)| step).collect(),
+        shown,
+        steps: run.steps,
         awaited: run.awaited,
         stopped,
     })
@@ -88,16 +99,11 @@ struct Run<'m, 'r, 'a> {
     state: Term,
     shown: Term,
     awaited: Vec<Waits>,
-    steps: Vec<(Given, Step)>,
+    steps: Vec<Step>,
     /// How many bytes the steps have for whoever asked.
     size: usize,
-}
-
-/// What a step was given and what it made, before it became text.
-pub struct Given {
-    pub input: Term,
-    pub refused: Option<Term>,
-    pub commands: Vec<Term>,
+    /// How many parts their states and commands have.
+    parts: usize,
 }
 
 impl Run<'_, '_, '_> {
@@ -119,39 +125,42 @@ impl Run<'_, '_, '_> {
             None => None,
         };
         let inputs = self.inputs;
-        let mut given = Given {
-            input,
-            refused: None,
-            commands: Vec::new(),
-        };
         let mut step = Step {
             channel,
-            input: given.input.to_string(),
+            input: inputs.seen(&input).to_string(),
             of,
             answer: Answer::Accepted,
             after: moment(inputs, &self.shown),
             hidden: false,
             commands: Vec::new(),
             inside: Vec::new(),
+            own: Own {
+                input,
+                refused: None,
+                commands: Vec::new(),
+                answer: Answer::Accepted,
+                shown: self.shown.clone(),
+            },
         };
         if let Some(why) = late {
             step.answer = Answer::Late { why };
+            step.own.answer = step.answer.clone();
         } else {
             let unknown = |why: Unsupported| Stopped::Unknown { what: why.what };
-            let after = self
-                .decide(channel, &mut given, &mut step)
-                .map_err(unknown)?;
+            let after = self.decide(channel, &mut step).map_err(unknown)?;
             if let Some((state, shown)) = after {
                 step.after = moment(inputs, &shown);
                 step.hidden = self.shown == shown && self.state != state;
+                step.own.shown = shown.clone();
                 (self.state, self.shown) = (state, shown);
-                self.settle(of, &given.commands);
-                self.asks(self.steps.len() + 1, &given.commands);
+                self.settle(of, &step.own.commands);
+                self.asks(self.steps.len() + 1, &step.own.commands);
             }
+            self.parts += parts_of(&self.state, &step.own.commands);
         }
-        step.commands = texts(inputs, &given.commands);
+        step.commands = texts(inputs, &step.own.commands);
         self.size += size(&step);
-        self.steps.push((given, step));
+        self.steps.push(step);
         Ok(())
     }
 
@@ -181,11 +190,10 @@ impl Run<'_, '_, '_> {
     fn decide(
         &mut self,
         channel: Channel,
-        given: &mut Given,
         step: &mut Step,
     ) -> Result<Option<(Term, Term)>, Unsupported> {
         let model = self.inputs.model;
-        let followed = model.followed(channel, &self.state, &given.input);
+        let followed = model.followed(channel, &self.state, &step.own.input);
         let followed = followed.transpose()?;
         if let Some(followed) = &followed {
             if !followed.known {
@@ -225,32 +233,34 @@ impl Run<'_, '_, '_> {
                     step.inside.push(inner);
                 }
                 step.answer = halt(self.inputs, fault);
+                step.own.answer = halt(self.inputs.open(), fault);
                 return Ok(None);
             }
         }
-        match model.decide(self.reader, channel, &self.state, &given.input)? {
+        match model.decide(self.reader, channel, &self.state, &step.own.input)? {
             Decision::Rejected(why) => {
                 if step.inside.is_empty() {
                     let (state, shown) = (self.state.clone(), self.shown.clone());
-                    let asked = (channel, &state, &shown, &given.input);
+                    let asked = (channel, &state, &shown, &step.own.input);
                     let inner = self.inner(asked, &shown, &[], Vec::new());
                     step.inside.push(inner);
                 }
                 step.answer = Answer::Rejected {
                     why: refused(&self.inputs.seen(&why)),
                 };
-                given.refused = Some(why);
+                step.own.answer = Answer::Rejected { why: refused(&why) };
+                step.own.refused = Some(why);
                 Ok(None)
             }
             Decision::Accepted { state, commands } => {
                 let shown = model.show(self.reader, &state)?;
                 if step.inside.is_empty() {
                     let (before, was) = (self.state.clone(), self.shown.clone());
-                    let asked = (channel, &before, &was, &given.input);
+                    let asked = (channel, &before, &was, &step.own.input);
                     let inner = self.inner(asked, &shown, &commands, Vec::new());
                     step.inside.push(inner);
                 }
-                given.commands = commands;
+                step.own.commands = commands;
                 Ok(Some((state, shown)))
             }
         }
@@ -309,11 +319,14 @@ impl Run<'_, '_, '_> {
     }
 
     fn settle(&mut self, own: Option<Command>, commands: &[Term]) {
-        let now = (&self.state, &self.shown);
+        if self.awaited.is_empty() {
+            return;
+        }
+        let mut here = Here::new(self.inputs.machine, &self.state, &self.shown);
         let step = self.steps.len() + 1;
         for one in &mut self.awaited {
             let own = own == Some(one.command);
-            one.awaited.after(self.inputs.machine, now, commands, own);
+            one.awaited.after(&mut here, commands, own);
             if one.awaited.settled {
                 one.settled.get_or_insert(step);
             }
@@ -326,6 +339,7 @@ impl Run<'_, '_, '_> {
         let Explored::Machine(machine) = self.inputs.model else {
             return;
         };
+        let mut here = Here::new(machine, &self.state, &self.shown);
         for (place, command) in commands.iter().enumerate() {
             let Term::Con(con, _) = command else { continue };
             let outcomes = machine.settles.iter().filter(|(_, of)| **of == con.name);
@@ -333,7 +347,7 @@ impl Run<'_, '_, '_> {
             if outcomes.is_empty() {
                 continue;
             }
-            let awaited = Awaited::new(machine, &self.state, &self.shown, con.name.clone());
+            let awaited = Awaited::new(&mut here, con.name.clone());
             self.awaited.push(Waits {
                 command: Command { step, place },
                 text: self.inputs.seen(command).to_string(),

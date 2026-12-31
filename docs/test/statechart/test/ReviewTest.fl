@@ -3,9 +3,12 @@
 /// and a gap comes after it.
 module ReviewTest
 
+import Fixture
+import statechart.Graph as Graph
+import Model
 import Review
 import Run exposing (Choice)
-import Sim exposing (Sim)
+import Sim exposing (Goal(..), Sim)
 import Test
 
 moment : String -> String
@@ -21,10 +24,14 @@ let run phases =
 
 recorded : Int -> String -> Bool -> String
 let recorded line phase differs =
-  "{\"line\":\{line},\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[null,\"Creak\"],\"sent\":[{\"place\":1,\"attempt\":\"creak-1\"}],\"left_out\":[],\"differs\":\{differs}}"
+  "{\"line\":\{line},\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[null,\"Creak\"],\"sent\":[{\"place\":1,\"attempt\":\"creak-1\"}],\"left_out\":[],\"differs\":\{differs},\{right}}"
+
+right : String
+let right = "\"wrong\":{\"answer\":false,\"fields\":[],\"commands\":[]}"
 
 nothing : String -> String
-let nothing left_out = "{\"commands\":[],\"sent\":[],\"left_out\":[\{left_out}],\"differs\":false}"
+let nothing left_out =
+  "{\"commands\":[],\"sent\":[],\"left_out\":[\{left_out}],\"differs\":false,\{right}}"
 
 review : Bool -> String
 let review differs =
@@ -80,6 +87,36 @@ suite "a file" {
     let bad = told "{\"refused\":\"no such machine\"}" (Sim.open_file "x" (opened true))
     Test.check (Test.equal (Some "no such machine", 1, 2) (bad.problem, bad.line, bad.at))
     Test.check (Test.equal (Some 2) (Sim.first_other bad))
+  }
+
+  test "that does not fit any more leaves no run of what was there before" {
+    let asked = Sim.asking (Sim.edited (opened true))
+    let s = Sim.answer asked.asked (Review.read "{\"refused\":\"no such machine\"}") asked
+    Test.check (Test.equal (Some "no such machine") s.problem)
+    Test.check (Test.equal (None, None) (Option.map .steps s.run, Sim.first_other s))
+  }
+
+  test "opened before the answer about another one goes back to what was good" {
+    let two = Sim.asking (Sim.open_file "a" started) |> Sim.open_file "b" |> Sim.asking
+    let s = Sim.answer two.asked (Review.read "{\"refused\":\"no file\"}") two
+    Test.check (Test.equal ([false], 0) (files s, s.line))
+  }
+
+  test "that tells of more than the machine did has no way on that goes back" {
+    let end = Sim.look 4 (opened true)
+    Test.check (Test.equal 4 (Sim.run_on Refusal end).at)
+  }
+
+  test "about another machine leaves no runs of the one before" {
+    let upload =
+      Model.first false
+      |> Model.edited "Main.fl" Fixture.text
+      |> Model.answer Fixture.text (Graph.read Fixture.answer)
+      |> Model.choose "Store.Upload.State$machine"
+      |> Model.lead (fun _ -> Sim.open_file "a file" started |> Sim.asking)
+    let reply = Review.read "{\{run ["Ajar", "Ajar", "Shut"]},\{review true}}"
+    let door = Model.ran upload.sim.asked reply upload
+    Test.check (Test.equal ("Main.Door$machine", [true]) (door.chosen, files door.sim))
   }
 
   test "stays as it is when the reader goes on by hand from it" {

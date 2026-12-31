@@ -7,30 +7,33 @@ use flick_ir::Lit;
 use flick_spec::{Channel, Term};
 
 use crate::form::Inputs;
-use crate::simulate::{Answer, Command, Given, Moment, Step, Waits};
+use crate::simulate::{Answer, Command, Moment, Step, Waits};
 
-/// The scenario of these steps, each with what it was given. It says nothing
-/// of a value that the code of a spec could not write, and there is none of a
-/// run with an outcome that no command waits for.
+/// The scenario of these steps. It says nothing of a value that the code of a
+/// spec could not write, and there is none of a run with such an input or with
+/// an outcome that no command waits for.
 pub fn written(
     inputs: Inputs<'_>,
     (start, asked): (&Moment, &[Term]),
-    steps: &[(Given, Step)],
+    steps: &[Step],
     awaited: &[Waits],
     ended: &Term,
 ) -> String {
     let free = |step: &Step| step.channel == Channel::Completion && step.of.is_none();
-    if steps.iter().any(|(_, step)| free(step)) {
+    let writes = |value: &Term| inputs.seen(value) == *value;
+    if steps
+        .iter()
+        .any(|step| free(step) || !writes(&step.own.input))
+    {
         return String::new();
     }
     let named: Vec<&Waits> = (awaited.iter())
-        .filter(|one| steps.iter().any(|(_, step)| step.of == Some(one.command)))
+        .filter(|one| steps.iter().any(|step| step.of == Some(one.command)))
         .collect();
     let name = |command: Command| {
         let at = named.iter().position(|one| one.command == command)?;
         Some(format!("{}_{}", snake(&named[at].name), at + 1))
     };
-    let writes = |value: &Term| inputs.seen(value) == *value;
     let mut lines = vec!["start".to_owned()];
     let commands = |lines: &mut Vec<String>, step: usize, commands: &[Term]| {
         if commands.is_empty() || !commands.iter().all(writes) {
@@ -47,7 +50,8 @@ pub fn written(
     };
     commands(&mut lines, 0, asked);
     let mut phase = &start.phase;
-    for (i, (given, step)) in steps.iter().enumerate() {
+    for (i, step) in steps.iter().enumerate() {
+        let given = &step.own;
         let mut line = match step.of.and_then(name) {
             Some(name) => format!("complete {name} {}", source(&given.input)),
             None => format!("send {}", source(&given.input)),

@@ -7,7 +7,7 @@ use flick_explore::simulate::{Choice, Simulated, simulate};
 use flick_spec::{Levels, Machine, Place, Unsupported};
 use serde::{Deserialize, Serialize};
 
-use super::load::Analysis;
+use super::load::{Analysis, Compiled};
 use super::machine_drawing::Unread;
 use super::machine_review::{Named, Opened, Review, Specs};
 use super::machines::{Descriptions, FoundMachine, published};
@@ -74,7 +74,8 @@ pub fn replayed(
     };
     let known = Specs {
         machines: &machines,
-        specs: &specs,
+        all: &specs,
+        withheld: &|found, machine| unknown(analysis, viewed, found, machine),
     };
     let mut reader = code.reader();
     let (picked, mut reading) = (led.system.as_ref(), None);
@@ -101,10 +102,10 @@ pub fn replayed(
     };
     let on = match &reading {
         Some(_) => None,
-        None => picked.and_then(|system| known.on(&mut reader, system)),
+        None => picked.and_then(|system| known.on(&mut reader, system, found)),
     };
-    let ran = found.machine.as_ref().map_err(Clone::clone);
-    let ran = ran.and_then(|machine| {
+    let machine = found.machine.as_ref().map_err(Clone::clone);
+    let ran = machine.clone().and_then(|machine| {
         let refused = |what: &str| Unsupported {
             what: what.to_owned(),
             at: Place::default(),
@@ -137,8 +138,13 @@ pub fn replayed(
         Err(why) => (None, Some(Unread::new(&why, viewed.file, sources))),
     };
     let review = reading.map(|mut reading| {
-        if let Some(run) = &run {
-            (reading.review.reviewed).compare(run, reading.first);
+        if let (Some(run), Ok(machine)) = (&run, &machine) {
+            let inputs = Inputs {
+                model: Explored::Machine(machine),
+                machine,
+                hides: &hides,
+            };
+            (reading.review.reviewed).compare(inputs, run, reading.checked.as_ref());
         }
         reading.review
     });
@@ -149,6 +155,23 @@ pub fn replayed(
         review,
         refused: None,
     }
+}
+
+/// Why a file about the machine is not opened in the view of a module.
+fn unknown(
+    analysis: &Analysis,
+    viewed: &Compiled,
+    found: &FoundMachine,
+    machine: &Machine,
+) -> Option<String> {
+    let (own, of) = (&viewed.name, &found.value.module);
+    if of != own && !viewed.imports.contains(of) {
+        return Some(format!(
+            "it is about a machine in {of}, which {own} neither has nor imports"
+        ));
+    }
+    let what = withheld(analysis, own, found, machine)?;
+    Some(format!("the machine in {of} has {what}"))
 }
 
 /// What the module of the machine keeps from the viewed one, when a run would
