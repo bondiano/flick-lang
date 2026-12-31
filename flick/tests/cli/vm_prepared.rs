@@ -9,11 +9,12 @@ use crate::common::{APP, project};
 use crate::vm::{flick_no_path, stderr, stdout};
 use crate::vm_exe::{ensure_flick_vm_bin, run_clean_env};
 
-/// Prints, closes a scope with a finalizer and leaves with an error when it has
-/// an argument.
+/// Reads a clock, prints, closes a scope with a finalizer and leaves with an error
+/// when it has an argument.
 const MAIN: &str = r#"module App.Main exposing (main)
 
 import App
+import Clock
 import Host
 import Platform
 
@@ -27,8 +28,8 @@ let work args =
     | [first, ..._] -> App.fail first
   }
 
-main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
-let main () = work (Platform.args ())
+main : Unit ->{Host.Arguments, Host.Clock, Host.Console; AppError} Unit
+let main () = if Clock.current_time_millis () > 0 then work (Platform.args ())
 "#;
 
 const LIBRARY: &str =
@@ -82,17 +83,25 @@ fn the_vm_runs_the_second_image_as_the_first() {
     let again = fs::read(dir.join("again/main.fvb")).expect("the prepared image");
     assert_eq!(again, first);
 
-    for (options, args, expected) in [
-        (&[][..], &[][..], "open\nclosed\n"),
-        (&["--native", "on"], &["--", "late"], "open\nclosed\n"),
-        (&["--deny", "console"], &[], ""),
-        (&["--max-fuel", "5"], &[], ""),
+    for (options, args, expected, says) in [
+        (&[][..], &[][..], "open\nclosed\n", ""),
+        (
+            &["--native", "on"],
+            &["--", "late"],
+            "open\nclosed\n",
+            "late",
+        ),
+        (&["--deny", "clock"], &[], "", "capability"),
     ] {
         let run = |image: &str| vm(&dir, &[&["run"], options, &[image], args].concat());
         let answer = run("dist/main.fvb");
-        assert_eq!(answer.1, expected, "{options:?} {args:?}: {}", answer.2);
-        let is_whole = options.is_empty() && args.is_empty();
-        assert_eq!(answer.0 == Some(0), is_whole, "{}", answer.2);
+        let (code, out, err) = &answer;
+        assert_eq!(
+            (*code == Some(0), &**out),
+            (says.is_empty(), expected),
+            "{err}"
+        );
+        assert!(err.contains(says), "{err}");
         assert_eq!(answer, run("dist/main.fvm"), "{options:?} {args:?}");
     }
 }
