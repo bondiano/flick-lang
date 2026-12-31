@@ -99,6 +99,7 @@ fn contains_unsafe_keyword_token(code_only: &str) -> bool {
 }
 
 const VM_CRATES: &[&str] = &[
+    "alloc",
     "heap",
     "core",
     "stdlib",
@@ -110,7 +111,11 @@ const VM_CRATES: &[&str] = &[
 ];
 
 /// The audited files that may use `unsafe`.
-const UNSAFE_FILES: &[&str] = &["heap/src/reserve.rs", "host/src/ffi/raw.rs"];
+const UNSAFE_FILES: &[&str] = &[
+    "alloc/src/system.rs",
+    "heap/src/reserve.rs",
+    "host/src/ffi/raw.rs",
+];
 
 #[test]
 fn every_rs_file_in_flick_vm_stays_within_20000_bytes() {

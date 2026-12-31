@@ -49,6 +49,12 @@ pub struct Run {
     /// The part of `retained` that is storage of buffers and bytes.
     #[serde(default)]
     pub backing: Option<u64>,
+    /// The most the whole process had from the allocator of the system.
+    #[serde(default)]
+    pub allocator: Option<u64>,
+    /// What the run took and nothing measured, with the reason.
+    #[serde(default)]
+    pub unmeasured: BTreeMap<String, String>,
 }
 
 impl Measured {
