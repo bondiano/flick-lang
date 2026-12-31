@@ -512,6 +512,9 @@ pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 5] = [
     "storage.borrow",
     "storage.atomic",
 ];
+/// The storage of an `OwnedArray` can become a list as it is. A target that
+/// keeps lists in another form than arrays does not have it.
+pub const STORAGE_REUSE_CAPABILITY: &str = "storage.reuse";
 /// Generic versioned snapshot publication capability (`AtomicRef`) gated on a
 /// verified reader-protection and reclamation strategy (`#1290`).
 pub const STORAGE_PUBLICATION_CAPABILITY: &str = "storage.publication";
