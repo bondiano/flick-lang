@@ -274,7 +274,10 @@ impl Package {
                 authorize_step: &tools::authorize,
                 authorize_launch: &tools::authorize_launch,
             };
-            if let Some(generated) = self.units(prepared, output, &policy)? {
+            let started = Instant::now();
+            let in_units = self.units(prepared, output, &policy)?;
+            attributed = attributed.saturating_add(started.elapsed());
+            if let Some(generated) = in_units {
                 return Ok(generated);
             }
             let backend = self
