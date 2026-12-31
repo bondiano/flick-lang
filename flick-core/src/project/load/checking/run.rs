@@ -284,17 +284,12 @@ impl Interfaces<'_, '_> {
         Some(self.checking.placed_export(read(name)?, &read))
     }
 
-    /// What each module that is `wanted` exports.
+    /// What each module that is `wanted` exports. The checks left the answers
+    /// in memory, so this is no work for threads.
     fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<Arc<Interface>>> {
-        let modules = self.checking.modules;
-        let wanted: Vec<usize> = (0..modules.len())
-            .filter(|&i| wanted(&modules[i]))
-            .collect();
-        let mut exported = vec![None; modules.len()];
-        for (&i, interface) in wanted.iter().zip(parallel(&wanted, |i| self.at(i))) {
-            exported[i] = interface;
-        }
-        exported
+        (self.checking.modules.iter().enumerate())
+            .map(|(i, module)| wanted(module).then(|| self.at(i)).flatten())
+            .collect()
     }
 
     /// What module `i` exports, also one whose name another module has.
