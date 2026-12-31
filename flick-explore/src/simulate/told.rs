@@ -1,6 +1,8 @@
 //! What a run by hand is given and what it comes to, as a view gets it.
 
-use flick_spec::{Channel, Looked};
+use std::ops::Not;
+
+use flick_spec::{Channel, Looked, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -8,12 +10,16 @@ use crate::awaited::Awaited;
 use crate::form::{Forms, Unfit};
 
 /// One input that a person chose.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choice {
     /// The command that this is what became of. An event has none.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<Command>,
+    /// An outcome of the first command that waits for it, and of none if no one
+    /// does: a search takes any outcome to come at any time.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub free: bool,
     /// As [`Inputs::read`] takes it.
     pub input: Value,
 }
@@ -32,6 +38,8 @@ pub struct Command {
 pub struct Simulated {
     pub forms: Forms,
     pub start: Moment,
+    #[serde(skip)]
+    pub(crate) shown: Term,
     /// What the start asks for, by the state whose entering does.
     pub asked: Vec<Part>,
     pub steps: Vec<Step>,
@@ -40,7 +48,8 @@ pub struct Simulated {
     /// Why the choices after the last step are no part of the run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
-    /// The run as a scenario of a spec.
+    /// The run as a scenario of a spec. Empty when it has an outcome that no
+    /// command waits for, since no scenario can say that.
     pub scenario: String,
 }
 
@@ -73,6 +82,19 @@ pub struct Step {
     /// The rules that were asked, one input after another: the first is this
     /// one and the others are events that the machine raised.
     pub inside: Vec<Inner>,
+    #[serde(skip)]
+    pub(crate) own: Own,
+}
+
+/// A step with all that types hide, for whoever compares it.
+#[derive(Debug, Clone)]
+pub struct Own {
+    pub input: Term,
+    pub refused: Option<Term>,
+    pub commands: Vec<Term>,
+    pub answer: Answer,
+    /// What the machine shows after it.
+    pub shown: Term,
 }
 
 /// What became of an input. The state stays after all but the first.
@@ -106,6 +128,20 @@ pub enum Answer {
     Cycle {
         again: usize,
     },
+}
+
+impl Answer {
+    /// Why the machine did not take the input, as a program writes it: of a
+    /// fault it has only the name. None where there is nothing to write.
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        match self {
+            Answer::Accepted | Answer::Late { .. } => None,
+            Answer::Rejected { why } => Some(why),
+            Answer::QueueFull { .. } => Some("QueueFull"),
+            Answer::EventRefused { .. } => Some("EventRefused"),
+            Answer::StepsExceeded { .. } | Answer::Cycle { .. } => Some("StepsExceeded"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

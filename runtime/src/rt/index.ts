@@ -56,6 +56,22 @@ export {
   arenaSupport,
   arenaWrite,
 } from "../core/Arena.ts";
+export { bytesFromHost, bytesToHost } from "../core/bytes.ts";
+export { lentBytes } from "../core/host_loan.ts";
+export {
+  jsBufferAdopt,
+  jsBufferCopy,
+  jsBufferCopyFrom,
+  jsBufferCopyRange,
+  jsBufferCopyTo,
+  jsBufferLend,
+  jsBufferLength,
+  jsBufferMake,
+  jsBufferOfBytes,
+  jsBufferToBytes,
+  jsBufferTransfer,
+} from "../core/js_buffer.ts";
+export { hostBytes } from "./host_bytes.ts";
 export { localArrayFromList, localArrayMake, localArrayToList } from "../core/local_array.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";
 export {

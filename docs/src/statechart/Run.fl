@@ -1,5 +1,4 @@
-/// A run of a machine that the reader leads, as the compiler answers it, and
-/// the question that it answers.
+/// A run of a machine that the reader leads, as the compiler answers it.
 module Run exposing (
   Answer,
   Choice,
@@ -13,19 +12,24 @@ module Run exposing (
   Made,
   Moment,
   Part,
-  Reply,
-  Run,
+  Course,
   Step,
   Stopped,
   Waits,
-  question,
+  answer_json,
+  choice_json,
+  command_json,
+  empty,
+  moment_json,
+  no,
   quoted,
-  read,
+  run_json,
+  texts,
 )
 
 import Codec
 import Flick.Defect exposing (defect)
-import Graph exposing (Unread, first_issue, invalid, unread_json)
+import Graph exposing (invalid)
 import Json
 import Result
 import Schema
@@ -122,7 +126,7 @@ type alias Waits = {
 type alias Stopped = { is : String; why : Option String; at : List String; what : Option String }
   deriving Schema
 
-type alias Run = {
+type alias Course = {
   forms : Forms
   start : Moment
   asked : List Part
@@ -132,12 +136,11 @@ type alias Run = {
   scenario : String
 } deriving Schema
 
-type alias Reply = { digest : Option String; run : Option Run; unsupported : Option Unread }
+/// What the machine is given: an event, or an outcome `of` a command. One that
+/// is `free` is of the first command that waits for it, if any does. The input
+/// is JSON.
+type alias Choice = { of : Option Command; free : Bool; input : String }
   deriving Schema
-
-/// What the machine is given: an event, or an outcome `of` a command. The
-/// input is JSON.
-type alias Choice = { of : Option Command; input : String }
 
 /// A view asks and reads, so what it has read has no wire form.
 unwritten : a -> b
@@ -288,8 +291,8 @@ let stopped_json = codec Stopped.schema {
   what = optional_field "what" String.json
 }
 
-run_json : PureCodec Json Run
-let run_json = codec Run.schema {
+run_json : PureCodec Json Course
+let run_json = codec Course.schema {
   forms = field "forms" forms_json
   start = field "start" moment_json
   asked = field "asked" (Codec.list part_json)
@@ -299,21 +302,16 @@ let run_json = codec Run.schema {
   scenario = field "scenario" String.json
 }
 
-reply_json : PureCodec Json Reply
-let reply_json =
-  codec Reply.schema {
-    digest = optional_field "digest" String.json
-    run = optional_field "run" run_json
-    unsupported = optional_field "unsupported" unread_json
-  }
-  |> ignore_extra_fields
+/// A value as the text of its JSON.
+source : PureCodec Json String
+let source = Codec.transform_result (fun value -> Ok (Json.stringify value)) unwritten Json.json
 
-/// Reads the answer of the compiler, or tells the first thing wrong in it.
-read : String -> Result String Reply
-let read text =
-  Json.parse text
-  |> Result.bind (Codec.decode_result reply_json)
-  |> Result.map_err first_issue
+choice_json : PureCodec Json Choice
+let choice_json = codec Choice.schema {
+  of = optional_field "of" command_json
+  free = field "free" Codec.bool |> on_missing no
+  input = field "input" source
+}
 
 /// A text as JSON.
 quoted : String -> String
@@ -321,17 +319,3 @@ let quoted text =
   Codec.encode_result String.json text
   |> Result.map Json.stringify
   |> Result.with_default "\"\""
-
-choice : Choice -> String
-let choice one =
-  let of =
-    match one.of with
-    | Some { step; place } -> "\"of\":{\"step\":\{step},\"place\":\{place}},"
-    | None -> ""
-  "{\{of}\"input\":\{one.input}}"
-
-/// Asks for the run of these choices on a machine.
-question : String -> String -> List Choice -> String
-let question module_name name choices =
-  let all = String.join "," (List.map choice choices)
-  "{\"module\":\{quoted module_name},\"name\":\{quoted name},\"choices\":[\{all}]}"

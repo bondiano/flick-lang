@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "af86bc6a8c849edd"
+source_hash: "08dcfce34dce8039"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -383,7 +383,7 @@ http = "0.5.0" # also brings `stream`
 | `rpc` | `Rpc`, `Server` и `Config` | `std`, `stream`, `http` |
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
-| `js` | `Js`, `Js.Array`, `JsError` | ядро компилятора |
+| `js` | `Js`, `Js.Array`, `Js.Buffer`, `JsError` | `std` |
 | `machine` | `Machine` | `std` |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 

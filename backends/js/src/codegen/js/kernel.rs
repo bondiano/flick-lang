@@ -193,7 +193,7 @@ impl<'d> Gen<'_, 'd> {
     ) -> Js<'d> {
         let a = self.a;
         if f.mode == ForeignMode::Sync {
-            let value = self.foreign_result(f, copy, called);
+            let value = self.flick_result(f, copy, called);
             return match catch {
                 Some(c) => {
                     let foreign = self.rt("foreignSync");
@@ -202,16 +202,25 @@ impl<'d> Gen<'_, 'd> {
                 None => value,
             };
         }
+        let info = &f.adapter;
         let called = match catch {
             Some(c) => {
+                let mut args = vec![self.thunk(called), c];
+                if info.result_shape.has_bytes() {
+                    let value = self.flick_result(f, copy, self.leaf("$v"));
+                    args.push(self.lambda_of("$v", value));
+                }
                 let foreign = self.rt("foreignEffect");
-                call(a, foreign, &[self.thunk(called), c])
+                let called = call(a, foreign, &args);
+                if info.result_shape.has_bytes() {
+                    return called;
+                }
+                called
             }
             None => called,
         };
-        let info = &f.adapter;
-        if info.result.nullable || info.result.unit || copy {
-            let value = self.foreign_result(f, copy, self.leaf("$v"));
+        if info.result.nullable || info.result.unit || copy || info.result_shape.has_bytes() {
+            let value = self.flick_result(f, copy, self.leaf("$v"));
             let mapped = self.rt("mapped");
             call(a, mapped, &[called, self.lambda_of("$v", value)])
         } else {
