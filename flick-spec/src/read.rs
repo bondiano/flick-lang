@@ -1,6 +1,11 @@
 //! Reads pure code as terms: calls are replaced by what they compute, and
 //! code that no term can say becomes [`Term::Unsupported`] where it stands.
 
+mod block;
+mod effects;
+mod form;
+mod host;
+mod operators;
 mod pattern;
 mod same;
 
@@ -9,12 +14,17 @@ use std::ptr;
 use std::rc::Rc;
 
 use flick_ir::{
-    Arith, BinOp, Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Num, Param, Pat,
-    Span, Stage, Stmt, TypeDecl,
+    Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Param, Span, StorageOp, TypeDecl,
+    operation_arity,
 };
 
 use crate::literal;
 use crate::term::{Con, Place, Term, Unsupported};
+
+use effects::{Left, Operations};
+use form::{moves, noun, numbers, overlaid, overlay, placed};
+use host::Host;
+pub use host::known_host;
 
 /// How much one decision may take: an expression is one, and a local as much
 /// as the term it stands for, since the term is written out at each use.
@@ -23,7 +33,8 @@ const FUEL: usize = 200_000;
 const DEPTH: usize = 200;
 
 /// The locals in scope. Their names are unique in a definition.
-type Env = Rc<BTreeMap<String, Term>>;
+/// Each closure keeps one, so they share the values.
+type Env = Rc<BTreeMap<String, Rc<Term>>>;
 
 /// A function that waits for the rest of its arguments.
 #[derive(Clone)]
@@ -31,13 +42,22 @@ struct Function<'a> {
     code: Code<'a>,
     /// The name of a definition of a module.
     name: Option<String>,
+    /// Which function it is, whatever it has taken. A definition of a module
+    /// is the same one each time, and one in a body is another each time.
+    made: Option<usize>,
     taken: Vec<Term>,
 }
+
+/// A function by the address of its body and by which one it is.
+type This = (*const Expr, Option<usize>);
 
 #[derive(Clone)]
 enum Code<'a> {
     Lambda(&'a [Param], &'a Expr, Env),
     Con(Con, usize),
+    /// An operation of an effect, with how many arguments it takes.
+    Perform(&'a str, &'a str, usize),
+    Host(Host, usize),
 }
 
 /// Gives a module by its name.
@@ -46,8 +66,15 @@ type Modules<'a> = dyn Fn(&str) -> Option<&'a Module> + 'a;
 pub struct Reader<'a> {
     modules: Box<Modules<'a>>,
     functions: Vec<Function<'a>>,
-    /// The bodies being read, by their address, with the numbers each got.
-    running: Vec<(*const Expr, Vec<Option<i32>>)>,
+    /// The functions being read, each with the numbers it got.
+    running: Vec<(This, Vec<Option<i64>>)>,
+    /// The operations of the handlers around the code being read.
+    handlers: Vec<Operations<'a>>,
+    /// Why the code being read does not go on, up to the handler that takes it.
+    left: Option<Left>,
+    /// The first unknown code in the body of the handler being read. It may
+    /// never come back, so an error after it is not certain.
+    unknown: Option<Unsupported>,
     fuel: usize,
     depth: usize,
     /// Whether whole numbers have no size.
@@ -64,6 +91,9 @@ impl<'a> Reader<'a> {
             modules: Box::new(modules),
             functions: Vec::new(),
             running: Vec::new(),
+            handlers: Vec::new(),
+            left: None,
+            unknown: None,
             fuel: FUEL,
             depth: 0,
             unbounded: false,
@@ -80,6 +110,9 @@ impl<'a> Reader<'a> {
 
     /// The value `name` of `module`.
     pub fn global(&mut self, module: &str, name: &str, at: Span) -> Term {
+        if let Some((host, arity)) = Host::named(module, name) {
+            return self.code(Code::Host(host, arity), None);
+        }
         let found = self.module(module).and_then(|m| {
             m.items.iter().find_map(|item| match &item.kind {
                 ItemKind::Value {
@@ -98,6 +131,7 @@ impl<'a> Reader<'a> {
                 if let Term::Function(id) = term {
                     let function = &mut self.functions[id];
                     function.name.get_or_insert_with(shown);
+                    function.made = None;
                 }
                 term
             }
@@ -109,6 +143,8 @@ impl<'a> Reader<'a> {
     /// What was read before takes nothing from what is read next.
     pub fn refresh(&mut self) {
         self.fuel = FUEL;
+        self.left = None;
+        self.unknown = None;
     }
 
     /// What a function of two arguments gives.
@@ -157,71 +193,88 @@ impl<'a> Reader<'a> {
     }
 
     pub fn apply(&mut self, function: Term, argument: Term, at: Span) -> Term {
+        if self.left.is_some() {
+            return effects::gone(at);
+        }
         match function {
             Term::Function(id) => {
                 let mut function = self.functions[id].clone();
                 function.taken.push(argument);
-                self.run(function, at)
+                let given = self.run(function, at);
+                self.noted(given)
             }
             Term::If(test, yes, no) => {
-                let yes = self.apply(*yes, argument.clone(), at);
-                let no = self.apply(*no, argument, at);
+                let yes = self.branch(at, |reader| reader.apply(*yes, argument.clone(), at));
+                let no = self.branch(at, |reader| reader.apply(*no, argument, at));
                 Term::choose(*test, yes, no)
             }
             unknown @ Term::Unsupported(_) => unknown,
-            _ => Term::unsupported("a call of a function the machine is given", at),
+            _ => self.noted(Term::unsupported(
+                "a call of a function the machine is given",
+                at,
+            )),
         }
     }
 
     fn run(&mut self, function: Function<'a>, at: Span) -> Term {
-        let Function { code, name, taken } = function;
+        let Function {
+            code,
+            name,
+            made,
+            taken,
+        } = function;
         match code {
             Code::Con(mut con, arity) if taken.len() == arity => {
                 con.at = Place(Some(at));
                 Term::Con(con, taken)
             }
             Code::Lambda(params, body, env) if taken.len() == params.len() => {
-                let what = |why: &str| match &name {
-                    Some(name) => format!("{name}, {why}"),
-                    None => why.to_owned(),
-                };
-                let numbers = numbers(&taken);
-                let mut running = self.running.iter().rev();
-                let before = running.find(|(of, _)| ptr::eq(*of, body));
-                if before.is_some_and(|(_, before)| !falls(before, &numbers)) {
-                    return Term::unsupported(what("a function that calls itself"), at);
-                }
-                let mut bound = Vec::new();
-                for (param, value) in params.iter().zip(&taken) {
-                    if !self.binds(&param.pat, value, &mut bound) {
-                        return Term::unsupported(what("a parameter taken apart"), at);
-                    }
-                }
-                self.running.push((ptr::from_ref(body), numbers));
-                let term = self.expr(body, &with(&env, bound));
-                self.running.pop();
-                let term = taken.iter().fold(term, Term::after);
-                // the place in another file says nothing to who reads this one
-                let elsewhere =
-                    |why: &Unsupported| why.at.0.is_some_and(|inner| inner.file != at.file);
-                if !term.unknown().is_some_and(elsewhere) {
-                    return term;
-                }
-                term.rebuilt(&mut |term| match term {
-                    Term::Unsupported(why) if elsewhere(why) => {
-                        let what = match &name {
-                            Some(name) if !why.what.starts_with(name) => {
-                                format!("{name}, which has {}", why.what)
-                            }
-                            _ => why.what.clone(),
-                        };
-                        Some(Term::unsupported(what, at))
-                    }
-                    _ => None,
-                })
+                let of = (name.as_deref(), made);
+                let term = self.enter(of, (params, body, &env), &taken, at);
+                placed(term, name.as_deref(), at)
             }
-            code => self.function(Function { code, name, taken }),
+            Code::Perform(effect, op, arity) if taken.len() == arity => {
+                self.perform((effect, op), taken, at)
+            }
+            Code::Host(host, arity) if taken.len() == arity => self.host(host, taken, at),
+            code => self.function(Function {
+                code,
+                name,
+                made,
+                taken,
+            }),
         }
+    }
+
+    /// What the body gives for the values of the parameters.
+    fn enter(
+        &mut self,
+        (name, made): (Option<&str>, Option<usize>),
+        (params, body, env): (&'a [Param], &'a Expr, &Env),
+        taken: &[Term],
+        at: Span,
+    ) -> Term {
+        let what = |why: &str| match name {
+            Some(name) => format!("{name}, {why}"),
+            None => why.to_owned(),
+        };
+        let numbers = numbers(taken);
+        let this = (ptr::from_ref(body), made);
+        let mut running = self.running.iter().rev();
+        let before = running.find(|(of, _)| *of == this);
+        if before.is_some_and(|(_, before)| !moves(before, &numbers)) {
+            return Term::unsupported(what("a function that calls itself"), at);
+        }
+        let mut bound = Vec::new();
+        for (param, value) in params.iter().zip(taken) {
+            if !self.binds(&param.pat, value, &mut bound) {
+                return Term::unsupported(what("a parameter taken apart"), at);
+            }
+        }
+        self.running.push((this, numbers));
+        let term = self.expr(body, &with(env, bound));
+        self.running.pop();
+        taken.iter().fold(term, Term::after)
     }
 
     fn function(&mut self, function: Function<'a>) -> Term {
@@ -229,8 +282,21 @@ impl<'a> Reader<'a> {
         Term::Function(self.functions.len() - 1)
     }
 
+    fn code(&mut self, code: Code<'a>, name: Option<String>) -> Term {
+        self.function(Function {
+            code,
+            name,
+            made: Some(self.functions.len()),
+            taken: Vec::new(),
+        })
+    }
+
     fn expr(&mut self, e: &'a Expr, env: &Env) -> Term {
-        self.within(1, e.span, |reader| reader.kind(e, env))
+        if self.left.is_some() {
+            return effects::gone(e.span);
+        }
+        let term = self.within(1, e.span, |reader| reader.kind(e, env));
+        self.noted(term)
     }
 
     /// One step deeper, unless the code is more than a reading takes.
@@ -248,40 +314,18 @@ impl<'a> Reader<'a> {
     fn kind(&mut self, e: &'a Expr, env: &Env) -> Term {
         match &e.kind {
             ExprKind::Lit(lit) => self.literal(lit),
-            ExprKind::Local(name) => match env.get(name) {
-                // a condition may hold what the module computed before
-                Some(term) if self.unbounded => {
-                    self.within(term.size(), e.span, |_| term.clone().unbounded())
-                }
-                Some(term) => self.within(term.size(), e.span, |_| term.clone()),
-                None => Term::unsupported(format!("the local `{name}`"), e.span),
-            },
+            ExprKind::Local(name) => self.local(name, env, e.span),
             ExprKind::Global { module, name, .. } => self.global(module, name, e.span),
             ExprKind::Con(con) => self.constructor(con, e.span),
             ExprKind::App { .. } => {
                 let term = self.call(e, env);
-                let Term::Function(id) = term else {
-                    return term;
-                };
-                // unknown code among what it has taken has run by now
-                let mut taken = self.functions[id].taken.iter();
-                let unknown = taken.find_map(Term::unknown).cloned();
-                unknown.map_or(term, Term::Unsupported)
+                self.taken(term)
             }
-            ExprKind::Lambda { params, body } => self.function(Function {
-                code: Code::Lambda(params, body, Rc::clone(env)),
-                name: None,
-                taken: Vec::new(),
-            }),
+            ExprKind::Lambda { params, body } => {
+                self.code(Code::Lambda(params, body, Rc::clone(env)), None)
+            }
             ExprKind::Block(stmts, last) => self.block(stmts, last, env),
-            ExprKind::If(test, yes, no) => {
-                let test = self.expr(test, env);
-                match test.as_bool() {
-                    Some(true) => self.expr(yes, env),
-                    Some(false) => self.expr(no, env),
-                    None => Term::choose(test, self.expr(yes, env), self.expr(no, env)),
-                }
-            }
+            ExprKind::If(test, yes, no) => self.choice(test, [yes, no], env),
             ExprKind::Match(value, arms) => {
                 let value = self.expr(value, env);
                 self.arms(&value, arms, env, e.span).after(&value)
@@ -289,64 +333,74 @@ impl<'a> Reader<'a> {
             ExprKind::Tuple(items) => Term::Tuple(self.all(items, env)),
             ExprKind::List(items) => Term::List(self.all(items, env)),
             ExprKind::Record(fields) => Term::record(self.fields(fields, env)),
+            ExprKind::Update(..) | ExprKind::RecordOverlay(..) | ExprKind::Field(..) => {
+                self.of_record(e, env)
+            }
+            ExprKind::Binary(op, left, right) => self.binary(*op, [left, right], env, e.span),
+            ExprKind::Not(value) => self.expr(value, env).negated(),
+            ExprKind::Neg(num, value) => {
+                let value = self.expr(value, env);
+                Term::negative(self.num(*num), value)
+            }
+            ExprKind::Perform { effect, op, stages } => {
+                let name = format!("`{effect}.{op}`");
+                self.code(
+                    Code::Perform(effect, op, operation_arity(stages)),
+                    Some(name),
+                )
+            }
+            ExprKind::Handle(handler) => self.handle(handler, env, e.span),
+            ExprKind::Ignore(value) => Term::Lit(Lit::Unit).after(&self.expr(value, env)),
+            ExprKind::Lift(function, _) => self.expr(function, env),
+            // the body of a handler, which has no effect left
+            ExprKind::Storage(storage)
+                if let (StorageOp::AtOnce, [body]) = (&storage.op, &storage.operands[..]) =>
+            {
+                self.expr(body, env)
+            }
+            kind => Term::unsupported(noun(kind), e.span),
+        }
+    }
+
+    fn local(&mut self, name: &str, env: &Env, at: Span) -> Term {
+        match env.get(name) {
+            // a condition may hold what the module computed before
+            Some(term) if self.unbounded => {
+                self.within(term.size(), at, |_| (**term).clone().unbounded())
+            }
+            Some(term) => self.within(term.size(), at, |_| (**term).clone()),
+            None => Term::unsupported(format!("the local `{name}`"), at),
+        }
+    }
+
+    /// A function with some of its arguments: unknown code among them has run
+    /// by now.
+    fn taken(&self, term: Term) -> Term {
+        let Term::Function(id) = term else {
+            return term;
+        };
+        let mut taken = self.functions[id].taken.iter();
+        let unknown = taken.find_map(Term::unknown).cloned();
+        unknown.map_or(term, Term::Unsupported)
+    }
+
+    fn of_record(&mut self, e: &'a Expr, env: &Env) -> Term {
+        match &e.kind {
             ExprKind::Update(base, fields) => {
                 let base = self.wide(base, env);
                 let fields = self.fields(fields, env);
-                overlaid(base.clone(), fields, e.span).after(&base)
+                overlaid(base, fields, e.span)
             }
             ExprKind::RecordOverlay(base, over) => {
                 let base = self.wide(base, env);
-                match self.wide(over, env) {
-                    Term::Record(fields) => overlaid(base.clone(), fields, e.span).after(&base),
-                    unknown @ Term::Unsupported(_) => unknown,
-                    _ => Term::unsupported("fields that one branch chooses", e.span),
-                }
+                let over = self.wide(over, env);
+                overlay(base, over, e.span)
             }
             ExprKind::Field(record, field) => {
                 let record = self.expr(record, env);
                 record.clone().field(&field.label).after(&record)
             }
-            // how lowering compares two constructors without fields
-            ExprKind::Binary(op @ (BinOp::Same | BinOp::NotSame), left, right)
-                if let (Some(left), Some(right)) = (tagged(left), tagged(right)) =>
-            {
-                let (left, right) = (self.expr(left, env), self.expr(right, env));
-                Term::binary(*op, left, right)
-            }
-            ExprKind::Binary(op, left, right) => {
-                let left = self.expr(left, env);
-                // the right side counts only where the left one asks for it
-                match (op, left.as_bool()) {
-                    (BinOp::And, Some(false)) | (BinOp::Or, Some(true)) => left,
-                    _ => {
-                        let op = if self.unbounded {
-                            literal::unbounded_op(*op)
-                        } else {
-                            *op
-                        };
-                        let term = Term::binary(op, left, self.expr(right, env));
-                        match &term {
-                            Term::Binary(BinOp::Arith(Arith::Pow, Num::BigInt), _, exponent)
-                                if !literal::is_natural(exponent) =>
-                            {
-                                Term::unsupported("a power that may be negative", e.span)
-                            }
-                            _ => term,
-                        }
-                    }
-                }
-            }
-            ExprKind::Not(value) => self.expr(value, env).negated(),
-            ExprKind::Neg(num, value) => {
-                let value = self.expr(value, env);
-                let num = if self.unbounded {
-                    literal::unbounded_num(*num)
-                } else {
-                    *num
-                };
-                Term::negative(num, value)
-            }
-            kind => Term::unsupported(noun(kind), e.span),
+            _ => self.expr(e, env),
         }
     }
 
@@ -370,11 +424,7 @@ impl<'a> Reader<'a> {
         if con.arity == 0 {
             return Term::Con(made, Vec::new());
         }
-        self.function(Function {
-            code: Code::Con(made, con.arity),
-            name: None,
-            taken: Vec::new(),
-        })
+        self.code(Code::Con(made, con.arity), None)
     }
 
     /// A record with its fields named, as its type names them when its value
@@ -395,119 +445,31 @@ impl<'a> Reader<'a> {
     /// A call, or its function when more arguments follow.
     fn call(&mut self, e: &'a Expr, env: &Env) -> Term {
         let ExprKind::App {
-            func, arg, stage, ..
+            func,
+            arg,
+            arg_first,
+            ..
         } = &e.kind
         else {
             return self.expr(e, env);
         };
-        if *stage != Stage::Pure {
-            return Term::unsupported("a call with an effect", e.span);
-        }
-        let function = self.within(1, func.span, |reader| reader.call(func, env));
-        let argument = self.expr(arg, env);
+        let function =
+            |reader: &mut Self| reader.within(1, func.span, |reader| reader.call(func, env));
+        // `a |> f` computes `a` first
+        let (function, argument) = if *arg_first {
+            let argument = self.expr(arg, env);
+            (function(self), argument)
+        } else {
+            (function(self), self.expr(arg, env))
+        };
         self.apply(function, argument, e.span)
     }
-
-    fn block(&mut self, stmts: &'a [Stmt], last: &'a Expr, env: &Env) -> Term {
-        let mut env = Rc::clone(env);
-        // what is computed whether or not the result needs it
-        let mut used = Vec::new();
-        for stmt in stmts {
-            match stmt {
-                Stmt::Let { pat, value, .. } => {
-                    let term = self.expr(value, &env);
-                    let mut bound = Vec::new();
-                    if !self.binds(pat, &term, &mut bound) {
-                        return Term::unsupported(
-                            "a value one branch chooses, taken apart",
-                            value.span,
-                        );
-                    }
-                    env = with(&env, bound);
-                    used.push(term);
-                }
-                Stmt::Fun {
-                    name, dicts, value, ..
-                } if dicts.is_empty() => {
-                    let term = self.expr(value, &env);
-                    env = with(&env, vec![(name.clone(), term)]);
-                }
-                Stmt::Fun { value, .. } => {
-                    return Term::unsupported("a local function of a class", value.span);
-                }
-                Stmt::Var { value, .. } | Stmt::Assign(_, value) => {
-                    return Term::unsupported("a variable that changes", value.span);
-                }
-                Stmt::Expr(value) => used.push(self.expr(value, &env)),
-            }
-        }
-        (used.iter().rev()).fold(self.expr(last, &env), Term::after)
-    }
-
-    /// Whether `value` surely has the form of `pat`, with what it binds.
-    fn binds(&self, pat: &Pat, value: &Term, bound: &mut Bound) -> bool {
-        (self.pattern(pat, value, bound)).is_ok_and(|test| test.as_bool() == Some(true))
-    }
-}
-
-/// The value whose tag the expression reads.
-fn tagged(e: &Expr) -> Option<&Expr> {
-    match &e.kind {
-        ExprKind::Field(value, field) if field.label == "_tag" => Some(value),
-        _ => None,
-    }
-}
-
-fn numbers(given: &[Term]) -> Vec<Option<i32>> {
-    let number = |term: &Term| match term {
-        Term::Lit(Lit::Int(number)) => Some(*number),
-        _ => None,
-    };
-    given.iter().map(number).collect()
-}
-
-/// Whether a function that calls itself comes to an end: it counts down one of
-/// its arguments, which is known, and not past zero.
-fn falls(before: &[Option<i32>], now: &[Option<i32>]) -> bool {
-    (before.iter().zip(now)).any(|two| match two {
-        (Some(before), Some(now)) => 0 <= *now && now < before,
-        _ => false,
-    })
 }
 
 fn with(env: &Env, bound: Bound) -> Env {
     let mut env = Rc::clone(env);
     if !bound.is_empty() {
-        Rc::make_mut(&mut env).extend(bound);
+        Rc::make_mut(&mut env).extend(bound.into_iter().map(|(name, term)| (name, Rc::new(term))));
     }
     env
-}
-
-/// The record with `fields` in place of its own.
-fn overlaid(base: Term, fields: Vec<(String, Term)>, at: Span) -> Term {
-    match base {
-        Term::Record(base) => {
-            let mut all: BTreeMap<String, Term> = base.into_iter().collect();
-            all.extend(fields);
-            Term::record(all.into_iter().collect())
-        }
-        unknown @ Term::Unsupported(_) => unknown,
-        _ => Term::unsupported("a record that is no record", at),
-    }
-}
-
-fn noun(kind: &ExprKind) -> &'static str {
-    match kind {
-        ExprKind::Method { .. } | ExprKind::Dicts(..) | ExprKind::Abstract(..) => {
-            "a function of a class"
-        }
-        ExprKind::Generate { .. } | ExprKind::Each { .. } | ExprKind::Yield(_) => "a comprehension",
-        ExprKind::Loop { .. } | ExprKind::ControlLoop { .. } | ExprKind::LoopExit { .. } => {
-            "a loop"
-        }
-        ExprKind::Var(_) => "a variable that changes",
-        ExprKind::Unwrap(_) => "a `?` that leaves the function",
-        ExprKind::Storage(_) => "an operation on memory",
-        _ => "a call with an effect",
-    }
 }

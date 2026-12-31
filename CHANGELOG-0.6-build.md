@@ -1,0 +1,53 @@
+# Changelog of checks, builds and caches in Flick 0.6
+
+The part of the [changelog](CHANGELOG.md) on how fast the tools work.
+
+## Unreleased
+
+- A debug build for JS emits again only the modules an edit reaches, and writes
+  the files a clean build writes. After an edit of one function in a project of
+  22,000 lines it takes 0.64 s, not 0.89. A backend of your own can
+  [do the same](docs/backends/contract.md#optional-emission-in-units).
+- An edit in a large project checks less. A module is checked again only when
+  something its check read has changed, so a new module or an edit of
+  `flick.toml` that no check reads leaves the rest alone, and an undone edit
+  takes its earlier result. In a project of 22k lines `flick check` after an
+  edit in a function body takes about 70 ms, not 160. A module that imports
+  another is checked again for the values its text names, and for types, classes
+  and instances: a function added to a module that much of the project imports
+  takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
+  After an edit of a `std` of your own, only the built-in modules it reaches are
+  checked and compiled again: `flick build` takes 0.3 s, not 1.1.
+  [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
+  read that differs. The old `modules/` directory of the user cache is no longer
+  used and can be deleted.
+- A second `flick migrate explicit-std` in a workspace no longer panics when only
+  some of its members use `std`.
+- A project with a warning is cached like any other. Before, one warning made
+  every `flick build` and `flick test` compile again and every `flick check`
+  check that module again. The cached run says the same warnings.
+- The user cache no longer grows with every build: it keeps the last 256
+  answers of each of the last 8 backends, and all output directories share
+  256 lock files. Each run removes up to 1000 files of a cache that is
+  already large.
+- `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
+  while the tests, their options and what they read stay the same: it shows
+  what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the
+  files and variables the tests read. Tests that reach time, randomness, the
+  network or host code still run each time, and `--no-cache` runs them all.
+- The first build with a backend is quicker: on a machine with 32 cores,
+  preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
+- A release brings the checked built-in modules with it, so the first
+  `flick repl`, `check` or `build` after an install starts as fast as a later
+  one: `flick repl` in 0.08 seconds instead of 0.8. The archive grows by 4 MB.
+- The first command that builds or runs code with a new compiler or a new
+  `std` checks the built-in modules once instead of twice.
+- `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
+  notification of the file system instead of walking the project every
+  200 ms; where none come, they walk it as before. A path dependency added
+  to `flick.toml` is [followed without a restart](docs/src/content/docs/reference/cli.md).
+- The compiler no longer fails with `verified indexed stdlib declarations`
+  when another version of it runs at the same time and cleans the user cache.
+- `flick lsp` keeps what it checked when a file is saved. Before, an editor
+  that watches the files, as VS Code does, made it check the whole project
+  again after each save.

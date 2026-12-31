@@ -2,7 +2,7 @@ use super::*;
 use crate::syntax::{Storage, StorageOwner};
 use flick_ir::StorageFieldMode;
 
-fn block(region: &str, body: Term) -> Term {
+pub(super) fn block(region: &str, body: Term) -> Term {
     konst(
         Const::Storage(Storage::Block(region.into())),
         vec![Term::lam("_", body)],

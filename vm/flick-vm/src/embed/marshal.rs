@@ -180,7 +180,7 @@ fn to_heap_con(
     if module == "Bytes" && name == "Bytes" && args.is_empty() {
         return match value {
             EmbedValue::Bytes(bytes) => heap
-                .try_allocate(Data::Bytes(bytes.clone()))
+                .try_allocate(Data::Bytes(bytes.clone().into()))
                 .map_err(map_heap_err),
             _ => Err(mismatch(context, norm, value.type_name())),
         };
@@ -462,7 +462,7 @@ fn to_heap_untyped(
         EmbedValue::Float(f) => Ok(Value::Float(*f)),
         EmbedValue::String(s) => heap.literal(&Lit::String(s.clone())).map_err(map_heap_err),
         EmbedValue::Bytes(bytes) => heap
-            .try_allocate(Data::Bytes(bytes.clone()))
+            .try_allocate(Data::Bytes(bytes.clone().into()))
             .map_err(map_heap_err),
         EmbedValue::List(items) => {
             let allocated = alloc_untyped_vec(heap, items, context, depth + 1)?;

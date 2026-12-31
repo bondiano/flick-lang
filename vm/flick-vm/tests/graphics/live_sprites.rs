@@ -124,7 +124,7 @@ fn run_live_measured(mode: Mode, image: &VmImage, args: &[&str]) -> Outcome {
     };
     heap.finish().expect("zero leaked VM heap objects");
     stats.refresh_heap(heap.stats());
-    stats.refresh_peak_bytes(heap.peak_live_bytes());
+    stats.refresh_peaks(&heap);
     match res {
         Ok(()) => Outcome::Ok(sink.stdout, Box::new(stats)),
         Err(msg) if msg.starts_with("Unavailable:") => Outcome::Unavailable(msg),

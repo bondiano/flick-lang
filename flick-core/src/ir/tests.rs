@@ -476,6 +476,8 @@ mod eq_tests;
 #[cfg(not(slim))]
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "local_error_stage_tests.rs"]
+mod local_error_stage_tests;
 #[path = "local_helper_region_tests.rs"]
 mod local_helper_region_tests;
 #[path = "owner_tests.rs"]
