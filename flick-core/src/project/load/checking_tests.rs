@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "ide")]
 use std::sync::Arc;
 
+#[cfg(feature = "ide")]
+use super::checking::Shown;
 use super::checking::levels;
 #[cfg(feature = "ide")]
 use super::{Mode, ModuleCache, analyze, analyze_with, run};
@@ -372,8 +374,20 @@ mod clean_runs;
 mod line_edits;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_names.rs"]
+mod names;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_restart.rs"]
+mod restart;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_std.rs"]
 mod std_prelude;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_unwritten.rs"]
+mod unwritten;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_declared.rs"]

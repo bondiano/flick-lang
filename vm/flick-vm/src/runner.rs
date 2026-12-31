@@ -186,7 +186,7 @@ fn run_reference_image(
             Ok((report, gpu)) => {
                 let exit = finish_execution_report(heap, report);
                 let mut stats = RunStats::from_heap_only("reference", false, heap.stats());
-                stats.refresh_peak_bytes(heap.peak_live_bytes());
+                stats.refresh_peaks(heap);
                 stats.set_gpu(gpu);
                 emit_stats(target, &stats, exit)
             }
@@ -245,7 +245,7 @@ fn run_engine_image(
             Ok((report, mut stats)) => {
                 let exit = finish_execution_report(heap, report);
                 stats.refresh_heap(heap.stats());
-                stats.refresh_peak_bytes(heap.peak_live_bytes());
+                stats.refresh_peaks(heap);
                 emit_stats(target, &stats, exit)
             }
             Err(err) => {

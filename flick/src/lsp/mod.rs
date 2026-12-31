@@ -329,6 +329,7 @@ impl Server {
             context,
             docs: self.docs.clone(),
             generation,
+            stop: Arc::default(),
         });
         self.proof_state_changed();
     }

@@ -7,14 +7,14 @@ use std::sync::OnceLock;
 use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
 use flick_spec::{
     CHART_LABEL, LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, SYSTEM_LABEL, Unsupported,
-    declared, machine, reached,
+    declared, known_host, machine, reached,
 };
 use sha2::{Digest, Sha256};
 
 use super::load::Compiled;
 use crate::iface::{Interface, MachineModel, Namespace};
 use crate::ir::builtins::builtin_module_of;
-use crate::ir::identity::{CodeRef, ValueId, closed_code};
+use crate::ir::identity::{CodeRef, ValueId, closed_code_over};
 use crate::source::FileId;
 #[cfg(feature = "ide")]
 use crate::types::builtins_of;
@@ -226,7 +226,8 @@ impl<'a> Descriptions<'a> {
             .map(|home| {
                 let of = named.iter().filter(|v| v.package.as_deref() == home);
                 let code = self.reached(of.map(|value| value.code.as_str()));
-                (home, closed_code(code, &self.origins(home)))
+                let host = known_host().map(|(module, name)| ["std", module, name]);
+                (home, closed_code_over(code, &self.origins(home), host))
             })
             .collect();
         (named.iter())

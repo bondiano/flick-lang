@@ -219,9 +219,9 @@ machine Counter {
 ";
     let rules = r#"spec Rules for Upload {
   invariant "none" on state =
-    if state.n == 0 then List.any (== state.n) [0] else state.n < 1
+    if state.n == 0 then Int.bit_xor state.n 0 == 0 else state.n < 1
   invariant "unknown at first" on state =
-    if state.n == 0 then List.any (== state.n) [0] else state.n < 9
+    if state.n == 0 then Int.bit_xor state.n 0 == 0 else state.n < 9
 }
 "#;
     insta::assert_snapshot!(searched(counter, rules));
