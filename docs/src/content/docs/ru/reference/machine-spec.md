@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "eaddcfe1cf70df01"
+source_hash: "f2724005ac840384"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -297,6 +297,50 @@ verify` даёт каждое действие в каждом состояни�
 В [`examples/verified-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/verified-upload)
 один клиент держит обещание во всех 26 состояниях, а другой принимает ответ на
 прошлую попытку и нарушает его после пяти действий.
+
+### Клиент, который вызывает сервис
+
+Клиент программы сам просит ответ: он вызывает сервис. `try` отдаёт вызову тот
+ответ, который приносит действие, поэтому проверка проходит по тому же коду, что
+выполняет программа:
+
+```flick
+module App.Client exposing (Packet(..), Taken(..), Wire, admit, taken)
+
+import App.Upload as Upload exposing (Completion(..))
+
+/// An answer with the attempt that it is of.
+type Packet = Packet Int Completion
+
+type Taken = Old Int | Fresh Completion
+
+service Wire =
+  receive : Unit -> Packet
+
+/// The client of the program: it waits for an answer and looks whose it is.
+admit : Int ->{Wire} Taken
+let admit issued =
+  let (Packet attempt completion) = Wire.receive ()
+  if attempt == issued then Fresh completion else Old attempt
+
+/// What it does when this packet comes.
+taken : Int -> Packet -> Taken
+let taken issued packet =
+  try admit issued with
+  | Wire.receive () -> packet
+```
+
+`step` системы решает по `taken world.issued (Packet 1 CommitRejected)`. Сама
+операция не ждёт: с `Async` в её типе функция `taken` не была бы чистой, а код с
+ожиданием проверка не читает. Поэтому программа сначала дожидается пакета и потом
+вызывает с ним `taken` или даёт `Wire` свой обработчик, у которого пакет уже есть.
+Этот обработчик проверка не запускает.
+
+Вызов читается, если на него отвечает `try` или `provide` вокруг: в этой функции
+или в той, что её вызвала. Ветка обработчика может вызвать сервис внешнего
+обработчика. Ошибка попадает в ветку, которая её принимает, как в программе.
+Проверка пишет `cannot check` на вызове операции `control` и там, где ошибка
+возникает только в одной ветви условия, а его значение неизвестно.
 
 ## Что должно случиться в конце концов
 
@@ -618,9 +662,10 @@ Shop.Upload as traced-upload 1 recorded it
 
 ## Что нельзя проверить
 
-У части кода нет [описания](../machine/#чтение-правил): у рекурсивной функции,
-функции класса, внешней функции и того, что библиотека строит на них, как
-`List.any`. Сценарий или инвариант, которому нужен такой код, не проходит. Он
+У части кода нет [описания](../machine/#чтение-правил): у функции класса, у
+внешней функции и того, что библиотека строит на ней, как `String.length`, у
+цикла и у функции, которая вызывает себя, а среди её аргументов нет известного,
+который меняется от вызова к вызову. Сценарий или инвариант, которому нужен такой код, не проходит. Он
 пишет `cannot check` и показывает вызов. Ни одна из команд не выполняет этот
 код, чтобы узнать ответ. Если такой код есть в правиле, каждый инвариант
 получает ответ `unknown`, кроме тех, для которых поиск нашёл нарушение.

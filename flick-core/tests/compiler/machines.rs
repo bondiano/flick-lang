@@ -302,7 +302,7 @@ fn an_interface_keeps_what_the_module_does_not_export() {
 fn code_no_term_says_has_its_place() {
     let guard = "when some_guests data.inside";
     for (instead, what, at) in [
-        ("when List.any (> data.inside) [1, 2]", "List.", "when"),
+        ("when Int.bit_and data.inside 1 == 1", "Int.", "when"),
         (
             "when show data.inside == \"1\"",
             "a function of a class",
@@ -369,7 +369,8 @@ fn large_code_is_read_or_refused_soon() {
     assert_eq!(read_with(&arms(40)), None);
     for count in [120, 3000] {
         let why = read_with(&arms(count)).expect("too deep a condition");
-        assert!(why.contains("too many nested steps"), "{why}");
+        let limits = ["too many nested steps", "more code than one reading takes"];
+        assert!(limits.iter().any(|limit| why.contains(limit)), "{why}");
     }
 
     let mut twice = "let toll n0 =\n".to_owned();

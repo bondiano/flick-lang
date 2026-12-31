@@ -79,7 +79,7 @@ pub use closed::{
     ClosedCode, CodeGraphNode, CodeGroup, CodeGroupMember, CodeMemberId, CodeRef, CodeTarget,
     LocalCodeDigest, ValueId, close_modules, close_modules_with_external,
     close_program_with_sidecar, close_program_with_sidecar_and_external, closed_code,
-    condense_code_graph, visit_code_groups,
+    closed_code_over, condense_code_graph, visit_code_groups,
 };
 #[cfg(feature = "machines")]
 pub use evidence::{

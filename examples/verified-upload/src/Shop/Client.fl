@@ -8,6 +8,31 @@ import Machine exposing (Decision(..), Refusal(..))
 import Machine.System as System exposing (System)
 import Shop.Upload as Upload exposing (Completion(..), Phase(..))
 
+/// An answer with the attempt that it is of.
+type Packet = Packet Int Completion
+
+/// How the client gets an answer. A program gives it
+/// the packet that came.
+service Wire =
+  receive : Unit -> Packet
+
+type Receipt =
+  /// The answer is of this attempt, which is over.
+  | Old Int
+  | Fresh Completion
+
+/// Waits for an answer, and looks which attempt it is of when it has to.
+admit : Bool -> Int ->{Wire} Receipt
+let admit correlate issued =
+  let (Packet id result) = Wire.receive ()
+  if correlate && id != issued then Old id else Fresh result
+
+/// What the client makes of this packet.
+input : Bool -> Int -> Packet -> Receipt
+let input correlate issued packet =
+  try admit correlate issued with
+  | Wire.receive () -> packet
+
 /// What may happen next.
 type Action =
   /// The client starts its next attempt.
@@ -125,11 +150,12 @@ look : World -> Decision World Note Upload.Reason
 let look world =
   if world.answer then Rejected Unhandled else Accepted { ...world; answer = true } []
 
-/// A copy of the first refusal came while the client waits for an answer.
-repeat : Bool -> World -> Decision World Note Upload.Reason
-let repeat correlate world =
-  let rest = { ...world; repeated = false }
-  if correlate && world.issued != 1 then Accepted rest [Stale 1] else answered CommitRejected rest
+/// A packet comes to the client that waits.
+arrives : Bool -> Packet -> World -> Decision World Note Upload.Reason
+let arrives correlate packet world =
+  match input correlate world.issued packet with
+  | Old id -> Accepted world [Stale id]
+  | Fresh result -> answered result world
 
 /// Whether the client looks which attempt an answer is of.
 step : Bool -> World -> Action -> Decision World Note Upload.Reason
@@ -140,13 +166,18 @@ let step correlate world action =
   | (Publish, _) -> publish world
   | (Reject, Publishing) ->
     let repeated = world.repeated || world.issued == 1
-    answered CommitRejected { ...world; pending = closed; repeated }
-  | (RepeatFirst, Publishing) when world.repeated -> repeat correlate world
+    arrives correlate (Packet world.issued CommitRejected) { ...world; pending = closed; repeated }
+  | (RepeatFirst, Publishing) when world.repeated ->
+    arrives correlate (Packet 1 CommitRejected) { ...world; repeated = false }
   | (Cancel, Publishing) ->
     asked Upload.Cancel world (fun client -> Accepted { ...world; client } [])
   | (Create, Uncertain) -> look world
   | (Deliver, Uncertain) when world.answer ->
-    answered ResolvedPublished { ...world; pending = closed; answer = false }
+    arrives correlate (Packet world.issued ResolvedPublished) {
+      ...world
+      pending = closed
+      answer = false
+    }
   | _ -> Rejected Unhandled
 
 /// The upload is over, or there is no attempt left.

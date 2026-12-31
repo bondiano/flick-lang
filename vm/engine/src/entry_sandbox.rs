@@ -445,7 +445,7 @@ fn finalize_measured(
         measured.vm_metrics,
         &measured.t2_counters,
     );
-    stats.refresh_peak_bytes(heap.peak_live_bytes());
+    stats.refresh_peaks(heap);
     #[cfg(not(target_arch = "wasm32"))]
     stats.set_gpu(measured.gpu);
     (
