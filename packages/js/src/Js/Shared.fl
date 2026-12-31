@@ -70,8 +70,7 @@ foreign pure size from "flick:rt" "jsSharedSize"
 
 /// The cell at `index`, counted from zero.
 cell : Shared -> Int -> Option Cell
-let cell shared index =
-  if index >= 0 && index < size shared then Some (Cell shared index) else None
+let cell shared index = if index >= 0 && index < size shared then Some (Cell shared index) else None
 
 raw_load : Shared -> Int ->{State} Int
 foreign raw_load from "flick:rt" "jsSharedLoad"
