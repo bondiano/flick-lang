@@ -32,8 +32,43 @@ let count n = mut {
   c.value
 }
 
+// The same with a function of the block itself, whose row is inferred.
+total : Int -> Int
+let total n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = c.value + m
+    if c.value > 3 then Fail.fail (Full c.value) else c.value
+  try add n + add n with
+  | Full m -> m * 100 + c.value
+}
+
+service Count =
+  add : Int -> Unit
+
+// The operations write the state that this function is given.
+counted : Local s Counter ->{mut s} Unit
+let counted c =
+  let count = { add = fun n -> c.value = c.value + n }
+  provide Count count {
+    Count.add 2
+    Count.add 3
+  }
+
+twice_counted : Int
+let twice_counted = mut {
+  let c = counter 1
+  counted c
+  counted c
+  c.value
+}
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (count 0))
   Platform.stdout_line (show (count 2))
   Platform.stdout_line (show (count 3))
+  Platform.stdout_line (show (total 1))
+  Platform.stdout_line (show (total 2))
+  Platform.stdout_line (show (total 9))
+  Platform.stdout_line (show twice_counted)

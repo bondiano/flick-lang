@@ -218,7 +218,8 @@ impl Checker<'_> {
                     }
                     (None, None) => Site::Inferred,
                 };
-                let mut services = without_state(&effects.services);
+                // with `mut s`, which a call may name once its row is known
+                let mut services = effects.services.clone();
                 if let Some(region) = effects.local_region() {
                     let atoms = self.live_atoms(region, &[]);
                     services = super::regions::add_live(&services, atoms);
@@ -328,6 +329,7 @@ impl Checker<'_> {
             } else {
                 self.cx.stage.storage.at_once = true;
             }
+            self.cx.stage.storage.raises |= self.may_fail(errors);
             let site = self.cx.stage.site;
             let error_site = self.cx.stage.error_site.unwrap_or(site);
             let bound_errors = self.cx.stage.errors.clone();
@@ -391,11 +393,16 @@ impl Checker<'_> {
         self.record_call(effects, call_range);
     }
 
+    /// Whether a row of errors has a member, known or not yet.
+    fn may_fail(&self, errors: &Type) -> bool {
+        let row = self.store.normalize(errors);
+        !(row.entries.is_empty() && row.tails.is_empty())
+    }
+
     /// The errors a local step may fail with join the stage's, which a
     /// `try` or the stage's own row must take. Failing runs on the runtime.
     pub(super) fn local_errors(&mut self, errors: &Type, span: Span) {
-        let norm = self.store.normalize(errors);
-        if norm.entries.is_empty() && norm.tails.is_empty() {
+        if !self.may_fail(errors) {
             return;
         }
         self.cx.stage.storage.at_once = true;
