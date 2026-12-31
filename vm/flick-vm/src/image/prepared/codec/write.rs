@@ -254,9 +254,9 @@ impl ser::SerializeMap for Items<'_> {
 }
 
 impl Fields<'_> {
-    fn finish(self) -> Result<(), CodecError> {
+    fn finish(self) {
         if self.when_needed.is_some() && self.absent == 0 {
-            return Ok(());
+            return;
         }
         let mut absent = Vec::new();
         number(self.absent, &mut absent);
@@ -264,7 +264,6 @@ impl Fields<'_> {
         if let Some(at) = self.when_needed {
             self.out[at] |= 1;
         }
-        Ok(())
     }
 }
 
@@ -293,7 +292,8 @@ macro_rules! fields {
             }
 
             fn end(self) -> Result<(), CodecError> {
-                self.finish()
+                self.finish();
+                Ok(())
             }
         }
     )*};

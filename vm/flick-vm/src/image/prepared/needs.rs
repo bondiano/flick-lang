@@ -72,7 +72,7 @@ pub(super) fn check(
     let globals: Vec<usize> = [bytecode.entry].into_iter().chain(bytecode.root).collect();
     let mut used = Vec::new();
     visit_host_operations(bytecode, &globals, |op| {
-        note_requirements(op, None, &mut used)
+        note_requirements(op, None, &mut used);
     });
     let is_named = |req: &&Requirement| services.iter().any(|named| named.service == req.service);
     match used.iter().find(|req| !is_named(req)) {

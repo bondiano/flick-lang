@@ -189,10 +189,8 @@ fn what_a_short_file_can_ask_for_has_a_limit() {
 #[test]
 fn a_file_has_one_form() {
     let file = image().encode().expect("encode");
-    assert_eq!(
-        PreparedImage::decode(&file).unwrap().encode().unwrap(),
-        file
-    );
+    let read = PreparedImage::decode(&file).expect("decode");
+    assert_eq!(read.encode().expect("encode"), file);
     let sections = Sections::parse(&file).expect("sections");
     let first = sections.get(Section::Manifest).as_ptr() as usize - file.as_ptr() as usize;
     for at in 0..first {

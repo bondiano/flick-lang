@@ -222,7 +222,8 @@ impl<'a> Sections<'a> {
             return corrupt("bytes after the last section");
         }
         let sections = Self { bytes, starts };
-        if sections.get(Section::Functions).len() % FUNCTION_BYTES != 0 {
+        let functions = sections.get(Section::Functions).len();
+        if !functions.is_multiple_of(FUNCTION_BYTES) {
             return corrupt("section `functions` ends inside an entry");
         }
         Ok(sections)
@@ -237,7 +238,7 @@ impl<'a> Sections<'a> {
     pub(super) fn places(&self) -> Result<Vec<FunctionPlace>, ImageError> {
         let (mut code_end, mut positions_end) = (0, 0);
         let mut places = Vec::new();
-        for entry in self.get(Section::Functions).chunks_exact(FUNCTION_BYTES) {
+        for entry in self.get(Section::Functions).as_chunks::<FUNCTION_BYTES>().0 {
             let next = |at: usize, end: &mut usize, of: Section| {
                 let (start, len) = (read_word(entry, at), read_word(entry, at + 4));
                 let limit = self.get(of).len();
