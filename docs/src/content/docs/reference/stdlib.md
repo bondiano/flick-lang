@@ -23,7 +23,7 @@ Signatures the specification gives are declared word for word;
 
 [Generated package API](../../api/) lists the public signatures, doc comments and source links from `flick doc --std`.
 
-For `Js.Array`, `Js.Buffer` and `JsError`, see [JavaScript interop](../ffi/).
+For `Js.Array`, `Js.Buffer`, `Js.Shared` and `JsError`, see [JavaScript interop](../ffi/).
 
 ## Language and `std`
 

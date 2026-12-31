@@ -272,6 +272,15 @@ jsBufferOfBytes @flick-lang/runtime/core/js_buffer
 jsBufferToBytes @flick-lang/runtime/core/js_buffer
 jsBufferTransfer @flick-lang/runtime/core/js_buffer
 jsErrorMessage @flick-lang/runtime/rt/describe
+jsSharedAdopt @flick-lang/runtime/core/js_shared
+jsSharedCompareExchange @flick-lang/runtime/core/js_shared
+jsSharedFetchAdd @flick-lang/runtime/core/js_shared
+jsSharedLoad @flick-lang/runtime/core/js_shared
+jsSharedMake @flick-lang/runtime/core/js_shared
+jsSharedPost @flick-lang/runtime/core/js_shared
+jsSharedSize @flick-lang/runtime/core/js_shared
+jsSharedStore @flick-lang/runtime/core/js_shared
+jsSharedSwap @flick-lang/runtime/core/js_shared
 jsonParse @flick-lang/runtime/rt/schema
 jsonStringify @flick-lang/runtime/rt/schema
 label @flick-lang/runtime/core/label
