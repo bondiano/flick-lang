@@ -29,6 +29,7 @@ const objectSchema = (fields: ReadonlyArray<readonly [string, JsonSchema]>): Jso
 });
 
 const exportSchema = (schema: Witness, path: string, defs: Map<string, JsonSchema | null>): JsonSchema => {
+  if (schema.kind === "json") throw new Unsupported(path, "JSON value has no JSON form");
   const description = schemaDescription(schema);
   if (!description) throw new Unsupported(path, "a schema made outside Flick has no canonical JSON form", true);
   switch (description.kind) {
@@ -126,8 +127,7 @@ const isWitness = (codec: Codec): codec is Witness =>
 export const codecJsonSchema = (name: string, codec: Codec): Result<string, ExportError> => {
   const defs = new Map<string, JsonSchema | null>();
   try {
-    if (!isWitness(codec)) throw new Unsupported(name,
-      codec.kind === "json" ? "JSON value has no JSON form" : "unsupported codec");
+    if (!isWitness(codec)) throw new Unsupported(name, "unsupported codec");
     const top = exportSchema(codec, name, defs);
     if (typeof top !== "object") throw new Unsupported(name, "no value has this type");
     const output = {
