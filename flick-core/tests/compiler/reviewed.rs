@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use flick_core::project::{self, Descriptions, KnownSpec, Led, Replayed};
 use flick_core::source::SourceMap;
+use flick_explore::review::Wrong;
 use flick_explore::simulate::{Answer, Moment};
 use flick_explore::{Evidence, Explored, Record, Report, Tool, search};
 use serde_json::{Value, json};
@@ -14,6 +15,9 @@ use crate::machines::{compiled, project_of};
 use crate::specs::upload;
 use crate::systems::client;
 use crate::traces::{end, event, hidden, outcome, refused, run, shown, text, took, turn};
+
+mod foreign;
+mod stops;
 
 type Modules<'a> = [(&'a str, &'a str)];
 
@@ -57,12 +61,16 @@ fn verified(modules: &Modules<'_>) -> String {
 
 /// Opens the file beside the chart of `App.Upload`.
 fn opened(modules: &Modules<'_>, led: Value) -> Replayed {
+    opened_in("App.Upload", modules, led)
+}
+
+fn opened_in(viewed: &str, modules: &Modules<'_>, led: Value) -> Replayed {
     let mut sources = SourceMap::default();
     let (host, project, roots) = project_of(modules, &mut sources);
     let analysis = project::analyze(&host, &mut sources, Some(&project), &roots);
     let errors = analysis.diagnostics.iter().map(|d| &*d.message);
     assert_eq!(errors.collect::<Vec<_>>(), [""; 0]);
-    let file = analysis.module("App.Upload").map(|module| module.file);
+    let file = analysis.module(viewed).map(|module| module.file);
     let led: Led = serde_json::from_value(led).expect("a request");
     project::replayed(&analysis, &sources, file, &led)
 }
@@ -85,6 +93,16 @@ fn word(answer: &Answer) -> String {
     }
 }
 
+fn parts(wrong: &Wrong) -> String {
+    let answer = wrong.answer.then(|| "answer".to_owned());
+    let commands = wrong
+        .commands
+        .iter()
+        .map(|place| format!("command {place}"));
+    let all = answer.into_iter().chain(wrong.fields.iter().cloned());
+    all.chain(commands).collect::<Vec<_>>().join(", ")
+}
+
 /// Each step as the file has it, and under it what the machine does where
 /// that is something else.
 fn told(replayed: &Replayed) -> String {
@@ -94,6 +112,9 @@ fn told(replayed: &Replayed) -> String {
     let mut out = format!("{} [{:?}]", review.titles[review.at], review.standing);
     if let Some(system) = &review.system {
         write!(out, " on {}", system.name).expect("text");
+    }
+    if let Some(system) = &review.claimed {
+        write!(out, " and not on {}", system.name).expect("text");
     }
     let facts = &review.facts;
     writeln!(out, "\n  {}", facts.kind).expect("text");
@@ -129,7 +150,8 @@ fn told(replayed: &Replayed) -> String {
             Some(Some(step)) if one.differs => {
                 let commands = step.commands.join(", ");
                 let (answer, after) = (word(&step.answer), moment(&step.after));
-                writeln!(out, "     now: {answer} {after} [{commands}]").expect("text");
+                let wrong = parts(&one.wrong);
+                writeln!(out, "     now: {answer} {after} [{commands}] ({wrong})").expect("text");
             }
             _ => {}
         }
@@ -149,12 +171,31 @@ fn told(replayed: &Replayed) -> String {
 
 /// The run of `traces`, written against this machine.
 fn trace(machine: &str) -> Vec<Value> {
+    of(machine, run())
+}
+
+/// The lines as a program with this machine writes them.
+fn of(machine: &str, lines: Vec<Value>) -> Vec<Value> {
+    of_module("App.Upload", &[("Upload", machine)], lines)
+}
+
+fn of_module(name: &str, modules: &Modules<'_>, mut lines: Vec<Value>) -> Vec<Value> {
     let mut sources = SourceMap::default();
-    let compilation = compiled(&[("Upload", machine)], &mut sources);
-    let found = Descriptions::new(&compilation.modules).machines().remove(0);
-    let mut lines = run();
-    lines[0]["machine"]["digest"] = json!(found.digest.expect("a digest"));
+    let compilation = compiled(modules, &mut sources);
+    let mut machines = Descriptions::new(&compilation.modules).machines();
+    machines.retain(|found| found.value.module == name);
+    let digest = machines.remove(0).digest.expect("a digest");
+    lines[0]["machine"] = json!({ "name": name, "digest": digest });
     lines
+}
+
+/// The steps that the file says something else of than the machine does.
+fn marked(replayed: &Replayed) -> Vec<usize> {
+    let review = replayed.review.as_ref().expect("a review");
+    let steps = review.reviewed.recorded.iter().enumerate();
+    steps
+        .filter_map(|(i, one)| one.differs.then_some(i))
+        .collect()
 }
 
 #[test]
@@ -272,8 +313,9 @@ fn a_file_that_does_not_say_all_never_passes_as_one_that_does() {
         writeln!(out, "== {name}").expect("text");
         let replayed = opened(&[("Upload", machine)], asked(&file, 0, None));
         out.push_str(&told(&replayed));
-        if let Some(why) = replayed.review.and_then(|review| review.facts.why) {
-            writeln!(out, "  because {why}").expect("text");
+        if let Some(facts) = replayed.review.map(|review| review.facts) {
+            let (line, why) = (facts.line, facts.why);
+            writeln!(out, "  up to line {line:?} because {why:?}").expect("text");
         }
     }
     insta::assert_snapshot!(out);

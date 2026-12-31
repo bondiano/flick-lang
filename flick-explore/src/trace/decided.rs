@@ -54,7 +54,7 @@ impl Checker<'_> {
             }
             (Answer::Rejected(why), Decided::Refused(reason)) => self.reason(line, reason, why),
             (Answer::Rejected(why), Decided::Took { .. }) => {
-                let expected = format!("rejected as `{why}`");
+                let expected = format!("rejected as `{}`", self.inputs.seen(why));
                 Err(self.differs(line, "the decision", "accepted", &expected))
             }
             (_, Decided::Refused(_)) => {
@@ -73,7 +73,7 @@ impl Checker<'_> {
         input: &Input,
         decided: &Decided,
     ) -> Result<(), Verdict> {
-        let Some(before) = self.past.get(after).cloned() else {
+        let Some(Some(before)) = self.past.get(&after).cloned() else {
             let why = format!("turn {after}, on which it was decided, is not before it");
             return Err(Verdict::Incomplete { line, why });
         };
@@ -90,7 +90,8 @@ impl Checker<'_> {
             }
         };
         let shown = before.1.clone();
-        let (answer, _, view) = self.decide(line, channel, before, &value)?;
+        let (answer, state, view) = self.decide(line, channel, before, &value)?;
+        self.pay(&state, &answer);
         self.seen.undone += 1;
         let compared = self.compare(line, &answer, &view, decided);
         compared.map_err(|verdict| {
@@ -130,7 +131,8 @@ impl Checker<'_> {
             Said::Shown(text)
                 if shown(self.machine, ty, text).is_some_and(|seen| alike(&seen, expected)) => {}
             Said::Shown(text) => {
-                return Err(self.differs(line, what, text, &expected.to_string()));
+                let expected = self.inputs.seen(expected).to_string();
+                return Err(self.differs(line, what, text, &expected));
             }
         }
         Ok(())
@@ -145,6 +147,7 @@ impl Checker<'_> {
         if refusal(self.machine, text).as_ref() == Some(&expected) {
             Ok(())
         } else {
+            let expected = refused(&self.inputs.seen(why));
             Err(self.differs(line, "the reason", text, &expected))
         }
     }

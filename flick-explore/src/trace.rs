@@ -17,13 +17,16 @@ use flick_ir::TypeRef;
 use flick_spec::{Channel, Machine, Reader, Term};
 use serde::{Deserialize, Serialize};
 
-use crate::awaited::Awaited;
+use crate::awaited::{Awaited, Here};
 use crate::explored::Explored;
+use crate::form::Inputs;
 use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence};
-use crate::steps::walk;
+use crate::simulate::{LONGEST, PARTS, parts_of};
+use crate::steps::{Step, walk};
 use crate::value::shown;
 
+use file::NO_END;
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
 
 /// What a trace came to.
@@ -100,10 +103,15 @@ struct Asked {
 
 struct Checker<'m> {
     machine: &'m Machine,
+    /// What the texts of a difference may tell of the machine.
+    inputs: Inputs<'m>,
+    /// How many inputs may be decided, and of how many parts their states.
+    left: Option<(usize, usize)>,
     state: Term,
     view: Term,
-    /// The state that each turn left and what it shows, after those of the start.
-    past: Vec<(Term, Term)>,
+    /// The state after a turn and what it shows, for the turns that a decision
+    /// was made on that the program did not keep.
+    past: BTreeMap<usize, Option<(Term, Term)>>,
     turn: usize,
     /// How many lines came before the end.
     lines: usize,
@@ -121,12 +129,35 @@ struct Checker<'m> {
 /// Decides every input of `trace` again, up to the first line that is not as
 /// the machine has it.
 pub fn check(machine: &Machine, trace: &Trace) -> Checked {
+    let inputs = Inputs {
+        model: Explored::Machine(machine),
+        machine,
+        hides: &|_, _| false,
+    };
+    decide_again(inputs, None, trace)
+}
+
+/// The same for a view: it is not told what a type hides, and a run ends where
+/// [`crate::simulate::simulate`] ends it.
+pub fn check_in_view(inputs: Inputs<'_>, trace: &Trace) -> Checked {
+    decide_again(inputs, Some((LONGEST, PARTS)), trace)
+}
+
+fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace) -> Checked {
+    let machine = inputs.machine;
     let state = machine.initial.clone();
     let view = machine.show(&state);
     let view = view.unwrap_or(Term::Record(Vec::new()));
+    let named = trace.lines.iter().filter_map(|(_, line)| match line {
+        Line::Undone { after: 0, .. } => Some((0, Some((state.clone(), view.clone())))),
+        Line::Undone { after, .. } => Some((*after, None)),
+        _ => None,
+    });
     let mut checker = Checker {
+        past: named.collect(),
         machine,
-        past: vec![(state.clone(), view.clone())],
+        inputs,
+        left,
         state,
         view,
         turn: 0,
@@ -163,7 +194,7 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
                 incomplete(format!("the adapter left out {n} of the values"))
             }
         },
-        _ => incomplete("the file has no end, so the run may have gone on".into()),
+        _ => incomplete(NO_END.into()),
     };
     let is_open = |place: &(usize, usize)| {
         let Asked { came, outcomes, .. } = &checker.asked[place];
@@ -182,6 +213,18 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
 impl Checked {
     /// What the trace establishes. None for a file that cannot be of one run.
     pub fn evidence(&self, machine: &Machine, adapter: &Tool) -> Option<Evidence> {
+        let mut steps = Vec::new();
+        if matches!(self.verdict, Verdict::Differs(_)) {
+            let accepted = |one: &&Occurrence| matches!(one.answer, Answer::Accepted(_));
+            let way: Vec<_> = self.occurrences.iter().filter(accepted).cloned().collect();
+            let walked = walk(Explored::Machine(machine), &mut Reader::new(|_| None), &way);
+            steps = walked.map_or_else(Vec::new, |walk| walk.steps);
+        }
+        self.after(steps, adapter)
+    }
+
+    /// The same with the `steps` that lead to a difference.
+    pub fn after(&self, steps: Vec<Step>, adapter: &Tool) -> Option<Evidence> {
         let (adapter, seen) = (adapter.clone(), self.seen.clone());
         Some(match &self.verdict {
             Verdict::Conforms => Evidence::Trace { adapter, seen },
@@ -191,17 +234,12 @@ impl Checked {
                 line: *line,
                 why: why.clone(),
             },
-            Verdict::Differs(difference) => {
-                let accepted = |one: &&Occurrence| matches!(one.answer, Answer::Accepted(_));
-                let way: Vec<_> = self.occurrences.iter().filter(accepted).cloned().collect();
-                Evidence::Divergence {
-                    adapter,
-                    seen,
-                    difference: difference.clone(),
-                    steps: walk(Explored::Machine(machine), &mut Reader::new(|_| None), &way)
-                        .map_or_else(Vec::new, |walk| walk.steps),
-                }
-            }
+            Verdict::Differs(difference) => Evidence::Divergence {
+                adapter,
+                seen,
+                difference: difference.clone(),
+                steps,
+            },
             Verdict::Broken { .. } => return None,
         })
     }
@@ -224,11 +262,16 @@ impl Checker<'_> {
         if !matches!(line, Line::End { .. }) {
             self.lines += 1;
         }
+        let mut incomplete = line.missing(self.turn, self.lines);
+        let decides =
+            |line: &Line| !matches!(line, Line::Sent { .. } | Line::Gap(_) | Line::End { .. });
+        if decides(line) {
+            incomplete = incomplete.or_else(|| self.too_large());
+        }
+        if let Some(why) = incomplete {
+            return Err(Verdict::Incomplete { line: number, why });
+        }
         match line {
-            Line::Turn { turn, .. } if *turn != self.turn + 1 => Err(Verdict::Incomplete {
-                line: number,
-                why: format!("turn {turn} comes after turn {}", self.turn),
-            }),
             Line::Turn { input, decided, .. } => self.turn(number, input, decided),
             Line::Sent {
                 turn,
@@ -252,18 +295,31 @@ impl Checker<'_> {
                 decided,
                 ..
             } => self.undone(number, *after, input, decided),
-            Line::Gap(why) => Err(Verdict::Incomplete {
-                line: number,
-                why: why.clone(),
-            }),
-            Line::End { lines, .. } if *lines != self.lines => Err(Verdict::Incomplete {
-                line: number,
-                why: format!(
-                    "the program wrote {lines} lines before it, and the file has {}",
-                    self.lines
-                ),
-            }),
-            Line::End { .. } => Ok(()),
+            Line::Gap(_) | Line::End { .. } => Ok(()),
+        }
+    }
+
+    /// Why no input after those before is decided, if a view asks. This one
+    /// counts from now on.
+    fn too_large(&mut self) -> Option<String> {
+        let (inputs, parts) = self.left.as_mut()?;
+        if *inputs == 0 || *parts == 0 {
+            return Some(
+                "the run is too long or its states are too large for a view, and `flick spec trace` checks all of it".into(),
+            );
+        }
+        *inputs -= 1;
+        None
+    }
+
+    /// Counts what a decision made against what is left.
+    fn pay(&mut self, state: &Term, answer: &Answer) {
+        let commands = match answer {
+            Answer::Accepted(commands) => commands.as_slice(),
+            _ => &[],
+        };
+        if let Some((_, parts)) = &mut self.left {
+            *parts = parts.saturating_sub(parts_of(state, commands));
         }
     }
 
@@ -307,9 +363,11 @@ impl Checker<'_> {
         let Some((_, other)) = other else {
             return Ok(());
         };
-        let other = match &other.attempt {
-            Some(other) => format!("attempt {other} of the same command"),
-            None => format!("`{}`, which was not sent,", other.command),
+        let other = if let Some(other) = &other.attempt {
+            format!("attempt {other} of the same command")
+        } else {
+            let command = self.inputs.seen(&other.command);
+            format!("`{command}`, which was not sent,")
         };
         let has = if one.heard { "an" } else { "no" };
         let why = format!(
@@ -374,14 +432,17 @@ impl Checker<'_> {
         if let Answer::Accepted(commands) = &answer {
             self.seen.commands += commands.len();
         }
-        self.past.push((state.clone(), view.clone()));
+        if let Some(past) = self.past.get_mut(&self.turn) {
+            *past = Some((state.clone(), view.clone()));
+        }
+        self.pay(&state, &answer);
         (self.state, self.view) = (state, view);
         if let Answer::Accepted(commands) = &answer {
             let own = of.map(|of| self.attempts[of]);
-            let now = (&self.state, &self.view);
+            let mut here = Here::new(self.machine, &self.state, &self.view);
             for (place, asked) in &mut self.asked {
                 let own = own == Some(*place);
-                (asked.outcomes).after(self.machine, now, commands, own);
+                (asked.outcomes).after(&mut here, commands, own);
             }
             self.ask(commands);
         }
@@ -390,6 +451,7 @@ impl Checker<'_> {
 
     /// The machine asked for these in this turn, or at its start.
     fn ask(&mut self, commands: &[Term]) {
+        let mut here = Here::new(self.machine, &self.state, &self.view);
         for (command, n) in commands.iter().zip(1..) {
             let Term::Con(con, _) = command else {
                 unreachable!("a command is a constructor");
@@ -399,7 +461,7 @@ impl Checker<'_> {
                 command: command.clone(),
                 attempt: None,
                 came: false,
-                outcomes: Awaited::new(self.machine, &self.state, &self.view, name),
+                outcomes: Awaited::new(&mut here, name),
             };
             self.asked.insert((self.turn, n), asked);
         }

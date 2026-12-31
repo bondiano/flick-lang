@@ -233,6 +233,14 @@ impl<'m> Inputs<'m> {
         }
     }
 
+    /// The same for whoever may know all.
+    pub(crate) fn open(self) -> Self {
+        Inputs {
+            hides: &|_, _| false,
+            ..self
+        }
+    }
+
     /// The value as the code that sends inputs may know it: `_` stands for one
     /// of a type that hides its constructors.
     pub fn seen(self, value: &Term) -> Term {

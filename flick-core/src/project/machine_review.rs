@@ -1,9 +1,11 @@
 //! A file about a machine, opened beside its chart: what a search found or a
 //! program recorded, held beside what the program in the editor does now.
 
+use std::ptr;
+
 use flick_explore::form::Inputs;
 use flick_explore::review::{Facts, File, Reviewed};
-use flick_explore::trace::{Verdict, check};
+use flick_explore::trace::{Verdict, check_in_view};
 use flick_explore::{Assumption, At, Evidence, Explored, Form, Record, Report};
 use flick_ir::TypeRef;
 use flick_spec::{Machine, Reader};
@@ -57,6 +59,9 @@ pub struct Review {
     /// The system that the inputs are of, which the reader may have picked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<Named>,
+    /// That of the claim, when they were given to another one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<Named>,
     /// All systems that take these inputs.
     pub systems: Vec<Named>,
     pub standing: Standing,
@@ -96,23 +101,30 @@ pub(super) struct Reading<'a> {
     pub review: Review,
     pub found: &'a FoundMachine,
     pub spec: Option<KnownSpec<'a>>,
-    /// The step of the first difference, where a check has looked for one.
-    pub first: Option<usize>,
+    /// What the check of a trace came to.
+    pub checked: Option<Verdict>,
 }
 
 /// The specs of a program with the machines that they are for.
 pub(super) struct Specs<'a> {
     pub machines: &'a [FoundMachine],
-    pub specs: &'a [FoundSpec],
+    pub all: &'a [FoundSpec],
+    /// Why the viewed file may not be told of a machine.
+    pub withheld: &'a dyn Fn(&FoundMachine, &Machine) -> Option<String>,
 }
 
 impl<'a> Specs<'a> {
-    /// The first spec that is checked on this system.
-    pub fn on(&self, reader: &mut Reader<'_>, system: &Named) -> Option<KnownSpec<'a>> {
-        self.specs.iter().find_map(|spec| {
+    /// The first spec of the machine that is checked on this system.
+    pub fn on(
+        &self,
+        reader: &mut Reader<'_>,
+        system: &Named,
+        found: &FoundMachine,
+    ) -> Option<KnownSpec<'a>> {
+        self.all.iter().find_map(|spec| {
             let of = spec.system.as_ref()?;
             let known = system.is(&of.value).then(|| self.known(reader, spec))?;
-            known.ok()
+            known.ok().filter(|known| ptr::eq(known.found, found))
         })
     }
 
@@ -120,17 +132,23 @@ impl<'a> Specs<'a> {
         KnownSpec::new(self.machines, reader, spec).map_err(|why| why.what)
     }
 
-    /// The systems whose actions have the type.
-    fn taking(&self, reader: &mut Reader<'_>, action: &TypeRef) -> Vec<Named> {
+    /// The systems with the machine whose actions have the type.
+    fn taking(
+        &self,
+        reader: &mut Reader<'_>,
+        found: &FoundMachine,
+        action: &TypeRef,
+    ) -> Vec<Named> {
         let mut all: Vec<Named> = Vec::new();
-        for spec in self.specs {
+        for spec in self.all {
             let Some(system) = &spec.system else { continue };
             let named = Named::from(&system.value);
             if all.contains(&named) {
                 continue;
             }
-            let known = self.known(reader, spec);
-            let of = known.as_ref().ok().and_then(|one| one.spec.system.as_ref());
+            let known = self.known(reader, spec).ok();
+            let known = known.filter(|known| ptr::eq(known.found, found));
+            let of = known.as_ref().and_then(|one| one.spec.system.as_ref());
             if of.is_some_and(|of| of.action == *action) {
                 all.push(named);
             }
@@ -161,28 +179,35 @@ impl<'a> Specs<'a> {
                     hides,
                 };
                 review.reviewed = Reviewed::of_trace(inputs, &trace);
-                let mut first = None;
-                if found.digest.as_ref() == Some(&trace.start.machine.digest) {
-                    let checked = check(machine, &trace);
-                    if let Verdict::Broken { line, why } = &checked.verdict {
-                        return Err(format!("the file is of no run: line {line}: {why}"));
-                    }
-                    first = Some(match &checked.verdict {
-                        Verdict::Differs(it) => review.reviewed.differs_in(it.line),
-                        _ => usize::MAX,
-                    });
-                    let evidence = checked.evidence(machine, adapter);
+                let same = found.digest.as_ref() == Some(&trace.start.machine.digest);
+                let checked = same.then(|| check_in_view(inputs, &trace));
+                // another machine says nothing of the file, but its lines tell
+                // whether all of them are there
+                let verdict = match &checked {
+                    Some(checked) => checked.verdict.clone(),
+                    None => trace.whole().err().unwrap_or(Verdict::Conforms),
+                };
+                if let Verdict::Broken { line, why } = &verdict {
+                    return Err(format!("the file is of no run: line {line}: {why}"));
+                }
+                if let Some(checked) = &checked {
+                    // the steps of the file are in the view already
+                    let evidence = checked.after(Vec::new(), adapter);
                     review.facts = evidence.as_ref().map_or_else(Facts::default, Facts::new);
                     review.standing = Standing::Again;
                 } else {
                     review.standing = Standing::Changed("the machine");
                     review.facts.kind = "trace";
+                    if let Verdict::Incomplete { line, why } = &verdict {
+                        review.facts.line = Some(*line);
+                        review.facts.why = Some(why.clone());
+                    }
                 }
                 Ok(Reading {
                     review,
                     found,
                     spec: None,
-                    first,
+                    checked: checked.map(|_| verdict),
                 })
             }
             File::Evidence(report) => self.record(reader, &report, opened.at, picked, hides),
@@ -225,11 +250,13 @@ impl<'a> Specs<'a> {
         review.standing = standing;
         let of = spec.as_ref().and_then(KnownSpec::system);
         let picked = picked.filter(|picked| of.is_none_or(|of| !picked.is(of)));
-        let spec = picked.and_then(|one| self.on(reader, one)).or(spec);
+        let other = picked.and_then(|one| self.on(reader, one, found));
+        review.claimed = of.filter(|_| other.is_some()).map(Named::from);
+        let spec = other.or(spec);
         review.system = spec.as_ref().and_then(KnownSpec::system).map(Named::from);
         let system = spec.as_ref().and_then(|spec| spec.spec.system.as_ref());
         if let Some(system) = system {
-            review.systems = self.taking(reader, &system.action);
+            review.systems = self.taking(reader, found, &system.action);
         }
         let inputs = Inputs {
             model: system.map_or(Explored::Machine(machine), Explored::System),
@@ -241,7 +268,7 @@ impl<'a> Specs<'a> {
             review,
             found,
             spec,
-            first: None,
+            checked: None,
         })
     }
 
@@ -263,7 +290,7 @@ impl<'a> Specs<'a> {
             return (None, standing);
         }
         let of = &claim.property;
-        let mut specs = self.specs.iter();
+        let mut specs = self.all.iter();
         let spec = specs.find(|one| one.value.module == of.module && one.value.named() == of.spec);
         let Some(spec) = spec else {
             let why = format!("no spec `{}` in {}", of.spec, of.module);
@@ -271,6 +298,8 @@ impl<'a> Specs<'a> {
         };
         match self.known(reader, spec) {
             Err(why) => (None, Standing::Unknown(why)),
+            // the steps are of a machine that this spec says nothing of
+            Ok(known) if !ptr::eq(known.found, found) => (None, Standing::Changed("the machine")),
             Ok(known) => {
                 let standing = match known.again(record, reader) {
                     Ok(Again::Led) => Standing::Again,
@@ -297,7 +326,11 @@ impl<'a> Specs<'a> {
         });
         let found =
             found.ok_or_else(|| format!("the program has no machine in the module {module}"))?;
-        Ok((found, found.open().map_err(|why| why.what)?))
+        let machine = found.open().map_err(|why| why.what)?;
+        match (self.withheld)(found, machine) {
+            Some(why) => Err(why),
+            None => Ok((found, machine)),
+        }
     }
 }
 
@@ -308,6 +341,7 @@ fn review(found: &FoundMachine, titles: Vec<String>, at: usize) -> Review {
         unread: Vec::new(),
         machine: Named::from(&found.value),
         system: None,
+        claimed: None,
         systems: Vec::new(),
         standing: Standing::Search,
         facts: Facts::default(),

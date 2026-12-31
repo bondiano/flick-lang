@@ -26,7 +26,7 @@ by hand 1 [Again]
   1. Append { count = 2 }: accepted Writing bytes=2 []
   2. Append { count = 9 }: Rejected { why: "GuardFailed" } - []
 ≠ 3. Seal: accepted Sealed bytes=2 []
-     now: accepted Sealed bytes=2 []
+     now: accepted Sealed bytes=2 [] ()
 ≠    not kept: Publish: Rejected { why: "Unhandled" }, another one was first
   4. Publish: accepted Publishing bytes=2 [Audit, Commit 2] 1 is a1
   5. CommitRejected: accepted Sealed bytes=2 []

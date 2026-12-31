@@ -3,8 +3,10 @@
 //! of it. The file may come from anywhere, so what it says is kept apart from
 //! what the model does now.
 
-use std::collections::HashMap;
-use std::iter::{once, repeat};
+mod facts;
+
+use std::collections::{BTreeSet, HashMap};
+use std::iter::once;
 
 use flick_ir::TypeRef;
 use flick_spec::{Channel, Machine, Term};
@@ -12,12 +14,15 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::form::Inputs;
-use crate::record::{self, Evidence, Graph, Report};
-use crate::search::{How, Met};
-use crate::simulate::{Answer, Choice, Command, Held, Moment, Simulated, halt, moment, texts};
-use crate::steps::Step;
-use crate::trace::{Decided, Difference, FORMAT, Input, Line, Said, Seen, Trace};
+use crate::record::{self, Evidence, Report};
+use crate::simulate::{
+    Answer, Choice, Command, Held, Moment, Simulated, Step, halt, moment, texts,
+};
+use crate::steps::Step as Taken;
+use crate::trace::{Decided, FORMAT, Input, Line, Said, Trace, Verdict};
 use crate::value::{refusal, shown};
+
+pub use facts::{Facts, Fair};
 
 /// What a file is, by its own words.
 pub enum File {
@@ -89,6 +94,19 @@ pub struct Recorded {
     pub left_out: Vec<String>,
     /// Whether the model does something else.
     pub differs: bool,
+    /// What of it, by its values: a type may hide them from the view.
+    pub wrong: Wrong,
+}
+
+/// What of a step is something else than the file says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Wrong {
+    pub answer: bool,
+    /// The fields of the state, and `phase`. A value that is no state of the
+    /// machine is one field without a name.
+    pub fields: Vec<String>,
+    /// The places of the commands.
+    pub commands: Vec<usize>,
 }
 
 /// What the program decided in the state after a step, and did not keep.
@@ -106,118 +124,6 @@ pub struct Sent {
     pub attempt: String,
 }
 
-/// What evidence says besides its steps.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Facts {
-    pub kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub graph: Option<Graph>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_depth: Option<usize>,
-    /// The fields that got some values of their type, as `Append.count: 1, 2`.
-    pub sampled: Vec<String>,
-    /// Why a run without an end does all that is fair.
-    pub fair: Vec<Fair>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub seen: Option<Seen>,
-    /// Where a program did something else than the machine.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub difference: Option<Difference>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Fair {
-    pub action: String,
-    pub is: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub step: Option<usize>,
-}
-
-impl Facts {
-    pub fn new(evidence: &Evidence) -> Facts {
-        let of = |kind| Facts {
-            kind,
-            ..Facts::default()
-        };
-        match evidence {
-            Evidence::FiniteGraph { graph } => Facts {
-                graph: Some(graph.clone()),
-                ..of("finite-graph")
-            },
-            Evidence::BoundedSearch {
-                graph,
-                max_depth,
-                sampled,
-            } => Facts {
-                graph: Some(graph.clone()),
-                max_depth: *max_depth,
-                sampled: (sampled.iter())
-                    .map(|one| {
-                        let values: Vec<_> = one.values.iter().map(Term::to_string).collect();
-                        format!("{}: {}", one.field, values.join(", "))
-                    })
-                    .collect(),
-                ..of("bounded-search")
-            },
-            Evidence::Counterexample { .. } => of("counterexample"),
-            Evidence::Lasso { fairness, .. } => Facts {
-                fair: fairness.iter().map(Fair::new).collect(),
-                ..of("lasso")
-            },
-            Evidence::Unsettled { .. } => of("unsettled"),
-            Evidence::Vacuous { graph } => Facts {
-                graph: Some(graph.clone()),
-                ..of("vacuous")
-            },
-            Evidence::Trace { seen, .. } => Facts {
-                seen: Some(seen.clone()),
-                ..of("trace")
-            },
-            Evidence::PartialTrace { seen, why, .. } => Facts {
-                seen: Some(seen.clone()),
-                why: Some(why.clone()),
-                ..of("partial-trace")
-            },
-            Evidence::Divergence {
-                seen, difference, ..
-            } => Facts {
-                seen: Some(seen.clone()),
-                difference: Some(difference.clone()),
-                ..of("divergence")
-            },
-            Evidence::Inconclusive { why } => Facts {
-                why: Some(why.clone()),
-                ..of("inconclusive")
-            },
-            Evidence::Unsupported { what } => Facts {
-                why: Some(what.clone()),
-                ..of("unsupported")
-            },
-            Evidence::Error { why } => Facts {
-                why: Some(why.clone()),
-                ..of("error")
-            },
-        }
-    }
-}
-
-impl Fair {
-    fn new(met: &Met) -> Fair {
-        let (is, step) = match met.how {
-            How::Taken(step) => ("taken", Some(step)),
-            How::NotAfter(step) => ("not-after", Some(step)),
-            How::Never => ("never", None),
-        };
-        Fair {
-            action: met.action.clone(),
-            is,
-            step,
-        }
-    }
-}
-
 fn given(input: &Term) -> serde_json::Value {
     json!({ "term": input })
 }
@@ -226,6 +132,8 @@ impl Reviewed {
     /// The steps of evidence. A completion there is of no command, since a
     /// search takes any to come at any time.
     pub fn of_evidence(inputs: Inputs<'_>, evidence: &Evidence) -> Reviewed {
+        // whoever opens the file knows what is in it
+        let inputs = inputs.open();
         let (steps, last) = match evidence {
             Evidence::Counterexample { steps }
             | Evidence::Lasso { steps, .. }
@@ -275,6 +183,7 @@ impl Reviewed {
 
     /// The lines of a trace.
     pub fn of_trace(inputs: Inputs<'_>, trace: &Trace) -> Reviewed {
+        let inputs = inputs.open();
         let mut reviewed = Reviewed {
             recorded: vec![Recorded::default()],
             ..Reviewed::default()
@@ -282,7 +191,7 @@ impl Reviewed {
         // the step of each turn, where the start is of turn 0
         let mut turns = HashMap::from([(0, 0)]);
         let mut attempts = HashMap::new();
-        let mut known = true;
+        let (mut known, mut last) = (true, 0);
         for (number, line) in &trace.lines {
             let told = match line {
                 Line::Turn {
@@ -291,6 +200,8 @@ impl Reviewed {
                     decided,
                 } => {
                     turns.insert(*turn, reviewed.recorded.len());
+                    known &= *turn == last + 1;
+                    last = *turn;
                     Told::of(input, Some(decided))
                 }
                 Line::Late { attempt, outcome } => Told {
@@ -358,29 +269,47 @@ impl Reviewed {
 
     /// The step that this line is a part of, or else that the lines up to it
     /// lead to. The model does something else there.
-    pub fn differs_in(&mut self, line: usize) -> usize {
+    fn differs_in(&mut self, line: usize) -> usize {
         let mut undone = self.undone.iter_mut();
         if let Some(one) = undone.find(|one| one.said.line == Some(line)) {
             one.said.differs = true;
             return one.step;
         }
+        self.step_of(line)
+    }
+
+    /// The step that the lines up to this one lead to.
+    fn step_of(&self, line: usize) -> usize {
         let last = (self.recorded.iter()).rposition(|one| one.line.is_some_and(|at| at <= line));
         last.unwrap_or(0)
     }
 
-    /// Marks where the model does something else. Where another check has found
-    /// the `first` such step, it does the same before it whatever the texts say.
-    pub fn compare(&mut self, run: &Simulated, first: Option<usize>) {
-        let begins = Some((&Answer::Accepted, &run.start, &[][..]));
-        let steps = run.steps.iter();
-        let steps = steps.map(|step| Some((&step.answer, &step.after, &step.commands[..])));
-        let made = once(begins).chain(steps).chain(repeat(None));
-        for ((i, recorded), made) in self.recorded.iter_mut().enumerate().zip(made) {
-            recorded.differs = match first {
-                Some(first) if i < first => false,
-                Some(first) if i == first => true,
-                _ => made.is_some_and(|made| !recorded.agrees(made)),
-            };
+    /// Marks where the model does something else. The check of a trace, if there
+    /// was one, knows more of the lines that it came to, and nothing of others.
+    pub fn compare(&mut self, inputs: Inputs<'_>, run: &Simulated, checked: Option<&Verdict>) {
+        let inputs = inputs.open();
+        let (same, first) = match checked {
+            None | Some(Verdict::Broken { .. }) => (0, None),
+            Some(Verdict::Conforms) => return,
+            Some(Verdict::Incomplete { line, .. }) => (self.step_of(*line) + 1, None),
+            Some(Verdict::Differs(it)) => {
+                let first = self.differs_in(it.line);
+                (first, Some(first))
+            }
+        };
+        let begins = (&Answer::Accepted, moment(inputs, &run.shown), Vec::new());
+        let steps = run.steps.iter().map(|Step { own, .. }| {
+            let commands = texts(inputs, &own.commands);
+            (&own.answer, moment(inputs, &own.shown), commands)
+        });
+        let made = once(begins).chain(steps).skip(same);
+        for (recorded, made) in self.recorded.iter_mut().skip(same).zip(made) {
+            recorded.wrong = recorded.wrong(&made);
+            recorded.differs = recorded.wrong != Wrong::default();
+        }
+        // it may be in what became of a command, which no step says
+        if let Some(first) = first {
+            self.recorded[first].differs = true;
         }
     }
 }
@@ -428,8 +357,30 @@ impl<'t> Told<'t> {
     }
 }
 
+impl Moment {
+    /// The names of what is not the same in `other`.
+    fn unlike(&self, other: &Moment) -> Vec<String> {
+        let is_none = |held: &Held| held.label.is_empty();
+        if self.fields.iter().any(is_none) {
+            return vec![String::new()];
+        }
+        let value = |of: &Moment, label: &str| {
+            let held = of.fields.iter().find(|held| held.label == label);
+            held.map(|held| held.value.clone())
+        };
+        let phase = (self.phase != other.phase).then(|| "phase".to_owned());
+        let all = self.fields.iter().chain(&other.fields);
+        let fields: BTreeSet<_> = (all.map(|held| &held.label))
+            .filter(|label| value(self, label) != value(other, label))
+            .cloned()
+            .chain(phase)
+            .collect();
+        fields.into_iter().collect()
+    }
+}
+
 impl Recorded {
-    fn of_step(inputs: Inputs<'_>, step: &Step) -> Recorded {
+    fn of_step(inputs: Inputs<'_>, step: &Taken) -> Recorded {
         let commands = texts(inputs, &step.commands);
         Recorded {
             input: Some(inputs.seen(&step.input).to_string()),
@@ -497,17 +448,28 @@ impl Recorded {
         }
     }
 
-    /// Whether what the file says is what the model does, as far as it says.
-    fn agrees(&self, (answer, after, commands): (&Answer, &Moment, &[String])) -> bool {
+    /// What of the file is not what the model does, as far as the file says.
+    fn wrong(&self, (answer, after, commands): &(&Answer, Moment, Vec<String>)) -> Wrong {
         let same = match (&self.answer, answer) {
-            (None, _) | (Some(Answer::Late { .. }), Answer::Late { .. }) => true,
+            // a machine that waits for no outcome may refuse one, as well as
+            // never see it
+            (None, _)
+            | (Some(Answer::Late { .. }), Answer::Late { .. } | Answer::Rejected { .. }) => true,
             (Some(Answer::Rejected { why }), Answer::Rejected { .. }) if why.is_empty() => true,
-            (Some(recorded), answer) => recorded == answer,
+            (Some(recorded), answer) => recorded == *answer,
         };
-        let commands = !matches!(self.answer, Some(Answer::Accepted))
-            || self.commands.len() == commands.len()
-                && (self.commands.iter().zip(commands))
-                    .all(|(recorded, made)| recorded.as_ref().is_none_or(|text| text == made));
-        same && commands && self.after.as_ref().is_none_or(|recorded| recorded == after)
+        let count = match self.answer {
+            Some(Answer::Accepted) => self.commands.len().max(commands.len()),
+            _ => 0,
+        };
+        let other = |place: &usize| match (self.commands.get(*place), commands.get(*place)) {
+            (Some(None), Some(_)) => false,
+            (recorded, made) => recorded.and_then(Option::as_ref) != made,
+        };
+        Wrong {
+            answer: !same,
+            fields: (self.after.as_ref()).map_or_else(Vec::new, |own| own.unlike(after)),
+            commands: (0..count).filter(other).collect(),
+        }
     }
 }

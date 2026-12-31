@@ -6,6 +6,7 @@ module Found exposing (opener, overview, record)
 import Act exposing (Handle)
 import Bits exposing (box, given, select)
 import Claims exposing (assumed, claimed, counted, fair, goes_on, is_trace, part, standing)
+import Graph
 import Model exposing (Model)
 import Review exposing (Recorded, Review)
 import Run exposing (Moment, Step)
@@ -53,9 +54,9 @@ let difference handle m review =
   let go step =
     Ui.with_host
       { ...Ui.host; class_name = Some "fc-button" }
-      (Ui.button
-        { disabled = m.sim.at == step; on_click = fun _ -> Act.lead handle (Sim.look step) }
-        [Ui.text (tr ru "To the first difference" "К первому расхождению")])
+      (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look step) } [
+        Ui.text (tr ru "To the first difference" "К первому расхождению"),
+      ])
   Ui.fragment [
     given (text != "") (Ui.tag "p" [("class", "fc-wrong")] (coded text)),
     Option.map go first |> Option.with_default Ui.empty,
@@ -100,6 +101,22 @@ let overview handle m =
   | Some review ->
     let facts = review.facts
     let (good, text) = standing ru facts review.standing
+    let about =
+      Model.drawing m
+      |> Option.map (fun one ->
+        let (name, home) = (Graph.title one, one.module_name)
+        line (tr ru "About `\{name}` of `\{home}`." "Об автомате `\{name}` из `\{home}`.")
+      )
+    // the claim is of the one, and the steps below are of the other
+    let another =
+      match (review.claimed, review.system) with
+      | (Some claimed, Some system) ->
+        Some
+          (tr
+            ru
+            "This is said of `\{claimed.name}`. Below is what `\{system.name}` does with the same inputs."
+            "Это сказано о `\{claimed.name}`. Ниже — что с теми же входами делает `\{system.name}`.")
+      | _ -> None
     let given_as =
       List.concat [
         List.map (assumed ru) review.assumptions,
@@ -114,12 +131,14 @@ let overview handle m =
     Ui.tag "section" [("class", "fc-found"), ("aria-label", tr ru "File" "Файл")] [
       head (tr ru "What the file says" "Что говорит файл"),
       choices handle m review,
+      Option.with_default Ui.empty about,
       line (claimed ru facts),
       Option.map (fun seen -> line (counted ru seen)) facts.seen |> Option.with_default Ui.empty,
       Ui.tag
         "p"
         [("class", if good then "fc-standing" else "fc-wrong"), ("role", "status")]
-        (coded text),
+        (coded (if good then Option.with_default text another else text)),
+      given (not good) (Option.map line another |> Option.with_default Ui.empty),
       difference handle m review,
       given (loop != "") (line loop),
       items (List.map (fair ru) facts.fair),
@@ -133,29 +152,30 @@ let overview handle m =
 type alias Row = { label : String; file : Option String; machine : Option String; wrong : Bool }
 
 row : String -> Option String -> Option String -> Row
-let row label file machine =
-  let wrong = Option.is_some file && Option.is_some machine && file != machine
-  { label; file; machine; wrong }
+let row label file machine = { label; file; machine; wrong = false }
 
 /// The states side by side. The one of the file may be a text that is no state
 /// of this machine.
-moments : Bool -> Option Moment -> Option Moment -> List Row
-let moments ru file machine =
+moments : Bool -> List String -> Option Moment -> Option Moment -> List Row
+let moments ru wrong file machine =
   let value label of = List.find (_.label == label) of.fields |> Option.map .value
   let fields = Option.or_else machine file |> Option.map .fields |> Option.with_default []
   let phase of = Option.map .phase of |> Option.filter (!= "")
-  let one { label } =
-    row label (Option.bind (value label _) file) (Option.bind (value label _) machine)
-  List.append [row (tr ru "state" "состояние") (phase file) (phase machine)] (List.map one fields)
+  let one { label } = {
+    label
+    file = Option.bind (value label _) file
+    machine = Option.bind (value label _) machine
+    wrong = List.contains label wrong
+  }
+  let state = row (tr ru "state" "состояние") (phase file) (phase machine)
+  let moved = List.contains "phase" wrong && state.file != state.machine
+  List.append [{ ...state; wrong = moved }] (List.map one fields)
 
 /// The step of the file and that of the machine, one row for each thing.
 rows : Bool -> Recorded -> Option Step -> List Row
 let rows ru file machine =
   let answer = Option.map (short ru _) file.answer
   let decided = Option.map (short ru _.answer) machine
-  // a refusal may come without its reason
-  let open = Option.exists (_.why == Some "") file.answer
-  let answers = row (tr ru "answer" "ответ") answer decided
   let commands = Option.map .commands machine |> Option.with_default []
   let count = Int.max (List.length file.commands) (List.length commands)
   let command i =
@@ -167,23 +187,20 @@ let rows ru file machine =
         ""
       else
         tr ru " (sent as \{String.join ", " sent})" " (отправлена: \{String.join ", " sent})"
-    let made = List.at i commands
-    let hidden = List.at i file.commands == Some None
-    let known = not hidden && Option.is_some file.answer && Option.is_some machine
     {
       label = tr ru "command \{i + 1}" "команда \{i + 1}"
       file = Option.map ("\{_}\{tries}") said
-      machine = made
-      wrong = known && said != made
+      machine = List.at i commands
+      wrong = List.contains i file.wrong.commands
     }
   let input = Option.map .input machine |> Option.filter (!= "")
   let attempt =
     Option.map (fun text -> row (tr ru "attempt" "попытка") (Some text) None) file.attempt
   List.concat [
-    [{ ...row (tr ru "input" "вход") file.input input; wrong = false }],
+    [row (tr ru "input" "вход") file.input input],
     Option.to_list attempt,
-    [{ ...answers; wrong = answers.wrong && not open }],
-    moments ru file.after (Option.map .after machine),
+    [{ ...row (tr ru "answer" "ответ") answer decided; wrong = file.wrong.answer }],
+    moments ru file.wrong.fields file.after (Option.map .after machine),
     List.map command (List.range 0 count),
   ]
 
@@ -248,4 +265,5 @@ let nothing_said = {
   sent = []
   left_out = []
   differs = false
+  wrong = { answer = false; fields = []; commands = [] }
 }

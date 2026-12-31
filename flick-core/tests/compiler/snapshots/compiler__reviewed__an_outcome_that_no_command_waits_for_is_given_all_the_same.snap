@@ -13,7 +13,7 @@ Rules: never published [Lost]
   counterexample
 ≠ 0. -: - Publishing bytes=1 []
 ≠ 1. CommitConfirmed: accepted Published bytes=1 []
-     now: Rejected { why: "Unhandled" } Writing bytes=0 []
+     now: Rejected { why: "Unhandled" } Writing bytes=0 [] (answer, bytes, phase)
 Changed("the machine")
 Changed("the property")
 Unknown("no spec `Rules` in App.Rules")
