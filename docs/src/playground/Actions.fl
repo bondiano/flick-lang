@@ -193,6 +193,10 @@ foreign from "./machines.ts"
   machines_edited : String ->{IO} Unit "machinesEdited"
     no catch
     arity 1
+  /// Tells it that the next source is of another program.
+  machines_replaced : Unit ->{IO} Unit "machinesReplaced"
+    no catch
+    arity 0
 }
 
 foreign from "./drafts.ts"
@@ -639,6 +643,7 @@ let open_file model path =
   | None -> ()
   | Some file ->
     select_project m.files path
+    machines_replaced ()
     update model (fun m -> {
       ...m
       file = path
@@ -953,6 +958,7 @@ let choose model example =
     }
   )
   use_packages model example.packages
+  machines_replaced ()
   replace model example.source
 
 /// Shows what the code of the diagnostic `key` means, or hides it when it is shown.

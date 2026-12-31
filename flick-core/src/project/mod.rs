@@ -14,7 +14,7 @@ mod inherit;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
-#[cfg(feature = "machines")]
+#[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_drawing;
 #[cfg(feature = "machines")]
 mod machine_source;
@@ -72,8 +72,8 @@ pub use load::{
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
-#[cfg(feature = "machines")]
-pub use machine_drawing::{Drawing, drawings};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_drawing::{Drawing, Drawings, drawings};
 #[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
 #[cfg(feature = "machines")]

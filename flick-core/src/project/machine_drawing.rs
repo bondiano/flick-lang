@@ -4,10 +4,21 @@
 use flick_spec::{Graph, Unsupported};
 use serde::Serialize;
 
-use super::load::Compiled;
+use super::load::{Analysis, Compiled};
 use super::machine_source::{MachineSource, Range};
 use super::machines::{machines, published};
-use crate::source::SourceMap;
+use crate::diagnostics::Severity;
+use crate::source::{FileId, SourceMap};
+
+/// What a view of a file gets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Drawings {
+    /// The program does not check, so nothing is known of its machines.
+    pub errors: bool,
+    /// All its errors are in other files.
+    pub elsewhere: bool,
+    pub machines: Vec<Drawing>,
+}
 
 /// A machine as a view gets it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,9 +47,26 @@ pub struct Unread {
     pub at: Option<Range>,
 }
 
+/// The machines for a view of `file`, which has none when the program does
+/// not have it.
+pub fn drawings(analysis: &Analysis, sources: &SourceMap, file: Option<FileId>) -> Drawings {
+    let errors = analysis.diagnostics.iter();
+    let mut errors = errors.filter(|d| d.severity == Severity::Error).peekable();
+    let viewed = file.and_then(|file| analysis.by_file(file));
+    Drawings {
+        machines: viewed.map_or_else(Vec::new, |viewed| {
+            of_module(&analysis.compilation.modules, sources, &viewed.name)
+        }),
+        errors: errors.peek().is_some(),
+        elsewhere: errors.peek().is_some()
+            && viewed.is_some()
+            && errors.all(|d| d.span.map(|span| span.file) != file),
+    }
+}
+
 /// The machines of `module` with all they have, then those of the modules it
 /// imports as their interfaces tell of them.
-pub fn drawings(modules: &[Compiled], sources: &SourceMap, module: &str) -> Vec<Drawing> {
+fn of_module(modules: &[Compiled], sources: &SourceMap, module: &str) -> Vec<Drawing> {
     let Some(viewed) = modules.iter().find(|m| m.name == module) else {
         return Vec::new();
     };

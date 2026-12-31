@@ -20,6 +20,7 @@ export type Reveal = (source: string, start: Place, end: Place) => void;
 
 interface Update {
   readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "resized";
+  readonly file: string;
   readonly text: string;
   readonly reply: string;
   readonly at: Place;
@@ -28,7 +29,7 @@ interface Update {
 
 type Viewport = typeof start;
 
-const nothing: Omit<Update, "about"> = { text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
+const nothing: Omit<Update, "about"> = { file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
 
 /** How far a pointer goes before a press is a drag. */
 const DRAG = 4;
@@ -70,9 +71,9 @@ export class Host {
     signal.addEventListener("abort", () => observer.disconnect());
   }
 
-  /** The editor has another text. */
-  text(text: string): void {
-    this.#tell({ ...nothing, about: "text", text });
+  /** The editor has another text of `file`, or another file. */
+  text(file: string, text: string): void {
+    this.#tell({ ...nothing, about: "text", file, text });
   }
 
   /** What the compiler answers about `text`, as JSON. */
@@ -84,8 +85,9 @@ export class Host {
     this.#tell({ ...nothing, about: "failed", text, reply: why });
   }
 
-  cursor(at: Place): void {
-    this.#tell({ ...nothing, about: "cursor", at });
+  /** Where the cursor of the editor is in `text`. */
+  cursor(text: string, at: Place): void {
+    this.#tell({ ...nothing, about: "cursor", text, at });
   }
 
   /** What is wrong with the text of the editor. */
@@ -163,9 +165,10 @@ export class Host {
   }
 
   #down(event: PointerEvent): void {
+    // a drag by a finger ends without a click
+    if (event.isPrimary) this.#dragged = false;
     const at = this.#at(event);
     if (at === undefined || event.button !== 0) return;
-    if (this.#pointers.size === 0) this.#dragged = false;
     this.#pointers.set(event.pointerId, at);
   }
 
@@ -173,6 +176,11 @@ export class Host {
     const from = this.#pointers.get(event.pointerId);
     const chart = this.#root.querySelector(".fc-chart");
     if (from === undefined || chart === null) return;
+    if (event.buttons === 0) {
+      // the button was let go outside the page
+      this.#pointers.delete(event.pointerId);
+      return;
+    }
     const box = chart.getBoundingClientRect();
     const to = { x: event.clientX - box.left, y: event.clientY - box.top };
     const right = to.x - from.x;

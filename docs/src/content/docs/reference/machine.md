@@ -555,10 +555,10 @@ for and, for each state it applies to, where it leads.
 | see only what a state or a rule touches | **Neighbours** |
 
 The list beside the chart, or below it in a narrow pane, holds all the rules in
-words. An edit makes the chart pale until the next answer. If the source has
-errors, the last chart without them stays, and a line above it says so. A
-machine that the file imports is drawn too, but has no place in the source to
-go to.
+words. An edit makes the chart pale until the next answer. If this file or
+another one of the project has errors, the last chart without them stays, and a
+line above it says so. A machine that the file imports is drawn too, but has no
+place in the source to go to.
 
 ## Not in the block
 

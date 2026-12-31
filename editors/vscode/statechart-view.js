@@ -77,12 +77,22 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     post({ about: "problems", problems: found });
   }
 
+  function cursor() {
+    const editor = vscode.window.visibleTextEditors.find((one) => one.document === document);
+    if (editor) post({ about: "cursor", at: place(editor.selection.active) });
+  }
+
   function refresh() {
     cancel();
-    if (!panel || !ready || !document) return;
-    post({ about: "text", text: document.getText() });
+    // the server knows no unsaved text of a closed file, so its picture stays
+    if (!panel || !ready || !document || document.isClosed) return;
+    const text = document.getText();
+    post({ about: "text", file: document.uri.toString(), text });
     const client = getClient();
-    if (!client) return;
+    if (!client) {
+      post({ about: "failed", text, why: "the Flick language server is not running" });
+      return;
+    }
     const asked = document;
     timer = setTimeout(() => void query(client, asked), REFRESH_DELAY_MS);
   }
@@ -96,13 +106,16 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       refresh();
       problems();
     }
-    post({ about: "cursor", at: place(editor.selection.active) });
+    cursor();
   }
 
   async function reveal({ source, start, end }) {
-    const shown = document;
-    if (!shown || shown.isClosed || shown.getText() !== source) return;
-    const selection = new vscode.Range(start.line, start.character, end.line, end.character);
+    if (!document) return;
+    // a closed file is opened again, where what was not saved is gone
+    const shown = document.isClosed ? await vscode.workspace.openTextDocument(document.uri) : document;
+    const same = shown.getText() === source;
+    if (!same && shown === document) return;
+    const selection = same ? new vscode.Range(start.line, start.character, end.line, end.character) : undefined;
     const editor = vscode.window.visibleTextEditors.find((one) => one.document === shown);
     await vscode.window.showTextDocument(shown, {
       viewColumn: editor?.viewColumn ?? vscode.ViewColumn.One,
@@ -116,6 +129,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       ready = true;
       refresh();
       problems();
+      cursor();
     } else if (message?.about === "reveal") {
       reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
     }
@@ -147,12 +161,18 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist")] },
     );
+    const files = vscode.workspace.createFileSystemWatcher("**/*.fl");
     listeners = [
+      files,
+      // one that no editor has open may be changed by another program
+      files.onDidChange(refresh),
+      files.onDidCreate(refresh),
+      files.onDidDelete(refresh),
       panel.webview.onDidReceiveMessage(received),
       panel.onDidDispose(closed),
       vscode.window.onDidChangeActiveTextEditor(follow),
       vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
-        if (textEditor.document === document) post({ about: "cursor", at: place(textEditor.selection.active) });
+        if (textEditor.document === document) cursor();
       }),
       vscode.workspace.onDidChangeTextDocument(({ document: changed, contentChanges }) => {
         // another file may hold a machine that this one draws

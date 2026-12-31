@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::mem;
 use std::path::PathBuf;
 
-use flick_core::diagnostics::Severity;
 use flick_core::project::{self, ModuleCache};
 use serde_json::{Value, json};
 
@@ -39,16 +38,13 @@ pub(super) fn draw(caches: &mut Caches, request: Request) -> Drawn {
         cache.keep_ir(true);
     }
     let snapshot = analyze(&request.docs, &request.path, caches);
-    let viewed = (snapshot.file(&request.path)).and_then(|file| snapshot.analysis.by_file(file));
-    let modules = &snapshot.analysis.compilation.modules;
-    let machines = viewed.map_or_else(Vec::new, |module| {
-        project::drawings(modules, &snapshot.sources, &module.name)
-    });
-    let mut diagnostics = snapshot.analysis.diagnostics.iter();
-    let errors = diagnostics.any(|d| d.severity == Severity::Error);
+    let viewed = snapshot.file(&request.path);
+    let drawings = project::drawings(&snapshot.analysis, &snapshot.sources, viewed);
+    let mut result = json!(drawings);
+    result["version"] = json!(request.version);
     Drawn {
         id: request.id,
-        result: json!({ "version": request.version, "errors": errors, "machines": machines }),
+        result,
     }
 }
 

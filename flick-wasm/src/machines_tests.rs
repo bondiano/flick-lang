@@ -44,6 +44,7 @@ fn machines(session: &mut Session, text: &str) -> Value {
     let errors = found.as_array().expect("a list").iter();
     let errors = errors.filter(|d| d["severity"] == "error").count();
     assert_eq!(reply["errors"], errors > 0, "{found}");
+    assert_eq!(reply["elsewhere"], false, "{found}");
     reply["machines"].clone()
 }
 

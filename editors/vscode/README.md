@@ -59,5 +59,9 @@ ln -s "$PWD/editors/vscode" ~/.vscode/extensions/flick
 pnpm install --frozen-lockfile   # the language client
 ```
 
-Restart VS Code. To package: `node editors/vscode/scripts/package.mjs`, which
+Restart VS Code. The page of the statechart is a Flick program. Build it with
+`node editors/vscode/scripts/bundle.mjs --page`, after `pnpm -C runtime build`
+and with `FLICK_BIN` set to a `flick` of this checkout or one on `PATH`.
+
+To package: `node editors/vscode/scripts/package.mjs`, which needs the same,
 bundles `dist/extension.js`, runs the pinned `vsce` and checks the archive.

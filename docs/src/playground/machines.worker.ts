@@ -17,6 +17,6 @@ onmessage = async ({ data }: MessageEvent<Request>) => {
     session.update(data.source);
     postMessage({ id: data.id, result: session.machines() } satisfies Reply);
   } catch (error) {
-    postMessage({ error: error instanceof Error ? (error.stack ?? error.message) : String(error) } satisfies Reply);
+    postMessage({ error: error instanceof Error ? error.message : String(error) } satisfies Reply);
   }
 };

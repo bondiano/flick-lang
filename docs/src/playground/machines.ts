@@ -6,6 +6,8 @@ import { machines } from "./compiler.ts";
 import { onCursor, showRange } from "./editor.ts";
 
 let opening: Promise<Host> | undefined;
+/** How many programs the editor has opened: the one it has now is that many. */
+let opened = 0;
 
 const place = (source: string, offset: number): Place => {
   const before = source.slice(0, offset);
@@ -23,7 +25,7 @@ const open = async (): Promise<Host> => {
   const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
     showRange(source, offset(source, start), offset(source, end));
   });
-  onCursor((source, at) => host.cursor(place(source, at)));
+  onCursor((source, at) => host.cursor(source, place(source, at)));
   return host;
 };
 
@@ -38,7 +40,7 @@ export const drawMachines = async (source: string, diagnostics: ReadonlyArray<Di
     if (opening === pending) opening = undefined;
     throw error;
   }
-  host.text(source);
+  host.text(String(opened), source);
   host.problems(diagnostics.filter((one) => one.start >= 0).map((one) => ({
     start: place(source, one.start),
     end: place(source, one.end),
@@ -54,5 +56,11 @@ export const drawMachines = async (source: string, diagnostics: ReadonlyArray<Di
 
 /** Tells an open view that the editor has another text. */
 export const machinesEdited = (source: string): void => {
-  void opening?.then((host) => host.text(source), () => undefined);
+  const file = String(opened);
+  void opening?.then((host) => host.text(file, source), () => undefined);
+};
+
+/** The text that comes next is another program, not an edit of this one. */
+export const machinesReplaced = (): void => {
+  opened += 1;
 };

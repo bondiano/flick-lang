@@ -117,9 +117,9 @@ type alias Drawing = {
   unsupported : Option Unread
 } deriving Schema
 
-/// `errors` tells a text that does not check, whose machines nobody knows,
-/// from one that declares none.
-type alias Reply = { errors : Bool; machines : List Drawing }
+/// `errors` tells a program that does not check, whose machines nobody knows,
+/// from one that declares none, and `elsewhere` that this file has no error.
+type alias Reply = { errors : Bool; elsewhere : Bool; machines : List Drawing }
   deriving Schema
 
 /// The one version of a graph that this view reads.
@@ -291,6 +291,7 @@ reply_json : PureCodec Json Reply
 let reply_json =
   codec Reply.schema {
     errors = field "errors" Codec.bool
+    elsewhere = field "elsewhere" Codec.bool
     machines = field "machines" (Codec.list drawing_json)
   }
   |> ignore_extra_fields

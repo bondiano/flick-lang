@@ -33,13 +33,15 @@ const file = (path, text, languageId = "flick") => ({
 
 const harness = (editor) => {
   const events = Object.fromEntries(
-    ["active", "selection", "changed", "diagnostics", "message", "disposed"].map((name) => [name, emitter()]),
+    ["active", "selection", "changed", "diagnostics", "message", "disposed", "files"].map((name) => [name, emitter()]),
   );
   const posted = [];
   const requests = [];
   const shown = [];
   const told = [];
   const panels = [];
+  const disk = new Map();
+  let running = true;
   let diagnostics = [];
   const vscode = {
     ViewColumn: { One: 1, Beside: -2 },
@@ -82,7 +84,16 @@ const harness = (editor) => {
         return panel;
       },
     },
-    workspace: { onDidChangeTextDocument: events.changed.event },
+    workspace: {
+      onDidChangeTextDocument: events.changed.event,
+      openTextDocument: async (at) => disk.get(at.toString()),
+      createFileSystemWatcher: () => ({
+        onDidChange: events.files.event,
+        onDidCreate: events.files.event,
+        onDidDelete: events.files.event,
+        dispose() {},
+      }),
+    },
   };
   const client = {
     code2ProtocolConverter: { asTextDocumentIdentifier: (document) => ({ uri: document.uri.toString() }) },
@@ -91,7 +102,7 @@ const harness = (editor) => {
   };
   const errors = [];
   const view = createStatechartView(vscode, {
-    getClient: () => client,
+    getClient: () => (running ? client : undefined),
     logError: (text) => errors.push(text),
     extensionUri: uri("/extension"),
   });
@@ -102,7 +113,7 @@ const harness = (editor) => {
     assert.equal(requests.length, count);
     return requests[count - 1];
   };
-  return { view, vscode, events, posted, about, asked, requests, shown, told, panels, errors, setDiagnostics: (all) => { diagnostics = all; } };
+  return { view, vscode, events, posted, about, asked, requests, shown, told, panels, errors, disk, stop: () => { running = false; }, setDiagnostics: (all) => { diagnostics = all; } };
 };
 
 test("the panel asks for the machines of its file and hands over the answer with the text it is about", async () => {
@@ -112,6 +123,7 @@ test("the panel asks for the machines of its file and hands over the answer with
   assert.equal(h.panels[0].title, "Statechart: Order.fl");
   assert.equal(h.posted.length, 0, "the page is not there yet");
   h.events.message.fire({ about: "ready" });
+  assert.deepEqual(h.posted.map((one) => one.about), ["text", "problems", "cursor"], "the page learns where the cursor is");
   assert.equal(h.about("text")[0].text, "machine Order {}");
   const request = await h.asked(1);
   assert.equal(request.method, "flick/machines");
@@ -159,9 +171,11 @@ test("the panel follows the active Flick file and keeps it when the focus goes e
   h.events.active.fire(undefined);
   h.events.active.fire(file("/work/notes.md", "", "markdown"));
   assert.equal(h.panels[0].title, "Statechart: Order.fl");
+  h.vscode.window.visibleTextEditors = [first, second];
   h.events.active.fire(second);
   assert.equal(h.panels[0].title, "Statechart: Upload.fl");
-  assert.equal(h.about("text").at(-1).text, "upload");
+  const files = h.about("text").map((one) => [one.file, one.text]);
+  assert.deepEqual(files, [["file:///work/Order.fl", "order"], ["file:///work/Upload.fl", "upload"]]);
   // the cursor of the file that is not drawn is nothing to the page
   const before = h.about("cursor").length;
   h.events.selection.fire({ textEditor: first });
@@ -183,6 +197,36 @@ test("a picked item shows its place only in the text it was drawn from", async (
   assert.equal(h.shown[0].document, editor.document);
   assert.equal(h.shown[0].preserveFocus, true);
   assert.deepEqual(h.shown[0].selection.at, [3, 2, 3, 9]);
+});
+
+test("a file whose tab is closed keeps its picture, and a picked item opens it again", async () => {
+  const editor = file("/work/Order.fl", "text");
+  const h = harness(editor);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  editor.document.isClosed = true;
+  h.vscode.window.visibleTextEditors = [];
+  h.events.files.fire(uri("/work/Other.fl"));
+  assert.equal(h.about("text").length, 1);
+  const at = { start: { line: 3, character: 2 }, end: { line: 3, character: 9 } };
+  for (const text of ["text", "another text on the disk"]) {
+    h.disk.set("file:///work/Order.fl", file("/work/Order.fl", text).document);
+    h.events.message.fire({ about: "reveal", source: "text", ...at });
+    await sleep(0);
+  }
+  assert.deepEqual(h.shown.map((one) => one.selection?.at), [[3, 2, 3, 9], undefined]);
+});
+
+test("another program may change a file, and a server that is not there is told", async () => {
+  const h = harness(file("/work/Order.fl", "text"));
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  await h.asked(1);
+  h.events.files.fire(uri("/work/Other.fl"));
+  await h.asked(2);
+  h.stop();
+  h.view.connectionChanged();
+  assert.match(h.about("failed").at(-1).why, /not running/);
 });
 
 test("problems of the file reach the page, and an old server is named", async () => {
@@ -209,7 +253,7 @@ test("closing the panel leaves nothing behind, and no file opens none", async ()
   const request = await h.asked(1);
   h.view.dispose();
   assert.equal(request.token.cancelled, true);
-  for (const name of ["active", "selection", "changed", "diagnostics", "message"]) assert.equal(h.events[name].size, 0, name);
+  for (const name of ["active", "selection", "changed", "diagnostics", "message", "files"]) assert.equal(h.events[name].size, 0, name);
 
   const empty = harness(undefined);
   empty.view.show();

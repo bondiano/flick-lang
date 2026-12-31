@@ -88,7 +88,6 @@ fn the_machines_of_a_file_follow_its_edits() {
     );
     assert_eq!(door["source"], Value::Null);
     assert!(!door.to_string().contains("Worn"), "{door}");
-    let _ = shop;
 
     // an edit that is not saved, with a wide character before the machine
     let mut change = |version: i32, text: &str| {
@@ -103,7 +102,7 @@ fn the_machines_of_a_file_follow_its_edits() {
     let broken = change(3, &LAMP.replace("-> On", "-> Onn"));
     assert_eq!(
         broken,
-        json!({ "version": 3, "errors": true, "machines": [] })
+        json!({ "version": 3, "errors": true, "elsewhere": false, "machines": [] })
     );
     let renamed = change(4, &LAMP.replace("Off", "Dark"));
     assert_eq!(renamed["machines"][0]["graph"]["start"], "Dark");
@@ -113,4 +112,17 @@ fn the_machines_of_a_file_follow_its_edits() {
     let gone = change(5, before);
     assert_eq!(gone["errors"], false);
     assert_eq!(gone["machines"].as_array().map(Vec::len), Some(1), "{gone}");
+
+    // a file that this one does not import has the only error
+    fs::write(
+        app.join("src/App/Other.fl"),
+        "module App.Other exposing (x)\n\nx : Int\nlet x = \"no\"\n",
+    )
+    .expect("a file");
+    let other = change(6, LAMP);
+    assert_eq!(
+        other,
+        json!({ "version": 6, "errors": true, "elsewhere": true, "machines": [] })
+    );
+    let _ = shop;
 }

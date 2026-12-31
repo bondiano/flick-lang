@@ -42,14 +42,18 @@ type alias Problem = { start : Place; end : Place; message : String }
 
 type alias Model = {
   ru : Bool
+  /// What tells the file in the editor from another one.
+  file : String
   /// The text in the editor.
   current : String
   /// The text that the machines are of.
   text : String
   machines : List Drawing
   status : Status
-  /// The text in the editor does not check.
+  /// The program in the editor does not check.
   errors : Bool
+  /// The errors are all in other files than this one.
+  elsewhere : Bool
   chosen : String
   picked : Picked
   query : String
@@ -57,23 +61,28 @@ type alias Model = {
   /// Only what is next to the picked state or rule.
   near : Bool
   problems : List Problem
+  /// Where the cursor is in a text that the compiler has not answered about.
+  cursor : Option { text : String; at : Place }
   chart : Option Chart
 }
 
 first : Bool -> Model
 let first ru = {
   ru
+  file = ""
   current = ""
   text = ""
   machines = []
   status = Waiting
   errors = false
+  elsewhere = false
   chosen = ""
   picked = Nobody
   query = ""
   folded = []
   near = false
   problems = []
+  cursor = None
   chart = None
 }
 
@@ -127,9 +136,11 @@ let settle m =
     | same -> same
   redraw { ...m; picked; folded = List.filter known m.folded }
 
-/// The editor has another text. The picture stays until the compiler answers.
-edited : String -> Model -> Model
-let edited current m = { ...m; current }
+/// The editor has another text. The picture stays until the compiler answers,
+/// unless it is of another file.
+edited : String -> String -> Model -> Model
+let edited file current m =
+  if file == m.file then { ...m; current } else { ...first m.ru; file; current; near = m.near }
 
 /// The answer of the compiler about `text`, which the editor may not have any
 /// more: then a later answer comes.
@@ -142,7 +153,7 @@ let answer text reply m =
     | Err why -> { ...m; status = Broken why }
     | Ok reply ->
       if reply.errors then
-        { ...m; status = Answered; errors = true }
+        { ...m; status = Answered; errors = true; elsewhere = reply.elsewhere }
       else
         let known = List.any (fun one -> key one == m.chosen) reply.machines
         let chosen =
@@ -150,16 +161,21 @@ let answer text reply m =
             m.chosen
           else
             List.head reply.machines |> Option.map key |> Option.with_default ""
-        settle {
-          ...m
-          text
-          machines = reply.machines
-          status = Answered
-          errors = false
-          chosen
-          picked = if known then m.picked else Nobody
-          folded = if known then m.folded else []
-        }
+        let drawn =
+          settle {
+            ...m
+            text
+            machines = reply.machines
+            status = Answered
+            errors = false
+            elsewhere = false
+            chosen
+            picked = if known then m.picked else Nobody
+            folded = if known then m.folded else []
+          }
+        match m.cursor with
+        | Some cursor -> at_cursor cursor.text cursor.at drawn
+        | None -> drawn
 
 choose : String -> Model -> Model
 let choose chosen m = redraw { ...m; chosen; picked = Nobody; folded = [] }
@@ -226,16 +242,18 @@ let places m =
   )
   | None -> ([], [])
 
-/// The cursor of the editor is at `place`: what is there is picked.
-at_cursor : Place -> Model -> Model
-let at_cursor place m =
-  if stale m then
-    m
+/// The cursor of the editor is at `place` of `text`: what is there is picked,
+/// at once or when the picture is of that text.
+at_cursor : String -> Place -> Model -> Model
+let at_cursor text place m =
+  if stale m || text != m.text then
+    { ...m; cursor = Some { text; at = place } }
   else
     let (rules, states) = places m
+    let seen = { ...m; cursor = None }
     match at rules states place with
-    | Nobody -> m
-    | picked -> if picked == m.picked then m else pick picked m
+    | Nobody -> seen
+    | picked -> if picked == m.picked then seen else pick picked seen
 
 /// Where the picked state or rule is in the text of the editor.
 place_of : Model -> Picked -> Option Range
@@ -273,14 +291,14 @@ let line_before old new line =
 problem_at : Model -> List (Picked, String)
 let problem_at m =
   let (rules, states) = places m
-  let old = String.split "\n" m.text
-  let new = String.split "\n" m.current
+  let lines text = String.split "\n" (String.replace_all "\r\n" "\n" text)
+  let old = lines m.text
+  let new = lines m.current
   List.filter_map
     (fun one ->
       let line = line_before old new one.start.line
       let there =
-        String.split "\n" m.text
-        |> List.at line
+        List.at line old
         |> Option.map String.length
         |> Option.with_default 0
       // the end of a line is in the rule that the line has

@@ -29,6 +29,7 @@ type alias Handle = { host : Host; port : Site.Port Model }
 /// `about` is `text`, `answer`, `failed`, `cursor`, `problems` or `resized`.
 type alias Update = {
   about : String
+  file : String
   text : String
   reply : String
   at : Place
@@ -183,14 +184,17 @@ let key handle picked name =
 serve : Handle ->{IO, Async} Unit
 let rec serve handle =
   let one = next handle.host
+  let picked () = (Site.snapshot handle.port).picked
+  let before = picked ()
   match one.about with
-  | "text" -> update handle (Model.edited one.text)
-  | "answer" -> relaid handle (Model.answer one.text (Graph.read one.reply))
+  | "text" -> update handle (Model.edited one.file one.text)
+  | "answer" ->
+    relaid handle (Model.answer one.text (Graph.read one.reply))
+    if picked () != before then uncover handle
   | "failed" -> update handle (Model.answer one.text (Err one.reply))
   | "problems" -> update handle (Model.problems one.problems)
   | "cursor" ->
-    let before = (Site.snapshot handle.port).picked
-    relaid_when_near handle (Model.at_cursor one.at)
-    if (Site.snapshot handle.port).picked != before then uncover handle
+    relaid_when_near handle (Model.at_cursor one.text one.at)
+    if picked () != before then uncover handle
   | _ -> fit_now handle
   serve handle

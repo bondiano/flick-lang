@@ -57,7 +57,7 @@ let chooser handle m =
           { name = "aria-label"; value = tr m.ru "Machine" "Автомат" },
         ]
         [Node.on_input (Act.set_machine handle)]
-        (List.map (fun one -> Ui.to_node (option one)) all))
+        (List.map (fun one -> Ui.to_node (Ui.keyed (Model.key one) (option one))) all))
 
 toolbar : Handle -> Model -> Ui
 let toolbar handle m =
@@ -90,37 +90,37 @@ let say class_name text =
 notice : Model -> Ui
 let notice m =
   let ru = m.ru
+  let wrong english russian = say "fc-notice is-wrong" (tr ru english russian)
   match (m.status, m.machines == [], m.errors) with
   | (Broken why, _, _) ->
-    say
-      "fc-notice is-wrong"
-      (tr ru "The machines could not be read: \{why}" "Не удалось прочитать автоматы: \{why}")
+    wrong "The machines could not be read: \{why}" "Не удалось прочитать автоматы: \{why}"
   | (Waiting, _, _) -> say "fc-notice" (tr ru "Reading the machines…" "Чтение автоматов…")
   | (Answered, true, true) ->
-    say
-      "fc-notice is-wrong"
-      (tr
-        ru
+    if m.elsewhere then
+      wrong
+        "Another file of the project has errors: fix them to see the machines."
+        "Ошибки в другом файле проекта: исправьте их, чтобы увидеть автоматы."
+    else
+      wrong
         "The source has errors: fix them to see its machines."
-        "В коде есть ошибки: исправьте их, чтобы увидеть автоматы.")
+        "В коде есть ошибки: исправьте их, чтобы увидеть автоматы."
   | (Answered, true, false) ->
     say "fc-notice" (tr ru "This file has no state machine." "В этом файле нет автомата.")
   | (Answered, false, true) ->
-    say
-      "fc-notice is-wrong"
-      (tr
-        ru
+    if m.elsewhere then
+      wrong
+        "Another file of the project has errors. This is the last chart without them."
+        "Ошибки в другом файле проекта. Показана последняя схема без них."
+    else
+      wrong
         "The source has errors. This is the last chart without them."
-        "В коде есть ошибки. Показана последняя схема без них.")
+        "В коде есть ошибки. Показана последняя схема без них."
   | (Answered, false, false) ->
     drawing_problem m
     |> Option.map (fun what ->
-      say
-        "fc-notice is-wrong"
-        (tr
-          ru
-          "No tool can describe this machine whole: \{what}"
-          "Автомат нельзя описать полностью: \{what}")
+      wrong
+        "No tool can describe this machine whole: \{what}"
+        "Автомат нельзя описать полностью: \{what}"
     )
     |> Option.with_default (say "fc-notice is-quiet" "")
 

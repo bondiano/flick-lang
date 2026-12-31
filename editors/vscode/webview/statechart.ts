@@ -4,7 +4,7 @@ import { openStatechart, type Place, type Problem } from "../../../docs/src/stat
 import "./statechart.css";
 
 type Message =
-  | { readonly about: "text"; readonly text: string }
+  | { readonly about: "text"; readonly file: string; readonly text: string }
   | { readonly about: "answer"; readonly text: string; readonly reply: string }
   | { readonly about: "failed"; readonly text: string; readonly why: string }
   | { readonly about: "cursor"; readonly at: Place }
@@ -19,16 +19,20 @@ const host = openStatechart(root, document.documentElement.lang === "ru", (sourc
   editor.postMessage({ about: "reveal", source, start, end });
 });
 
+/** The last text that came: the extension sends the cursor after it. */
+let text = "";
+
 addEventListener("message", ({ data }: MessageEvent<Message>) => {
   switch (data.about) {
     case "text":
-      return host.text(data.text);
+      text = data.text;
+      return host.text(data.file, text);
     case "answer":
       return host.answer(data.text, data.reply);
     case "failed":
       return host.failed(data.text, data.why);
     case "cursor":
-      return host.cursor(data.at);
+      return host.cursor(text, data.at);
     case "problems":
       return host.problems(data.problems);
   }

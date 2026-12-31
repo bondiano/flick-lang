@@ -6,23 +6,24 @@ use serde_json::json;
 use wasm_bindgen::prelude::*;
 
 use crate::Session;
-use crate::session_support::{has_errors, path};
+use crate::session_support::path;
 
 #[wasm_bindgen]
 impl Session {
-    /// The machines of the text analysed last: `{ "errors", "machines" }`,
-    /// each machine with the graph and the digest that `flick inspect --emit
-    /// machine` writes for it. A text with errors has no machines, and
-    /// `errors` tells it from one that declares none.
+    /// The machines of the text analysed last: `{ "errors", "elsewhere",
+    /// "machines" }`, each machine with the graph and the digest that `flick
+    /// inspect --emit machine` writes for it. A program with errors has no
+    /// machines, and `errors` tells it from one that declares none.
     pub fn machines(&self) -> String {
         let emitted = self.emitted_mut();
-        let modules = &emitted.analysis.compilation.modules;
-        let viewed = modules.iter().find(|m| m.path == path());
-        let machines = viewed.map_or_else(Vec::new, |module| {
-            project::drawings(modules, &emitted.sources, &module.name)
-        });
-        json!({ "errors": has_errors(&emitted.analysis.diagnostics), "machines": machines })
-            .to_string()
+        let mut modules = emitted.analysis.modules.iter();
+        let viewed = modules.find(|m| m.path == path()).map(|m| m.file);
+        json!(project::drawings(
+            &emitted.analysis,
+            &emitted.sources,
+            viewed
+        ))
+        .to_string()
     }
 }
 

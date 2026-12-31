@@ -217,7 +217,7 @@ const instance = (channel: Slot): Worker => {
       dispatch(slot, worker);
     }
   };
-  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message));
+  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message || "Its worker could not be loaded"));
   worker.onmessageerror = () => fail(slot, worker, new Error("The compiler returned an unreadable message"));
   return worker;
 };

@@ -13,7 +13,7 @@ drawn : Model
 let drawn = told Fixture.text Fixture.answer (Model.first false)
 
 told : String -> String -> Model -> Model
-let told text reply m = Model.edited text m |> Model.answer text (Graph.read reply)
+let told text reply m = Model.edited "Main.fl" text m |> Model.answer text (Graph.read reply)
 
 place : Int -> Int -> Graph.Place
 let place line character = { line; character }
@@ -26,6 +26,15 @@ let wrong text =
   match Graph.read text with
   | Ok _ -> "read"
   | Err why -> why
+
+/// What the picture marks when a rule of `text` gets a wrong end.
+marked : String -> List String
+let marked text =
+  let longer = String.replace_all "wind > 1 -> Shut" "wind > 1 -> Shut emit X" text
+  let problem = { start = place 4 41; end = place 4 42; message = "no `X`" }
+  let shown = told text Fixture.answer (Model.first false)
+  let m = Model.edited "Main.fl" longer shown |> Model.problems [problem]
+  Model.troubles m (AtRule "Open.Ajar+Push")
 
 suite "reading an answer" {
   test "what the view does not know is passed over" {
@@ -70,7 +79,7 @@ suite "the machine that is shown" {
   }
 
   test "a file without machines has no chart" {
-    let empty = told "" "{\"errors\":false,\"machines\":[]}" drawn
+    let empty = told "" (Fixture.reply []) drawn
     expect (Option.is_none empty.chart) |> to.equal true
     expect (Model.stale empty) |> to.equal false
   }
@@ -78,7 +87,7 @@ suite "the machine that is shown" {
 
 suite "an edit" {
   test "makes the picture old until the answer about that text" {
-    let edited = Model.edited "// edited" drawn
+    let edited = Model.edited "Main.fl" "// edited" drawn
     expect (Model.stale edited) |> to.equal true
     // an answer that comes late is about another text
     let late = Model.answer Fixture.text (Graph.read Fixture.renamed) edited
@@ -88,15 +97,37 @@ suite "an edit" {
   }
 
   test "an old picture shows no place" {
-    let edited = Model.edited "// edited" drawn
+    let edited = Model.edited "Main.fl" "// edited" drawn
     Test.check (Test.equal None (Model.place_of edited (InState "Shut")))
-    Test.check (Test.equal Nobody (Model.at_cursor (place 4 10) edited).picked)
+    Test.check (Test.equal Nobody (Model.at_cursor "// edited" (place 4 10) edited).picked)
   }
 
   test "an error keeps the last chart and says so" {
-    let failing = told "// edited" "{\"errors\":true,\"machines\":[]}" drawn
+    let failing = told "// edited" Fixture.failing drawn
     expect (Model.stale failing) |> to.equal true
     Test.check (Test.equal ["Open", "Open.Ajar", "Shut"] (cards failing))
+  }
+
+  test "another file starts anew, also when it has errors" {
+    let other = Model.edited "Other.fl" "// other" drawn
+    Test.check (Test.equal [] (cards other))
+    let failing = Model.answer "// other" (Graph.read Fixture.failing) other
+    Test.check (Test.equal [] (cards failing))
+    expect (failing.status == Answered && failing.errors) |> to.equal true
+  }
+
+  test "a cursor in a text without an answer picks when the answer comes" {
+    // the editor tells of the cursor before it tells of the edit
+    let early = Model.at_cursor "// edited" (place 4 20) drawn
+    Test.check (Test.equal Nobody early.picked)
+    let edited = Model.edited "Main.fl" "// edited" early
+    Test.check (Test.equal Nobody edited.picked)
+    let after = Model.answer "// edited" (Graph.read Fixture.answer) edited
+    Test.check (Test.equal (AtRule "Open.Ajar+Push") after.picked)
+    // and once: what the reader picks then stays
+    let picked = Model.pick (InState "Shut") after
+    let again = Model.answer "// edited" (Graph.read Fixture.answer) picked
+    Test.check (Test.equal (InState "Shut") again.picked)
   }
 
   test "a picked state that has another name now is not picked" {
@@ -109,15 +140,20 @@ suite "an edit" {
   test "a problem stays with its rule when lines are added above it" {
     let below = String.join "\n" ["// one", "// two", String.replace_all "wind" "rain" Fixture.text]
     let problem = { start = place 6 19; end = place 6 23; message = "no `rain`" }
-    let m = Model.edited below drawn |> Model.problems [problem]
+    let m = Model.edited "Main.fl" below drawn |> Model.problems [problem]
     Test.check (Test.equal ["no `rain`"] (Model.troubles m (AtRule "Open.Ajar+Push")))
     Test.check (Test.equal [] (Model.troubles m (AtRule "Open+Knock")))
+  }
+
+  test "a problem after the end of a rule is of that rule, whatever ends a line" {
+    Test.check (Test.equal ["no `X`"] (marked Fixture.text))
+    Test.check (Test.equal ["no `X`"] (marked (String.replace_all "\n" "\r\n" Fixture.text)))
   }
 }
 
 suite "picking" {
   test "the cursor picks the rule it is in, else the innermost state" {
-    let picked line character = (Model.at_cursor (place line character) drawn).picked
+    let picked line character = (Model.at_cursor Fixture.text (place line character) drawn).picked
     Test.check (Test.equal (AtRule "Open.Ajar+Push") (picked 4 20))
     Test.check (Test.equal (InState "Open.Ajar") (picked 3 5))
     Test.check (Test.equal Nobody (picked 9 0))

@@ -105,6 +105,55 @@ test("an edit redraws the chart, and an error keeps the last one", async ({ page
   await expect(chart(page).locator("svg")).toHaveCount(0);
 });
 
+test("a new line keeps the picked rule, and another program starts anew", async ({ page }) => {
+  await open(page);
+  await page.locator(".cm-line", { hasText: "on AwaitingPayment + Pay" }).click();
+  await page.keyboard.press("End");
+  await expect.poll(() => picked(page)).toBe("fc-r-AwaitingPayment+Pay");
+  await page.keyboard.press("Enter");
+  await expect(chart(page).locator(".fc")).toHaveClass(/is-stale/);
+  await expect(chart(page).locator(".fc")).not.toHaveClass(/is-stale/, { timeout: 30_000 });
+  expect(await picked(page)).toBe("fc-r-AwaitingPayment+Pay");
+
+  await page.getByRole("button", { name: "Examples" }).click();
+  await page.getByRole("button", { name: "Hello", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Machine", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Examples" }).click();
+  await page.getByRole("button", { name: "An order state machine", exact: true }).click();
+  await page.getByRole("button", { name: "Machine", exact: true }).click();
+  await expect(state(page, "AwaitingPayment")).toBeVisible({ timeout: 30_000 });
+  expect(await picked(page)).toBe("");
+});
+
+test("a drag by a finger or out of the view leaves no trace", async ({ page }) => {
+  await open(page);
+  const moved = await page.evaluate(() => {
+    const root = document.getElementById("fp-machines")!;
+    const stage = root.querySelector(".fc-chart")!;
+    const box = stage.getBoundingClientRect();
+    const tell = (target: Element, name: string, x: number, type: string, buttons: number) =>
+      target.dispatchEvent(new PointerEvent(name, {
+        bubbles: true, isPrimary: true, pointerId: 1, pointerType: type, button: 0, buttons,
+        clientX: box.left + x, clientY: box.top + 40,
+      }));
+    const at = () => root.style.getPropertyValue("--fc-x");
+    const start = at();
+    // the button is let go where the page does not see it
+    tell(stage, "pointerdown", 40, "mouse", 1);
+    tell(stage, "pointermove", 90, "mouse", 0);
+    const after = at();
+    const near = [...root.querySelectorAll("button")].find((one) => one.textContent === "Neighbours")!;
+    tell(stage, "pointerdown", 40, "touch", 1);
+    tell(stage, "pointermove", 90, "touch", 1);
+    tell(stage, "pointerup", 90, "touch", 0);
+    tell(near, "pointerdown", 0, "touch", 1);
+    near.click();
+    return { stays: start === after };
+  });
+  expect(moved.stays).toBe(true);
+  await expect(chart(page).getByRole("button", { name: "Neighbours" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("only the answer about the last text is drawn", async ({ page }) => {
   await open(page);
   for (const name of ["One", "Two", "Three", "Four", "Last"]) {
@@ -180,7 +229,7 @@ test("the panel of VS Code shows the same rule at the same place", async ({ page
   await openPanel(panel);
   await expect.poll(async () => (await sent(panel)).map((one) => one.about)).toEqual(["ready"]);
   await panel.evaluate(([source, reply]) => {
-    postMessage({ about: "text", text: source });
+    postMessage({ about: "text", file: "Order.fl", text: source });
     postMessage({ about: "answer", text: source, reply });
   }, [source, reply]);
   await panel.locator('[id="fc-r-Paid+Ship"]').click();
@@ -194,7 +243,7 @@ test("the panel of VS Code shows the same rule at the same place", async ({ page
   await panel.evaluate((line) => postMessage({ about: "cursor", at: { line, character: 5 } }), source.split("\n").findIndex((one) => one.includes("on Paid + Cancel")));
   await expect(panel.locator('[id="fc-r-Paid+Cancel"]')).toHaveClass(/is-picked/);
   // an edit marks the picture as old until the next answer
-  await panel.evaluate(() => postMessage({ about: "text", text: "another" }));
+  await panel.evaluate(() => postMessage({ about: "text", file: "Order.fl", text: "another" }));
   await expect(panel.locator(".fc")).toHaveClass(/is-stale/);
   await panel.close();
 });
@@ -210,7 +259,7 @@ const large = (groups: number, each: number): { reply: string; states: number; r
     id: `${name}+E${far}`, state: name, channel: "event", input: `E${far}`, target: { enter: inner[(i + far) % inner.length] },
   })));
   const graph = { version: 1, name: "Large", states, events: [{ name: "E1" }, { name: "E7" }], rules };
-  return { reply: JSON.stringify({ errors: false, machines: [{ module: "Main", name: "Large$machine", graph }] }), states: states.length, rules: rules.length };
+  return { reply: JSON.stringify({ errors: false, elsewhere: false, machines: [{ module: "Main", name: "Large$machine", graph }] }), states: states.length, rules: rules.length };
 };
 
 test("a large chart is drawn and answers the reader", async ({ page }, info) => {
@@ -224,7 +273,7 @@ test("a large chart is drawn and answers the reader", async ({ page }, info) => 
       return Math.round(performance.now() - start);
     };
     const all = (selector: string) => document.querySelectorAll(selector);
-    postMessage({ about: "text", text: "" });
+    postMessage({ about: "text", file: "Large.fl", text: "" });
     postMessage({ about: "answer", text: "", reply });
     const drawn = await until(() => all("svg .fc-card").length > 0);
     all("svg .fc-label").item(300).dispatchEvent(new MouseEvent("click", { bubbles: true }));

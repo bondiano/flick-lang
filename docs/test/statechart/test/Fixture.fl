@@ -1,6 +1,6 @@
 /// An answer of the compiler about a file with two machines and one that it
 /// imports, and the file's text.
-module Fixture exposing (answer, imported, renamed, text)
+module Fixture exposing (answer, failing, renamed, reply, text)
 
 text : String
 let text =
@@ -65,10 +65,15 @@ let lamp =
   "{\"module\":\"Main\",\"name\":\"Lamp$machine\",\"unsupported\":{\"what\":\"a call of `wire`\"}}"
 
 reply : List String -> String
-let reply machines = "{\"errors\":false,\"machines\":[\{String.join "," machines}]}"
+let reply machines =
+  "{\"errors\":false,\"elsewhere\":false,\"machines\":[\{String.join "," machines}]}"
 
 answer : String
 let answer = reply [door "Shut", lamp, imported]
+
+/// A program that does not check.
+failing : String
+let failing = String.replace_all "\"errors\":false" "\"errors\":true" (reply [])
 
 /// The same file with one state named otherwise and without the second machine.
 renamed : String
