@@ -208,7 +208,7 @@ impl Query<Files> for Blind {
         })
     }
 
-    fn fingerprint(value: &i64) -> Fingerprint {
+    fn fingerprint(value: &i64) -> Option<Fingerprint> {
         Number::fingerprint(value)
     }
 }

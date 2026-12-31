@@ -55,8 +55,8 @@ impl Query<Files> for Text {
         Ok(reads.context.0.get(key).cloned())
     }
 
-    fn fingerprint(value: &Self::Value) -> Fingerprint {
-        Fingerprint::of_parts(value.iter().map(String::as_bytes))
+    fn fingerprint(value: &Self::Value) -> Option<Fingerprint> {
+        Some(Fingerprint::of_parts(value.iter().map(String::as_bytes)))
     }
 }
 
@@ -76,15 +76,15 @@ impl Query<Files> for Words {
             .collect())
     }
 
-    fn fingerprint(value: &Self::Value) -> Fingerprint {
-        Fingerprint::of_parts(value.iter().map(String::as_bytes))
+    fn fingerprint(value: &Self::Value) -> Option<Fingerprint> {
+        Some(Fingerprint::of_parts(value.iter().map(String::as_bytes)))
     }
 
     fn encode(value: &Self::Value) -> Option<Vec<u8>> {
         Some(value.join(" ").into_bytes())
     }
 
-    fn decode(bytes: &[u8]) -> Option<Self::Value> {
+    fn decode(_: &Files, _: &str, bytes: &[u8]) -> Option<Self::Value> {
         let text = str::from_utf8(bytes).ok()?;
         Some(text.split_whitespace().map(str::to_owned).collect())
     }
@@ -110,15 +110,15 @@ impl Query<Files> for Number {
         }
     }
 
-    fn fingerprint(value: &i64) -> Fingerprint {
-        Fingerprint::of(&value.to_le_bytes())
+    fn fingerprint(value: &i64) -> Option<Fingerprint> {
+        Some(Fingerprint::of(&value.to_le_bytes()))
     }
 
     fn encode(value: &i64) -> Option<Vec<u8>> {
         Some(value.to_le_bytes().to_vec())
     }
 
-    fn decode(bytes: &[u8]) -> Option<i64> {
+    fn decode(_: &Files, _: &str, bytes: &[u8]) -> Option<i64> {
         bytes.try_into().ok().map(i64::from_le_bytes)
     }
 }
@@ -135,8 +135,8 @@ impl Query<Files> for Odd {
         Ok(*reads.get::<Number>(key)? % 2 != 0)
     }
 
-    fn fingerprint(value: &bool) -> Fingerprint {
-        Fingerprint::of(&[u8::from(*value)])
+    fn fingerprint(value: &bool) -> Option<Fingerprint> {
+        Some(Fingerprint::of(&[u8::from(*value)]))
     }
 }
 
@@ -159,8 +159,8 @@ impl Query<Files> for Label {
         ))
     }
 
-    fn fingerprint(value: &String) -> Fingerprint {
-        Fingerprint::of(value.as_bytes())
+    fn fingerprint(value: &String) -> Option<Fingerprint> {
+        Some(Fingerprint::of(value.as_bytes()))
     }
 }
 

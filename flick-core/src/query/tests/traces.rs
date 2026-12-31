@@ -143,8 +143,8 @@ fn a_query_wants_the_fingerprint_of_a_read_without_its_value() {
         fn run(reads: &Reads<'_, Files>, _: &str) -> Result<bool, Stopped> {
             Ok(reads.fingerprint::<Number>("a")? == reads.fingerprint::<Number>("b")?)
         }
-        fn fingerprint(value: &bool) -> Fingerprint {
-            Fingerprint::of(&[u8::from(*value)])
+        fn fingerprint(value: &bool) -> Option<Fingerprint> {
+            Some(Fingerprint::of(&[u8::from(*value)]))
         }
     }
     let files = Files::of(&[("a", "1"), ("b", "1")]);
@@ -250,7 +250,7 @@ mod saved {
                 let words = reads.get::<Words>(key)?;
                 Ok(words[0].parse::<i64>().expect("a number") + 1)
             }
-            fn fingerprint(value: &i64) -> Fingerprint {
+            fn fingerprint(value: &i64) -> Option<Fingerprint> {
                 Number::fingerprint(value)
             }
         }
@@ -291,8 +291,8 @@ mod saved {
                 thread_local!(static NOW: Cell<usize> = const { Cell::new(0) });
                 Ok(NOW.replace(NOW.get() + 1) / 2)
             }
-            fn fingerprint(value: &usize) -> Fingerprint {
-                Fingerprint::of(&value.to_le_bytes())
+            fn fingerprint(value: &usize) -> Option<Fingerprint> {
+                Some(Fingerprint::of(&value.to_le_bytes()))
             }
         }
         struct Dated;
@@ -304,7 +304,7 @@ mod saved {
                 reads.get::<Words>(key)?;
                 reads.get::<Clock>("").map(|now| *now)
             }
-            fn fingerprint(value: &usize) -> Fingerprint {
+            fn fingerprint(value: &usize) -> Option<Fingerprint> {
                 Clock::fingerprint(value)
             }
         }

@@ -18,14 +18,14 @@ struct Provider<C: ?Sized> {
     kind: Kind,
     inline: bool,
     run: fn(&Reads<'_, C>, &str, bool) -> Result<Made, Stopped>,
-    decode: fn(&[u8]) -> Option<Value>,
+    decode: fn(&C, &str, &[u8]) -> Option<Value>,
 }
 
 /// What a provider gave: the value, its fingerprint and, for a run that
 /// saves, its bytes.
 struct Made {
     value: Value,
-    fingerprint: Fingerprint,
+    fingerprint: Option<Fingerprint>,
     bytes: Option<Vec<u8>>,
 }
 
@@ -53,7 +53,9 @@ impl<C: ?Sized> Providers<C> {
                     value: Arc::new(value),
                 })
             },
-            decode: |bytes| Q::decode(bytes).map(|value| Arc::new(value) as Value),
+            decode: |context, key, bytes| {
+                Q::decode(context, key, bytes).map(|value| Arc::new(value) as Value)
+            },
         });
         self
     }
@@ -234,7 +236,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                 });
             let value = value.filter(|_| same).or_else(|| {
                 let kept = answer.kept.as_ref().filter(|_| same && want)?;
-                (provider.decode)(&self.load(kept)?)
+                (provider.decode)(within.context, key, &self.load(kept)?)
             });
             if same && (!want || value.is_some()) {
                 let mut state = self.graph.lock();
@@ -258,6 +260,8 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         };
         let made = (provider.run)(&own, key, self.values.is_some())?;
         let volatile = own.volatile.get();
+        let seen = own.seen.into_inner();
+        let fingerprint = (made.fingerprint).unwrap_or_else(|| self.of_reads(provider, key, &seen));
         let kept = made.bytes.filter(|_| !volatile).and_then(|bytes| {
             if provider.inline {
                 return Some(Kept::Inline(bytes.into()));
@@ -265,7 +269,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             self.values?.save(&bytes).map(Kept::Stored)
         });
         let changed = match &before {
-            Some(answer) if answer.fingerprint == made.fingerprint => answer.changed,
+            Some(answer) if answer.fingerprint == fingerprint => answer.changed,
             _ => {
                 debug_assert!(
                     !same,
@@ -280,8 +284,8 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         let node = &mut state.nodes[id as usize];
         node.value = Some(Arc::clone(&made.value));
         node.answer = Some(Answer {
-            fingerprint: made.fingerprint,
-            reads: own.seen.into_inner().into(),
+            fingerprint,
+            reads: seen.into(),
             kept,
             verified: revision,
             changed,
@@ -290,10 +294,22 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             idle: 0,
         });
         Ok(Current {
-            fingerprint: made.fingerprint,
+            fingerprint,
             value: Some(made.value),
             volatile,
         })
+    }
+
+    /// The fingerprint of an answer that stands for all its reads.
+    fn of_reads(&self, provider: &Provider<C>, key: &str, seen: &[Read]) -> Fingerprint {
+        let version = provider.version.to_le_bytes();
+        let state = self.graph.lock();
+        let own = [provider.name.as_bytes(), &version, key.as_bytes()];
+        Fingerprint::of_parts(own.into_iter().chain(seen.iter().flat_map(|read| {
+            let node = &state.nodes[read.node as usize];
+            let kind = &state.kinds[usize::from(node.kind)].0;
+            [kind.as_bytes(), node.key.as_bytes(), &read.fingerprint.0]
+        })))
     }
 
     fn load(&self, kept: &Kept) -> Option<Vec<u8>> {

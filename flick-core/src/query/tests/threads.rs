@@ -43,8 +43,8 @@ impl Query<Watched> for Held {
         Ok(format!("{before} {after}"))
     }
 
-    fn fingerprint(value: &String) -> Fingerprint {
-        Fingerprint::of(value.as_bytes())
+    fn fingerprint(value: &String) -> Option<Fingerprint> {
+        Some(Fingerprint::of(value.as_bytes()))
     }
 }
 
@@ -60,8 +60,8 @@ impl Query<Watched> for Source {
         Ok(reads.context.files.0.get(key).cloned().unwrap_or_default())
     }
 
-    fn fingerprint(value: &String) -> Fingerprint {
-        Fingerprint::of(value.as_bytes())
+    fn fingerprint(value: &String) -> Option<Fingerprint> {
+        Some(Fingerprint::of(value.as_bytes()))
     }
 }
 

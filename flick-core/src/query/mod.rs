@@ -51,15 +51,17 @@ pub(crate) trait Query<C: ?Sized>: 'static {
 
     fn run(reads: &Reads<'_, C>, key: &str) -> Result<Self::Value, Stopped>;
 
-    /// What tells two answers apart for those that read them.
-    fn fingerprint(value: &Self::Value) -> Fingerprint;
+    /// What tells two answers apart for those that read them. `None` takes the
+    /// reads for it: of an answer that nothing but queries with fingerprints
+    /// of their own look into, and that costs more to hash than to pass on.
+    fn fingerprint(value: &Self::Value) -> Option<Fingerprint>;
 
     /// The value for a later process; `None` for one computed again there.
     fn encode(_value: &Self::Value) -> Option<Vec<u8>> {
         None
     }
 
-    fn decode(_bytes: &[u8]) -> Option<Self::Value> {
+    fn decode(_context: &C, _key: &str, _bytes: &[u8]) -> Option<Self::Value> {
         None
     }
 }
