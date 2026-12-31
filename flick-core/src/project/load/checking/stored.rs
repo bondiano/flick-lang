@@ -19,7 +19,7 @@ use crate::query::{Fingerprint, Values};
 /// values of its answers.
 /// The core gives and takes bytes, and does no I/O itself.
 pub struct ModuleStore {
-    /// The compiler and its std, as the host identifies them.
+    /// The compiler, as the host identifies it.
     pub salt: String,
     /// What was last saved under a name, if anything: a graph, or what the
     /// texts of a project say of their modules.

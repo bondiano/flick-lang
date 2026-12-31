@@ -69,6 +69,42 @@ fn an_analysis_of_an_older_text_is_never_an_answer() {
     assert_ne!(revision(&[snapshot]), with_buffer);
 }
 
+/// The importer keeps its check while the text above what it uses grows by
+/// characters of two UTF-16 units; its error and its uses stay in place.
+#[test]
+fn a_kept_check_points_to_the_current_text_of_others() {
+    let (mut session, low, high) = project_of("kept", LOW);
+    let text = "module App.High exposing (high)\n\nimport App.Low exposing (low)\n\nhigh : Int\nlet high = [\"𝄞\", missing, low]\n";
+    session.buffer(&high, Some(text));
+    let line = text.lines().nth(5).expect("a definition");
+    let at = |word: &str| {
+        let before = &line[..line.find(word).expect("in the line")];
+        u32::try_from(before.encode_utf16().count()).expect("small")
+    };
+    let errors = |session: &mut Session| -> Vec<_> {
+        let snapshot = session.snapshot(&high, &GOING).expect("an analysis");
+        (session.reported(&snapshot).into_iter())
+            .filter_map(|d| {
+                let span = d.span?;
+                let file = snapshot.sources.get(span.file);
+                Some((d.code.to_string(), file.utf16_position(span.start)))
+            })
+            .collect()
+    };
+    let found = definition(&mut session, &high, 5, at("low"));
+    assert_eq!(found["range"]["start"]["line"], 2);
+    let before = errors(&mut session);
+    assert!(
+        before.contains(&("FLICK-T001".to_owned(), (5, at("missing")))),
+        "{before:?}"
+    );
+
+    session.buffer(&low, Some(&LOW.replace("low : Int", "/// 𝄞\nlow : Int")));
+    let found = definition(&mut session, &high, 5, at("low"));
+    assert_eq!(found["range"]["start"]["line"], 3);
+    assert_eq!(errors(&mut session), before);
+}
+
 #[test]
 fn a_dead_analysis_thread_is_replaced() {
     let (mut session, low, high) = project_of("crash", LOW);

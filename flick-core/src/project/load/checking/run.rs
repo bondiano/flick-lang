@@ -69,28 +69,16 @@ impl Loader<'_> {
             None => engine,
         };
         let engine = engine.as_ref();
-        let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
-        for level in &levels {
-            if said.iter().any(|d| d.severity == Severity::Error) {
-                known.failed.store(true, Ordering::Relaxed);
+        let Some(found) = self.found_all(&checking, engine, &levels, &mut said) else {
+            (self.diagnostics, self.lowered) = (said, None);
+            if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
+                cache.graph = graph;
             }
-            // most answers stand after an edit, and a look at them costs less
-            // than the threads for it
-            let standing: Vec<Option<Found>> = (level.iter())
-                .map(|&i| checking.standing(engine?, i))
-                .collect();
-            let rest: Vec<usize> = (level.iter().zip(&standing))
-                .filter(|(_, standing)| standing.is_none())
-                .map(|(&i, _)| i)
-                .collect();
-            let mut worked = parallel(&rest, |i| checking.found(engine, i)).into_iter();
-            for (&i, standing) in level.iter().zip(standing) {
-                let mut answer = (standing.or_else(|| worked.next())).expect("one for each module");
-                known.keep(i, &answer);
-                self.report(i, &mut answer.diagnostics, &mut said);
-                found[i] = Some(answer);
-            }
-        }
+            return Resolved {
+                exported: vec![None; self.modules.len()],
+                entry: Vec::new(),
+            };
+        };
         let interfaces = Interfaces {
             checking: &checking,
             engine,
@@ -133,6 +121,44 @@ impl Loader<'_> {
             cache.graph = graph;
         }
         Resolved { exported, entry }
+    }
+
+    /// What the check of each module found, a level after another; none when
+    /// the run is to stop. Adds what is wrong to `said`.
+    fn found_all<'a>(
+        &self,
+        checking: &Checking<'a>,
+        engine: Option<&Engine<'_, Checking<'a>>>,
+        levels: &[Vec<usize>],
+        said: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<Option<Found>>> {
+        let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
+        for level in levels {
+            if said.iter().any(|d| d.severity == Severity::Error) {
+                checking.known.failed.store(true, Ordering::Relaxed);
+            }
+            // most answers stand after an edit, and a look at them costs less
+            // than the threads for it
+            let standing: Vec<Option<Found>> = (level.iter())
+                .map(|&i| checking.standing(engine?, i))
+                .collect();
+            let rest: Vec<usize> = (level.iter().zip(&standing))
+                .filter(|(_, standing)| standing.is_none())
+                .map(|(&i, _)| i)
+                .collect();
+            let worked = parallel(&rest, |i| checking.found(engine, i));
+            let mut worked = worked
+                .into_iter()
+                .collect::<Option<Vec<Found>>>()?
+                .into_iter();
+            for (&i, standing) in level.iter().zip(standing) {
+                let mut answer = (standing.or_else(|| worked.next())).expect("one for each module");
+                checking.known.keep(i, &answer);
+                self.report(i, &mut answer.diagnostics, said);
+                found[i] = Some(answer);
+            }
+        }
+        Some(found)
     }
 
     fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
@@ -194,6 +220,7 @@ impl Loader<'_> {
             known,
             precompiled: &self.precompiled,
             cache: self.cache.as_deref(),
+            stop: (self.cache.as_deref()).and_then(|cache| cache.stop.as_deref()),
             privates: &self.privates,
             repl_private_access: &self.repl_private_access,
         }
@@ -284,17 +311,12 @@ impl Interfaces<'_, '_> {
         Some(self.checking.placed_export(read(name)?, &read))
     }
 
-    /// What each module that is `wanted` exports.
+    /// What each module that is `wanted` exports. The checks left the answers
+    /// in memory, so this is no work for threads.
     fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<Arc<Interface>>> {
-        let modules = self.checking.modules;
-        let wanted: Vec<usize> = (0..modules.len())
-            .filter(|&i| wanted(&modules[i]))
-            .collect();
-        let mut exported = vec![None; modules.len()];
-        for (&i, interface) in wanted.iter().zip(parallel(&wanted, |i| self.at(i))) {
-            exported[i] = interface;
-        }
-        exported
+        (self.checking.modules.iter().enumerate())
+            .map(|(i, module)| wanted(module).then(|| self.at(i)).flatten())
+            .collect()
     }
 
     /// What module `i` exports, also one whose name another module has.
@@ -332,28 +354,33 @@ impl Interfaces<'_, '_> {
     }
 }
 
-/// No request of a check is cancelled, and the levels hold no circle.
+/// No request after the checks is cancelled, and the levels hold no circle.
 const UNSTOPPED: &str = "an answer about a module";
 
 impl Checking<'_> {
     /// What the run needs of module `i`, from the graph of `engine` or
-    /// checked here.
-    fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Found {
+    /// checked here; none once the run is to stop.
+    fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Option<Found> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return None;
+        }
         let loaded = &self.modules[i];
         let Some(engine) = engine else {
             let viewed = self.known.viewed.contains(&loaded.name);
             let output = Arc::new(self.module(loaded, &Plain(self)));
-            return Found {
+            return Some(Found {
                 diagnostics: output.reported(),
                 body: output
                     .lowering
                     .then(|| Arc::new(Body::of(loaded.file, &output))),
                 private: viewed.then(|| Arc::new(private_view(&output))),
                 whole: Some(output),
-            };
+            });
         };
-        self.asked(&engine.ask(self, None), loaded)
-            .expect(UNSTOPPED)
+        match self.asked(&engine.ask(self, self.stop), loaded) {
+            Err(Stopped::Cancelled) => None,
+            found => Some(found.expect(UNSTOPPED)),
+        }
     }
 
     /// What the run needs of module `i` when an earlier one found all of it
@@ -364,7 +391,8 @@ impl Checking<'_> {
         if self.stores() && (self.lowers(loaded) || self.wants_whole()) {
             return None;
         }
-        self.asked(&engine.ask(self, None).standing(), loaded).ok()
+        self.asked(&engine.ask(self, self.stop).standing(), loaded)
+            .ok()
     }
 
     /// Whether the run needs all that the check of each module gave.

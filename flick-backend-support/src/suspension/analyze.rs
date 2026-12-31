@@ -15,9 +15,8 @@ use super::graph::{
     propagate_handler_envs,
 };
 use super::liveness::{
-    PerformWrapper, PreorderSite, collect_all_direct_callees, collect_known_closures,
-    collect_preorder_sites, compute_preorder_liveness, detect_perform_wrappers,
-    fingerprint_function,
+    PerformWrapper, PreorderSite, collect_all_direct_callees, collect_preorder_sites,
+    compute_preorder_liveness, detect_perform_wrappers, fingerprint_function,
 };
 use super::{
     DecisionReason, FunctionSummary, IncrementalCache, SiteDecision, SuspensionConfig,
@@ -124,11 +123,6 @@ fn run_analysis(
     let program = &typed.program;
     let perform_wrappers = detect_perform_wrappers(program);
     let cleanup_fns = collect_cleanup_fns(program);
-    let closures_by_fn: BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>> = program
-        .functions
-        .iter()
-        .map(|(&code, func)| (code, collect_known_closures(&func.body)))
-        .collect();
     let sites_by_fn: BTreeMap<CodeId, Vec<PreorderSite<'_>>> = program
         .functions
         .iter()
@@ -142,43 +136,34 @@ fn run_analysis(
 
     let handler_envs = propagate_handler_envs(
         program,
-        &closures_by_fn,
         &sites_by_fn,
         &perform_wrappers,
         &cleanup_fns,
         config,
     );
     let mut summaries = init_summaries(
-        program,
-        &closures_by_fn,
+        &sites_by_fn,
         &perform_wrappers,
         &handler_envs,
         &cleanup_fns,
         hashes,
     );
-    iterate_summaries_fixed_point(program, &closures_by_fn, &perform_wrappers, &mut summaries);
+    iterate_summaries_fixed_point(program, &sites_by_fn, &perform_wrappers, &mut summaries);
 
     let mut decisions = BTreeMap::new();
     let mut candidates = Vec::new();
     typed.suspension_sites.clear();
 
     for (&code, sites) in &sites_by_fn {
-        let closures = &closures_by_fn[&code];
         let live = &live_by_fn[&code];
         let env = handler_envs.get(&code);
         for site in sites {
             let Instruction::Let { value, .. } = site.instr else {
                 continue;
             };
-            let Some((class, reason, maybe_cand)) = classify_operation(
-                code,
-                site,
-                value,
-                closures,
-                &perform_wrappers,
-                env,
-                &summaries,
-            ) else {
+            let Some((class, reason, maybe_cand)) =
+                classify_operation(code, site, value, &perform_wrappers, env, &summaries)
+            else {
                 continue;
             };
             if let Some(cand) = maybe_cand
@@ -231,7 +216,6 @@ fn classify_operation(
     code: CodeId,
     site: &PreorderSite<'_>,
     value: &Operation,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     env: Option<&HandlerEnv>,
     summaries: &BTreeMap<CodeId, FunctionSummary>,
@@ -252,7 +236,7 @@ fn classify_operation(
             env,
         )),
         Operation::Apply { function, .. } => {
-            if let Some(&(callee, ref caps)) = closures.get(function) {
+            if let Some((callee, caps)) = site.closure(*function) {
                 if let Some(wrapper) = perform_wrappers.get(&callee)
                     && caps.is_empty()
                 {

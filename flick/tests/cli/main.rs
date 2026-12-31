@@ -112,6 +112,7 @@ pub mod spec_tlc;
 pub mod spec_trace;
 pub mod spec_watch;
 pub mod std_bindings;
+pub mod std_edits;
 pub mod std_providers;
 pub mod std_resolver;
 pub mod std_trust;

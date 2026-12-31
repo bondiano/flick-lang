@@ -225,7 +225,9 @@ fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)
     let mut saved = Saved::default();
     let mut caches = [ModuleCache::default(), ModuleCache::default()];
     for cache in &mut caches {
-        cache.stale = stale;
+        if stale {
+            cache.shown = Shown::Unrecorded;
+        }
     }
     for (step, edit) in iter::once(None)
         .chain(edits.iter().copied().map(Some))

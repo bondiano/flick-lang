@@ -22,7 +22,7 @@ fn said_in(
 }
 
 fn said_for(
-    host: &Memory,
+    host: &dyn Host,
     roots: &[PathBuf],
     mode: Mode,
     cache: Option<&mut ModuleCache>,

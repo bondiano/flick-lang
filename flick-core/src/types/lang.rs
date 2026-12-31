@@ -233,6 +233,13 @@ impl Table {
         self.items[lang as usize].as_ref()
     }
 
+    /// The values among the lang items that `module` declares.
+    pub fn values_of(&self, module: &str) -> impl Iterator<Item = &str> {
+        (self.items.iter().flatten())
+            .filter(move |item| item.namespace == Namespace::Value && item.module == module)
+            .map(|item| item.name.as_str())
+    }
+
     pub fn get(&self, lang: Lang) -> &Item {
         self.find(lang)
             .unwrap_or_else(|| panic!("no built-in module declares `@lang {}`", lang.name()))

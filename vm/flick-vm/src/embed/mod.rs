@@ -27,6 +27,7 @@ pub use error::{
     CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
     HostCallOutcome, HostTaskId,
 };
+pub use flick_vm_core::{MachineBytes, StorageBytes};
 pub use lease::HostLease;
 #[cfg(feature = "dist-mobile")]
 pub use mobile::{MobileApp, PointerPhase, PointerResult};

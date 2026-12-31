@@ -1,6 +1,7 @@
 //! Read-only debugger snapshots of a suspended bytecode machine.
 
 use flick_core::ir::memory::DebugInfo;
+use flick_core::repl::{PrintOptions, PrintableValue, format_printable};
 
 use flick_vm_core::Heap;
 use flick_vm_core::debug::{
@@ -12,7 +13,7 @@ use flick_vm_core::flat::{
     FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_TAGGED, TagId,
     export_value, word0_kind, word1_aux_id,
 };
-use flick_vm_stdlib::format::render_value;
+use flick_vm_stdlib::format::view_value;
 
 use super::disasm::collect_global_owners;
 use super::disasm_instr::format_instr;
@@ -195,19 +196,28 @@ pub(super) fn value_preview(heap: &FlatHeap, reg: RegVal) -> String {
     if reg.is_uninit() {
         return "<empty>".to_owned();
     }
+    match reg_view(heap, reg) {
+        Some(view) => {
+            let text = format_printable(&view, &PrintOptions::plain());
+            preview(&text, MAX_PREVIEW_CHARS)
+        }
+        None => register_preview(heap, reg),
+    }
+}
+
+/// The [`PrintableValue`] of an occupied register, `None` when it has none.
+pub(super) fn reg_view(heap: &FlatHeap, reg: RegVal) -> Option<PrintableValue> {
     let mut cold = Heap::new();
     let mut out_st = MarshalOutState::default();
-    if let Ok(value) = export_value(heap, &mut cold, reg, &mut out_st) {
-        let rendered = render_value(&cold, &value);
-        let _ = cold.drop_value(value);
-        let _ = cold.finish();
-        if let Ok(text) = rendered {
-            return preview(&text, MAX_PREVIEW_CHARS);
-        }
-    } else {
-        let _ = cold.finish();
-    }
-    register_preview(heap, reg)
+    let view = export_value(heap, &mut cold, reg, &mut out_st)
+        .ok()
+        .and_then(|value| {
+            let view = view_value(&cold, &value);
+            let _ = cold.drop_value(value);
+            view.ok()
+        });
+    let _ = cold.finish();
+    view
 }
 
 fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {

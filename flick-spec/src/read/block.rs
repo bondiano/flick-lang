@@ -50,7 +50,7 @@ impl<'a> Reader<'a> {
         if let Term::Function(id) = function
             && let Code::Lambda(_, _, env) = &mut self.functions[*id].code
         {
-            Rc::make_mut(env).insert(name.to_owned(), function.clone());
+            Rc::make_mut(env).insert(name.to_owned(), Rc::new(function.clone()));
         }
     }
 

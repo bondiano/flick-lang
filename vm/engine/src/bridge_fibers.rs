@@ -381,6 +381,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn swap_fiber_context(&mut self, ctx: &mut FiberContext) {
+        self.stops_waiting(ctx);
         mem::swap(&mut self.current_owner, &mut ctx.current_owner);
         mem::swap(&mut self.current_evidence, &mut ctx.current_evidence);
         mem::swap(&mut self.frames, &mut ctx.frames);
@@ -411,6 +412,7 @@ impl Machine<'_, '_> {
             .expect("scheduled fiber context exists");
         let prev_id = self.active_fiber;
         self.swap_fiber_context(&mut next_ctx);
+        self.starts_waiting(&next_ctx);
         self.parked_fibers.insert(prev_id, next_ctx);
         self.active_fiber = next_id;
         self.quantum = FIBER_QUANTUM;

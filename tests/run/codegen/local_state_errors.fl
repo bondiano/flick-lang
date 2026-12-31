@@ -43,6 +43,23 @@ let total n = mut {
   | Full m -> m * 100 + c.value
 }
 
+run_twice : (Int ->{mut s} Int) -> Int ->{mut s} Int
+let run_twice f n = f n + f n
+
+// A function of the block that handles its errors by name leaves none, so it
+// goes where no error is allowed.
+settled : Int -> Int
+let settled n = mut {
+  let c = counter 0
+  let add = fun m ->
+    c.value = c.value + m
+    try
+      if c.value > 3 then Fail.fail (Full c.value) else c.value
+    with
+    | Full m -> m * 10
+  run_twice add n + c.value
+}
+
 service Count =
   add : Int -> Unit
 
@@ -71,4 +88,6 @@ let main () =
   Platform.stdout_line (show (total 1))
   Platform.stdout_line (show (total 2))
   Platform.stdout_line (show (total 9))
+  Platform.stdout_line (show (settled 1))
+  Platform.stdout_line (show (settled 3))
   Platform.stdout_line (show twice_counted)

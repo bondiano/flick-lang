@@ -35,6 +35,8 @@ struct Checking<'a> {
     known: &'a Known,
     precompiled: &'a Precompiled,
     cache: Option<&'a ModuleCache>,
+    /// Set when nobody waits for the run any more.
+    stop: Option<&'a AtomicBool>,
     /// The plugins that watch names of every module.
     watching: &'a [super::plugins::Watching],
     /// Every name they watch, which the checker collects.
@@ -366,22 +368,6 @@ fn exported(interface: &Interface) -> Interface {
     }
     out.instances.retain(closed::instance_is_closed);
     out
-}
-
-/// `interface` as a cache key compares it: without where its names and those
-/// of the modules in it are declared and their docs, which checking does not
-/// read.
-fn comparable_copy(interface: &Interface) -> Arc<Interface> {
-    fn clear(interface: &mut Interface) {
-        for export in &mut interface.exports {
-            export.at = None;
-        }
-        interface.docs.clear();
-        interface.modules.values_mut().for_each(clear);
-    }
-    let mut copy = interface.clone();
-    clear(&mut copy);
-    Arc::new(copy)
 }
 
 /// The names editors find and rename: those of the module's own text, and

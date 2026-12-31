@@ -369,7 +369,8 @@ fn large_code_is_read_or_refused_soon() {
     assert_eq!(read_with(&arms(40)), None);
     for count in [120, 3000] {
         let why = read_with(&arms(count)).expect("too deep a condition");
-        assert!(why.contains("too many nested steps"), "{why}");
+        let limits = ["too many nested steps", "more code than one reading takes"];
+        assert!(limits.iter().any(|limit| why.contains(limit)), "{why}");
     }
 
     let mut twice = "let toll n0 =\n".to_owned();

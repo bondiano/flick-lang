@@ -241,6 +241,15 @@ jsBufferMake adapter
 jsBufferOfBytes adapter
 jsBufferToBytes adapter
 jsBufferTransfer adapter
+jsSharedAdopt adapter
+jsSharedCompareExchange adapter
+jsSharedFetchAdd adapter
+jsSharedLoad adapter
+jsSharedMake adapter
+jsSharedPost adapter
+jsSharedSize adapter
+jsSharedStore adapter
+jsSharedSwap adapter
 jsErrorMessage adapter
 promiseCallback adapter
 snapshot adapter

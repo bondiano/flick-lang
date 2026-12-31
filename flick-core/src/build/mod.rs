@@ -10,7 +10,7 @@ pub use crate::project::builtins::{
     builtin_modules, builtin_modules_of, keep_builtin_modules,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::project::builtins::{builtin_preflight_of, try_builtin_bundle};
+pub use crate::project::builtins::{builtin_preflight_of, lower_builtins_at, try_builtin_bundle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::project::target_preflight::BuiltinPreflight;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "native-js"))]
@@ -44,7 +44,7 @@ pub use javascript::{
 #[cfg(feature = "native-project")]
 pub use javascript::{
     map_dir as javascript_map_dir, source_path as javascript_source_path,
-    source_path_in as javascript_source_path_in,
+    source_paths as javascript_source_paths,
 };
 pub use no_alloc::{unconfirmed_host_stack, unconfirmed_no_alloc};
 

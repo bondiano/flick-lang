@@ -13,6 +13,9 @@ pub enum BreakTarget {
     Operation { effect: String, op: String },
     /// `:break error`: any raised typed error or defect.
     Error,
+    /// `:break machine Shop.Upload`, each step of the `machine` block of a
+    /// module, or with `refused` at the end only those it refuses.
+    Machine { module: String, refused: bool },
 }
 
 /// How a paused phrase goes on.
@@ -77,7 +80,7 @@ pub fn parse(cmd: &str, rest: &str) -> Option<Result<DebugCommand, String>> {
 }
 
 fn parse_target(rest: &str) -> Result<BreakTarget, String> {
-    const USAGE: &str = "usage: :break <Module.fn> | :break <file.fl>:<line> | :break op <Effect.op> | :break error";
+    const USAGE: &str = "usage: :break <Module.fn> | :break <file.fl>:<line> | :break op <Effect.op> | :break machine <Module> [refused] | :break error";
     if rest == "error" {
         return Ok(BreakTarget::Error);
     }
@@ -98,6 +101,21 @@ fn parse_target(rest: &str) -> Result<BreakTarget, String> {
         return Ok(BreakTarget::Operation {
             effect: effect.to_owned(),
             op: op.to_owned(),
+        });
+    }
+    if let Some(machine) = rest
+        .strip_prefix("machine")
+        .filter(|tail| tail.starts_with(char::is_whitespace))
+    {
+        let words: Vec<&str> = machine.split_whitespace().collect();
+        let (module, refused) = match words.as_slice() {
+            [module] => (*module, false),
+            [module, "refused"] => (*module, true),
+            _ => return Err(USAGE.to_owned()),
+        };
+        return Ok(BreakTarget::Machine {
+            module: module.to_owned(),
+            refused,
         });
     }
     if let Some((file, line)) = rest.rsplit_once(':') {
@@ -150,6 +168,26 @@ mod tests {
             parsed(":break error"),
             Ok(DebugCommand::Break(BreakTarget::Error))
         );
+        for (input, refused) in [
+            (":break machine Shop.Upload", false),
+            (":break machine  Shop.Upload  refused", true),
+        ] {
+            let module = "Shop.Upload".to_owned();
+            assert_eq!(
+                parsed(input),
+                Ok(DebugCommand::Break(BreakTarget::Machine {
+                    module,
+                    refused
+                }))
+            );
+        }
+        assert_eq!(
+            parsed(":break machine"),
+            Ok(DebugCommand::Break(BreakTarget::Function(
+                "machine".to_owned()
+            ))),
+            "a function may have the name"
+        );
         assert_eq!(parsed(":delete 2"), Ok(DebugCommand::Delete(2)));
         assert_eq!(
             parsed(":stack --handlers"),
@@ -178,6 +216,8 @@ mod tests {
             ":break :10",
             ":break foo.fl:0",
             ":break foo.fl:abc",
+            ":break machine Shop.Upload accepted",
+            ":break machine Shop.Upload refused now",
         ] {
             assert!(parsed(bad).is_err(), "expected `{bad}` to be rejected");
         }

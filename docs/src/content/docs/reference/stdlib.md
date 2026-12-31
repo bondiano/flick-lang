@@ -23,7 +23,7 @@ Signatures the specification gives are declared word for word;
 
 [Generated package API](../../api/) lists the public signatures, doc comments and source links from `flick doc --std`.
 
-For `Js.Array`, `Js.Buffer` and `JsError`, see [JavaScript interop](../ffi/).
+For `Js.Array`, `Js.Buffer`, `Js.Shared` and `JsError`, see [JavaScript interop](../ffi/).
 
 ## Language and `std`
 
@@ -289,7 +289,9 @@ returns `Some Bytes.empty`.
 `Bytes.from_list` copies a `List Int` and reports `Err (Bytes.ByteOutOfRange
 index value)` for the first integer outside `0..255`. `Bytes.to_list` makes
 a fresh list. Slices can share private storage, which stays immutable and
-has no public mutable view.
+has no public mutable view. On JS and Go a slice keeps the whole storage in
+memory, however short it is. On the VM a slice of less than half of the
+storage is a copy, so a short slice does not keep a long value.
 
 Use `Bytes.encode_utf8` and `Bytes.decode_utf8` with packed bytes. Decoding
 returns `None` for invalid UTF-8 and preserves a byte order mark. Use

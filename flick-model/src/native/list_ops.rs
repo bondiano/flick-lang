@@ -91,6 +91,22 @@ pub(super) fn filter(args: &[Term], _: &mut String) -> Result<Term, String> {
         }))
 }
 
+pub(super) fn find(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let none = data(prelude("Option", "None", 0), Vec::new());
+    Ok(list(&args[1])?.iter().rev().fold(none, |rest, x| {
+        let found = data(prelude("Option", "Some", 1), vec![x.clone()]);
+        cond(Term::app(args[0].clone(), x.clone()), found, rest)
+    }))
+}
+
+/// The predicate is pure, so nobody sees that it runs twice.
+pub(super) fn partition(args: &[Term], out: &mut String) -> Result<Term, String> {
+    let kept = Term::app(args[0].clone(), Term::Var("x".into()));
+    let dropped = Term::lam("x", cond(kept, Term::bool(false), Term::bool(true)));
+    let dropped = filter(&[dropped, args[1].clone()], out)?;
+    Ok(Term::Tuple([filter(args, out)?, dropped].into()))
+}
+
 pub(super) fn sort_by(args: &[Term], _: &mut String) -> Result<Term, String> {
     let order = &args[0];
     Ok(list(&args[1])?
@@ -179,6 +195,13 @@ pub(super) fn map(args: &[Term], _: &mut String) -> Result<Term, String> {
     let calls = list(&args[1])?
         .iter()
         .map(|x| Term::app(args[0].clone(), x.clone()));
+    Ok(Term::List(calls.collect()))
+}
+
+pub(super) fn map_indexed(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let calls = (0..)
+        .zip(list(&args[1])?.iter())
+        .map(|(i, x)| Term::apps(args[0].clone(), [Term::Lit(Lit::Int(i)), x.clone()]));
     Ok(Term::List(calls.collect()))
 }
 

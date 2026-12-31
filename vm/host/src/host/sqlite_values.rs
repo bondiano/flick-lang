@@ -92,7 +92,7 @@ fn value(heap: &mut Heap, cell: SqlValue) -> Result<Value, Error> {
             heap.construct("Vm.Sqlite.Value.Text", vec![text])
         }
         SqlValue::Blob(bytes) => {
-            let bytes = heap.allocate(Data::Bytes(bytes));
+            let bytes = heap.allocate(Data::Bytes(bytes.into()));
             heap.construct("Vm.Sqlite.Value.Blob", vec![bytes])
         }
     }

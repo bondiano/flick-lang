@@ -543,7 +543,9 @@ first thing its check read that differs now: `source`, `file`, `config`, `mode`
 answers to a name it looked up), `implicit packages`, `plugin inputs`, `plugin
 output`, `module arguments`, `proof inputs`, `observed interface` (of a module
 it does not import) and `import M`, followed by what changed in `M`
-(`import App.Base ← source`). A text that comes back, by an undone edit or
+(`import App.Base ← source`). Of `M` a check reads the values that its text
+names, and types, classes and instances; a change of another value of `M` is no
+reason. A text that comes back, by an undone edit or
 another branch, is taken from the store as well.
 The human report counts them and lists the modules checked again, at most
 twenty; with `--diagnostics json` the event has `module-cache`, each entry a

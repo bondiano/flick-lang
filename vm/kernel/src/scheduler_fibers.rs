@@ -42,6 +42,7 @@ pub fn record_child_fiber_completion<H: SchedulerHost>(
     fid: usize,
     outcome: FiberOutcome<H::Val, H::Cause>,
 ) -> Result<(), Error> {
+    host.s_debug_fiber_ended(fid);
     let Some(rec) = host.s_fiber_table_mut().get_mut(&fid) else {
         return drop_fiber_outcome(host, outcome);
     };

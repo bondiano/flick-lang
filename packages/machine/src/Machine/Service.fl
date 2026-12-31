@@ -130,12 +130,13 @@ let restarted session = { ...session; before = [] }
 effect Wait =
   abort wait : forall a. Unit -> a
 
-/// The calls of one step while it runs.
+/// The calls of one step while it runs. A state and a note hold nothing of the
+/// step, so they can leave it.
 type alias Calls state note = {
-  mut now : state
-  mut before : List state
-  mut again : List state
-  mut notes : List note
+  mut now : state^{}
+  mut before : List state^{}
+  mut again : List state^{}
+  mut notes : List note^{}
 }
 
 /// How a step ended: `result` is `None` when the client waits.
@@ -148,8 +149,8 @@ type alias Ran state note value = {
 /// Runs a step of a client, whose service `ask` answers. The step handles the
 /// errors of the service, so none of them takes away what the calls did.
 run :
-  Session state ->
-  (forall s. Local s (Calls state note) ->{mut s, Wait} value) ->
+  Session state^{} ->
+  (forall s. Local s (Calls state note) ->{mut s, Wait} value^{}) ->
   Ran state note value
 let run session step = mut {
   let calls : Local s (Calls state note) = {
@@ -168,7 +169,7 @@ let run session step = mut {
 /// Answers a call by an operation of a model.
 ask :
   Local s (Calls state note) ->
-  (state -> argument -> (Change state note, Reply (Errors e) value)) ->
+  (state^{} -> argument -> (Change state^{} note^{}, Reply (Errors e) value)) ->
   argument ->{mut s, Wait; e}
   value
 let ask calls operation argument =

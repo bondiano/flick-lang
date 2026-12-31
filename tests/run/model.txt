@@ -42,6 +42,7 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
 codegen/local_access
 codegen/local_loops
@@ -156,6 +157,7 @@ codegen/record_constructor
 codegen/mutual_rec_arity
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 stdlib/effect/mutable_ref
 stdlib/effect/optic_parts

@@ -296,13 +296,33 @@ impl Term {
                 let [yes, no] = [yes.after_unknown(&with), no.after_unknown(&without)];
                 Term::joined(*test, yes, no)
             }
-            (term, _) if term.unknown().is_some() => term,
+            (term @ Term::Unsupported(_), _) => term,
+            (term, used) if term.computes(used) => term,
             (term, Term::If(test, yes, no)) if test.unknown().is_none() => {
                 let [yes, no] = [term.clone().after_unknown(yes), term.after_unknown(no)];
                 Term::choose((**test).clone(), yes, no)
             }
-            (_, used) => (used.unknown().cloned()).map_or(Term::bool(false), Term::Unsupported),
+            (_, Term::Unsupported(why)) => Term::Unsupported(why.clone()),
+            // the first part is computed each time, and the others now and then
+            (term, Term::If(first, ..) | Term::Binary(BinOp::And | BinOp::Or, first, _)) => {
+                match used.children().into_iter().skip(1).find_map(Term::unknown) {
+                    Some(why) => Term::Unsupported(why.clone()),
+                    None => term.after_unknown(first),
+                }
+            }
+            (term, used) => (used.children().into_iter()).fold(term, Term::after_unknown),
         }
+    }
+
+    /// Whether the program computes `part` each time that it computes this.
+    fn computes(&self, part: &Term) -> bool {
+        self == part
+            || match self {
+                Term::If(first, ..) | Term::Binary(BinOp::And | BinOp::Or, first, _) => {
+                    first.computes(part)
+                }
+                _ => (self.children().into_iter()).any(|child| child.computes(part)),
+            }
     }
 
     /// The term with the state or the input it is given.
@@ -438,12 +458,11 @@ fn held(op: BinOp, left: Term, right: Term) -> Term {
 /// `equal`, but for unknown code that the answer does not need: the program
 /// runs it all the same.
 fn compared(op: BinOp, left: Term, right: Term) -> Term {
-    let unknown = left.unknown().or_else(|| right.unknown()).cloned();
-    let term = equal(op, left, right);
-    match unknown {
-        Some(why) if term.unknown().is_none() => Term::Unsupported(why),
-        _ => term,
+    if left.unknown().or_else(|| right.unknown()).is_none() {
+        return equal(op, left, right);
     }
+    let ran = Term::Tuple(vec![left.clone(), right.clone()]);
+    equal(op, left, right).after(&ran)
 }
 
 /// Equality of values, by their parts where those are known.
