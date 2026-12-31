@@ -206,11 +206,7 @@ fn areas_belong_to_their_instance(
 }
 
 /// More turns over a buffer cost no allocation, and more calls no page.
-fn repeats_without_growth(
-    engine: &Engine,
-    module: &Module,
-    profile: &str,
-) -> wasmtime::Result<()> {
+fn repeats_without_growth(engine: &Engine, module: &Module, profile: &str) -> wasmtime::Result<()> {
     let mut guest = Guest::new(engine, module, 4 * PAGE)?;
     for name in ["Loops.typed", "Loops.generic"] {
         let mut cost = |turns| -> wasmtime::Result<i32> {

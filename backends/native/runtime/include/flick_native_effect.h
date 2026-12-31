@@ -117,6 +117,7 @@ int32_t flick_par_fiber_timed_join(void *fiber, double ms, uint64_t *out_bits);
 
 /* Effect.Core / Effect.Errors / Resource combinators. */
 void flick_effect_die(void *msg_utf16);
+void flick_defect_ascii(const char *message);
 void flick_effect_never(void);
 void flick_effect_yield_now(void);
 void flick_effect_sleep_ms(double ms);

@@ -136,6 +136,10 @@ pub(super) const ARRAY_DECLS: &[(&str, &str)] = &[
         "declare ptr @flick_array_load_ptr_retained(ptr nocapture readonly, i32) nounwind willreturn",
     ),
     (
+        "flick_array_load_box",
+        "declare ptr @flick_array_load_box(ptr nocapture readonly, i32) nounwind willreturn",
+    ),
+    (
         "flick_owned_new",
         "declare noalias ptr @flick_owned_new(ptr, i32, i32) nounwind willreturn",
     ),

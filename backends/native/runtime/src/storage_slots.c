@@ -81,7 +81,7 @@ void *flick_par_arena_alloc(void *arena_ptr, uint64_t val_bits, uint32_t val_is_
         pthread_mutex_unlock(&a->mu);
         rel_if_ptr(val_bits, val_is_ptr);
         flick_rc_release(&a->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     if (a->len == a->cap) {
         uint32_t ncap = a->cap == 0u ? 8u : a->cap * 2u;
@@ -114,7 +114,7 @@ uint64_t flick_par_arena_get(void *val_handle) {
     if (a->closed != 0 || vh->index >= a->len) {
         pthread_mutex_unlock(&a->mu);
         flick_rc_release(&vh->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     uint64_t bits = a->slots[vh->index].bits;
     ret_if_ptr(bits, a->slots[vh->index].is_ptr);

@@ -1,7 +1,7 @@
 //! Static `@no_alloc` verification (`FLICK-T145`) over emitted LLVM IR call graphs.
 //!
 //! Confirms that every function marked `@no_alloc` (and every function or export
-//! adapter it reaches) neither invokes any allocating runtime primitive, nor
+//! adapter it reaches) calls no runtime function that may allocate, nor
 //! calls a host import, nor performs an indirect closure call whose target could
 //! allocate, anchoring diagnostics to the exact source expression in the body.
 
@@ -15,79 +15,13 @@ use super::no_alloc_span::locate_failure_span;
 use super::tail_trampoline::FnSig;
 use super::{CodegenError, ExportedSymbol};
 
-const ALLOCATING_SYMBOLS: &[&str] = &[
-    "flick_rc_alloc",
-    "flick_rc_reuse",
-    "flick_array_new",
-    "flick_array_clone",
-    "flick_array_concat",
-    "flick_array_tail_slice",
-    "flick_array_push_bytes",
-    "flick_owned_new",
-    "flick_owned_slice_view",
-    "flick_owned_to_list",
-    "flick_bytes_new",
-    "flick_bytes_alloc_uninit",
-    "flick_bytes_slice",
-    "flick_bytes_encode_utf8",
-    "flick_bytes_decode_utf8",
-    "flick_bytes_to_list",
-    "flick_bytes_from_list",
-    "flick_utf16_from_units",
-    "flick_utf16_from_ascii",
-    "flick_utf16_concat",
-    "flick_utf16_slice",
-    "flick_utf16_slice_i32",
-    "flick_utf16_from_i64",
-    "flick_utf16_from_u64",
-    "flick_cps_frame_alloc",
-    "flick_scope_open",
-    "flick_scope_arena_alloc",
-    "flick_hamt_empty",
-    "flick_hamt_empty_raw",
-    "flick_hamt_insert",
-    "flick_hamt_insert_raw",
-    "flick_hamt_remove",
-    "flick_hamt_remove_raw",
-    "flick_hamt_begin_transient",
-    "flick_hamt_insert_transient",
-    "flick_hamt_insert_transient_raw",
-    "flick_hamt_remove_transient",
-    "flick_hamt_remove_transient_raw",
-    "flick_hamt_freeze",
-    "flick_trie_empty",
-    "flick_trie_insert",
-    "flick_trie_insert_raw",
-    "flick_trie_remove",
-    "flick_trie_begin_transient",
-    "flick_trie_insert_transient",
-    "flick_trie_insert_transient_raw",
-    "flick_trie_remove_transient",
-    "flick_trie_remove_transient_raw",
-    "flick_trie_freeze",
-    "flick_hashring_make",
-    "flick_hashring_add",
-    "flick_hashring_add_raw",
-    "flick_hashring_remove",
-    "flick_hashring_begin_transient",
-    "flick_hashring_add_transient",
-    "flick_hashring_add_transient_raw",
-    "flick_hashring_remove_transient",
-    "flick_hashring_remove_transient_raw",
-    "flick_hashring_freeze",
-    "flick_bump_arena_create",
-    "flick_bump_arena_alloc",
-    "flick_bump_arena_alloc_raw",
-    "flick_bump_arena_utf16_from_units",
-    "flick_bump_arena_utf16_from_ascii",
-    "flick_bump_arena_utf16_concat",
-    "flick_bump_arena_utf16_slice_i32",
-    "flick_bump_arena_utf16_from_i64",
-    "flick_bump_arena_bytes_new",
-    "flick_bump_arena_array_new",
-    "flick_utf16_promote_rc",
-    "flick_bytes_promote_rc",
-];
+/// The functions of the runtime that allocate nothing. What is not on the list
+/// may allocate, so a new function of the runtime is refused until it is there.
+const NO_ALLOC: &str = include_str!("../../runtime/no_alloc.txt");
+
+fn allocates_nothing(symbol: &str) -> bool {
+    symbol.starts_with("llvm.") || NO_ALLOC.lines().any(|line| line == symbol)
+}
 
 #[derive(Default)]
 struct CallInfo {
@@ -289,13 +223,6 @@ fn find_allocation_path(
             });
         }
         for callee in &info.direct {
-            if ALLOCATING_SYMBOLS.contains(&callee.as_str()) {
-                return Some(FailurePath {
-                    kind: FailureKind::Alloc,
-                    first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
-                    message: format_chain(&parent, llvm_to_flick, &node, "allocates memory"),
-                });
-            }
             if host_imports.contains(callee) {
                 return Some(FailurePath {
                     kind: FailureKind::HostImport,
@@ -306,6 +233,13 @@ fn find_allocation_path(
                         &node,
                         "calls a host function, which may allocate",
                     ),
+                });
+            }
+            if !graph.contains_key(callee) && !allocates_nothing(callee) {
+                return Some(FailurePath {
+                    kind: FailureKind::Alloc,
+                    first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
+                    message: format_chain(&parent, llvm_to_flick, &node, "allocates memory"),
                 });
             }
             if visited.insert(callee.clone()) {
