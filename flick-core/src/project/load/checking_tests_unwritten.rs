@@ -91,9 +91,12 @@ fn the_modules_that_unnamed_values_mention_are_read() {
 fn programs(dir: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(dir).expect("a directory of tests");
     (entries.map(|entry| entry.expect("an entry").path()))
-        .flat_map(|path| match path.is_dir() {
-            true => programs(&path),
-            false => vec![path],
+        .flat_map(|path| {
+            if path.is_dir() {
+                programs(&path)
+            } else {
+                vec![path]
+            }
         })
         .filter(|path| path.extension().is_some_and(|extension| extension == "fl"))
         .collect()

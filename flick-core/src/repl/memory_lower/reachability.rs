@@ -14,6 +14,8 @@ use crate::iface::{Interface, support};
 use crate::ir::{Expr, ExprKind, IrType, Item, ItemKind, Module, Pat};
 use crate::project::Compiled;
 use crate::types;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::world::{PerWorld, current_world, enter_world};
 
 use super::edges::push_template_edges;
 
@@ -150,7 +152,7 @@ fn cached_iface_edges(
     by_name: &HashMap<&str, usize>,
     interfaces: &[Interface],
 ) -> &'static [usize] {
-    static CACHE: OnceLock<Vec<OnceLock<Vec<usize>>>> = OnceLock::new();
+    static CACHE: PerWorld<Vec<OnceLock<Vec<usize>>>> = PerWorld::new();
     let slots = CACHE.get_or_init(|| (0..sources.len()).map(|_| OnceLock::new()).collect());
     slots[idx]
         .get_or_init(|| {
@@ -172,7 +174,7 @@ fn cached_iface_edges(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn cached_decl_edges_slot(len: usize, idx: usize) -> &'static OnceLock<Vec<usize>> {
-    static CACHE: OnceLock<Vec<OnceLock<Vec<usize>>>> = OnceLock::new();
+    static CACHE: PerWorld<Vec<OnceLock<Vec<usize>>>> = PerWorld::new();
     &CACHE.get_or_init(|| (0..len).map(|_| OnceLock::new()).collect())[idx]
 }
 
@@ -225,10 +227,12 @@ fn reachable_builtins_parallel(
             .collect();
         let workers = uncached.len().clamp(1, 8);
         if workers > 1 {
+            let world = current_world();
             thread::scope(|scope| {
                 for w in 0..workers {
                     let slice = &uncached;
                     let _ = thread::Builder::new().spawn_scoped(scope, move || {
+                        enter_world(world);
                         for &idx in slice.iter().skip(w).step_by(workers) {
                             if let Some(builtin) = build::builtin_module_at(idx, false) {
                                 let _ = &*builtin.declarations;

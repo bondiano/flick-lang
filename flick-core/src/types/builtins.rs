@@ -153,7 +153,7 @@ fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
 /// what a full check of each module against the ones before it says, on the
 /// available cores: a full check finds the same interfaces
 /// (`interface_only_builtins_match_full_check`).
-#[cfg(not(slim))]
+#[cfg(not(target_arch = "wasm32"))]
 fn check_builtins_on_cores(
     stages_by_class: bool,
 ) -> (&'static [Interface], Vec<(&'static str, Vec<Diagnostic>)>) {
@@ -213,6 +213,7 @@ fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
 
 /// What the first diagnostic of an implicit module that does not check
 /// means; a core module that does not check is a bug of this compiler.
+#[cfg(not(slim))]
 fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let first = diagnostics.first()?;
     let Some(package) = implicit_package_of(name) else {
