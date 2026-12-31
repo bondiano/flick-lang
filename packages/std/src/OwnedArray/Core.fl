@@ -327,8 +327,7 @@ let frozen_length (FrozenArray arr) =
   (len, FrozenArray arr)
 
 /// Reads the element at `index` in place and returns it with the frozen range.
-frozen_get :
-  DeepImmutable a => Int -> FrozenArray a ->{State} (Result BoundsError a, FrozenArray a)
+frozen_get : DeepImmutable a => Int -> FrozenArray a ->{State} (Result BoundsError a, FrozenArray a)
 let frozen_get index (FrozenArray arr) =
   let (item, arr) = get index arr
   (item, FrozenArray arr)

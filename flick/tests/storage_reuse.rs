@@ -148,7 +148,9 @@ fn other_targets_refuse_to_hand_the_storage_over() {
             let out = flick_in(&root, &["build", "--target", target]);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success(), "{target} built {call}");
-            assert!(err.contains("storage.reuse"), "{target}:\n{err}");
+            assert!(err.contains("FLICK-P013"), "{target}:\n{err}");
+            assert!(err.contains("`storage.reuse`"), "{target}:\n{err}");
+            assert!(err.contains("1 error in"), "{target}:\n{err}");
             assert!(err.contains("Main.fl:9:9"), "{target}:\n{err}");
             assert!(!root.join("dist").exists(), "{target} wrote files");
         }

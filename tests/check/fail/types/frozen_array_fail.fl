@@ -14,8 +14,7 @@ let write_after_freeze a =
 
 // 2. The list may have other holders after `share`, so nothing thaws it in
 // place any more.
-thaw_after_share :
-  FrozenArray Int ->{State} (Result (FrozenArray Int) (List Int), OwnedArray Int)
+thaw_after_share : FrozenArray Int ->{State} (Result (FrozenArray Int) (List Int), OwnedArray Int)
 let thaw_after_share frozen =
   let shared = OwnedArray.share frozen
   (shared, OwnedArray.thaw_unique frozen)
@@ -50,7 +49,8 @@ let freeze_a_slice a =
   let (n, a) =
     OwnedArray.borrow a (fun slice ->
       let (n, _) = OwnedArray.frozen_length (OwnedArray.freeze_unique slice)
-      n)
+      n
+    )
   ignore (n, a)
 
 // 6. The whole is gone after a split.
@@ -61,11 +61,10 @@ let hand_over_after_split a =
 
 // 7. A second task finds nothing to take.
 two_tasks : FrozenArray Int ->{State, Async} Unit
-let two_tasks frozen =
-  scope s {
-    ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.share frozen) }))
-    ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.thaw_unique frozen) }))
-  }
+let two_tasks frozen = scope s {
+  ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.share frozen) }))
+  ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.thaw_unique frozen) }))
+}
 
 // 8. Contents somebody can still write to are not frozen.
 freeze_cells : OwnedArray (Owned Cell) -> FrozenArray (Owned Cell)
@@ -73,3 +72,16 @@ let freeze_cells a = OwnedArray.freeze_unique a
 
 share_cells : OwnedArray (Owned Cell) ->{State} Unit
 let share_cells a = ignore (OwnedArray.freeze_zero_copy a)
+
+//~ FLICK-T106 @12:34-12:35 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @20:35-20:41 `frozen` of type `FrozenArray Int` was already moved
+//~ FLICK-T003 @25:41-25:43 expected `FrozenArray _`, found `List Int`
+//~ FLICK-T106 @32:41-32:47 `frozen` of type `FrozenArray Int` was already moved
+//~ FLICK-T106 @38:79-38:80 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @43:76-43:77 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-G001 @51:46-51:76 this value holds `s`, but the expected type `FrozenArray _` holds no captures
+//~ FLICK-T003 @51:71-51:76 expected `OwnedArray _`, found `Slice s Int`
+//~ FLICK-T106 @60:46-60:47 `a` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @66:83-66:89 `frozen` of type `FrozenArray Int` was already moved
+//~ FLICK-T122 @71:22-71:46 `Owned Cell` is not `DeepImmutable`
+//~ FLICK-T122 @74:29-74:56 `Owned Cell` is not `DeepImmutable`

@@ -20,15 +20,7 @@ let or_copy a =
   | Ok xs -> xs
   | Err part -> OwnedArray.freeze part
 
-lengths : FrozenArray Int ->{State, Async} Int
-let lengths frozen =
-  scope s {
-    Fiber.join (
-      Fiber.spawn_once s (fun _ -> ()) (
-        task {
-          let (n, _) = OwnedArray.frozen_length frozen
-          n
-        }
-      ),
-    )
-  }
+thaw_elsewhere : FrozenArray Int ->{State, Async} Unit
+let thaw_elsewhere frozen = scope s {
+  ignore (Fiber.spawn_once s (fun _ -> ()) (task { ignore (OwnedArray.thaw_unique frozen) }))
+}
