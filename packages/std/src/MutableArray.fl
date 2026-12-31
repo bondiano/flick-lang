@@ -4,7 +4,18 @@
 /// of one pure function, and `OwnedArray` for storage that moves to another
 /// owner. Elements are unrestricted values, and `make` shares one value, a
 /// mutable handle included, across every slot.
-module MutableArray exposing (MutableArray, make, from_list, length, get, set, to_list)
+module MutableArray exposing (
+  MutableArray,
+  make,
+  from_list,
+  length,
+  get,
+  set,
+  to_list,
+  snapshot,
+  clone,
+  thaw,
+)
 
 import List
 import Local.Array exposing (IndexError(..))
@@ -70,6 +81,23 @@ let set (MutableArray size slots) index x =
   else
     Fail.fail (IndexError { index; length = size })
 
-/// A list of the current elements, independent of later writes.
+/// A list of the current elements, independent of later writes. A mutable
+/// value among them stays the one in the array; `snapshot` admits none.
 to_list : MutableArray a ->{State} List a
 let to_list (MutableArray _ slots) = raw_to_list slots
+
+/// The current contents, which nothing changes any more: the list is a copy
+/// and its elements are immutable.
+snapshot : DeepImmutable a => MutableArray a ->{State} List a
+let snapshot a = to_list a
+
+/// Another array with the elements `a` has now. A write to one of the two does
+/// not show in the other, but both hold the same elements, a mutable value
+/// included.
+clone : MutableArray a ->{State} MutableArray a
+let clone (MutableArray size slots) = MutableArray size (raw_from_list (raw_to_list slots))
+
+/// A mutable copy of `xs`. No write through it can reach `xs`, because the
+/// elements are immutable.
+thaw : DeepImmutable a => List a ->{Alloc} MutableArray a
+let thaw xs = from_list xs

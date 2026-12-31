@@ -154,11 +154,11 @@ let buffer () =
     match LocalBuffer.make bound 40 200u8 with
     | None -> "no buffer"
     | Some b ->
-      let before = LocalBuffer.freeze b
+      let before = LocalBuffer.to_list b
       let wrote = [LocalBuffer.set b 0 255u8, LocalBuffer.set b 40 1u8, LocalBuffer.set b 64 1u8]
       show (wrote, LocalBuffer.get b 0, LocalBuffer.get b 40, LocalBuffer.get b 41)
         ++ " "
-        ++ show (List.take 2 before, List.drop 39 (LocalBuffer.freeze b))
+        ++ show (List.take 2 before, List.drop 39 (LocalBuffer.to_list b))
   }
 
 main : Unit ->{Host.Console; AppError} Unit
