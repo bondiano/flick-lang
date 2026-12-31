@@ -1,0 +1,178 @@
+const REFRESH_DELAY_MS = 75;
+
+function flickFile(document) {
+  return document?.languageId === "flick" && document.uri.scheme === "file";
+}
+
+const place = ({ line, character }) => ({ line, character });
+
+/** The page: one script and one style of the extension, and nothing from elsewhere. */
+function page(webview, root, vscode, russian) {
+  const at = (name) => webview.asWebviewUri(vscode.Uri.joinPath(root, "dist", name));
+  const policy = `default-src 'none'; script-src ${webview.cspSource}; style-src ${webview.cspSource}; font-src ${webview.cspSource}`;
+  return `<!doctype html>
+<html lang="${russian ? "ru" : "en"}">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<link rel="stylesheet" href="${at("statechart.css")}">
+<title>Flick</title>
+<div id="flick-statechart"></div>
+<script src="${at("statechart.js")}"></script>
+</html>`;
+}
+
+/** The statechart of the last active Flick file, in a panel beside its editor. */
+function createStatechartView(vscode, { getClient, logError, extensionUri }) {
+  let panel;
+  let document;
+  let ready = false;
+  let timer;
+  let pending;
+  let listeners = [];
+
+  const post = (message) => {
+    if (ready) void panel?.webview.postMessage(message);
+  };
+
+  function cancel() {
+    clearTimeout(timer);
+    pending?.cancel();
+    pending = undefined;
+  }
+
+  async function query(client, asked) {
+    const version = asked.version;
+    const text = asked.getText();
+    const request = new vscode.CancellationTokenSource();
+    pending = request;
+    const current = () => pending === request && document === asked && asked.version === version;
+    try {
+      const textDocument = client.code2ProtocolConverter.asTextDocumentIdentifier(asked);
+      const result = await client.sendRequest("flick/machines", { textDocument }, request.token);
+      if (current() && getClient() === client && result?.version === version) {
+        post({ about: "answer", text, reply: JSON.stringify(result) });
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (error?.code === -32601) {
+        post({ about: "failed", text, why: "the Flick language server is older than this view" });
+      } else {
+        const why = error instanceof Error ? error.message : String(error);
+        post({ about: "failed", text, why });
+        logError(`Failed to read the state machines: ${why}`);
+      }
+    } finally {
+      if (pending === request) pending = undefined;
+      request.dispose();
+    }
+  }
+
+  function problems() {
+    if (!document) return;
+    const found = vscode.languages.getDiagnostics(document.uri).map(({ range, message }) => ({
+      start: place(range.start),
+      end: place(range.end),
+      message,
+    }));
+    post({ about: "problems", problems: found });
+  }
+
+  function refresh() {
+    cancel();
+    if (!panel || !ready || !document) return;
+    post({ about: "text", text: document.getText() });
+    const client = getClient();
+    if (!client) return;
+    const asked = document;
+    timer = setTimeout(() => void query(client, asked), REFRESH_DELAY_MS);
+  }
+
+  function follow(editor) {
+    // the panel itself takes the focus from the editor, and stays with its file
+    if (!panel || !flickFile(editor?.document)) return;
+    if (editor.document !== document) {
+      document = editor.document;
+      panel.title = `Statechart: ${document.uri.path.split("/").at(-1)}`;
+      refresh();
+      problems();
+    }
+    post({ about: "cursor", at: place(editor.selection.active) });
+  }
+
+  async function reveal({ source, start, end }) {
+    const shown = document;
+    if (!shown || shown.isClosed || shown.getText() !== source) return;
+    const selection = new vscode.Range(start.line, start.character, end.line, end.character);
+    const editor = vscode.window.visibleTextEditors.find((one) => one.document === shown);
+    await vscode.window.showTextDocument(shown, {
+      viewColumn: editor?.viewColumn ?? vscode.ViewColumn.One,
+      preserveFocus: true,
+      selection,
+    });
+  }
+
+  function received(message) {
+    if (message?.about === "ready") {
+      ready = true;
+      refresh();
+      problems();
+    } else if (message?.about === "reveal") {
+      reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
+    }
+  }
+
+  function closed() {
+    cancel();
+    for (const listener of listeners) listener.dispose();
+    listeners = [];
+    panel = undefined;
+    document = undefined;
+    ready = false;
+  }
+
+  function show() {
+    const editor = vscode.window.activeTextEditor;
+    if (panel) {
+      panel.reveal(undefined, true);
+      follow(editor);
+      return;
+    }
+    if (!flickFile(editor?.document)) {
+      void vscode.window.showInformationMessage("Open a Flick file to see its statechart.");
+      return;
+    }
+    panel = vscode.window.createWebviewPanel(
+      "flick.statechart",
+      "Statechart",
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist")] },
+    );
+    listeners = [
+      panel.webview.onDidReceiveMessage(received),
+      panel.onDidDispose(closed),
+      vscode.window.onDidChangeActiveTextEditor(follow),
+      vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
+        if (textEditor.document === document) post({ about: "cursor", at: place(textEditor.selection.active) });
+      }),
+      vscode.workspace.onDidChangeTextDocument(({ document: changed, contentChanges }) => {
+        // another file may hold a machine that this one draws
+        if (contentChanges.length && flickFile(changed)) refresh();
+      }),
+      vscode.languages.onDidChangeDiagnostics(({ uris }) => {
+        if (document && uris.some((uri) => uri.toString() === document.uri.toString())) problems();
+      }),
+    ];
+    panel.webview.html = page(panel.webview, extensionUri, vscode, vscode.env.language.startsWith("ru"));
+    follow(editor);
+  }
+
+  return {
+    show,
+    connectionChanged: refresh,
+    dispose() {
+      panel?.dispose();
+    },
+  };
+}
+
+module.exports = { createStatechartView };

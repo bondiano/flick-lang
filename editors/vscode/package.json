@@ -108,6 +108,12 @@
         "enablement": "editorLangId == flick"
       },
       {
+        "command": "flick.showStatechart",
+        "title": "Show Statechart",
+        "category": "Flick",
+        "enablement": "editorLangId == flick"
+      },
+      {
         "command": "flick.repl.start",
         "title": "Start REPL",
         "category": "Flick"

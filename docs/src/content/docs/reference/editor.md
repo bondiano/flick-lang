@@ -290,6 +290,14 @@ setting names another binary. The extension carries the language client it
 needs, so nothing is installed beside it. It also registers light and dark
 file icons for `.fl` and `.fln` files with VS Code's active file icon theme.
 
+### Statechart
+
+**Flick: Show Statechart** opens a panel beside the editor with the
+[state machines](../machine/#the-chart-of-a-machine) of the file. Pick a rule
+in the panel to select it in the source; the cursor in the source picks it in
+the panel. The panel follows the active Flick file and marks the rules that have
+an error. It works without a network.
+
 ### Proof goals
 
 Expand **Proof Goals** in the Explorer and place the cursor inside a `proof`,

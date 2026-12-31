@@ -1,0 +1,218 @@
+// The statechart panel: which file it follows, which answers it lets through,
+// and what it does with a place that the page names.
+//
+//   node --test editors/vscode/scripts/statechart.test.mjs
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const { createStatechartView } = createRequire(import.meta.url)("../statechart-view.js");
+
+const emitter = () => {
+  const listeners = new Set();
+  return {
+    event: (listener) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+    fire: (value) => [...listeners].forEach((listener) => listener(value)),
+    get size() {
+      return listeners.size;
+    },
+  };
+};
+
+const uri = (path) => ({ scheme: "file", path, toString: () => `file://${path}` });
+
+const file = (path, text, languageId = "flick") => ({
+  document: { uri: uri(path), languageId, version: 1, isClosed: false, text, getText() { return this.text; } },
+  selection: { active: { line: 2, character: 4 } },
+  viewColumn: 1,
+});
+
+const harness = (editor) => {
+  const events = Object.fromEntries(
+    ["active", "selection", "changed", "diagnostics", "message", "disposed"].map((name) => [name, emitter()]),
+  );
+  const posted = [];
+  const requests = [];
+  const shown = [];
+  const told = [];
+  const panels = [];
+  let diagnostics = [];
+  const vscode = {
+    ViewColumn: { One: 1, Beside: -2 },
+    env: { language: "en" },
+    Uri: { joinPath: (base, ...parts) => uri([base.path, ...parts].join("/")) },
+    Range: class {
+      constructor(...at) {
+        this.at = at;
+      }
+    },
+    CancellationTokenSource: class {
+      token = { cancelled: false };
+      cancel() {
+        this.token.cancelled = true;
+      }
+      dispose() {}
+    },
+    languages: { getDiagnostics: () => diagnostics, onDidChangeDiagnostics: events.diagnostics.event },
+    window: {
+      activeTextEditor: editor,
+      visibleTextEditors: [editor],
+      onDidChangeActiveTextEditor: events.active.event,
+      onDidChangeTextEditorSelection: events.selection.event,
+      showInformationMessage: (text) => told.push(text),
+      showTextDocument: async (document, options) => shown.push({ document, ...options }),
+      createWebviewPanel: (id, title, where, options) => {
+        const panel = {
+          id, title, where, options,
+          reveal() {},
+          dispose: () => events.disposed.fire(),
+          onDidDispose: events.disposed.event,
+          webview: {
+            cspSource: "vscode-resource:",
+            asWebviewUri: (at) => at,
+            postMessage: async (message) => posted.push(message),
+            onDidReceiveMessage: events.message.event,
+          },
+        };
+        panels.push(panel);
+        return panel;
+      },
+    },
+    workspace: { onDidChangeTextDocument: events.changed.event },
+  };
+  const client = {
+    code2ProtocolConverter: { asTextDocumentIdentifier: (document) => ({ uri: document.uri.toString() }) },
+    sendRequest: (method, params, token) =>
+      new Promise((resolve, reject) => requests.push({ method, params, token, resolve, reject })),
+  };
+  const errors = [];
+  const view = createStatechartView(vscode, {
+    getClient: () => client,
+    logError: (text) => errors.push(text),
+    extensionUri: uri("/extension"),
+  });
+  const about = (name) => posted.filter((message) => message.about === name);
+  /** Waits until the panel has asked the server `count` times. */
+  const asked = async (count) => {
+    for (let turn = 0; requests.length < count && turn < 100; turn++) await sleep(10);
+    assert.equal(requests.length, count);
+    return requests[count - 1];
+  };
+  return { view, vscode, events, posted, about, asked, requests, shown, told, panels, errors, setDiagnostics: (all) => { diagnostics = all; } };
+};
+
+test("the panel asks for the machines of its file and hands over the answer with the text it is about", async () => {
+  const editor = file("/work/Order.fl", "machine Order {}");
+  const h = harness(editor);
+  h.view.show();
+  assert.equal(h.panels[0].title, "Statechart: Order.fl");
+  assert.equal(h.posted.length, 0, "the page is not there yet");
+  h.events.message.fire({ about: "ready" });
+  assert.equal(h.about("text")[0].text, "machine Order {}");
+  const request = await h.asked(1);
+  assert.equal(request.method, "flick/machines");
+  assert.deepEqual(request.params, { textDocument: { uri: "file:///work/Order.fl" } });
+  request.resolve({ version: 1, errors: false, machines: [{ name: "Order" }] });
+  await sleep(0);
+  const [answer] = h.about("answer");
+  assert.equal(answer.text, "machine Order {}");
+  assert.deepEqual(JSON.parse(answer.reply).machines, [{ name: "Order" }]);
+});
+
+test("the page may load only the two files of the extension", () => {
+  const h = harness(file("/work/Order.fl", ""));
+  h.view.show();
+  const { html } = h.panels[0].webview;
+  assert.match(html, /default-src 'none'; script-src vscode-resource:; style-src vscode-resource:/);
+  assert.match(html, /src="file:\/\/\/extension\/dist\/statechart\.js"/);
+  assert.doesNotMatch(html, /unsafe-inline|https?:/);
+  assert.equal(h.panels[0].options.localResourceRoots[0].path, "/extension/dist");
+});
+
+test("an answer about a text that has changed is dropped", async () => {
+  const editor = file("/work/Order.fl", "one");
+  const h = harness(editor);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const first = await h.asked(1);
+  Object.assign(editor.document, { text: "two", version: 2 });
+  h.events.changed.fire({ document: editor.document, contentChanges: [{}] });
+  assert.equal(first.token.cancelled, true);
+  first.resolve({ version: 1, errors: false, machines: [] });
+  const second = await h.asked(2);
+  second.resolve({ version: 1, errors: false, machines: [] });
+  await sleep(0);
+  assert.equal(h.about("answer").length, 0, "neither is about version 2");
+  assert.deepEqual(h.about("text").map((one) => one.text), ["one", "two"]);
+});
+
+test("the panel follows the active Flick file and keeps it when the focus goes elsewhere", async () => {
+  const first = file("/work/Order.fl", "order");
+  const second = file("/work/Upload.fl", "upload");
+  const h = harness(first);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  h.events.active.fire(undefined);
+  h.events.active.fire(file("/work/notes.md", "", "markdown"));
+  assert.equal(h.panels[0].title, "Statechart: Order.fl");
+  h.events.active.fire(second);
+  assert.equal(h.panels[0].title, "Statechart: Upload.fl");
+  assert.equal(h.about("text").at(-1).text, "upload");
+  // the cursor of the file that is not drawn is nothing to the page
+  const before = h.about("cursor").length;
+  h.events.selection.fire({ textEditor: first });
+  assert.equal(h.about("cursor").length, before);
+  h.events.selection.fire({ textEditor: second });
+  assert.deepEqual(h.about("cursor").at(-1).at, { line: 2, character: 4 });
+});
+
+test("a picked item shows its place only in the text it was drawn from", async () => {
+  const editor = file("/work/Order.fl", "text");
+  const h = harness(editor);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const at = { start: { line: 3, character: 2 }, end: { line: 3, character: 9 } };
+  h.events.message.fire({ about: "reveal", source: "an older text", ...at });
+  h.events.message.fire({ about: "reveal", source: "text", ...at });
+  await sleep(0);
+  assert.equal(h.shown.length, 1);
+  assert.equal(h.shown[0].document, editor.document);
+  assert.equal(h.shown[0].preserveFocus, true);
+  assert.deepEqual(h.shown[0].selection.at, [3, 2, 3, 9]);
+});
+
+test("problems of the file reach the page, and an old server is named", async () => {
+  const editor = file("/work/Order.fl", "text");
+  const h = harness(editor);
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } };
+  h.setDiagnostics([{ range, message: "no such state", code: "FLICK-P036" }]);
+  h.events.diagnostics.fire({ uris: [uri("/work/Other.fl")] });
+  assert.deepEqual(h.about("problems").at(-1).problems, []);
+  h.events.diagnostics.fire({ uris: [editor.document.uri] });
+  assert.deepEqual(h.about("problems").at(-1).problems, [{ ...range, message: "no such state" }]);
+  (await h.asked(1)).reject(Object.assign(new Error("no such method"), { code: -32601 }));
+  await sleep(0);
+  assert.match(h.about("failed")[0].why, /older/);
+  assert.deepEqual(h.errors, []);
+});
+
+test("closing the panel leaves nothing behind, and no file opens none", async () => {
+  const h = harness(file("/work/Order.fl", "text"));
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const request = await h.asked(1);
+  h.view.dispose();
+  assert.equal(request.token.cancelled, true);
+  for (const name of ["active", "selection", "changed", "diagnostics", "message"]) assert.equal(h.events[name].size, 0, name);
+
+  const empty = harness(undefined);
+  empty.view.show();
+  assert.equal(empty.panels.length, 0);
+  assert.match(empty.told[0], /Open a Flick file/);
+});

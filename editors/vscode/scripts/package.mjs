@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { build, root, run } from "./bundle.mjs";
+import { build, buildPage, root, run } from "./bundle.mjs";
 
 /** The packager, pinned as the bundler is. */
 export const VSCE = "4.1.0";
@@ -24,6 +24,8 @@ const MIN_BYTES = 50_000;
 export const REQUIRED = [
   "extension/package.json",
   "extension/dist/extension.js",
+  "extension/dist/statechart.js",
+  "extension/dist/statechart.css",
   "extension/syntaxes/flick.tmLanguage.json",
   "extension/syntaxes/fln.tmLanguage.json",
   "extension/language-configuration.json",
@@ -58,9 +60,10 @@ export const version = () => {
  * names sit uncompressed in its headers, so the required ones are found
  * without unpacking it.
  */
-export const pack = (out) => {
+export const pack = async (out) => {
   const wanted = version();
   build();
+  await buildPage();
   mkdirSync(path.dirname(out), { recursive: true });
   run(
     "npx",
@@ -86,7 +89,7 @@ const invoked =
 
 if (invoked) {
   try {
-    const { out, size, version: shipped } = pack(output(process.argv.slice(2)));
+    const { out, size, version: shipped } = await pack(output(process.argv.slice(2)));
     console.log(`packaged flick ${shipped}: ${path.relative(process.cwd(), out)}, ${size} bytes`);
   } catch (error) {
     console.error(`flick: ${error instanceof Error ? error.message : String(error)}`);

@@ -1,14 +1,18 @@
 # Build inputs, not files the extension loads: the VSIX holds the bundled
-# `dist/extension.js` and no `node_modules` (`scripts/bundle.mjs`).
+# scripts of `dist/` and no `node_modules` (`scripts/bundle.mjs`).
 extension.js
 proof-view.js
 proof-search.js
+statechart-view.js
 repl-protocol.js
 repl-phrase.js
 repl-client.js
 scripts/**
+webview/**
 node_modules/**
 **/*.map
 # the source itself, which `dist/extension.js` inlines
 dist/*.js.map
 !dist/extension.js
+!dist/statechart.js
+!dist/statechart.css

@@ -4,17 +4,21 @@
 // VS Code installation of a loose extension directory would not resolve.
 // `vscode` stays external, as the editor provides it.
 //
-//   node editors/vscode/scripts/bundle.mjs
+//   node editors/vscode/scripts/bundle.mjs [--page]
 //
 // esbuild is pinned and fetched by npx: the repository keeps no bundler among
 // its dependencies, and the release job builds the same bytes from the same
-// version.
+// version. The page of the statechart panel is Flick code of the site, so
+// Vite builds it as it builds the site: with the `flick` of `FLICK_BIN` or of
+// the PATH, and after `pnpm install` of the whole workspace. `--page` builds
+// the page alone.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The bundler, as the release job and this script both name it. */
 export const ESBUILD = "0.28.2";
@@ -38,6 +42,33 @@ export const run = (command, args, options = {}) => {
   });
   if (done.error) throw new Error(`cannot run ${command}: ${done.error.message}`);
   if (done.status !== 0) throw new Error(`${command} ${args.join(" ")} exited ${done.status}`);
+};
+
+/** Builds the page of the statechart panel into `dist`: one script and one style. */
+export const buildPage = async () => {
+  const checkout = path.resolve(root, "..", "..");
+  const astro = createRequire(path.join(checkout, "docs", "package.json")).resolve("astro/package.json");
+  const vite = await import(pathToFileURL(createRequire(astro).resolve("vite")).href);
+  const { flickVite } = await import("../../../tools/astro-flick/vite.mjs");
+  await vite.build({
+    root: path.join(checkout, "docs"),
+    configFile: false,
+    publicDir: false,
+    logLevel: "warn",
+    plugins: [flickVite()],
+    build: {
+      outDir: path.join(root, "dist"),
+      emptyOutDir: false,
+      rolldownOptions: { checks: { pluginTimings: false } },
+      lib: {
+        entry: path.join(root, "webview", "statechart.ts"),
+        name: "flickStatechart",
+        formats: ["iife"],
+        fileName: () => "statechart.js",
+        cssFileName: "statechart",
+      },
+    },
+  });
 };
 
 /** Bundles; returns the path and the size of the script written. */
@@ -78,6 +109,9 @@ const invoked =
   process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (invoked) {
-  const { bundle: written, bytes } = build();
-  console.log(`bundled ${path.relative(process.cwd(), written)}: ${bytes} bytes`);
+  if (!process.argv.includes("--page")) {
+    const { bundle: written, bytes } = build();
+    console.log(`bundled ${path.relative(process.cwd(), written)}: ${bytes} bytes`);
+  }
+  await buildPage();
 }
