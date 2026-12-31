@@ -398,6 +398,7 @@ stdlib/http/websocket_errors
 stdlib/lists
 stdlib/markdown
 stdlib/mutable_array
+stdlib/buffer_conversions
 stdlib/index_proven
 stdlib/adaptive_index
 stdlib/binary_search_proven
