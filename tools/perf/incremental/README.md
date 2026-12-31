@@ -55,6 +55,18 @@ node tools/perf/incremental/report.mjs "$bench/results.jsonl"
 
 The runner prewarms the external Wasmtime and Go tool caches. Every timed history receives a private copy of that same seed. Builds within a history can fill their copy. The OS page cache is warm or subject to ordinary eviction. Round order alternates by scenario and compiler. Each measured process starts with the store state established by the preceding step of that history. Clean comparison, execution of emitted programs and disk inventory are outside the build timer. A second request for the same clean snapshot can reuse its recorded oracle. The editor timer runs from an open or full-text edit through diagnostics and the hover reply.
 
+## Growth with the size of a project
+
+The histories above compare two compilers on one size. `scale.mjs` compares one compiler on two sizes: 5 and 30 copies of the modules of `examples/mtl`, about 3.6k and 22k lines, under names of their own and joined by one entry. The projects differ in size and nothing else, so the ratio of the two times is what an edit pays for modules it does not touch.
+
+```sh
+cargo build --release -p flick
+node tools/perf/incremental/scale.mjs                          # everything, three minutes
+node tools/perf/incremental/scale.mjs --only check,js-release  # half a minute
+```
+
+Each project has its own copy of `std` and its own cache; only the compiled backends are shared. `body` edits a value inside one function, `export` adds an export no module reads to the module the others of its copy import, and `std` does the same in `List`. `modules checked` is the count from `--timings`. Read it before the times: it does not depend on the host. The goal for `body` is a ratio of at most 1.5.
+
 ## Reading the numbers
 
 The raw CLI steps contain wall time, OS peak RSS, the compiler's stage and phase microseconds, named byte metrics, per-module decisions and output digests. The cache inventory records files, bytes and index bytes on disk. A whole-build hit has zero specialization requests. For a build that requested templates, its reuse fraction is `reused / (built + reused)`. A missing counter stays unknown. The editor samples current RSS after each reply and records the kernel high-water mark where available.
