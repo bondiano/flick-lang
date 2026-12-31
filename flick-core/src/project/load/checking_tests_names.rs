@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::panic::catch_unwind;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::line_edits::{modules, other};
 use super::*;
@@ -149,6 +150,137 @@ fn an_unknown_name_is_told_with_the_values_that_came() {
     }
 }
 
+/// The files of a step under `/p/src/A`, what is wrong with it, and which
+/// module the `read` that `A.Use` calls is of.
+type Origin = (
+    &'static [(&'static str, &'static str)],
+    &'static [&'static str],
+    Option<&'static str>,
+);
+
+/// What `read` of `A.Use` stands for may change without a change of `A.Use`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_name_follows_what_it_stands_for() {
+    const ONE: &str = "module A.One exposing (read)\n\nread : Int -> Int\nlet read n = n\n";
+    const TWO: &str = "module A.Two exposing (read)\n\nread : Int -> Int\nlet read n = n\n";
+    const NONE: &str = "module A.Two exposing (other)\n\nother : Int -> Int\nlet other n = n\n";
+    const DOCS: &str =
+        "module A.One exposing (read)\n\n/// As it is.\nread : Int -> Int\nlet read n = n\n";
+    const EFFECT: &str = "module A.One exposing (read)\n\nread : Int ->{IO} Int\nlet read n = n\n";
+    const HIDDEN: &str = "module A.One exposing (go)\n\ngo : Int -> Int\nlet go n = read n\n\nread : Int -> Int\nlet read n = n\n";
+    const MID_ONE: &str = "module A.Mid exposing (read)\n\nimport A.One exposing (read)\n";
+    const MID_TWO: &str = "module A.Mid exposing (read)\n\nimport A.Two exposing (read)\n";
+    const USE: &str = "module A.Use exposing (use)\n\nimport A.One exposing (..)\nimport A.Two exposing (..)\n\nuse : Int -> Int\nlet use n = read n\n";
+    const USE_MID: &str = "module A.Use exposing (use)\n\nimport A.Mid exposing (read)\n\nuse : Int -> Int\nlet use n = read n\n";
+    let steps: [Origin; 12] = [
+        (
+            &[("One", ONE), ("Two", NONE), ("Use", USE)],
+            &[],
+            Some("A.One"),
+        ),
+        // a second one of the name, and none again
+        (
+            &[("One", ONE), ("Two", TWO), ("Use", USE)],
+            &["FLICK-R010"],
+            None,
+        ),
+        (
+            &[("One", ONE), ("Two", NONE), ("Use", USE)],
+            &[],
+            Some("A.One"),
+        ),
+        // the other one alone
+        (
+            &[("One", HIDDEN), ("Two", TWO), ("Use", USE)],
+            &[],
+            Some("A.Two"),
+        ),
+        (
+            &[("One", ONE), ("Two", NONE), ("Use", USE)],
+            &[],
+            Some("A.One"),
+        ),
+        (
+            &[("One", DOCS), ("Two", NONE), ("Use", USE)],
+            &[],
+            Some("A.One"),
+        ),
+        (
+            &[("One", EFFECT), ("Two", NONE), ("Use", USE)],
+            &["FLICK-E001"],
+            None,
+        ),
+        // the module is not there, and comes
+        (&[("One", ONE), ("Use", USE)], &["FLICK-R003"], None),
+        (
+            &[("One", ONE), ("Two", NONE), ("Use", USE)],
+            &[],
+            Some("A.One"),
+        ),
+        // through a module between, whose interface looks the same
+        (
+            &[
+                ("One", ONE),
+                ("Two", TWO),
+                ("Mid", MID_ONE),
+                ("Use", USE_MID),
+            ],
+            &[],
+            Some("A.One"),
+        ),
+        (
+            &[
+                ("One", ONE),
+                ("Two", TWO),
+                ("Mid", MID_TWO),
+                ("Use", USE_MID),
+            ],
+            &[],
+            Some("A.Two"),
+        ),
+        (
+            &[
+                ("One", ONE),
+                ("Two", TWO),
+                ("Mid", MID_ONE),
+                ("Use", USE_MID),
+            ],
+            &[],
+            Some("A.One"),
+        ),
+    ];
+    let mut memory = ModuleCache::default();
+    let saved = Saved::default();
+    for (n, (files, wrong, owner)) in steps.into_iter().enumerate() {
+        let files = files.iter();
+        let host = Memory(
+            files
+                .map(|(name, text)| (format!("/p/src/A/{name}.fl").into(), (*text).to_owned()))
+                .collect(),
+        );
+        let roots: Vec<PathBuf> = host.0.keys().cloned().collect();
+        let mut process = ModuleCache::of_process("one", &saved);
+        for cache in [None, Some(&mut memory), Some(&mut process)] {
+            let found = said_for(&host, &roots, Mode::Compile, cache, 0, |_| {});
+            let codes: Vec<&str> = (found.0.iter())
+                .filter_map(|said| said.split(' ').next())
+                .filter(|code| *code != "FLICK-R012")
+                .collect();
+            assert_eq!(codes, wrong, "step {n}: {:?}", found.0);
+            let ir = found.1.get("A.Use").and_then(|(_, ir)| ir.as_ref());
+            let calls = ir.filter(|_| wrong.is_empty()).and_then(|ir| {
+                let ir = format!("{ir:?}");
+                (["A.One", "A.Two"].into_iter())
+                    .find(|owner| ir.contains(&format!("module: \"{owner}\", name: \"read\"")))
+            });
+            assert_eq!(calls, owner, "step {n}: {ir:?}");
+            let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+            assert_eq!(found, clean, "step {n}");
+        }
+    }
+}
+
 /// A project of modules in memory, and the packages of the repository under
 /// `/repository` as they are on disk.
 struct Checkout(Memory);
@@ -190,6 +322,39 @@ impl Host for Checkout {
     }
 }
 
+/// A run nobody waits for ends at the next module, and the one after it
+/// checks only what that one did not.
+#[test]
+fn a_run_that_stops_leaves_what_it_checked() {
+    let host = project(base("", ""));
+    let roots: Vec<PathBuf> = host.0.keys().cloned().collect();
+    let found =
+        |cache: Option<&mut ModuleCache>| said_for(&host, &roots, Mode::Analyze, cache, 0, |_| {});
+    let clean = found(None);
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    let stop = Arc::new(AtomicBool::new(true));
+    cache.stop_by(Some(Arc::clone(&stop)));
+    assert!(
+        found(Some(&mut cache)).1.is_empty(),
+        "stopped before it began"
+    );
+    assert!(cache.cached_paths().0.is_empty());
+
+    stop.store(false, Ordering::Relaxed);
+    cache.stops_at = Some("/p/src/A/Far.fl".into());
+    assert!(
+        found(Some(&mut cache)).1.is_empty(),
+        "stopped at the last one"
+    );
+    assert!(stop.load(Ordering::Relaxed));
+
+    cache.stop_by(None);
+    cache.stops_at = None;
+    assert_eq!(found(Some(&mut cache)), clean);
+    assert_eq!(checked(&cache), ["A.Far"], "{:?}", cache.reasons());
+}
+
 /// Checks the project in `dir` once as it is and once with each module shown
 /// only what it depends on, both with all packages from source. Returns the
 /// diagnostics of its clean check.
@@ -215,7 +380,7 @@ fn needs_no_other(dir: &str, mode: Mode) -> Vec<String> {
     };
     let clean = found(None);
     let mut cache = ModuleCache::default();
-    cache.prunes = true;
+    cache.shown = Shown::Named;
     let pruned = found(Some(&mut cache));
     assert_eq!(pruned.0, clean.0, "{dir}");
     assert_eq!(pruned.1.len(), clean.1.len(), "{dir}");

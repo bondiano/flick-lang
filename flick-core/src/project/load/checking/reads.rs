@@ -6,6 +6,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::mem;
 use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 use crate::iface::Export;
 use crate::query::Fingerprint;
@@ -132,6 +134,15 @@ pub(super) fn pruned(interface: &Interface, words: &Words) -> Interface {
 }
 
 impl Checking<'_> {
+    #[cfg(test)]
+    pub(super) fn stop_at(&self, loaded: &Loaded) {
+        let at = self.cache.and_then(|cache| cache.stops_at.as_ref());
+        if at == Some(&loaded.path) {
+            let stop = self.stop.expect("a run that can stop");
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Whether the check of `loaded` finds the values of other modules by
     /// names of its text alone.
     pub(super) fn takes_by_name(&self, loaded: &Loaded) -> bool {

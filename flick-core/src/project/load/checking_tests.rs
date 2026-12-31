@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "ide")]
 use std::sync::Arc;
 
+#[cfg(feature = "ide")]
+use super::checking::Shown;
 use super::checking::levels;
 #[cfg(feature = "ide")]
 use super::{Mode, ModuleCache, analyze, analyze_with, run};

@@ -122,7 +122,7 @@ fn a_store_says_why_each_module_was_checked_again() {
 #[test]
 fn a_replay_catches_a_cache_that_reuses_a_module_its_imports_changed() {
     let mut cache = ModuleCache::default();
-    cache.stale = true;
+    cache.shown = Shown::Unrecorded;
     cache.explain(true);
     let start = three(R_BASE, R_MID, R_USE, None);
     let retyped = three(

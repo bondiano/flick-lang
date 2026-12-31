@@ -35,6 +35,8 @@ struct Checking<'a> {
     known: &'a Known,
     precompiled: &'a Precompiled,
     cache: Option<&'a ModuleCache>,
+    /// Set when nobody waits for the run any more.
+    stop: Option<&'a AtomicBool>,
     /// The plugins that watch names of every module.
     watching: &'a [super::plugins::Watching],
     /// Every name they watch, which the checker collects.

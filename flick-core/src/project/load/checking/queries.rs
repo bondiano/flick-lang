@@ -5,11 +5,14 @@ use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::shared::Shared;
+#[cfg(test)]
+use super::Shown;
 use super::facts::{
-    Before, CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting,
-    Shape, Site, Source, Untold, WORLD, alike, exported_digest,
+    CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting, Shape, Site,
+    Source, Untold, WORLD, alike, exported_digest,
 };
 use super::look::{Look, Owner};
+use super::order::{Before, imports};
 use super::reads::{Parts, Words};
 #[cfg(feature = "native-project")]
 use super::stored;
@@ -76,6 +79,8 @@ impl<'a> Query<Checking<'a>> for Module {
 fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
     let checking = reads.context;
     let loaded = checking.at(path);
+    #[cfg(test)]
+    checking.stop_at(loaded);
     reads.fingerprint::<Source>(path)?;
     if !checking.stores() {
         reads.fingerprint::<File>(path)?;
@@ -136,22 +141,14 @@ impl Tracked<'_, '_> {
         }
     }
 
-    fn imports(&self, name: &str) -> bool {
-        let syntax = &self.loaded.syntax;
-        (syntax.imports.iter())
-            .chain(&syntax.inline_imports)
-            .chain(&syntax.implicit)
-            .any(|import| import.module == name)
-    }
-
-    /// Whether the module `name` is checked by now, for one that does not
-    /// import it.
+    /// Whether the module `name` is checked by now. For an import, the
+    /// [`Shape`] of the module already says so.
     fn is_before(&self, name: &str) -> Result<bool, Stopped> {
-        if self.imports(name) {
-            return Ok(true);
+        if !imports(self.loaded).any(|import| import.module == name) {
+            let key = format!("{name}{SEP}{}", self.path);
+            self.reads.fingerprint::<Before>(&key)?;
         }
-        let key = format!("{name}{SEP}{}", self.path);
-        Ok(*self.reads.get::<Before>(&key)?)
+        Ok(self.reads.context.is_before(name, self.path))
     }
 
     fn interface(&self, name: &str) -> Result<Option<Shared>, Stopped> {
@@ -159,7 +156,12 @@ impl Tracked<'_, '_> {
             return Ok(None);
         }
         #[cfg(test)]
-        if self.reads.context.cache.is_some_and(|cache| cache.stale) {
+        if self
+            .reads
+            .context
+            .cache
+            .is_some_and(|cache| cache.shown == Shown::Unrecorded)
+        {
             return Ok((*self.reads.peek::<Exported>(name)?).clone());
         }
         let interface = (*self.reads.peek::<Exported>(name)?).clone();
@@ -186,7 +188,11 @@ impl Look for Tracked<'_, '_> {
                 .and_then(|interface| (*interface).clone())
         });
         #[cfg(test)]
-        if self.reads.context.cache.is_some_and(|cache| cache.prunes)
+        if self
+            .reads
+            .context
+            .cache
+            .is_some_and(|cache| cache.shown == Shown::Named)
             && self.named.borrow().iter().any(|named| named == name)
         {
             let words = self.or_stop(self.reads.peek::<Names>(self.path))?;
@@ -196,6 +202,9 @@ impl Look for Tracked<'_, '_> {
     }
 
     fn private(&self, name: &str) -> Option<Shared> {
+        if !self.or_stop(self.is_before(name))? {
+            return None;
+        }
         let view = self.or_stop(self.reads.get::<Private>(name))?;
         view.as_ref().clone().map(Shared::Counted)
     }
