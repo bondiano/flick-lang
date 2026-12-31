@@ -1,5 +1,5 @@
 // One slot reaches a foreign function through one parameter only.
-module App.LeaseTwiceFail exposing (..)
+module App.LeaseTwice exposing (..)
 
 import BufferPool exposing (Lease)
 import UInt8

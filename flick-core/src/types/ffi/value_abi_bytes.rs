@@ -28,8 +28,9 @@ impl AbiCheck<'_, '_> {
             .last()
             .is_some_and(|element| self.checker.whnf_captured(element).0.is_lang(Lang::UInt8));
         let entry = self.table.entry(key);
-        // a lease of anything else is a handle like every foreign type
-        if key == "lease" && (entry.is_none() || !of_bytes) {
+        // any other lease is a handle like every foreign type
+        let known = entry.is_some() || self.table.unsupported_reason(key).is_some();
+        if key == "lease" && !(of_bytes && known) {
             return false;
         }
         let reason = if entry.is_none() {

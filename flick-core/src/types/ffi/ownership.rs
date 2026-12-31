@@ -485,7 +485,7 @@ impl Checker<'_> {
         found
     }
 
-    fn is_trusted_foreign_source(&self, decl: &Node) -> bool {
+    pub(super) fn is_trusted_foreign_source(&self, decl: &Node) -> bool {
         let Some(source) = decl.nodes().find(|n| n.kind == K::ForeignSource) else {
             return true;
         };

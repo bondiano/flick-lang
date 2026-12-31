@@ -272,6 +272,8 @@ impl Convert {
                 return not_here("a callback inside another type");
             }
             Shape::Function { .. } => return not_here("it returns a function"),
+            // copied both ways; the name is qualified for a package with a `Bytes` of its own
+            Shape::Handle { name } if name == "Uint8Array" => "Bytes.Bytes".into(),
             Shape::Handle { name }
             | Shape::Object {
                 name: Some(name), ..

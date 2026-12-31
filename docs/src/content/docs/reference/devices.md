@@ -150,6 +150,10 @@ const SLOTS: Service = Service {
 };
 ```
 
+The program is for the VM alone, so put `target = "vm"` under `[build]` in its
+`flick.toml`: JavaScript refuses a `Lease` of `UInt8` in a host function
+(`FLICK-F013`).
+
 Keep the `HostLease` of the request, start the device and answer `Suspend`.
 When the device has stopped, call `complete_lease` with what it wrote, then
 `wake_host_task`. After a cancelled request call `complete_lease` alone: the
