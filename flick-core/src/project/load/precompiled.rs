@@ -21,9 +21,9 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "native-project")]
 use super::checking::exported_digest;
-use super::{Compiled, Loader};
+use super::{Compiled, Fresh, Loader};
 #[cfg(feature = "native-project")]
-use super::{Loaded, Root, Shared, Tree, Virtual, module_path};
+use super::{Loaded, PackageCache, Root, Shared, Tree, Virtual, module_path};
 #[cfg(feature = "native-project")]
 use crate::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "native-project")]
@@ -67,26 +67,6 @@ pub struct CachedModule {
     /// Target-facing facts projected by plugins for this module.
     #[serde(default)]
     projections: Vec<ProjectionFact>,
-}
-
-/// What a host keeps of source packages between runs.
-pub struct PackageCache<'a> {
-    /// What checking any package depends on besides its sources and the
-    /// project: the compiler and its `std`, as the host identifies them.
-    pub salt: &'a str,
-    /// What identifies the sources of a package of a name, a source directory
-    /// and the checksum `flick.lock` pins, if any. One that nothing does is not
-    /// saved whole: its modules change one by one, as those of the project do.
-    pub identity: &'a dyn Fn(&str, &Path, Option<&str>) -> Option<String>,
-    /// The modules an earlier run saved under a key.
-    pub saved: &'a dyn Fn(&str) -> Option<Vec<CachedModule>>,
-}
-
-/// The modules of a package after a run that checked some of them from
-/// their sources, to save under the package's key.
-pub struct Fresh {
-    pub key: String,
-    pub modules: Vec<CachedModule>,
 }
 
 /// The saved modules a run may use.

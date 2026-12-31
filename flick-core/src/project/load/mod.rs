@@ -44,6 +44,7 @@ mod precompiled;
 #[cfg(feature = "native-project")]
 mod provenance;
 mod runner;
+mod saved_packages;
 mod shared;
 #[cfg(feature = "native-project")]
 mod sidecar;
@@ -70,7 +71,8 @@ pub use ide::{
     analyze_rt_editor_with, analyze_rt_with, analyze_with,
 };
 pub use output::{Compilation, Compiled};
-pub use precompiled::{CachedModule, Fresh, PackageCache};
+pub use precompiled::CachedModule;
+pub use saved_packages::{Fresh, PackageCache};
 #[cfg(feature = "native-project")]
 pub use sidecar::{SidecarMetadataMode, SidecarOptions};
 pub use target::stages_by_class;

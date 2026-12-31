@@ -113,7 +113,7 @@ impl Loader<'_> {
             {
                 (store.save)(&name, &graph.save());
                 if let Some(shared) = first {
-                    shared.tell(store, name);
+                    shared.tell(store, &name);
                 }
             }
             cache.reasons = if cache.explain {

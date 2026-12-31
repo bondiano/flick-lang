@@ -57,14 +57,14 @@ impl SharedPackages {
     }
 
     /// Tells later projects of the graph `name` of this one.
-    pub(super) fn tell(mut self, store: &ModuleStore, name: String) {
+    pub(super) fn tell(mut self, store: &ModuleStore, name: &str) {
         if self.dirs.is_empty() {
             return;
         }
         if self.users.len() + self.dirs.len() > MOST {
             self.users.clear();
         }
-        (self.users).extend(self.dirs.into_iter().map(|dir| (dir, name.clone())));
+        (self.users).extend(self.dirs.into_iter().map(|dir| (dir, name.to_owned())));
         if let Ok(bytes) = serde_json::to_vec(&self.users) {
             (store.save)(&self.name, &bytes);
         }
