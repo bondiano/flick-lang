@@ -45,15 +45,8 @@ pub fn check_modules(files: &[(&str, &str)]) -> (Vec<Diagnostic>, project::Compi
         ..TargetOverride::default()
     };
     let mut sources = SourceMap::default();
-    let (diagnostics, compilation, _) = project::compile_for(
-        &host,
-        &mut sources,
-        None,
-        &roots,
-        None,
-        Some(&target),
-        None,
-    );
+    let (diagnostics, compilation, _) =
+        project::compile_for(&host, &mut sources, None, &roots, None, Some(&target), None);
     (diagnostics, compilation)
 }
 
