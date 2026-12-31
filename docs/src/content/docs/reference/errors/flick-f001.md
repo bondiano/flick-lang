@@ -12,7 +12,7 @@ adapter words (such as `this`, `variadic`, and `cancel signal` /
 another backend) are validated against the binding by that backend.
 A function that takes a `Range` or a `Writer` only borrows its elements: its
 row is the `mut u` of that loan and nothing else, and it has `retention call`
-and `reviewed` ([elements in place](../../ffi/#storage-mutation-borrowing-and-retention-at-the-boundary)).
+and `reviewed`.
 `foreign sync` and `foreign async` are words of before: without a mode word
 the signature tells how the host is called.
 
