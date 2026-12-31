@@ -1215,6 +1215,10 @@ type must declare explicit ownership and retention behavior:
   suspending `Async` calls, and returning `Local` are rejected (`FLICK-F002`).
   Only bindings declaring `mut s` pass `Local s r` by live reference; read-only
   borrows without `mut s` copy on the boundary.
+- A `Range u a` or a `Writer u a` lends its elements in place to a function
+  with the row `mut u` alone, `retention call` and `reviewed "<fingerprint>"`.
+  No other parameter, and not the result, may have a region (`FLICK-F001`);
+  see [elements in place](../ffi/#storage-mutation-borrowing-and-retention-at-the-boundary).
 - Every non-duplicable parameter needs `owned <index>` (callee consumes it)
   or `retention call` (synchronous borrow only; `Async` is rejected on
   call-borrowed `Owned`) (`FLICK-F002`).
@@ -1226,7 +1230,8 @@ type must declare explicit ownership and retention behavior:
   as a value or applied to a part of its arguments; a `linear` one is
   `FLICK-T107` there. An argument of type `Once` is consumed all the same.
 - A host that consumes the value, keeps it or returns it takes it with
-  `owned <index>`. A `@native` override takes every `linear` parameter that
+  `owned <index>`. A Go function that takes the `Lease` of a slot of bytes this
+  way [returns the slot itself](../ffi/#bytes-in-place). A `@native` override takes every `linear` parameter that
   way: the function it replaces has consumed them (`FLICK-F002`).
 - `retention owner` on a non-duplicable parameter requires `owned <index>`
   (`FLICK-F002`).

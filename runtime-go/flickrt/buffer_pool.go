@@ -143,20 +143,30 @@ func (p *bufferPool) returnSlot(l *arenaBuffer) {
 	p.leases[l.slot] = nil
 	p.vacant[l.slot/64] |= 1 << (l.slot % 64)
 	p.free++
-	l.holder.held--
+	// a lease Go holds is in no scope
+	if l.holder != nil {
+		l.holder.held--
+	}
 }
 
-func BufferPoolRelease(lease Value) Value {
-	l := lease.(*arenaBuffer)
+// lockPool locks the pool of a lease that still has its slot.
+func (l *arenaBuffer) lockPool() *bufferPool {
 	if l.holder == nil {
 		panic(Defect{"the lease belongs to no pool"})
 	}
 	p := l.holder.pool
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.leases[l.slot] != l {
+		p.mu.Unlock()
 		panic(Defect{"the lease is not held"})
 	}
+	return p
+}
+
+func BufferPoolRelease(lease Value) Value {
+	l := lease.(*arenaBuffer)
+	p := l.lockPool()
+	defer p.mu.Unlock()
 	p.returnSlot(l)
 	return Unit
 }
