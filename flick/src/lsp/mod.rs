@@ -20,6 +20,7 @@ mod requests;
 pub(crate) mod session;
 pub(crate) mod snapshot;
 mod stdio;
+mod watched;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -475,42 +476,6 @@ impl Server {
             match self.worker.recv_timeout(Duration::from_secs(30)) {
                 Ok(done) => self.publish(done),
                 Err(_) => break,
-            }
-        }
-    }
-
-    /// Files on disk outside the editor changed: the analyses that read them
-    /// are stale, so their caches go and the open documents are analyzed anew.
-    fn watched_files(&mut self, params: &Value) {
-        let mut contexts = HashSet::new();
-        let mut manifest = false;
-        for change in params["changes"].as_array().into_iter().flatten() {
-            let Some(path) = change["uri"].as_str().and_then(protocol::path_of) else {
-                continue;
-            };
-            self.input_changed(&path);
-            manifest |= path.file_name() == Some(OsStr::new(project::CONFIG_FILE));
-            contexts.insert(Context::of(&self.docs, &path));
-        }
-        if manifest {
-            self.worker.clear(None);
-            self.caches.clear();
-            self.snapshots.clear();
-            self.latest = None;
-            self.pending.clear();
-        } else {
-            for context in &contexts {
-                self.worker.clear(Some(context.clone()));
-                self.caches.remove(context);
-                self.snapshots.remove(context);
-            }
-            self.pending
-                .retain(|context, _| !contexts.contains(context));
-        }
-        let open: Vec<PathBuf> = self.docs.keys().cloned().collect();
-        for path in open {
-            if manifest || contexts.contains(&Context::of(&self.docs, &path)) {
-                self.refresh(&path);
             }
         }
     }
