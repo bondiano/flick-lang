@@ -394,19 +394,13 @@ impl Checker<'_> {
         if self.loan_escape(skolem, head, span) {
             return true;
         }
-        if let Some((_, block)) = self
-            .cx
-            .regions
-            .storage_blocks
-            .iter()
-            .find(|(id, _)| *id == skolem && !self.cx.regions.callback_regions.contains(id))
-        {
+        if let Some(block) = self.storage_block(skolem) {
             let mut diagnostic = diagnostics::Diagnostic::error(
                 codes::G002,
                 format!("{head}: private storage cannot leave its `mut` block"),
                 span,
             )
-            .with_related(*block, "the fresh storage region starts here");
+            .with_related(block, "the fresh storage region starts here");
             for (region, at) in &self.cx.regions.storage_origins {
                 if self.store.resolve(region) == Type::Skolem(skolem) {
                     diagnostic =
