@@ -4,6 +4,10 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
+  memory, part by part and as the peak of the allocator, and
+  `flick build --memory-report` shows it beside the file that ran. Executables
+  made with `--exe` do it too, and `EmbeddedVm::memory_log` gives it to a host.
 - `EmbeddedVm::storage` and `storage` in `flick-vm run --stats-json` tell how
   much memory the storage of a run took: objects, tables, reservations of arenas,
   frames, registers, and the buffers of the fibers that wait. `heap_bytes` counts

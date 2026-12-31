@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "8ad2344e7d6135da"
+source_hash: "132a94396c7b1d15"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -531,6 +531,49 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 - Отслеживаемые бюджеты производительности и детерминированных счётчиков с нулевым допуском хранятся в [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — микросекунды вызова плагина ВМ из программы на Движке, где пример байтов меняет 1 КиБ на месте, — `load.json.vm.*` и `vm.bench.{numeric,validation,mtl,rows}` вместе с их `.dispatches`, `.allocations`, `.frames` и `.native_calls`) и проверяются в CI через [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - Корпус [flick-bench](https://github.com/bondiano/flick-bench), закреплённый в [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), добавляет `bench.vm.ns_per_instr` (наносекунды на интерпретируемую инструкцию по наклону между шкалами `small` и `small2`), `bench.{vm.interp,vm.native,go,js}.ratio` (средние геометрические отношения процессорного времени Flick к рукописному Rust) и детерминированный `bench.vm.dispatches`. Корпус также измеряет Go, JavaScript, Java, OCaml, Erlang, Python и Lua на раннерах GitHub и публикует результаты на [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (по умолчанию `engine off`) собирает `flick-vm` в Cargo-профиле `profiling` (символы, указатели кадров) и записывает профиль CPU образа через `perf`.
+
+### Сколько взял запуск
+
+`flick-vm run` и исполняемый файл, собранный с `--exe`, записывают, сколько
+памяти взял запуск, в файл из переменной `FLICK_MEMORY`. Для
+[`flick build --memory-report`](../cli/#профиль-и-отчёт-о-памяти) этот файл
+называет `flick.toml`:
+
+```sh
+flick build --target vm
+FLICK_MEMORY=run.json flick-vm run dist/main.fvm
+```
+
+```toml
+[target.vm.memory]
+version = 1
+measured = "run.json"
+```
+
+| В отчёте | Что это |
+| - | - |
+| `heap at most` | блоки объектов и таблицы, по которым их находят |
+| `buffers at most` | память, которую резервируют арены, пулы буферов и статические области |
+| `frames`, `registers`, `arguments`, `scratch` | буферы Движка |
+| `scheduler` | те же буферы всех ожидающих файберов |
+| `bytecode` | раскодированный образ и подготовленный из него код |
+| `verifier` | сколько сверх этого взяли чтение, проверка и подготовка образа. К началу программы эта память возвращена |
+| `allocator at most` | сколько памяти весь процесс самое большее держал у системного аллокатора |
+| `heap after the run` | сколько у него оставалось после запуска |
+
+Наибольшие значения частей относятся к разным моментам, поэтому их сумма — не
+пик процесса. С нативным кодом страницы кучи и скомпилированного кода
+отображаются мимо аллокатора, и в его число они не входят.
+
+То, что не измерено, отчёт показывает как неизвестное и называет причину: стек
+потока, страницы нативного кода, а у Эталона ещё кадры и регистры, которых у
+него нет. `flick run dist/main.fvm` тоже пишет журнал, но в том же процессе
+работает компилятор, поэтому `allocator`, `bytecode` и `verifier` остаются
+неизвестными. Хост-приложение получает журнал из `EmbeddedVm::memory_log`. У
+запуска из исходников нет собранного файла, поэтому журнала он не пишет.
+
+Журнал относится к одному файлу, заданному его SHA-256, и называет уровень
+исполнения. Пока `FLICK_MEMORY` не задана, ничего не считается.
 
 ### Исполняемые файлы Quickbin (`--exe` / `FLKQ`)
 

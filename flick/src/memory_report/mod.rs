@@ -426,6 +426,7 @@ fn ran(
     };
     let peaks = (run.peaks.iter()).map(|(it, &bytes)| (format!("{} at most", it.name()), bytes));
     let others = [
+        ("allocator at most", run.allocator),
         ("used of the buffers", run.used),
         ("heap after the run", run.retained),
         ("backing after the run", run.backing),
@@ -437,6 +438,9 @@ fn ran(
         bytes: Some(bytes),
         basis: Basis::Measured,
         source: source.clone(),
+    }));
+    figures.extend((run.unmeasured.iter()).map(|(name, why)| {
+        Figure::unknown(&format!("{name} at most"), Quantity::TargetMemory, why)
     }));
     Allocations {
         made: run.made.clone(),

@@ -50,6 +50,7 @@ lint-wasm32-compiler:
     cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
 
 lint-wasm32-vm:
+    cargo clippy -p flick-vm-alloc --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-heap --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-core --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-stdlib --target wasm32-unknown-unknown -- -D warnings
@@ -252,6 +253,7 @@ feature-check-core:
     cargo clippy -p flick --no-default-features -- -D warnings
 
 feature-check-vm:
+    cargo clippy -p flick-vm-alloc --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --features wasmtime -- -D warnings

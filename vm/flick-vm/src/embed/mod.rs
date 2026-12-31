@@ -23,6 +23,7 @@ mod value;
 mod vm;
 mod vm_call;
 
+pub use crate::memory_log::MemoryLog;
 pub use error::{
     CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
     HostCallOutcome, HostTaskId,

@@ -3,12 +3,14 @@
 
 mod embed_rust_support;
 
+use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use embed_rust_support::compile_library_image;
 use flick_vm::embed::{CallOutcome, EmbedError, EmbedStepOutcome, EmbedValue, EmbeddedVm};
 use flick_vm::image::{ImageError, VmImage};
-use flick_vm::sandbox::SandboxConfig;
+use flick_vm::sandbox::{LimitKind, SandboxConfig};
 
 const COUNTER: &str = r"
 module App.Main exposing (visit)
@@ -57,6 +59,16 @@ let start bytes =
   | (Err (Arena.Unsupported why), _) -> Err why
   | _ -> Err "no budget"
 "#;
+
+/// It makes a list as long as it is told to.
+const LISTS: &str = r"
+module App.Lists exposing (sum)
+
+import List
+
+sum : Int -> Int
+let sum n = List.fold_left (+) 0 (List.range 1 n)
+";
 
 fn image(path: &str, source: &str) -> VmImage {
     compile_library_image(&[(path, source)])
@@ -157,4 +169,49 @@ fn an_application_that_gets_no_memory_leaves_the_one_before_it() {
 
     assert_eq!(call(&mut old, "App.Main", "visit", 1), EmbedValue::Int(3));
     old.shutdown().expect("nothing left");
+}
+
+/// The budget counts the objects of the program. The log tells beside it what
+/// they were kept in, and that nothing measured the rest of the process.
+#[test]
+fn a_call_above_the_budget_is_refused_and_the_next_one_runs() {
+    const BUDGET: usize = 16 * 1024;
+    let image = image("/App/Lists.fl", LISTS);
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget.fvm");
+    fs::write(&file, image.encode().expect("an image")).expect("written");
+
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted().with_heap_bytes(BUDGET));
+    vm.load_image(&image).expect("load");
+    let sum = vm.lookup_export("App.Lists", "sum").expect("sum");
+    let mut call = |n| vm.call(&sum, &[EmbedValue::Int(n)]).expect("a call");
+    let returned = |n| CallOutcome::Returned(EmbedValue::Int(n));
+    assert_eq!(call(10), returned(45));
+    let refused = call(100_000);
+    assert!(
+        matches!(refused, CallOutcome::LimitExceeded(LimitKind::HeapMemory)),
+        "{refused:?}"
+    );
+    assert_eq!(call(20), returned(190));
+    assert_eq!(vm.heap_live_bytes(), 0, "both calls gave everything back");
+
+    let log = vm.memory_log(&file).expect("the file is there");
+    assert!(log.peaks["heap"] > 0, "{log:?}");
+    assert!(log.allocations > 0, "{log:?}");
+    assert_eq!((log.allocator, log.retained), (None, None));
+    let unmeasured: Vec<_> = log.unmeasured.keys().copied().collect();
+    assert_eq!(
+        unmeasured,
+        [
+            "allocator",
+            "arguments",
+            "bytecode",
+            "frames",
+            "registers",
+            "scheduler",
+            "scratch",
+            "task-stack",
+            "verifier"
+        ]
+    );
+    vm.shutdown().expect("nothing left");
 }
