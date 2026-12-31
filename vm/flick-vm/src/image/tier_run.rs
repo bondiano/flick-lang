@@ -6,13 +6,14 @@ use flick_core::ir::memory::Name;
 use flick_vm_alloc::note_loaded;
 
 use super::load::restore_standalone_persistent;
-use super::{ImageError, VmImage};
+use super::{ImageError, PreparedImage, VmImage};
 use crate::engine::native;
-use crate::engine::{self, PrepareOpts, RunStats, session as engine_session};
+use crate::engine::{self, PrepareOpts, Prepared, RunStats, session as engine_session};
 use crate::reference::{
     Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
     allocate_execution_id, shutdown_persistent_state,
 };
+use crate::runtime::Runtime;
 use crate::sandbox::{
     SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode, verify_image_contents,
 };
@@ -213,11 +214,7 @@ fn execute_image_main_bytecode_measured(
         )
     {
         return Ok((
-            ExecutionReport {
-                outcome: ProgramOutcome::Fault(sandbox_error_to_vm_error(err)),
-                stdout: String::new(),
-                stderr: String::new(),
-            },
+            denied_report(err),
             RunStats::from_heap_only("engine", use_native, heap.stats()),
         ));
     }
@@ -225,8 +222,39 @@ fn execute_image_main_bytecode_measured(
     let is_warm = image.has_initialized_globals() || !image.heap.objects.is_empty();
     let bytecode = prepare_image_bytecode(image, entry, is_warm)?;
     let execution = allocate_execution_id();
-    let mut persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
+    let persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
+    run_bytecode_measured(
+        heap,
+        bytecode,
+        persistent,
+        is_warm,
+        execution,
+        use_native,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+    )
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal measured runner of prepared code"
+)]
+fn run_bytecode_measured(
+    heap: &mut Heap,
+    bytecode: Prepared,
+    mut persistent: SessionPersistentState,
+    is_warm: bool,
+    execution: usize,
+    use_native: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> Result<(ExecutionReport, RunStats), ImageError> {
     if use_native {
         let t2 = match native::compile_prepared(bytecode) {
             Ok(prepared) => prepared,
@@ -265,11 +293,93 @@ fn execute_image_main_bytecode_measured(
     }
 }
 
+/// Runs the `main` of a prepared image under `sandbox` as an ordinary image
+/// runs, with native code when `use_native`.
+pub fn execute_prepared_image(
+    heap: &mut Heap,
+    image: PreparedImage,
+    use_native: bool,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<ExecutionReport, ImageError> {
+    if let Some(report) = refuse_prepared(&image, sandbox)? {
+        return Ok(report);
+    }
+    run_bytecode(
+        heap,
+        image.into_bytecode(),
+        SessionPersistentState::default(),
+        false,
+        allocate_execution_id(),
+        use_native,
+        sandbox.limits.fuel.unwrap_or(u64::MAX),
+        host_mode,
+        program_args,
+        Some(console_sink),
+        Some(sandbox),
+    )
+}
+
+/// Runs a prepared image as [`execute_prepared_image`] does, and counts what
+/// the run does.
+pub fn execute_prepared_image_measured(
+    heap: &mut Heap,
+    image: PreparedImage,
+    use_native: bool,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<(ExecutionReport, RunStats), ImageError> {
+    if let Some(report) = refuse_prepared(&image, sandbox)? {
+        let stats = RunStats::from_heap_only("engine", use_native, heap.stats());
+        return Ok((report, stats));
+    }
+    run_bytecode_measured(
+        heap,
+        image.into_bytecode(),
+        SessionPersistentState::default(),
+        false,
+        allocate_execution_id(),
+        use_native,
+        sandbox.limits.fuel.unwrap_or(u64::MAX),
+        host_mode,
+        program_args,
+        Some(console_sink),
+        Some(sandbox),
+    )
+}
+
+/// The report of a run that may not start, before any effect of the program.
+fn refuse_prepared(
+    image: &PreparedImage,
+    sandbox: &SandboxConfig,
+) -> Result<Option<ExecutionReport>, ImageError> {
+    crate::ensure_host_installed();
+    Runtime::compiled()
+        .check_requirements(image.requirements())
+        .map_err(|err| ImageError::Vm(err.to_string()))?;
+    note_loaded();
+    let denied = image.check_capabilities(sandbox.capabilities).err();
+    Ok(denied.map(denied_report))
+}
+
+/// What a program that lacks a capability reports instead of a run.
+fn denied_report(err: SandboxError) -> ExecutionReport {
+    ExecutionReport {
+        outcome: ProgramOutcome::Fault(sandbox_error_to_vm_error(err)),
+        stdout: String::new(),
+        stderr: String::new(),
+    }
+}
+
 fn prepare_image_bytecode(
     image: &VmImage,
     entry: &Name,
     is_warm: bool,
-) -> Result<engine::Prepared, ImageError> {
+) -> Result<Prepared, ImageError> {
     let bytecode = if is_warm {
         let extra_codes = image.heap.referenced_codes();
         // Pre-initialized/migrated globals in a warm image may differ from
@@ -351,18 +461,45 @@ fn execute_image_main_bytecode(
             cfg.capabilities,
         )
     {
-        return Ok(ExecutionReport {
-            outcome: ProgramOutcome::Fault(sandbox_error_to_vm_error(err)),
-            stdout: String::new(),
-            stderr: String::new(),
-        });
+        return Ok(denied_report(err));
     }
 
     let is_warm = image.has_initialized_globals() || !image.heap.objects.is_empty();
     let bytecode = prepare_image_bytecode(image, entry, is_warm)?;
     let execution = allocate_execution_id();
-    let mut persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
+    let persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
+    run_bytecode(
+        heap,
+        bytecode,
+        persistent,
+        is_warm,
+        execution,
+        use_native,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+    )
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal runner of prepared code"
+)]
+fn run_bytecode(
+    heap: &mut Heap,
+    bytecode: Prepared,
+    mut persistent: SessionPersistentState,
+    is_warm: bool,
+    execution: usize,
+    use_native: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> Result<ExecutionReport, ImageError> {
     if use_native {
         let has_limits = fuel != u64::MAX || sandbox.is_some_and(|cfg| !cfg.limits.is_unlimited());
         let t2 = match native::compile_to_run(bytecode, has_limits) {

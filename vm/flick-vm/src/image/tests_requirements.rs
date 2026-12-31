@@ -8,7 +8,7 @@ fn image_with_listener(entry: &str) -> VmImage {
     image_with_service(entry, HostServiceIntrinsic::HttpClose)
 }
 
-fn image_with_service(entry: &str, host: HostServiceIntrinsic) -> VmImage {
+pub(super) fn image_with_service(entry: &str, host: HostServiceIntrinsic) -> VmImage {
     let mut program = adder_module_program("App");
     let closure = program.functions.get_mut(&1).expect("closure");
     if host.arity() == 2 {

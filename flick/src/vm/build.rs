@@ -1,5 +1,6 @@
-//! `flick build --target vm`: compiles modules to standalone `.fvm` VM images
-//! or self-contained Quickbin executables (`--exe`).
+//! `flick build --target vm`: compiles modules to standalone `.fvm` VM images,
+//! with `--prepared` also to `.fvb` images that start without preparation, or
+//! to self-contained Quickbin executables (`--exe`).
 
 use std::collections::HashMap;
 use std::{env, slice};
@@ -9,7 +10,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Project};
-use flick_vm::image::build_static_image;
+use flick_vm::image::{PreparedImage, VmImage, build_static_image};
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
 use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
@@ -94,10 +95,11 @@ pub(crate) fn artifacts(
                 &roots,
                 Some(entry.clone()),
                 output.release,
-                &format!("{entry_name}.fvm"),
+                entry_name,
                 runtime,
+                output.options.flag("prepared"),
             ) {
-                Ok(artifact) => built.push(artifact),
+                Ok(artifacts) => built.extend(artifacts),
                 Err(diagnostic) => {
                     return Emission {
                         artifacts: Vec::new(),
@@ -123,11 +125,12 @@ pub(crate) fn artifacts(
         &roots,
         None,
         output.release,
-        &format!("{file_stem}.fvm"),
+        &file_stem,
         runtime,
+        output.options.flag("prepared"),
     ) {
-        Ok(artifact) => Emission {
-            artifacts: vec![artifact],
+        Ok(artifacts) => Emission {
+            artifacts,
             diagnostics: Vec::new(),
         },
         Err(diagnostic) => Emission {
@@ -169,7 +172,7 @@ fn emit_executables(
             output.release,
             binary.runtime,
         ) {
-            Ok(bytes) => bytes,
+            Ok((_, bytes)) => bytes,
             Err(diagnostic) => {
                 return Emission {
                     artifacts: Vec::new(),
@@ -205,6 +208,7 @@ fn emit_executables(
     }
 }
 
+/// The image of a program with the bytes of its file.
 fn encode_image(
     project: Option<&Project>,
     compilation: &Compilation,
@@ -213,7 +217,7 @@ fn encode_image(
     entry: Option<MemoryName>,
     release: bool,
     runtime: Runtime,
-) -> Result<Vec<u8>, Diagnostic> {
+) -> Result<(VmImage, Vec<u8>), Diagnostic> {
     let lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, release, false)
     })
@@ -250,16 +254,19 @@ fn encode_image(
                     format!("VM image build failed: {err}"),
                 )
             })?;
-        image.encode().map_err(|err| {
+        let bytes = image.encode().map_err(|err| {
             Diagnostic::new(
                 codes::P012,
                 Severity::Error,
                 format!("VM image encoding failed: {err}"),
             )
-        })
+        })?;
+        Ok((image, bytes))
     })
 }
 
+/// The image `<stem>.fvm` and, when `prepared`, the same program as the Engine
+/// runs it, `<stem>.fvb`.
 #[expect(clippy::too_many_arguments, reason = "single VM image emit inputs")]
 fn emit_one(
     project: Option<&Project>,
@@ -268,10 +275,11 @@ fn emit_one(
     roots: &[MemoryName],
     entry: Option<MemoryName>,
     release: bool,
-    path: &str,
+    stem: &str,
     runtime: Runtime,
-) -> Result<Artifact, Diagnostic> {
-    let bytes = encode_image(
+    prepared: bool,
+) -> Result<Vec<Artifact>, Diagnostic> {
+    let (image, bytes) = encode_image(
         project,
         compilation,
         interfaces,
@@ -280,11 +288,26 @@ fn emit_one(
         release,
         runtime,
     )?;
-    Ok(Artifact {
-        path: path.to_owned(),
-        contents: bytes,
+    let object = |extension: &str, contents: Vec<u8>| Artifact {
+        path: format!("{stem}.{extension}"),
+        contents,
         kind: ArtifactKind::Object,
-    })
+    };
+    let mut artifacts = vec![object("fvm", bytes)];
+    if prepared {
+        let bytes = timings::timed("vm image prepare", || {
+            PreparedImage::build(&image).and_then(|prepared| prepared.encode())
+        });
+        let bytes = bytes.map_err(|err| {
+            Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                format!("cannot prepare the VM image: {err}"),
+            )
+        })?;
+        artifacts.push(object("fvb", bytes));
+    }
+    Ok(artifacts)
 }
 
 fn library_image_stem(project: Option<&Project>, compilation: &Compilation) -> String {
