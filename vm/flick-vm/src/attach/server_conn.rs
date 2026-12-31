@@ -34,6 +34,13 @@ const SESSION_ACTIVE: &str = "attach session already active";
 /// The flag of the host process that was asked to end, once `main` runs.
 pub(super) type ProcessInterrupt = Arc<Mutex<Option<Arc<AtomicBool>>>>;
 
+pub(super) fn asked_to_end(process: &ProcessInterrupt) -> bool {
+    (process.lock())
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
 /// What the connections of one server share.
 #[derive(Clone)]
 pub(super) struct Connections {
@@ -75,11 +82,7 @@ impl Connections {
 
     /// Ends the phrase that runs when the process was asked to end.
     fn pass_process_interrupt(&self) {
-        let asked = (self.process_interrupt.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Acquire));
-        if asked {
+        if asked_to_end(&self.process_interrupt) {
             self.eval_interrupt.store(true, Ordering::Release);
         }
     }
@@ -292,7 +295,7 @@ impl Connections {
         &self,
         reader: &mut impl BufRead,
         writer: &SharedFrameWriter,
-        gone: &AtomicBool,
+        gone: &Arc<AtomicBool>,
     ) {
         let (work_tx, eval_interrupt) = (&self.work_tx, &self.eval_interrupt);
         let over = || self.ended() || gone.load(Ordering::Acquire);
@@ -330,6 +333,7 @@ impl Connections {
                             method: method.to_owned(),
                             params,
                             writer: Arc::clone(writer),
+                            gone: Arc::clone(gone),
                         })
                         .is_err()
                     {
@@ -348,6 +352,7 @@ impl Connections {
             method: CLIENT_LEFT.to_owned(),
             params: Value::Null,
             writer: Arc::clone(writer),
+            gone: Arc::clone(gone),
         });
     }
 }

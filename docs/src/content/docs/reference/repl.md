@@ -506,14 +506,19 @@ flick[Shop.Upload.step:20]> :next
   pauses all of it: no fiber runs and a server answers no request. The clock
   goes on, so a sleep or a timeout may be over when the program runs again.
 - `:continue` lets the program run and waits for the next stop. A stop you have
-  not seen yet is shown first, not left. `Ctrl-C` ends the wait, and the program
-  runs on. `:pause` stops it where it is.
+  not seen yet is shown first, not left. `Ctrl-C` ends the wait, and so does the
+  limit of `:set timeout`; the program runs on. `:pause` stops it before the next
+  line that it runs, or where it waits.
 - A phrase at a stop runs beside the program and does not see the values of the
   paused frame; `:locals` prints them. `:redef` and `:migrate` work as in a
   running program, and a function that you replaced has no lines to show.
 - The program runs on without breakpoints when the REPL leaves, when a pause
-  gets no command for five minutes, and when the program is asked to end. The
-  REPL says so at its next command, and that command takes control again.
+  gets no command and no phrase for five minutes, and when the program is asked
+  to end. Your next command says so, and the one after it takes control again.
+- On the default VM tier, Engine, a program under control runs without the
+  shortcuts that a debugger cannot stop in. It decides and prints the same, but
+  it is slower: fibers that compute for long may take turns in another order,
+  and a fuel limit may be reached sooner.
 - `:abort` ends only phrases. A program started from an image has no line
   breakpoints.
 

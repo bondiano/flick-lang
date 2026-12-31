@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::Duration;
 
 use super::harness::{RunningServer, stderr_str, stdout_str};
@@ -57,8 +57,8 @@ let main () =
 
 const WAIT: Duration = Duration::from_secs(180);
 
-/// Runs `phrases` in a REPL attached to `at` and returns what it printed.
-fn attached(dir: &Path, at: &str, token: &Path, phrases: &[&str]) -> String {
+/// Runs `phrases` in a REPL attached to `at`.
+fn repl(dir: &Path, at: &str, token: &Path, phrases: &[&str]) -> Output {
     let mut repl = Command::new(env!("CARGO_BIN_EXE_flick"));
     repl.args(["--offline", "repl", "--attach", at, "--attach-token-file"])
         .arg(token)
@@ -67,7 +67,12 @@ fn attached(dir: &Path, at: &str, token: &Path, phrases: &[&str]) -> String {
     for phrase in phrases {
         repl.args(["--eval", phrase]);
     }
-    let out = repl.output().expect("run the REPL");
+    repl.output().expect("run the REPL")
+}
+
+/// Runs `phrases` in a REPL attached to `at` and returns what it printed.
+fn attached(dir: &Path, at: &str, token: &Path, phrases: &[&str]) -> String {
+    let out = repl(dir, at, token, phrases);
     let shown = stdout_str(&out);
     assert!(out.status.success(), "{shown}\n{}", stderr_str(&out));
     shown
@@ -142,6 +147,23 @@ fn a_running_service_is_stopped_at_its_machine_changed_there_and_runs_on() {
 
     // The REPL has left at the stop, and the service does not wait for it.
     service.wait_for_stdout_prefix("new ", WAIT);
+
+    // A command that fails says what it did before that, and none waits for a
+    // stop longer than the limit.
+    let failed = [
+        (":step", "the program is not paused"),
+        (
+            ":continue",
+            "no stop came in 300ms; the program runs on; `:pause` stops it",
+        ),
+    ];
+    for (command, why) in failed {
+        let out = repl(&dir, &at, &token, &[":set timeout 300ms", command]);
+        let (shown, told) = (stdout_str(&out), stderr_str(&out));
+        assert!(!out.status.success(), "{shown}\n{told}");
+        assert!(shown.contains("this REPL now controls"), "{shown}\n{told}");
+        assert!(told.contains(why), "{shown}\n{told}");
+    }
 
     let last = [
         ":pause",

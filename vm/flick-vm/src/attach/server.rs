@@ -22,7 +22,7 @@ use super::auth::{allocate_auto_unix_path, bind_owner_only_unix};
 use super::config::{AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink};
 #[cfg(unix)]
 use super::server_conn::spawn_unix_accept_loop;
-use super::server_conn::{Connections, ProcessInterrupt, spawn_tcp_accept_loop};
+use super::server_conn::{Connections, ProcessInterrupt, asked_to_end, spawn_tcp_accept_loop};
 
 /// Concrete bound endpoint of a running [`AttachServer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,9 +76,17 @@ pub(super) struct QueuedAttachWork {
     pub(super) method: String,
     pub(super) params: Value,
     pub(super) writer: SharedFrameWriter,
+    /// The client takes no replies any more.
+    pub(super) gone: Arc<AtomicBool>,
 }
 
 impl QueuedAttachWork {
+    /// Whether it is worth its time: a client that is gone may have left a
+    /// long queue.
+    fn wanted(&self) -> bool {
+        self.method == CLIENT_LEFT || !self.gone.load(Ordering::Acquire)
+    }
+
     pub(super) fn reply_ok(&self, result: &Value) {
         let msg = json!({
             "jsonrpc": "2.0",
@@ -257,6 +265,10 @@ impl AttachServer {
         *(self.process_interrupt.lock()).unwrap_or_else(PoisonError::into_inner) = flag;
     }
 
+    pub(super) fn asked_to_end(&self) -> bool {
+        asked_to_end(&self.process_interrupt)
+    }
+
     pub(super) fn eval_interrupt(&self) -> &Arc<AtomicBool> {
         &self.eval_interrupt
     }
@@ -266,11 +278,12 @@ impl AttachServer {
     }
 
     pub(super) fn try_recv_work(&self) -> Option<QueuedAttachWork> {
-        self.work_rx.try_recv().ok()
+        self.work_rx.try_iter().find(QueuedAttachWork::wanted)
     }
 
     pub(super) fn recv_work_timeout(&self, timeout: Duration) -> Option<QueuedAttachWork> {
-        self.work_rx.recv_timeout(timeout).ok()
+        let work = self.work_rx.recv_timeout(timeout).ok();
+        work.filter(QueuedAttachWork::wanted)
     }
 }
 

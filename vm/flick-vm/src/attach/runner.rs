@@ -281,7 +281,9 @@ impl VmSession {
         mut control: Option<&mut Control<'_>>,
     ) -> usize {
         let mut count = 0;
-        while let Some(work) = server.try_recv_work() {
+        while !server.asked_to_end()
+            && let Some(work) = server.try_recv_work()
+        {
             dispatch_safe_point_work(self, &work, entry_module, server, control.as_deref_mut());
             count += 1;
         }
