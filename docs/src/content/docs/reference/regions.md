@@ -447,12 +447,40 @@ Which locations exist depends on the target:
 | - | - | - |
 | VM (Reference and Engine) | allocates | `Unsupported` with a reason at run time; the embedder decides |
 | JavaScript, Go | allocates | refused at build time with `FLICK-T133` at the witness |
-| Direct Wasm | no arenas: `FLICK-P012` at build time | no arenas |
+| `flick/native` on a host | allocates | refused at build time with `FLICK-T133` at the witness |
+| `flick/native`, `native/wasm32*` | allocates | linear memory allocates; RAM is refused with `FLICK-T133` |
+| Direct Wasm (`flick/wasm`) | no arenas: `FLICK-P012` at build time | no arenas |
 
 `FLICK-T133` is raised by the build driver before the backend runs, not by
 the checker: `flick check` accepts the program, since whether a location
 exists depends on the target. Elements are little-endian, and a block starts
 on an 8-byte boundary on every target.
+
+#### Storage of a `native/wasm32` module
+
+Each instance has a linear memory of its own, and every block lies there. So
+`Arena.managed_memory` and `Arena.linear_memory` draw from the same place, and
+the second one says so in the type. `Arena.make_in` returns `Err` for a budget
+the memory cannot grow to, and nothing changes. A block that goes back is used
+again before the memory grows.
+
+A module has exports and no `main` that runs first, so it reserves a static
+area when the program first uses it. An area that does not fit stops the
+instance.
+
+A core module built with `wasm-cabi = true` exports counters that tell apart
+what the memory holds. Each one takes no arguments and returns an `i32`:
+
+| Export | Counts |
+| - | - |
+| `flick_memory_grown_pages` | pages added since the instance started |
+| `flick_storage_payload_bytes`, `flick_storage_payload_peak_bytes` | the blocks of arenas, pools and static areas, now and at most |
+| `flick_storage_record_bytes`, `flick_storage_record_peak_bytes` | what the runtime notes about them: slots, holders and what a scope closes |
+| `flick_heap_live_bytes`, `flick_heap_peak_live_bytes` | the other values of the program |
+| `flick_heap_allocations` | objects made since the start |
+
+The stack has a range of its own below the data. A recursion too deep for it
+stops the instance and does not write into a block.
 
 ### Buffer pools
 
@@ -544,8 +572,9 @@ lend it. See [embedding the VM](../vm/#embedding-the-vm).
 On the other targets an external function has the lease only for the time of
 its call.
 
-Pools run on the VM, JavaScript and Go. Direct Wasm refuses them with
-`FLICK-P012` at build time, as it refuses arenas.
+Pools run on the VM, JavaScript, Go and `flick/native`, also as
+`native/wasm32`. Direct Wasm refuses them with `FLICK-P012` at build time, as
+it refuses arenas.
 
 ### Static areas and tables
 
@@ -617,8 +646,9 @@ let stamp () = scope {
 }
 ```
 
-Areas and tables run on the VM, JavaScript and Go. Direct Wasm refuses an
-area with `FLICK-P012` at build time, as it refuses pools.
+Areas and tables run on the VM, JavaScript, Go and `flick/native`, also as
+`native/wasm32`. Direct Wasm refuses an area with `FLICK-P012` at build time,
+as it refuses pools.
 
 ## Mutable cells, cycles, and in-place reuse
 

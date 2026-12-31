@@ -61,6 +61,11 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
 - `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
   read and change at once, each operation in one step for all of them.
+- A `native/wasm32` module runs `scope`, arenas, buffer pools and static areas in
+  [its linear memory](docs/src/content/docs/reference/regions.md#storage-of-a-nativewasm32-module),
+  also behind WIT. A stack that is too deep stops it; before, it wrote over
+  data. Debug builds of `flick/native` run a loop over a `mut` region in
+  constant stack.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
