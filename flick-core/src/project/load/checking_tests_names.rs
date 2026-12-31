@@ -103,8 +103,7 @@ fn only_the_values_a_module_names_have_it_checked_again() {
         (
             "a new type",
             base(", U", "\ntype U = Int\n").replace("read : Int -> Int", "read : forall a. a -> a"),
-            // what a module between passes on is as it was
-            &["Match", "Mid", "Named", "Open", "Path", "Renamed"],
+            &all,
         ),
     ];
     let mut memory = ModuleCache::default();
