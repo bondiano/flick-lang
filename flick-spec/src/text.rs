@@ -93,6 +93,8 @@ pub fn phase_of(phases: &[String], value: &Term) -> String {
 
 /// The phase inside this one: what a constructor holds whose one field is of
 /// a type with its name.
+// shortcut: `Failed Failed` with a type `Failed` of the user shows as
+// `Failed.Lost`; ask the layout when a tool compares these names
 fn inside(phase: &Term) -> Option<&Term> {
     let Term::Con(con, fields) = phase else {
         return None;

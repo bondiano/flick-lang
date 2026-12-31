@@ -44,6 +44,9 @@ type arenaBuffer struct {
 
 func (a *placedArena) close() {
 	a.mu.Lock()
+	if measuring && !a.closed {
+		reserve(-a.budget)
+	}
 	a.closed = true
 	a.slots = nil
 	a.block.Store(nil)
@@ -90,6 +93,9 @@ func ArenaMakeIn(fb *Fiber, code, bytes Value) Value {
 		panic(Defect{"arena owner is closed"})
 	}
 	a := newPlacedArena(n)
+	if measuring {
+		reserve(n)
+	}
 	o.arenas = append(o.arenas, a)
 	return Some(a)
 }

@@ -34,6 +34,7 @@ use crate::commands::build::Purpose;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::component;
 use crate::sources::FsHost;
+use crate::static_areas::StaticAreas;
 use crate::timings;
 use support::{host_preflight, record_stage_timings, reserved_outputs, standalone_files};
 
@@ -430,6 +431,11 @@ impl Package {
 
     pub(super) fn run_paths(&self, files: &[Artifact]) -> Vec<(String, String)> {
         launch::run_paths(files, &self.pin)
+    }
+
+    /// The static areas each entry of a build reserves.
+    pub(crate) fn static_areas(&self, files: &[Artifact]) -> StaticAreas {
+        launch::static_areas(files, &self.pin)
     }
 
     pub(super) fn cache_identity(&self, options: &[OptionValue]) -> String {

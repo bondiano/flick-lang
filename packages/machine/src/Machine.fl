@@ -46,6 +46,8 @@ module Machine exposing (
   walk,
 )
 
+import Machine.Sealed exposing (Sealed(..))
+
 /// What a machine makes of an input. A refused one has no next state: the
 /// caller keeps the state it has.
 type Decision state command reason = Accepted state (List command) | Rejected (Refusal reason)
@@ -390,23 +392,25 @@ type alias Level state event completion internal command reason = {
 /// for the tools that draw one or show each step inside a decision. `active`
 /// gives the paths of the active states, the innermost first, as `levels`
 /// has its rules. `ask` and `report` give what the first rule makes of an
-/// input.
+/// input. Its parts are sealed: with them, any code that has the chart could
+/// make a state that the rules never lead to.
 @label chart
 type Chart state event completion internal command reason view =
-  | Chart {
-    places : List Place
-    rules : List Rule
-    active : state -> List String
-    event : event -> String
-    completion : completion -> String
-    internal : internal -> String
-    levels : List (Level state event completion internal command reason)
-    start : Move state internal command reason
-    ask : state -> event -> Move state internal command reason
-    report : state -> completion -> Move state internal command reason
-    inside : Inside state internal command reason
-    observe : state -> view
-  }
+  | Chart (Sealed
+    {
+      places : List Place
+      rules : List Rule
+      active : state -> List String
+      event : event -> String
+      completion : completion -> String
+      internal : internal -> String
+      levels : List (Level state event completion internal command reason)
+      start : Move state internal command reason
+      ask : state -> event -> Move state internal command reason
+      report : state -> completion -> Move state internal command reason
+      inside : Inside state internal command reason
+      observe : state -> view
+    })
 
 /// What a block gives as `chart`.
 chart :
@@ -425,7 +429,7 @@ chart :
     observe : state -> view
   } ->
   Chart state event completion internal command reason view
-let chart parts = Chart parts
+let chart parts = Chart (Sealed parts)
 
 /// The rules for an input that a machine does not have.
 no_rule : state -> input -> Move state event command reason

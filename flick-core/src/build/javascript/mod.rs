@@ -33,11 +33,20 @@ pub fn preflight(
     let modules: Vec<_> = compilation.modules.iter().map(|m| m.ir.as_ref()).collect();
     let reached = flick_ir::Program::reached_items_from(&modules, [], []);
     for (module, items) in modules.into_iter().zip(reached) {
+        let mut stacks = Vec::new();
         module.each_storage_requirement_in(&items, |name, span| {
+            if name == flick_ir::HOST_STACK_CAPABILITY && !stacks.contains(&span) {
+                stacks.push(span);
+                diagnostics.push(unconfirmed_host_stack("flick/js", span));
+            }
+        });
+        // a host stack buffer also demands its alignment and no allocation
+        module.each_storage_requirement_in(&items, |name, span| {
+            if stacks.contains(&span) {
+                return;
+            }
             if name == flick_ir::NO_ALLOC_CAPABILITY {
                 diagnostics.push(unconfirmed_no_alloc("flick/js", span));
-            } else if name == flick_ir::HOST_STACK_CAPABILITY {
-                diagnostics.push(unconfirmed_host_stack("flick/js", span));
             } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 diagnostics.push(Diagnostic::error(
                     codes::P012,
@@ -47,7 +56,7 @@ pub fn preflight(
             }
         });
         module.each_unsupported_private_storage_in(&items, |name, span| {
-            if name == flick_ir::HOST_STACK_CAPABILITY {
+            if stacks.contains(&span) {
                 return;
             }
             diagnostics.push(Diagnostic::error(

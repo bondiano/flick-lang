@@ -448,6 +448,8 @@ runtime/use_leases
 runtime/resource_report
 machine/editor
 machine/inspect
+machine/inspect_fault
+machine/inspect_flat
 machine/nested_upload
 machine/order
 machine/upload

@@ -2,7 +2,7 @@
 module Main exposing (main)
 
 import Host
-import Machine exposing (Decision(..), plugin machine)
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
 import Machine.Inspect as Inspect exposing (Answer(..))
 import Platform
 import Option
@@ -47,10 +47,25 @@ let shown one =
   let waiting = String.join ", " one.waiting
   "  \{one.input}: \{states} | in \{one.active}, \{show (List.length one.commands)} commands, raised [\{raised}], waiting [\{waiting}]"
 
+decision : Decision State Command Reason -> String
+let decision = fun
+  | Accepted next commands ->
+    "left \{show (observe next).left}, \{show (List.length commands)} commands"
+  | Rejected Unhandled -> "unhandled"
+  | Rejected GuardFailed -> "guard failed"
+  | Rejected Terminal -> "terminal"
+  | Rejected (Denied Pending) -> "pending"
+
 explained : State -> Event ->{Host.Console} Unit
 let explained state event =
   let why = Inspect.explain chart state event
   List.each_effect (fun one -> Platform.stdout_line (shown one)) why.steps
+  let told =
+    match why.decided with
+    | Ok answer -> decision answer
+    | Err fault -> show fault
+  let same = if told == decision (step state event) then "as step" else "not as step"
+  Platform.stdout_line "  \{told}, \{same}; left \{show why.before.left} -> \{show why.after.left}"
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -59,6 +74,8 @@ let main () =
   explained first (Close { force = false })
   Platform.stdout_line "Close true"
   explained first (Close { force = true })
+  Platform.stdout_line "Refresh"
+  explained first Refresh
   Platform.stdout_line "Cancel"
   explained first Cancel
   match step first (Close { force = true }) with

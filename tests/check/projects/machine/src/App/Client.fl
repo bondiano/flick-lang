@@ -1,9 +1,10 @@
 /// What another module may do with a machine, and what it may not.
-module App.Client exposing (bytes, dimmed, finished, forged, lied, made, plan, reversed)
+module App.Client exposing (bytes, dimmed, finished, forged, lied, made, plan, reversed, ruled)
 
 import App.Lamp as Lamp
 import App.Level as Level
 import App.Upload as Upload
+import List
 import Machine
 
 plan : Upload.Path "Writing" "Publishing"
@@ -42,3 +43,9 @@ let finished state =
   match Upload.complete state with
 //      ^^^^^^^^^^^^^^^ FLICK-R004 does not export `complete`
   | _ -> true
+
+ruled : Int
+let ruled =
+  let (Machine.Chart sealed) = Upload.chart
+  List.length sealed.rules
+//            ^^^^^^^^^^^^ FLICK-T003 has no field `rules`

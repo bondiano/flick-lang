@@ -84,9 +84,9 @@ pub struct Accepted {
 struct Names<'m> {
     shown: &'m dyn Fn(&str) -> bool,
     states: &'m [State],
-    events: Vec<String>,
-    completions: Vec<String>,
-    internal: Vec<String>,
+    /// The events, the completions and the internal events: a hidden one has
+    /// its place among them all, as an id does not say which of them it is.
+    inputs: Vec<String>,
     commands: Vec<String>,
     reasons: Vec<String>,
     /// Whether a reason of the machine holds one of its own, or a fault.
@@ -106,10 +106,10 @@ impl<'m> Names<'m> {
         Names {
             shown,
             states: &machine.outline.states,
-            events: made(&machine.event),
-            completions: made(&machine.completion),
-            internal: (machine.chart.iter())
-                .flat_map(|chart| made(&chart.internal))
+            inputs: [&machine.event, &machine.completion]
+                .into_iter()
+                .chain(machine.chart.iter().map(|chart| &chart.internal))
+                .flat_map(made)
                 .collect(),
             commands: made(&machine.command),
             reasons: made(machine.own_reason()),
@@ -144,14 +144,6 @@ impl<'m> Names<'m> {
         )
     }
 
-    fn inputs(&self, channel: Channel) -> &[String] {
-        match channel {
-            Channel::Event => &self.events,
-            Channel::Completion => &self.completions,
-            Channel::Internal => &self.internal,
-        }
-    }
-
     fn of(&self, all: &[String], term: &Term) -> String {
         match term {
             Term::Con(con, _) => self.name(all, &con.name),
@@ -175,7 +167,7 @@ impl<'m> Names<'m> {
     fn asks(&self, asks: &[Ask]) -> Vec<Ask> {
         let one = |ask: &Ask| match ask {
             Ask::Emit(name) => Ask::Emit(self.name(&self.commands, name)),
-            Ask::Raise(name) => Ask::Raise(self.name(&self.internal, name)),
+            Ask::Raise(name) => Ask::Raise(self.name(&self.inputs, name)),
         };
         asks.iter().map(one).collect()
     }
@@ -192,7 +184,7 @@ impl<'m> Names<'m> {
 
     fn rule(&self, rule: &outline::Rule) -> outline::Rule {
         let state = self.state(&rule.state);
-        let input = self.name(self.inputs(rule.channel), &rule.input);
+        let input = self.name(&self.inputs, &rule.input);
         outline::Rule {
             id: format!("{state}+{input}"),
             state,
@@ -209,7 +201,7 @@ impl<'m> Names<'m> {
 
     fn transition(&self, rule: &Rule) -> Transition {
         let from = self.state(&rule.phase);
-        let input = self.name(self.inputs(rule.channel), &rule.input);
+        let input = self.name(&self.inputs, &rule.input);
         let mut found = Transition {
             id: format!("{from}+{input}"),
             from,
@@ -258,7 +250,8 @@ impl Machine {
     }
 
     /// The graph. A constructor `shown` answers no for has its place among
-    /// those of its type for a name, `_2`, and does not say what it holds.
+    /// those of its type for a name, `_2`, an input that among all inputs, and
+    /// does not say what it holds.
     pub fn graph(&self, shown: &dyn Fn(&str) -> bool) -> Graph {
         let names = Names::new(self, shown);
         let mut left = BTreeSet::new();
@@ -300,9 +293,9 @@ impl Machine {
                     ..names.place(state)
                 })
                 .collect(),
-            events: all(&self.event, &names.events),
-            completions: all(&self.completion, &names.completions),
-            internal: internal.map_or_else(Vec::new, |ty| all(ty, &names.internal)),
+            events: all(&self.event, &names.inputs),
+            completions: all(&self.completion, &names.inputs),
+            internal: internal.map_or_else(Vec::new, |ty| all(ty, &names.inputs)),
             commands: all(&self.command, &names.commands),
             reasons,
             rules: self

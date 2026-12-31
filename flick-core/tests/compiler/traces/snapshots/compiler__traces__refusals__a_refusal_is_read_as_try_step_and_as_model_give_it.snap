@@ -28,3 +28,11 @@ Denied Busy
   differs in line 2, turn 1, On.Low+Ask: the reason
     recorded Denied Busy
     expected Unhandled
+Banana Busy
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded Banana Busy
+    expected Denied Busy
+Banana (Because Busy)
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded Banana (Because Busy)
+    expected Denied Busy

@@ -45,6 +45,8 @@ fn a_refusal_is_read_as_try_step_and_as_model_give_it() {
         one("Stop", "StepsExceeded"),
         one("Stop", "Denied (Unsettled StepsExceeded)"),
         one("Ask", "Denied Busy"),
+        one("Stop", "Banana Busy"),
+        one("Stop", "Banana (Because Busy)"),
     ];
     let files = files.each_ref().map(|(why, file)| (&**why, file.clone()));
     insta::assert_snapshot!(verdicts_of(LOOP, &files));

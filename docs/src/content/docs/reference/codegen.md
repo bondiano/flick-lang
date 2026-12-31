@@ -910,6 +910,64 @@ Pass `--sources-only` (or set `[target.go] sources-only = true`) to
 libraries or standalone files without a `main` entry write every own module
 and its reached runtime files to `go/lib/` with `init.go` (`flickInit()`).
 
+### What is known about memory on Go
+
+A strict request is refused, because neither the emitted source nor one run
+proves it for every path of a program:
+
+| Request | Answer on Go |
+| - | - |
+| [`@no_alloc`](../syntax/#functions-that-do-not-allocate) | `FLICK-T145`: the Go compiler decides what it puts on the heap |
+| [`Buffer.Stack`](../buffers/) | `FLICK-T150`: escape analysis does not say where a value will be |
+
+The rest is known from three sources, and each holds for something else:
+
+| Known from | What | Holds for |
+| - | - | - |
+| the generated code | the bytes of every `Static.area` the program reaches; the budget of an arena, reserved in one block without pointers; the width, the alignment and the offset of the elements in it | every build of the source |
+| one version of Go with its settings and architecture | what escapes to the heap (`go build -gcflags=-m` in `go/<entry>`, which names Flick lines), the sections and the size of the file | that toolchain: another version may answer otherwise |
+| one run of one file | how many objects it allocated, how large the heap grew, what it still held at the end | that file and the path the run took |
+| nothing | whether a value is on the stack of the system, the most memory of all possible runs, when the collector gives memory back | |
+
+[`flick build --memory-report`](../cli/#memory-profile-and-report) shows the
+first, the compiler with its settings, and a run of the very file it has built.
+A program writes what its run took to the file `FLICK_MEMORY` names, and
+`flick.toml` names that file:
+
+```sh
+flick build --target go
+FLICK_MEMORY=run.json dist/flick-main
+```
+
+```toml
+[target.go.memory]
+version = 1
+measured = "run.json"
+```
+
+`heap` is what Go took from the system for its heap, `buffers` the budgets of
+the arenas that were open together and `static` the static areas; both are in the
+Go heap as well. `allocations` counts the objects from the start of `main` to
+its end. A program that is killed writes nothing. Another version of Go or
+another setting makes another file, and the report does not show the run for it.
+Neither a build nor Go code from `--sources-only` needs a run.
+
+Some shapes of code that take memory from the heap and some that do not, counted by
+the Go runtime for one round of a loop with Go 1.27.5 on Linux x86-64:
+
+| In a round | debug | release |
+| - | -: | -: |
+| a call of a known function; of a Go function such as `math.Hypot` | 0 | 0 |
+| a call of a function held in a value | 3 | 1 |
+| a function that returns a closure over the contents of a buffer | 5 | 5 |
+| a number behind a type that is hidden | 2 | 2 |
+| a list grown to 100 elements by `++ [x]` | 16 | 15 |
+| `Local.Array` of 8 or of 100,000 elements, one read | 3 | 3 |
+| `Ok` of a number | 0 | 0 |
+| `Err` of a text it builds | 1 | 1 |
+| a write and a read of a slot that is lent | 0 | 0 |
+| the claim, the loan and the release of a `Static.area` in a scope of its own | 14 | 11 |
+
 ### Value ABI (`flick/go`)
 
 Direct Go package bindings (`foreign name from "pkg" "Sym"`) and Go package

@@ -13,6 +13,7 @@ use flick_vm::quickbin::{has_quickbin_trailer, quickbin_parts};
 use super::{Basis, Figure, Quantity, Stage};
 use crate::artifact::Artifact;
 
+mod go;
 mod wasm;
 
 /// The stage of a file that is a program; `None` for what is made beside it.
@@ -30,6 +31,13 @@ pub(super) fn stage(file: &Artifact) -> Option<Stage> {
         (Some("js" | "mjs"), ArtifactKind::Source) => Some(Stage::GeneratedSource),
         _ => None,
     }
+}
+
+/// The compiler `bytes` name as theirs, with its settings.
+pub(super) fn toolchain(bytes: &[u8], stage: Stage) -> Option<String> {
+    (stage == Stage::LinkedBinary)
+        .then(|| go::toolchain(bytes))
+        .flatten()
 }
 
 /// The parts of `file`, and the memory uses its size decides in `known`.
