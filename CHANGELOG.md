@@ -47,6 +47,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
 - `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
+- `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
+  read and change at once, each operation in one step for all of them.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.

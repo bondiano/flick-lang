@@ -71,6 +71,17 @@ export {
   jsBufferToBytes,
   jsBufferTransfer,
 } from "../core/js_buffer.ts";
+export {
+  jsSharedAdopt,
+  jsSharedCompareExchange,
+  jsSharedFetchAdd,
+  jsSharedLoad,
+  jsSharedMake,
+  jsSharedPost,
+  jsSharedSize,
+  jsSharedStore,
+  jsSharedSwap,
+} from "../core/js_shared.ts";
 export { hostBytes } from "./host_bytes.ts";
 export { localArrayFromList, localArrayMake, localArrayToList } from "../core/local_array.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";

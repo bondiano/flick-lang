@@ -509,7 +509,7 @@ let send = Js.Buffer.transfer
 | Reads or writes them before it returns | `Range u UInt8` or `Writer u UInt8` over a whole `Js.Buffer`, with `retention call` and `reviewed` |
 | Works on them in an `Async` call, or may fail | `Js.Buffer.Buffer` with `retention call` and `reviewed`; the host gets the `ArrayBuffer` |
 | Keeps the memory for good | `Js.Buffer.Buffer` with `owned i` and `reviewed` |
-| Is a `Worker` or a `MessagePort` | `Js.Buffer.transfer` |
+| Is a `Worker` or a `MessagePort` | `Js.Buffer.transfer`, or [`Js.Shared`](#cells-that-workers-share) for numbers both sides change |
 
 - A view gives a host the whole `ArrayBuffer` under it, as `bytes.buffer`. A
   range is therefore lent only when it covers its buffer. Any other range fails
@@ -535,6 +535,45 @@ let send = Js.Buffer.transfer
   whole one, and detaches the host's own object. It refuses a part of a buffer,
   shared memory, and memory that cannot move, as that of `WebAssembly.Memory`
   and the pool of Node's `Buffer`; the host's object then stays as it was.
+
+### Cells that workers share
+
+A worker has a heap of its own. `Js.Buffer.transfer` moves memory to it, and
+every other value of a program stays where it is: an `atomic` field or an
+`AtomicRef` has one order for the fibers of one worker, and no other worker
+reaches it. `Js.Shared` has `Int` cells that several workers have at once, in a
+`SharedArrayBuffer`:
+
+```flick
+# import Js.Shared exposing (SharedError)
+#
+// one worker counts, and any other reads the count
+finished : JsValue ->{IO, State; SharedError} Int
+let finished message =
+  let shared = Js.Shared.adopt message
+  match Js.Shared.cell shared 0 with
+  | Some count -> Js.Shared.fetch_add 1 count + 1
+  | None -> 0
+```
+
+- `make count` gives cells of zero, `post port shared` sends them, and `adopt`
+  takes them from the message. Both sides then have the same cells. `cell`
+  gives one of them by its index, or `None`.
+- `load`, `store`, `swap`, `fetch_add`, `fetch_sub` and `compare_exchange` are
+  one step each for all workers, and all workers see these steps in one order.
+  Each is an operation of `Atomics` on 32 bits, which ECMAScript says is
+  lock-free. The arithmetic wraps as that of `Int`.
+- A result of `post` says that the message left, and not that anyone received
+  it. A receiver that may not have the memory gets the event `messageerror`.
+- Nothing waits for a cell to change. A loop over `load` holds its thread, so
+  call `Effect.yield_now` between two attempts, or send a message.
+- A host that does not share memory refuses: `make` ends with `SharedError`. A
+  browser shares it only with a page that is isolated from other origins, which
+  the headers `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` ask for. `adopt` refuses an
+  ordinary `ArrayBuffer`, as a write to it would reach nobody.
+- Only `Int` cells are shared. A snapshot of an `AtomicRef` is an object of one
+  heap, so send its value as a copy.
 
 ### Storage mutation, borrowing, and retention at the boundary
 

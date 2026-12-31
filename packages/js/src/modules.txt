@@ -2,4 +2,5 @@
 Js
 Js.Array
 Js.Buffer
+Js.Shared
 JsError
