@@ -431,6 +431,7 @@ runtime/lazy_opt
 runtime/lazy_local
 runtime/lazy_local_concurrent
 effect/result_blocks
+effect/handled_pure
 runtime/result_block_causes
 codegen/bounded_eval
 codegen/known_shapes

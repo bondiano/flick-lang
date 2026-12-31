@@ -37,5 +37,5 @@ a late outcome: `CommitConfirmed` is a late outcome of `second`: it has its outc
   CommitConfirmed of first: refused as a late one in Publishing { bytes = 1 }
   CommitConfirmed of second: Publishing { bytes = 1 } -> Published { bytes = 1 }
   CommitConfirmed of second: refused as a late one in Published { bytes = 1 }
-code no term says: unsupported: `List.Core.any`, which has `List.Core.length`, code of the host
-  at `expect List.any (== state.bytes) [0, 1]`
+code no term says: unsupported: `Int.bit_and`, code of the host
+  at `expect Int.bit_and state.bytes 1 == 1`
