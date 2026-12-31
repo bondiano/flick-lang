@@ -1,6 +1,7 @@
 //! The code of a `machine` block that a breakpoint of it stops in.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use flick_core::ir::memory::{
     CodeId, DebugFunctionKind, DebugSite, Exit, Instruction, Local, Operation, Program,
@@ -66,7 +67,8 @@ pub struct MachineCode {
     module: String,
     /// Its own decider, and those from before a reload that a value holds.
     deciders: Vec<Decider>,
-    library: BTreeSet<CodeId>,
+    /// The package a chart asks for its steps through.
+    library: Arc<BTreeSet<CodeId>>,
 }
 
 impl MachineCode {
@@ -99,7 +101,7 @@ impl MachineCode {
         Ok(Self {
             module: module.to_owned(),
             deciders,
-            library: named(LIBRARY).map(|(&code, _)| code).collect(),
+            library: Arc::new(named(LIBRARY).map(|(&code, _)| code).collect()),
         })
     }
 
@@ -111,9 +113,8 @@ impl MachineCode {
         self.deciders.iter().find(|decider| decider.code == code)
     }
 
-    /// Whether `code` is of the package a chart asks for its steps through.
-    pub(in crate::debug) fn is_library(&self, code: CodeId) -> bool {
-        self.library.contains(&code)
+    pub(in crate::debug) const fn library(&self) -> &Arc<BTreeSet<CodeId>> {
+        &self.library
     }
 
     #[cfg(test)]
@@ -124,7 +125,7 @@ impl MachineCode {
                 code: decider,
                 state: None,
             }],
-            library: BTreeSet::from_iter(library),
+            library: Arc::new(BTreeSet::from_iter(library)),
         }
     }
 }

@@ -56,10 +56,11 @@ pub fn debug_stops_on_failure<H: DebugHost>(host: &mut H) -> Result<bool, Error>
     let Some(mut run) = host.take_debug_run() else {
         return Ok(false);
     };
+    let fiber = host.debug_fiber();
     let cause = host.failure_cause().expect("raised failure");
     let dbg_id = cause.debug_object_id();
     let stop = match host.debug_heap().k_raised_defect(cause)? {
-        Some(defect) => run.on_failure(dbg_id, defect),
+        Some(defect) => run.on_failure(dbg_id, defect, fiber),
         None => false,
     };
     host.set_debug_run(Some(run));

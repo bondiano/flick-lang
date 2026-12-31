@@ -4,6 +4,8 @@
 //! of `machine` blocks.
 
 mod debugger_support;
+#[path = "debugger/fibers.rs"]
+mod fibers;
 #[path = "debugger/machines.rs"]
 mod machines;
 

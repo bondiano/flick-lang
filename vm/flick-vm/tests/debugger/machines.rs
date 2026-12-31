@@ -427,13 +427,14 @@ fn next_and_finish_lead_to_the_decision_and_step_into_the_rules() {
 fn a_step_from_the_decision_of_a_chart_passes_the_machine_package() {
     let compiled = compile(DESK);
     for tier in TIERS {
-        for (mode, line) in [
-            (StepMode::Over, 41),
-            (StepMode::Into, 41),
-            (StepMode::Out, 39),
+        for (mode, line, deleted) in [
+            (StepMode::Over, 41, false),
+            (StepMode::Into, 41, false),
+            (StepMode::Out, 39, false),
+            (StepMode::Over, 41, true),
         ] {
             let mut session = session(&compiled, tier);
-            break_at(&mut session, false).expect("a machine");
+            let id = break_at(&mut session, false).expect("a machine");
             let task = start(&mut session, "run", tier);
             for step in &DESK_STEPS[..10] {
                 let (reason, _) = stop(&mut session, task, StepMode::Continue);
@@ -448,6 +449,9 @@ fn a_step_from_the_decision_of_a_chart_passes_the_machine_package() {
             };
             assert_eq!(told(&compiled, &step), DESK_STEPS[10]);
             stop(&mut session, task, StepMode::Over);
+            if deleted {
+                assert!(session.remove_breakpoint(id));
+            }
             let (reason, snapshot) = stop(&mut session, task, mode);
             assert_eq!(reason, StopReason::Step);
             let frame = &snapshot.frames[0];
@@ -456,6 +460,58 @@ fn a_step_from_the_decision_of_a_chart_passes_the_machine_package() {
                 ("Main.after", line),
                 "{tier:?} {mode:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn a_step_into_from_a_decision_enters_what_the_machine_package_calls() {
+    let compiled = compile(
+        "module Main exposing (run)
+
+import Machine exposing (plugin machine)
+
+machine Count {
+  initial On
+  state On
+  event Tick Int
+  command Beep Int
+  on On + Tick k -> stay emit Beep k
+  otherwise reject
+}
+
+change : Command -> Int
+let change = fun
+  | Beep k ->
+    let twice = k * 2
+    twice + 1
+
+run : Unit -> Int
+let run () =
+  let other = Machine.map_command change model
+  let got = Machine.step other initial (Tick 3)
+  match got with
+  | Machine.Accepted _ [n] -> n
+  | _ -> 0
+",
+    );
+    for tier in TIERS {
+        for (mode, at) in [
+            (StepMode::Into, ("Main.change", 17)),
+            (StepMode::Over, ("Main.run", 24)),
+        ] {
+            let mut session = session(&compiled, tier);
+            break_at(&mut session, false).expect("a machine");
+            let task = start(&mut session, "run", tier);
+            stop(&mut session, task, StepMode::Continue);
+            stop(&mut session, task, StepMode::Over);
+            let mut frame = stop(&mut session, task, mode).1.frames.remove(0);
+            // The package maps the commands with a function of `List`.
+            while frame.function.starts_with("List.") {
+                frame = stop(&mut session, task, mode).1.frames.remove(0);
+            }
+            let stopped = (frame.function.as_str(), compiled.frame_line(&frame));
+            assert_eq!(stopped, at, "{tier:?} {mode:?}");
         }
     }
 }

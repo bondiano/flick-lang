@@ -109,6 +109,10 @@ impl Steps {
         });
     }
 
+    pub(super) fn fiber_ended(&mut self, fiber: usize) {
+        self.0.retain(|pending| pending.fiber != fiber);
+    }
+
     pub(super) fn unwound(&mut self, fiber: usize) {
         for pending in self.0.iter_mut().filter(|p| p.fiber == fiber) {
             pending.unwound = true;
@@ -480,7 +484,10 @@ mod tests {
             assert!(!stops(&at(1, caller + 1, LIBRARY, false, false)));
             assert!(!stops(&at(1, caller + 2, 9, true, true)), "what it calls");
             assert!(!stops(&at(1, caller + 1, LIBRARY, false, true)));
-            assert!(stops(&next));
+            if next.fiber != 1 {
+                run.fiber_ended(1);
+            }
+            assert!(run.before(&next, |_| false, |_| None));
         }
     }
 

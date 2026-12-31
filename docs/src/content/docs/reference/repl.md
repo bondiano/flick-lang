@@ -425,6 +425,8 @@ flick[Repl.P1.fact:1]> n * 10
   over a `perform`, it stops in the handler arm. `:finish` runs until the
   function returns and prints what it returned with its type. `:continue`
   runs to the next stop or the end.
+- `:next` and `:finish` stay in the fiber where they began. When it ends, they
+  stop at the next line that runs in another.
 - `:stack` lists the frames, and `:stack --handlers` adds the operations each
   frame's handler handles. `:frame N` selects a frame and `:locals` prints its
   values with their types.
@@ -474,7 +476,8 @@ stopped at breakpoint 1 after a step of Shop.Upload (src/Shop/Upload.fl:20)
   rule is shown when none was for the input.
 - From the first stop `:next` and `:finish` run to the second, and `:step` goes
   into the rules. From the second each goes on in the code that asked for the
-  step.
+  step. On the way `:step` stops in functions that the `Machine` module calls,
+  such as the one given to `Machine.map_command`.
 - `:break machine Shop.Upload refused` stops only when a step is refused.
 
 A module has at most one block, so its name, or its alias in the session, says

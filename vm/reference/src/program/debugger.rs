@@ -131,7 +131,7 @@ impl Machine<'_, '_> {
                 depth: this.frames.len(),
                 operation,
             };
-            if run.wants_return()
+            if run.wants_return(site.fiber)
                 && let Some(value) = returned
             {
                 run.set_returned(render_value(this.heap, value).ok());

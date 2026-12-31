@@ -105,5 +105,6 @@ The VM part of the [changelog](CHANGELOG.md).
 - Rust hosts can set a breakpoint on the steps of a `machine` block with
   `BreakpointSpec::Machine`, and get each step as data in `StopReason::Machine`.
   Both are new variants, which an exhaustive `match` has to name.
-- In the debugger, `:next` and `:finish` stay in the fiber where they began
-  until it ends. Before, they could stop in another one.
+- In the debugger, `:next` and `:finish` stay in the fiber where they began.
+  When it returns, fails or is interrupted, they stop at the next line that runs
+  in another. `:step` stops in whichever fiber runs next, as before.

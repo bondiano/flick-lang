@@ -267,7 +267,7 @@ impl Machine<'_, '_> {
                 let reg = this.registers.get(frame.base + slot);
                 reg.filter(|reg| reg.is_occupied()).copied()
             };
-            if run.wants_return() {
+            if run.wants_return(site.fiber) {
                 match returned {
                     Some(Some(slot)) => {
                         run.set_returned(register(slot).map(|reg| value_preview(this.heap, reg)));
