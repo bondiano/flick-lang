@@ -621,6 +621,8 @@ others at most. `Channel.bounded` loses nothing and delivers in any order.
   no room, the one asked keeps its request and no copy comes.
 - `send` fails with `Exhausted` for an attempt after the last of `attempts`. No
   number comes twice for want of new ones.
+- An answer is from the one that was asked. The model has no choice for a message of
+  somebody else.
 - The channel hands over old answers and copies as they are. Whether one is still
   wanted is for the client to see, and that is what the spec checks.
 - What the one asked has open does not depend on what the client thinks of it.
