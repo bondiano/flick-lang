@@ -15,10 +15,14 @@ const PLENTY: u64 = 10_000_000;
 
 const WORKLOADS: &str = r#"
 module App.Exhaustion exposing (
-  map_session, trie_session, ring_session, primitives, finalizers, record_update
+  map_session, trie_session, ring_session, primitives, finalizers, record_update,
+  byte_readers
 )
 
+import Bytes exposing (Bytes)
 import Check
+import Deferred
+import Effect
 import HashMap
 import HashRing
 import List
@@ -77,6 +81,39 @@ let record_update n =
   let base = { count = n; name = show n; tags = [n] }
   let next = { ...base; tags = [n, n] }
   (List.length base.tags, List.length next.tags)
+
+halved : Bytes -> Int
+let halved bytes =
+  let size = Bytes.length bytes
+  let half = Option.with_default Bytes.empty (Bytes.slice (size / 2) size bytes)
+  let one = Option.with_default Bytes.empty (Bytes.slice 1 2 half)
+  Bytes.length half + List.sum (Bytes.to_list one)
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+// two fibers read parts of the same bytes, and one is stopped while it waits
+byte_readers : Int ->{State, Async} Int
+let byte_readers n =
+  let whole = Bytes.encode_utf8 (String.repeat n "0123")
+  let rest = Option.with_default Bytes.empty (Bytes.slice 1 (Bytes.length whole) whole)
+  let never : Deferred.Deferred none Unit = Deferred.make ()
+  let ends = scope owner {
+    let waits = Fiber.spawn owner quiet (task {
+      Deferred.await_ never
+      halved rest
+    })
+    let reads = Fiber.spawn owner quiet (task {
+      Effect.yield_now ()
+      let first = halved rest
+      Effect.yield_now ()
+      first + halved whole
+    })
+    Effect.yield_now ()
+    Fiber.interrupt waits
+    Fiber.await_all [waits, reads]
+  }
+  List.sum (List.map (fun ex -> Option.with_default 0 (Exit.value ex)) ends)
 "#;
 
 const N: i32 = 4;
@@ -165,4 +202,9 @@ fn finalizers_leave_nothing() {
 #[test]
 fn a_record_update_leaves_nothing() {
     sweep("record_update");
+}
+
+#[test]
+fn readers_of_shared_bytes_leave_nothing() {
+    sweep("byte_readers");
 }
