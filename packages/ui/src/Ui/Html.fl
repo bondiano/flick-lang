@@ -64,6 +64,7 @@ let known_tag =
     "line",
     "polyline",
     "polygon",
+    "text",
 
     "div",
     "button",

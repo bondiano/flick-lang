@@ -33,7 +33,7 @@ export function projector(project, validate) {
   return node => siblings(render(node));
 }
 
-const svg = new Set(['svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon']);
+const svg = new Set(['svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'text']);
 function namespace(tag) {
   return svg.has(tag) ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml';
 }
