@@ -222,7 +222,7 @@ fn encode_image(
         .collect();
     timings::timed("vm image encode", || {
         let interfaces = (compilation.modules.iter())
-            .map(|m| m.interface.clone())
+            .map(|m| m.interface.as_ref().clone())
             .collect();
         let image = build_static_image(lowered.program, interfaces, entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))

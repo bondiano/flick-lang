@@ -38,20 +38,24 @@ impl Loader<'_> {
     ) -> Vec<(Found, Option<Rendered>)> {
         let mut out = Vec::new();
         for (i, m) in self.modules.iter().enumerate() {
-            let tree = &m.parse.tree;
             // the blocks whose code declares types
             let blocks: Vec<&Found> = (expanded.iter())
                 .filter(|(f, code)| f.module == i && code.is_some() && !f.declared.is_empty())
                 .map(|(f, _)| f)
                 .collect();
-            let wanted = tree.nodes().any(|n| {
+            let derives = |n: &Node| {
                 n.kind == K::DerivingDecl
                     || matches!(n.kind, K::TypeDecl | K::ErrorDecl)
                         && n.nodes().any(|c| c.kind == K::DerivingClause)
-            });
+            };
+            let wanted = [K::DerivingDecl, K::DerivingClause]
+                .iter()
+                .any(|&kind| m.parse.may_have(kind))
+                && m.parse.tree.nodes().any(derives);
             if !wanted && blocks.is_empty() {
                 continue;
             }
+            let tree = &m.parse.tree;
             let text = &self.sources.get(m.file).text;
             let shared: Arc<str> = Arc::from(text.as_str());
             let heads = m.syntax.heads();

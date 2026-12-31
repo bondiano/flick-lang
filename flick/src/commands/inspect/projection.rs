@@ -63,9 +63,8 @@ pub fn projection_of(
 
 /// The interface of the module of the id `module`: the analysis's own, a loaded package's, or a built-in.
 pub fn interface_of(analysis: &Analysis, module: &str) -> Option<Interface> {
-    analysis
-        .by_id(module)
-        .map(|a| a.interface.clone())
-        .or_else(|| analysis.packages.get(module).map(|(i, _)| i.clone()))
+    (analysis.by_id(module).map(|a| &a.interface))
+        .or_else(|| analysis.packages.get(module).map(|(i, _)| i))
+        .map(|interface| interface.as_ref().clone())
         .or_else(|| builtins().iter().find(|i| i.module == module).cloned())
 }

@@ -328,17 +328,13 @@ fn cache_invalidates_on_public_storage_changes_and_preserves_private_edits_1282(
 
     // Corrupting cached module store files safely triggers a clean rebuild once source is restored.
     fs::write(root.join("src/Storage/Lib.fl"), PRODUCER_LIB).expect("restore lib");
-    let mut corrupted = 0usize;
-    if let Ok(entries) = fs::read_dir(cache_dir.join("flick/modules")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                let _ = fs::write(&path, b"{corrupt cache entry");
-                corrupted += 1;
-            }
+    for part in [common::GRAPHS, common::OBJECTS] {
+        let files = common::module_cache_files(&cache_dir, part);
+        assert!(!files.is_empty(), "{part}");
+        for file in files {
+            fs::write(file, "{corrupt").expect("corrupt entry");
         }
     }
-    assert!(corrupted > 0, "expected cached module files to exist");
     let rebuilt = run_with_cache(&root, &cache_dir, &["check", "--timings"]);
     assert!(
         rebuilt.status.success(),

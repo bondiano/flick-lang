@@ -157,7 +157,7 @@ impl Preflight<'_> {
                 .modules
                 .iter()
                 .find(|m| m.name == runner.module)
-                .map(|m| &m.interface)
+                .map(|m| &*m.interface)
                 .or_else(|| {
                     builtins_of(by_class)
                         .iter()

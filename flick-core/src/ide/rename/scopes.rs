@@ -215,7 +215,7 @@ impl Ide<'_> {
         let parts: Vec<_> = path.split('.').collect();
         if let Some(local) = parts
             .iter()
-            .try_fold(&m.interface, |i, part| i.modules.get(*part))
+            .try_fold(&*m.interface, |i, part| i.modules.get(*part))
         {
             return Some(local);
         }

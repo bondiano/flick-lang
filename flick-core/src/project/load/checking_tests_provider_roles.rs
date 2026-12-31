@@ -578,7 +578,7 @@ let read_both key = (Primary.Store.get key, Replica.Store.get key)
     let interfaces: BTreeMap<String, Interface> = analysis
         .modules
         .iter()
-        .map(|m| (m.name.clone(), m.interface.clone()))
+        .map(|m| (m.name.clone(), m.interface.as_ref().clone()))
         .collect();
     let lookup = |name: &str| {
         interfaces

@@ -1,26 +1,27 @@
 //! The checked and lowered modules of source packages, saved in the user's
 //! cache directory: a check or build takes those of a library whose
 //! sources, dependencies, compiler and project configuration are unchanged
-//! instead of checking the library again. The project's own modules are
-//! saved there too, each under a key of everything its checking read.
+//! instead of checking the library again. What the checks of the project's
+//! own modules read and gave is saved there too.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{
-    self, CachedModule, Compilation, Fresh, Host, ModuleCache, ModuleStore, PackageCache, Project,
-    SavedModule, TargetOverride, store,
+    self, CachedModule, Compilation, Fresh, Host, ModuleCache, PackageCache, Project,
+    TargetOverride, store,
 };
 use flick_core::source::SourceMap;
 use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
-use crate::cache::{files_under, verified};
+use crate::cache::files_under;
 use crate::{builtins, fetch, saved, toolchain};
+use graphs::Graphs;
 
+mod graphs;
 mod objects;
 mod remote;
 
@@ -41,16 +42,8 @@ pub(crate) fn trust_scope() -> Option<&'static str> {
 
 const PREFIX: &str = "packages-";
 
-const MODULES: &str = "modules-";
-
-/// How many of the project's modules the cache directory keeps: those
-/// written last.
-const KEPT_MODULES: usize = 1024;
-
-/// The kinds of the records of the project's modules and of their inputs,
-/// which a checksum binds to their keys.
-const MODULE_RECORD: &str = "module-json-v1";
-const INPUTS_RECORD: &str = "module-inputs-json-v1";
+/// How many packages the cache directory keeps: those written last.
+const KEPT_OBJECTS: usize = 1024;
 
 /// `run` with the modules of packages saved so far, if any, saving the
 /// ones it gives back.
@@ -138,85 +131,12 @@ fn with_modules_at<R>(
     let Some(saved) = Saved::new() else {
         return run(None);
     };
-    let dir = saved.dir.with_file_name("modules");
-    // what a later miss of each path names as changed, apart from the modules
-    let inputs_dir = saved.dir.with_file_name("module-inputs");
-    let binary = saved.binary.replacen(PREFIX, MODULES, 1);
-    let wrote = Arc::new(AtomicBool::new(false));
-    let path = {
-        let (dir, binary) = (dir.clone(), binary.clone());
-        move |key: &str| dir.join(format!("{binary}{key}.json"))
-    };
-    let (load, save) = (path.clone(), path);
-    let inputs_path = {
-        let (dir, binary) = (inputs_dir.clone(), binary.clone());
-        move |path: &str| dir.join(format!("{binary}{path}.json"))
-    };
-    let (read_inputs, write_inputs) = (inputs_path.clone(), inputs_path);
-    // A check may finish individual modules in parallel. Keep their encoded
-    // records private until the transaction has checked all its reads.
-    let pending = current.map(|_| Arc::new(Mutex::new(Vec::new())));
-    let save_file = {
-        let pending = pending.clone();
-        move |path: PathBuf, bytes: Vec<u8>| {
-            if let Some(queued) = &pending {
-                queued
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push((path, bytes));
-                true
-            } else {
-                saved::write(&path, &bytes).is_ok()
-            }
-        }
-    };
-    let save_inputs = save_file.clone();
-    let written = Arc::clone(&wrote);
-    let mut cache = ModuleCache::stored(ModuleStore {
-        inputs: Box::new(move |path| {
-            let bytes = verified::read(&read_inputs(path), INPUTS_RECORD, path, objects::LIMIT)?;
-            serde_json::from_slice(&bytes).ok()
-        }),
-        keep_inputs: Box::new(move |path, parts| {
-            if let Ok(json) = serde_json::to_vec(parts) {
-                save_inputs(
-                    write_inputs(path),
-                    verified::seal(INPUTS_RECORD, path, json),
-                );
-            }
-        }),
-        salt: saved.salt,
-        load: Box::new(move |key| {
-            let bytes = verified::read(&load(key), MODULE_RECORD, key, objects::LIMIT)?;
-            serde_json::from_slice::<SavedModule>(&bytes).ok()
-        }),
-        save: Box::new(move |key, module| {
-            if let Ok(json) = serde_json::to_vec(module)
-                && save_file(save(key), verified::seal(MODULE_RECORD, key, json))
-            {
-                written.store(true, Ordering::Relaxed);
-            }
-        }),
-    });
+    let graphs = Graphs::new(&saved.root, &saved.fingerprint);
+    let mut cache = graphs.cache(saved.salt);
     cache.explain(enabled!(Level::DEBUG));
     let result = run(Some(&mut cache));
     explain(&cache);
-    if let (Some(pending), Some(valid)) = (pending, current) {
-        let mut writes = pending.lock().unwrap_or_else(PoisonError::into_inner);
-        if !writes.is_empty() && !valid() {
-            return result;
-        }
-        for (path, bytes) in writes.drain(..) {
-            let _ = saved::write(&path, &bytes);
-        }
-    }
-    if wrote.load(Ordering::Relaxed) {
-        // other binaries' modules are stale once this one saves
-        for dir in [&dir, &inputs_dir] {
-            saved::evict_others(dir, MODULES, &binary);
-            saved::keep_newest(dir, KEPT_MODULES);
-        }
-    }
+    graphs.publish(|| current.is_none_or(|valid| valid()));
     result
 }
 
@@ -231,7 +151,9 @@ fn explain(cache: &ModuleCache) {
 /// Where this compiler keeps the modules of packages, and what keys them
 /// besides each package.
 struct Saved {
+    root: PathBuf,
     dir: PathBuf,
+    fingerprint: String,
     /// The start of this binary's file names.
     binary: String,
     salt: String,
@@ -247,8 +169,10 @@ impl Saved {
         }
         Some(Saved {
             dir: root.join("packages"),
+            root,
             binary: format!("{PREFIX}{fingerprint}-"),
             salt: format!("{fingerprint} {}", builtins::implicit_hash()),
+            fingerprint: fingerprint.clone(),
         })
     }
 
@@ -281,7 +205,7 @@ impl Saved {
         for Fresh { key, modules } in fresh {
             let _ = objects::save(&self.path(&key), &objects, &key, &modules);
         }
-        saved::keep_newest(&objects, KEPT_MODULES);
+        saved::keep_newest(&objects, KEPT_OBJECTS);
     }
 
     fn path(&self, key: &str) -> PathBuf {

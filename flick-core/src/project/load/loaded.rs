@@ -1,3 +1,29 @@
+struct Loaded {
+    path: PathBuf,
+    file: FileId,
+    root: Root,
+    parse: Arc<Tree>,
+    syntax: Arc<ModuleSyntax>,
+    /// From the header, else from the path; empty for neither.
+    name: String,
+    /// The module with its plugin blocks expanded, when it has any.
+    expansion: Option<Arc<Expansion>>,
+    /// Its plugin blocks, as editors ask their plugins about them.
+    editing: Vec<EditorBlock>,
+    /// The package whose plugin gives its code, for a file of another language.
+    loader: Option<String>,
+    /// A named application compiled as a separate generated module.
+    virtual_of: Option<Virtual>,
+    member_of: Option<StaticMember>,
+    scope_of: Option<LexicalScope>,
+}
+
+#[derive(Clone)]
+struct Virtual {
+    at: Span,
+    capture: StaticCapture,
+}
+
 impl Loaded {
     fn namespace_access(&self) -> Vec<String> {
         let mut access = self
@@ -46,17 +72,34 @@ impl Loaded {
 impl Loaded {
     /// A proof module, or one with a proof declaration.
     fn has_proofs(&self) -> bool {
-        use crate::syntax::kind::SyntaxKind;
-        self.root == Root::Proof || (self.parse.tree.nodes()).any(|n| n.kind == SyntaxKind::ProofDecl)
+        self.root == Root::Proof
+            || self.parse.may_have(K::ProofDecl)
+                && (self.parse.tree.nodes()).any(|n| n.kind == K::ProofDecl)
+    }
+
+    /// A module with an `@native` body for some target.
+    #[cfg(feature = "native-project")]
+    fn has_native_override(&self) -> bool {
+        fn within(node: &Node) -> bool {
+            match node.kind {
+                K::NativeOverride => true,
+                K::SourceFile
+                | K::InlineModuleDecl
+                | K::RecGroup
+                | K::Members
+                | K::LetDecl => node.nodes().any(within),
+                _ => false,
+            }
+        }
+        self.parse.may_have(K::NativeOverride) && within(&self.parse.tree)
     }
 
     /// A module with a class that states a law.
     fn has_laws(&self) -> bool {
-        use crate::syntax::kind::SyntaxKind;
-        (self.parse.tree.nodes())
-            .filter(|n| n.kind == SyntaxKind::ClassDecl)
-            .flat_map(|c| c.nodes().filter(|n| n.kind == SyntaxKind::Members))
-            .any(|m| m.nodes().any(|n| n.kind == SyntaxKind::LawDecl))
+        self.parse.may_have(K::LawDecl) && (self.parse.tree.nodes())
+            .filter(|n| n.kind == K::ClassDecl)
+            .flat_map(|c| c.nodes().filter(|n| n.kind == K::Members))
+            .any(|m| m.nodes().any(|n| n.kind == K::LawDecl))
     }
 
     /// A module with at least one function contract (`where require/ensure`),
@@ -64,8 +107,6 @@ impl Loaded {
     /// module.
     #[cfg(feature = "contracts")]
     fn has_contracts(&self) -> bool {
-        use crate::syntax::cst::Node;
-        use crate::syntax::kind::SyntaxKind as K;
         fn decl_has_contract(decl: &Node) -> bool {
             match decl.kind {
                 K::LetDecl => decl.nodes().any(|n| n.kind == K::Contract),
@@ -83,11 +124,18 @@ impl Loaded {
                 _ => false,
             }
         }
-        let tree = self
-            .expansion
-            .as_ref()
-            .map_or(&self.parse.tree, |e| &e.tree);
-        tree.nodes().any(decl_has_contract)
+        self.with_contracts()
+            .is_some_and(|tree| tree.nodes().any(decl_has_contract))
+    }
+
+    /// The code of the module, if it may have a contract.
+    #[cfg(feature = "contracts")]
+    fn with_contracts(&self) -> Option<&Node> {
+        match &self.expansion {
+            Some(expansion) => Some(&expansion.tree),
+            None => (self.parse.may_have(K::Contract))
+                .then(|| &self.parse.tree),
+        }
     }
 
     /// Collects every `(module_name, function_name)` declared with a `where`
@@ -96,8 +144,6 @@ impl Loaded {
     /// body as an uncontracted helper.
     #[cfg(feature = "contracts")]
     pub(super) fn collect_contract_names(&self, text: &str, out: &mut HashSet<(String, String)>) {
-        use crate::syntax::cst::Node;
-        use crate::syntax::kind::SyntaxKind as K;
         fn walk(
             decl: &Node,
             module_name: &str,
@@ -151,11 +197,7 @@ impl Loaded {
                 _ => {}
             }
         }
-        let tree = self
-            .expansion
-            .as_ref()
-            .map_or(&self.parse.tree, |e| &e.tree);
-        for decl in tree.nodes() {
+        for decl in (self.with_contracts().into_iter()).flat_map(Node::nodes) {
             walk(decl, &self.name, text, out);
         }
     }

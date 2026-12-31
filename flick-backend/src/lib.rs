@@ -2,6 +2,8 @@
 //! trait uses its exact records for development and parity tests; Rust's ABI
 //! is not a separately supported plugin interface.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod call_stack;
 mod driver;
 mod handshake;
 #[cfg(feature = "host")]

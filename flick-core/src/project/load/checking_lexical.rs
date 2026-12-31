@@ -2,9 +2,10 @@ fn lexical_scope_output(mut output: Output) -> Output {
     let failed = output
         .diagnostics
         .iter()
+        .chain(&output.refused)
         .any(|d| d.severity == Severity::Error);
-    let parameterized = output.interface.parameterized.take();
-    output.interface = if failed {
+    let parameterized = output.interface.parameterized.clone();
+    let mut interface = if failed {
         Interface {
             module: output.interface.module.clone(),
             ..Interface::default()
@@ -12,10 +13,10 @@ fn lexical_scope_output(mut output: Output) -> Output {
     } else {
         (*output.declarations).clone()
     };
-    output.interface.parameterized =
-        parameterized.map(|s| if failed { s.inputs_only() } else { s });
-    output.interface.private = true;
-    output.exported = output.interface.clone();
+    interface.parameterized = parameterized.map(|s| if failed { s.inputs_only() } else { s });
+    interface.private = true;
+    output.interface = Arc::new(interface);
+    output.exported = Arc::clone(&output.interface);
     output.ir = None;
     output.diagnostics.retain(|d| d.severity == Severity::Error);
     output
@@ -27,6 +28,7 @@ impl Checking<'_> {
     fn lexical_environment(
         &self,
         loaded: &Loaded,
+        look: &dyn Look,
         lookup: &dyn Fn(&str) -> Option<Interface>,
         syntax: &mut ModuleSyntax,
     ) -> (BTreeMap<String, Interface>, Vec<(types::Type, types::Dict)>) {
@@ -50,10 +52,9 @@ impl Checking<'_> {
             scope.modules.extend(prefix.modules.clone());
             scope.instances.extend(prefix.instances.clone());
             let mut arrow = prefix.parameterized.as_ref();
-            if let Some(header) = self
-                .by_name
-                .get(&captured.key())
-                .and_then(|&i| self.modules[i].syntax.header.as_ref())
+            if let Some(header) = look
+                .source(&captured.key())
+                .and_then(|i| self.modules[i].syntax.header.as_ref())
             {
                 for parameter in &header.parameters {
                     if let Some(types::ModuleSignature::Parameterized {
