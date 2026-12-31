@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "ae0daac5d450770b"
+source_hash: "fc23efdb6f96ba6f"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -27,7 +27,7 @@ source_hash: "ae0daac5d450770b"
 
 [Сгенерированный API пакета](../../api/) содержит публичные сигнатуры, doc comments и ссылки на исходники из `flick doc --std`.
 
-Модули `Js.Array`, `Js.Buffer` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
+Модули `Js.Array`, `Js.Buffer`, `Js.Shared` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
 
 ## Язык и `std`
 
