@@ -343,7 +343,7 @@ fn from_heap_inner(heap: &Heap, value: &Value, depth: usize) -> Result<EmbedValu
         Value::Object(tok) => match &heap.object(tok.id()).map_err(map_heap_err)?.data {
             Data::String(s) => Ok(EmbedValue::String(s.clone())),
             Data::Utf16(units) => Ok(EmbedValue::String(String::from_utf16_lossy(units))),
-            Data::Bytes(bytes) => Ok(EmbedValue::Bytes(bytes.clone())),
+            Data::Bytes(bytes) => Ok(EmbedValue::Bytes(bytes.to_vec())),
             Data::BoxedAggregate { value, .. } => from_heap_inner(heap, value, depth),
             Data::Tagged {
                 tag,
