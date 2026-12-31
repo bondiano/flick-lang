@@ -1,0 +1,117 @@
+/// One `ArrayBuffer` with one owner. A host function reads and writes its
+/// bytes in place, and a worker can take the memory without a copy.
+///
+/// The bytes are lent as a slot of `BufferPool`, so its functions and those of
+/// `Buffer.Range` work on them. The slot of a pool cannot be lent to a host
+/// itself, because a view gives the host the whole memory under it. `copy_from`
+/// copies its elements here and `copy_to` copies them back.
+@when "js"
+module Js.Buffer exposing (
+  Buffer,
+  BufferError(..),
+  make,
+  of_bytes,
+  to_bytes,
+  length,
+  copy,
+  copy_from,
+  copy_to,
+  copy_range,
+  borrow,
+  adopt,
+  transfer,
+)
+
+import Buffer.Range exposing (Range)
+import BufferPool exposing (Lease, Slot)
+import Bytes exposing (Bytes)
+import UInt8
+
+/// The only owner of its memory. A host function that takes one, also in an
+/// `Async` call or one that may fail, gets the `ArrayBuffer` itself.
+@ts "ArrayBuffer"
+affine type Buffer
+
+/// Why the host's memory cannot change its owner.
+type error BufferError = BufferError String
+  deriving Eq, Show
+
+/// `size` bytes of zero. A size the host cannot give is a defect.
+make : Int ->{Alloc} Buffer
+foreign make from "flick:rt" "jsBufferMake"
+
+/// A copy of the bytes.
+of_bytes : Bytes ->{Alloc} Buffer
+foreign of_bytes from "flick:rt" "jsBufferOfBytes"
+
+/// A copy of the bytes, which nobody can change.
+to_bytes : Buffer ->{State} Bytes
+foreign to_bytes from "flick:rt" "jsBufferToBytes"
+  retention call
+
+/// The number of bytes.
+length : Buffer -> Int
+foreign pure length from "flick:rt" "jsBufferLength"
+  retention call
+
+/// A buffer of its own with the same bytes.
+copy : Buffer ->{State} Buffer
+foreign copy from "flick:rt" "jsBufferCopy"
+  retention call
+
+/// Fills the buffer with the elements of a pool's slot from `start`. `false`
+/// means that the slot has too few of them and nothing was copied.
+copy_from : Buffer -> Lease t m n UInt8 -> Int ->{State} Bool
+foreign copy_from from "flick:rt" "jsBufferCopyFrom"
+  retention call
+
+/// Copies all bytes to a pool's slot, to its elements from `start`. `false`
+/// means that they do not fit and nothing was copied.
+copy_to : Buffer -> Lease t m n UInt8 -> Int ->{State} Bool
+foreign copy_to from "flick:rt" "jsBufferCopyTo"
+  retention call
+
+/// The bytes of any range, copied. A host gets a copy of these in turn.
+copy_range : Range u UInt8 ->{mut u} Bytes
+foreign copy_range from "flick:rt" "jsBufferCopyRange"
+  retention call
+  reviewed "js@0.5.0"
+
+/// Lends all bytes to one callback. A range of all of them can be lent on to a
+/// host function: `BufferPool.lend slot 0 (BufferPool.capacity slot) f`.
+borrow :
+  forall (linear b).
+  Buffer -> Once (forall (u : Region) (n : Nat). Slot u n UInt8 ->{mut u} b) ->{State} b
+foreign effect borrow from "flick:rt" "jsBufferLend"
+  retention call
+
+refused : JsValue -> BufferError
+let refused why = BufferError (reason why)
+
+reason : JsValue -> String
+foreign pure reason from "flick:rt" "jsErrorMessage"
+
+/// Takes the memory of an `ArrayBuffer` of the host, or of a `Uint8Array` or
+/// `DataView` over all of one. The host's own object is detached, so an alias
+/// that is left reaches no byte. Memory that cannot move, such as the pool of
+/// Node's `Buffer`, a part of a buffer and shared memory are refused.
+adopt : JsValue ->{IO; BufferError} Buffer
+foreign adopt from "flick:rt" "jsBufferAdopt"
+  catch refused
+
+hand_over : JsValue -> Buffer ->{IO} Option (JsValue, Buffer)
+foreign hand_over from "flick:rt" "jsBufferTransfer"
+  owned 1
+  nullable
+
+/// Hands the memory to a `Worker` or a `MessagePort`, without a copy: its next
+/// message is the `ArrayBuffer`. When the host refuses the message, the owner
+/// comes back in `Err`.
+///
+/// `Ok` says that the memory left, and not that anyone got it. A port that is
+/// closed or a worker that has ended takes it too, and it is gone.
+transfer : JsValue -> Buffer ->{IO} Result (BufferError, Buffer) Unit
+let transfer port buffer =
+  match hand_over port buffer with
+  | None -> Ok ()
+  | Some (why, buffer) -> Err (refused why, buffer)

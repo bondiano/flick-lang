@@ -1,7 +1,7 @@
 //! Versioned value-ABI table published by `flick/js` (`flick.javascript-ffi@0.1.0`).
 //! Must stay in sync with `flick_core::types::ValueAbiSpec::js`.
 
-use flick_backend::{Abi, AbiConversion, AbiDirection, ValueAbi, ValueAbiEntry};
+use flick_backend::{Abi, AbiConversion, AbiDirection, ValueAbi, ValueAbiEntry, ValueAbiRefusal};
 
 pub(super) const ABI_NAME: &str = "flick.javascript-ffi";
 pub(super) const ABI_VERSION: &str = "0.1.0";
@@ -208,6 +208,30 @@ const JS_ENTRIES: &[(&str, &str, &str, AbiConversion, AbiDirection, &str)] = &[
         "Native Effect `Cause` representation of the pinned Effect version",
     ),
     (
+        "bytes",
+        "Bytes",
+        "Uint8Array",
+        AbiConversion::Copy,
+        AbiDirection::Both,
+        "A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets",
+    ),
+    (
+        "range",
+        "Range u UInt8",
+        "Uint8Array",
+        AbiConversion::View,
+        AbiDirection::In,
+        "The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call",
+    ),
+    (
+        "writer",
+        "Writer u UInt8",
+        "Uint8Array",
+        AbiConversion::View,
+        AbiDirection::In,
+        "The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call",
+    ),
+    (
         "func_ref",
         "FuncRef (a -> b)",
         "(a, …) => b",
@@ -247,7 +271,10 @@ pub(super) fn table() -> ValueAbi {
                 },
             )
             .collect(),
-        unsupported: vec![],
+        unsupported: vec![ValueAbiRefusal {
+            key: "lease".into(),
+            reason: "a view gives the host the memory of all slots of the pool; copy the elements with `Js.Buffer.copy_from`".into(),
+        }],
         fallback_reason: "type is outside the `flick.javascript-ffi` value ABI table".into(),
         admits_copied_data: true,
     }
