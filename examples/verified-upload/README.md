@@ -7,14 +7,11 @@ itself does not know what arrives when: an answer can come late, twice or never.
 client, the one that stores the upload, and what is on its way between them.
 Each thing that may happen is an action. The model is small: it starts with two
 sealed bytes, the client tries at most three times, and an attempt in doubt
-always turns out to be published. The client asks the service `Wire` for an
-answer in `admit`, as a program does, and `input` gives it the answer that an
-action brings.
-
-`Shop.Rules` says what must hold in whatever order they happen, and that a client
-in doubt learns what became of its upload. The spec `FaultyClient` has the first
-rule for a client that does not look at which attempt an answer is of.
-`SilentStore` has the second one without the promise that somebody looks.
+always turns out to be published. `Shop.Rules` says what must hold in whatever
+order they happen, and that a client in doubt learns what became of its upload.
+The spec `FaultyClient` has the first rule for a client that does not look at
+which attempt an answer is of. `SilentStore` has the second one without the
+promise that somebody looks.
 
 Run this from the directory:
 

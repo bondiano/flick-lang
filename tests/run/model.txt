@@ -180,8 +180,6 @@ runtime/ref_equality
 runtime/ref_legacy
 runtime/ref_migration
 effect/result_blocks
-effect/handled_pure
-effect/handled_state
 schema/prove
 schema/prove_imported
 codegen/bounded_eval
@@ -208,7 +206,6 @@ codegen/private_recursion
 codegen/library_loops
 machine/nested_upload
 machine/order
-machine/service
 machine/upload
 ui/registry
 ui/store

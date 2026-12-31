@@ -30,6 +30,6 @@ no deadlock: CheckedWithinBounds
 4 inputs, 4 states, 8 steps, 2 deep, Finished
 
 the end depends on code of the host
-no deadlock: unsupported: `Int.bit_and`, code of the host
+no deadlock: unsupported: `List.Core.length`, code of the host
   at `spec Rules for Upload {`
 3 inputs, 4 states, 8 steps, 2 deep, Finished

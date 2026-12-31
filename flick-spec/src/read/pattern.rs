@@ -1,6 +1,6 @@
 //! Reads a `match`: which arm a value takes and what its pattern binds.
 
-use flick_ir::{Arm, BinOp, Expr, Lit, Pat, Span};
+use flick_ir::{Arm, BinOp, Lit, Pat, Span};
 
 use super::{Bound, Env, Reader, with};
 use crate::term::{Con, Place, Term, Unsupported};
@@ -20,7 +20,7 @@ impl<'a> Reader<'a> {
                 Err(condition) => {
                     let [yes, no] = [true, false].map(|holds| {
                         let value = value.clone().branch(&condition, holds);
-                        self.branch(at, |reader| reader.arms(&value, &arms[i..], env, at))
+                        self.arms(&value, &arms[i..], env, at)
                     });
                     return Term::choose(condition, yes, no);
                 }
@@ -31,41 +31,23 @@ impl<'a> Reader<'a> {
             let env_of_arm = with(env, bound);
             let rest = &arms[i + 1..];
             let test = match &arm.guard {
+                Some(guard) => Term::and(test, self.expr(guard, &env_of_arm)),
                 // the arms of a `match` cover its values
                 None if rest.is_empty() => Term::bool(true),
-                guard => self.guarded(test, guard.as_ref(), &env_of_arm, at),
+                None => test,
             };
             match test.as_bool() {
                 Some(true) => return self.expr(&arm.body, &env_of_arm),
                 Some(false) => {}
                 None => {
-                    let yes = self.branch(at, |reader| reader.expr(&arm.body, &env_of_arm));
+                    let yes = self.expr(&arm.body, &env_of_arm);
                     let left = value.clone().assume(&test, false);
-                    let no = self.branch(at, |reader| reader.arms(&left, rest, env, at));
+                    let no = self.arms(&left, rest, env, at);
                     return Term::choose(test, yes, no);
                 }
             }
         }
         Term::unsupported("a `match` without an arm for the value", at)
-    }
-
-    /// Whether an arm is taken whose pattern matches when `test` holds. Its
-    /// guard runs only then.
-    pub(super) fn guarded(
-        &mut self,
-        test: Term,
-        guard: Option<&'a Expr>,
-        env: &Env,
-        at: Span,
-    ) -> Term {
-        match (guard, test.as_bool()) {
-            (None, _) | (_, Some(false)) => test,
-            (Some(guard), Some(true)) => self.expr(guard, env),
-            (Some(guard), None) => {
-                let holds = self.branch(at, |reader| reader.expr(guard, env));
-                Term::and(test, holds)
-            }
-        }
     }
 
     /// Whether `value` has the form of `pat`, with what the pattern binds. A
@@ -105,13 +87,8 @@ impl<'a> Reader<'a> {
                     name: con.name.clone(),
                     at: Place::default(),
                 };
-                let sole = match (value, self.declaration(&con.module, &con.ty)) {
-                    // an error may be of another type than the pattern
-                    (Term::Con(is, _), _) if (&is.module, &is.ty) != (&of.module, &of.ty) => false,
-                    (Term::Con(..), Some(ty)) => ty.constructors.len() == 1,
-                    (_, Some(ty)) => !ty.error && ty.constructors.len() == 1,
-                    (_, None) => false,
-                };
+                let sole = (self.declaration(&con.module, &con.ty))
+                    .is_some_and(|ty| ty.constructors.len() == 1);
                 let is = if sole { holds } else { value.clone().is(&of) };
                 let fields = fields.iter().enumerate();
                 self.each(

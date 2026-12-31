@@ -432,8 +432,6 @@ runtime/lazy_opt
 runtime/lazy_local
 runtime/lazy_local_concurrent
 effect/result_blocks
-effect/handled_pure
-effect/handled_state
 runtime/result_block_causes
 codegen/bounded_eval
 codegen/known_shapes
@@ -460,7 +458,6 @@ machine/inspect_flat
 machine/live
 machine/nested_upload
 machine/order
-machine/service
 machine/upload
 ui/registry
 ui/store

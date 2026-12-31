@@ -2,7 +2,6 @@
 Machine.Sealed
 Machine
 Machine.System
-Machine.Service
 Machine.Spec
 Machine.Trace
 Machine.Inspect

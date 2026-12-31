@@ -145,7 +145,6 @@ pub fn read_with<T>(
         "module App.Rules exposing (..)
 
 import App.Upload as Upload
-import Int
 import List
 import Machine.Spec exposing (plugin spec)
 
@@ -343,7 +342,7 @@ spec UploadRules for Upload {
   }
   scenario "code no term says" {
     start
-    expect Int.bit_and state.bytes 1 == 1
+    expect List.any (== state.bytes) [0, 1]
   }
 }
 "#;

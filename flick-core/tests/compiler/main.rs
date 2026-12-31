@@ -16,8 +16,6 @@ pub mod consteval_node;
 pub mod counted_bigint_conversion;
 pub mod counted_int_string_adapters;
 pub mod counted_scalar_adapters;
-#[cfg(feature = "native-project")]
-pub mod handled;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;
 #[cfg(all(feature = "native-project", feature = "ide"))]
@@ -25,8 +23,6 @@ pub mod machine_editor;
 #[cfg(feature = "native-project")]
 pub mod machines;
 pub mod memory_placement;
-#[cfg(feature = "native-project")]
-pub mod modelled;
 pub mod module_contract_publication;
 #[cfg(feature = "native-project")]
 pub mod records;

@@ -103,25 +103,6 @@ pub fn closed_code<'a>(
     visit_code_groups(modules, origins, |_, _| {})
 }
 
-/// [`closed_code`] of code that may call functions of the host whose meaning
-/// the caller fixes, each by its package, module and name.
-pub fn closed_code_over<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    origins: &BTreeMap<String, String>,
-    host: impl IntoIterator<Item = [&'a str; 3]>,
-) -> BTreeMap<ValueId, CodeRef> {
-    let external = (host.into_iter())
-        .map(|[package, module, name]| {
-            // no frame of a code group starts so
-            let group = CodeHash::from_frame(format!("host {package} {module}.{name}").as_bytes());
-            let id = CodeMemberId::value(package, module, name);
-            (id, CodeRef { group, member: 0 })
-        })
-        .collect();
-    let extracted = extract::extract_from_modules_with_origins(modules, origins);
-    condense_extracted(extracted, &external, &mut |_, _| {}).value_refs()
-}
-
 /// Visits the canonical bytes of each complete group in dependency order and
 /// returns its source-value declaration-to-member mapping. A store can publish
 /// each group before publishing any group that refers to it.

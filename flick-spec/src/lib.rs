@@ -28,7 +28,7 @@ pub use decide::Decision;
 pub use graph::{Accepted, GRAPH, Graph, Named, Transition};
 pub use looked::{Answer, Levels, Looked};
 pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, reached, same_model};
-pub use read::{Reader, known_host};
+pub use read::Reader;
 pub use system::System;
 pub use term::{Con, Given, Place, Term, Unsupported};
 pub use text::{Path, phase_of};

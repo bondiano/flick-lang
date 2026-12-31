@@ -1,7 +1,7 @@
 ---
 source: flick-core/tests/compiler/searches.rs
-expression: "searched(&hosted, &rules)"
+expression: "searched(&recursive, &rules)"
 ---
-opened at most once: unsupported: `Int.bit_and`, code of the host
-  at `let count n = Int.bit_and n 3`
+opened at most once: unsupported: `App.Upload.count`, a function that calls itself
+  at `let rec count n = if n >= 3 then 0 else count (n + 1)`
 9 inputs, 3 states, 5 steps, 2 deep, Finished
