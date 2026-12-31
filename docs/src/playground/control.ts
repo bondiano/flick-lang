@@ -22,8 +22,10 @@ const leave = (): void => {
 
 const submit = (input: string): Promise<SubmitResult> => running().request<SubmitResult>({ action: "submit", input });
 
+const command = (input: string): Promise<SubmitResult> => running().request<SubmitResult>({ action: "debug", input });
+
 const debug = async (input: string): Promise<SubmitResult> => {
-  const result = await running().request<SubmitResult>({ action: "debug", input });
+  const result = await command(input);
   if (result.outcome.kind === "fault") throw new Error(result.outcome.message);
   return result;
 };
@@ -95,9 +97,9 @@ export const controlled: Debugger = {
         });
       case "finish":
         await debug(":delete 1");
-        return told(await debug(":continue"));
+        return told(await command(":continue"));
       case "go":
-        return told(await debug(":continue"));
+        return told(await command(":continue"));
       case "leave":
         leave();
         return "";

@@ -108,19 +108,17 @@ test("an edit leaves the program that runs as it is, and a program may be ended 
   await expect(step(page)).toContainText("Append { count = 7 }", { timeout: 60_000 });
   await press(page, "refusal");
   await expect(status(page)).toHaveText("The program has ended.");
-  await expect(output(page)).toContainText("8 bytes");
+  await expect(output(page)).toHaveText(printed.replace("Logged 2", "Logged 7").replace("refused: pending\n", ""));
 });
 
-test("a program that cannot be started or fails says why", async ({ page }) => {
+test("a program that fails says why, and one that does not check cannot be started", async ({ page }) => {
   await open(page, source.replace("let state = take state Cancel", 'let state = if (observe state).bytes == 3 then todo "no room" else state'));
   await press(page, "Start the program");
   await expect(step(page)).toContainText("Before a step", { timeout: 60_000 });
   await press(page, "end");
-  await expect(status(page)).toContainText("no room");
+  await expect(status(page)).toHaveText("The program has ended: Main:76: no room");
   await replaceSource(page, source.replace("(Append { count = 3 })", '(Append { count = "3" })'));
-  await expect(page.getByRole("button", { name: "Machine", exact: true })).toBeVisible();
-  await press(page, "Start again");
-  await expect(status(page)).toContainText("Nothing controls the program", { timeout: 60_000 });
+  await expect(panel(page).getByRole("button", { name: "Start again" })).toBeDisabled({ timeout: 60_000 });
 });
 
 test("the panel of VS Code controls a program through the extension", async ({ page }) => {
@@ -164,5 +162,7 @@ test("the panel of VS Code controls a program through the extension", async ({ p
   const again = await asked(5);
   await tell({ about: "lost", number: again?.number, why: "attach session already active" });
   await expect(status(page)).toHaveText("Nothing controls the program: attach session already active");
-  expect(await scanAccessibility(page)).toEqual([]);
+  // VS Code owns the page around the panel
+  const ofThePage = ["document-title", "landmark-one-main", "page-has-heading-one"];
+  expect((await scanAccessibility(page)).filter((one) => !ofThePage.includes(one.rule))).toEqual([]);
 });
