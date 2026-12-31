@@ -72,7 +72,10 @@ impl Prepared {
                 // A missing capability is reported with the ones of the request.
                 let msg = err.to_string();
                 if msg.contains("from: \"wit:")
-                    || matches!(err, LowerError::HostStack { .. } | LowerError::Capability { .. })
+                    || matches!(
+                        err,
+                        LowerError::HostStack { .. } | LowerError::Capability { .. }
+                    )
                 {
                     return;
                 }

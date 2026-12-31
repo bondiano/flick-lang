@@ -95,21 +95,21 @@ fn the_list_is_the_storage_of_the_array_on_javascript() {
             &format!("storage_reuse_{runtime}"),
             &[("flick.toml", &config), ("src/App/Main.fl", MAIN_FL)],
         );
-        for profile in [&[][..], &["--release"]] {
-            let build = flick_in(&root, &[&["build", "--target", "js"], profile].concat());
+        for profile in ["debug", "release"] {
+            let build = flick_in(&root, &["build", "--target", "js", "--profile", profile]);
             let err = String::from_utf8_lossy(&build.stderr);
-            assert!(build.status.success(), "{runtime} {profile:?}:\n{err}");
+            assert!(build.status.success(), "{runtime} {profile}:\n{err}");
             let run = Command::new("node")
                 .arg(root.join("dist/flick-main.js"))
                 .current_dir(&root)
                 .output()
                 .expect("node executes");
             let err = String::from_utf8_lossy(&run.stderr);
-            assert!(run.status.success(), "{runtime} {profile:?}:\n{err}");
+            assert!(run.status.success(), "{runtime} {profile}:\n{err}");
             assert_eq!(
                 String::from_utf8_lossy(&run.stdout),
                 EXPECTED,
-                "{runtime} {profile:?}"
+                "{runtime} {profile}"
             );
         }
     }
