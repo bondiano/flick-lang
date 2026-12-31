@@ -4,6 +4,7 @@
 
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use flick_core::api_diff::{self, Bump, Change, ModuleChanges};
 use flick_core::iface::Interface;
@@ -63,7 +64,7 @@ fn interfaces(host: &FsHost, root: &Path) -> Result<Vec<Interface>, Outcome> {
         .modules
         .into_iter()
         .filter(|m| !m.test && !m.interface.private)
-        .map(|m| m.interface)
+        .map(|m| Arc::unwrap_or_clone(m.interface))
         .collect())
 }
 

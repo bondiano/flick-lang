@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, Loaded, Loader, Root, StaticArgument,
-    StaticBinding, StaticCapture, StaticMember, Virtual, module_path,
+    StaticBinding, StaticCapture, StaticMember, Tree, Virtual, module_path,
 };
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::{self, ItemKind, ModuleApplication};

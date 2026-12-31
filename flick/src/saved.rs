@@ -153,6 +153,13 @@ pub fn keep_newest(dir: &Path, keep: usize) {
     }
 }
 
+/// Whether a day went by since this last said so of `mark`, a file it renews.
+pub fn is_due(mark: &Path) -> bool {
+    let renewed = fs::metadata(mark).and_then(|meta| meta.modified());
+    let age = renewed.ok().and_then(|at| at.elapsed().ok());
+    age.is_none_or(|age| age >= Duration::from_hours(24)) && fs::write(mark, b"1").is_ok()
+}
+
 /// Removes the directories of `dir` but the `keep` written last, a part of
 /// them in each run. The time of a directory is that of its `inner` one, which
 /// holds its files. One to remove is renamed first: removals would renew it.
@@ -193,7 +200,9 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use std::{env, process};
 
-    use super::{REMOVED_AT_ONCE, evict_others, keep_newest, keep_newest_dirs, rewrite, write};
+    use super::{
+        REMOVED_AT_ONCE, evict_others, is_due, keep_newest, keep_newest_dirs, rewrite, write,
+    };
 
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
@@ -267,6 +276,23 @@ mod tests {
         assert_eq!(names(&dir), ["fourth", "third"]);
         keep_newest(&dir, 5);
         assert_eq!(names(&dir), ["fourth", "third"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_is_due_once_a_day_waits_for_the_next_one() {
+        let dir = env::temp_dir().join(format!("flick-saved-due-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mark = dir.join("mark");
+        assert!(!is_due(&mark), "nowhere to keep the mark");
+        fs::create_dir_all(&dir).expect("a directory");
+        assert_eq!([is_due(&mark), is_due(&mark)], [true, false]);
+        File::options()
+            .write(true)
+            .open(&mark)
+            .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_hours(25)))
+            .expect("a time of writing");
+        assert_eq!([is_due(&mark), is_due(&mark)], [true, false]);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -163,7 +163,7 @@ impl Session {
             package: None,
             tree: parse.tree.into(),
             typing: Arc::new(typing),
-            interface,
+            interface: Arc::new(interface),
             editing: Vec::new(),
             expansion: None,
             implicit: syntax
@@ -318,7 +318,7 @@ fn stub_analyzed(
         }
         .into(),
         typing,
-        interface,
+        interface: Arc::new(interface),
         editing: Vec::new(),
         expansion: None,
         implicit: Vec::new(),

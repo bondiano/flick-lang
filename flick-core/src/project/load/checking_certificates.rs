@@ -7,6 +7,7 @@ impl Checking<'_> {
         &self,
         loaded: &Loaded,
         typing: &types::Typing,
+        look: &dyn Look,
         lookup: &dyn Fn(&str) -> Option<Interface>,
         contracts: &dyn Fn(&str) -> Option<Interface>,
     ) -> Vec<(Span, String, String)> {
@@ -32,9 +33,13 @@ impl Checking<'_> {
             }
         }
         uses.retain(|(_, module, _)| {
-            self.by_name.contains_key(module) || self.precompiled.ir(module).is_some()
+            look.loaded(module).is_some() || self.precompiled.ir(module).is_some()
         });
         uses.dedup();
+        // it replays the proofs of other modules
+        if !uses.is_empty() {
+            look.untracked();
+        }
         uses
     }
 }

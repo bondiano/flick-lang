@@ -2,33 +2,26 @@
 // checking of a module whose companion is loaded keeps that private view,
 // which the companion reads in place of the module's public interface.
 
-impl Loader<'_> {
-    /// Keeps what a loaded test companion of module `i` sees of it, all it
-    /// declares, once `output` checked it.
-    fn keep_private_view(&mut self, i: usize, output: &Output) {
-        let name = &self.modules[i].name;
-        let is_repl_focus = self
-            .repl_private_access
-            .values()
-            .any(|focused| focused == name);
-        if is_repl_focus
-            || (COMPANIONS && self.modules.iter().any(|m| companion_of(&m.name) == Some(name)))
-        {
-            let view = private_view(&output.exported, &output.declarations);
-            self.privates.insert(name.clone(), view);
-        }
-    }
-}
-
 /// What a test companion sees of its module: its exports and every other
 /// top-level declaration, constructors of exported types included.
-fn private_view(exported: &Interface, declarations: &Interface) -> Interface {
-    let mut view = exported.clone();
-    for export in &declarations.exports {
+fn private_view(output: &Output) -> Interface {
+    let mut view = (*output.exported).clone();
+    for export in &output.declarations.exports {
         if !view.exports.iter().any(|e| e.entity == export.entity) {
             view.exports.push(export.clone());
         }
     }
     view.hidden.clear();
     view
+}
+
+/// The modules of which the run needs the private view: those with a loaded
+/// test companion, and those a REPL phrase works inside.
+fn viewed(modules: &[Loaded], repl: &BTreeMap<String, String>) -> HashSet<String> {
+    (modules.iter())
+        .filter(|_| COMPANIONS)
+        .filter_map(|module| companion_of(&module.name))
+        .map(str::to_owned)
+        .chain(repl.values().cloned())
+        .collect()
 }

@@ -368,3 +368,28 @@ pub fn build_seed_dir(
     .expect("write seed.json");
     seed_dir
 }
+
+/// The files the module cache under `cache`, a cache directory, keeps: the
+/// graphs of projects, or the values of their answers.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn module_cache_files(cache: &path::Path, part: &str) -> Vec<path::PathBuf> {
+    fn files(dir: &path::Path, out: &mut Vec<path::PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    files(&cache.join("flick").join(part), &mut out);
+    out.sort();
+    out
+}
+
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const GRAPHS: &str = "graphs";
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const OBJECTS: &str = "cas/v1/objects";

@@ -345,6 +345,13 @@ stored only when both answers are equal. `run`, `test`, `inspect`, the REPL's
 backend checks its target beside these calls, and its refusal is what the
 build reports, whatever they answered.
 
+A backend may emit a profile
+[in units](https://github.com/bondiano/flick-lang/blob/main/docs/backends/contract.md#optional-emission-in-units).
+A build that misses the cache then emits again only the modules whose code the
+edit can have changed and takes the others from the package store, checked by
+their digests. Only the emitted ones are asked for twice. The files are those of
+a clean build.
+
 Checked packages can also come from a read-only replica. Set
 `FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
 file containing `endpoint`, `namespace`, `builder` and `catalog_sha256`.
@@ -515,7 +522,10 @@ call, `backend check-target`, `backend generate #1` and `backend
 determinism replay generate #2`, all three at once, with their parts `host
 inputs & request`, `instantiate` and `guest call`; the validation of each
 result, `backend cache key`, `backend external tool steps`, `backend
-outputs`, and `backend emission residual`, the time no phase names. Phases
+outputs`, and `backend emission residual`, the time no phase names. A backend that emits
+in units has `backend units: read`, `generate` and
+`write` in place of the validation, the encoding and the component calls, and
+the report counts the modules it summarized and the units it emitted. Phases
 that run at once overlap, so they add up to more than the stage. `Sizes`
 in the human report, and `metrics` in the event, give the bytes the backend
 request carries: `program_bytes` (the CBOR program), `inputs_bytes` and that
@@ -525,12 +535,16 @@ and `request_bytes`, both together.
 
 The report also says what the module cache did with each module of the
 run: `reused` (kept in memory by a watching command), `taken from the store`
-(saved by an earlier process), `not storable` (a module a saved key does not
-cover, such as one with inline modules), `no earlier entry`, or the inputs
-that differ from those of the entry kept or saved last: `source`, `file`,
-`config`, `mode`, `compiler`, `project modules` (a module added to or
-removed from the run), `plugin inputs`, `plugin output`, `module arguments`
-and `import M`, followed by what changed in `M` (`import App.Base ← source`).
+(saved by an earlier process), `not storable` (a module that every process
+checks, such as one with inline modules), `no earlier entry` (another compiler
+wrote it, too), `value not kept` (its saved result is gone or damaged), or the
+first thing its check read that differs now: `source`, `file`, `config`, `mode`
+(a build after a check needs its code too), `project modules` (another module
+answers to a name it looked up), `implicit packages`, `plugin inputs`, `plugin
+output`, `module arguments`, `proof inputs`, `observed interface` (of a module
+it does not import) and `import M`, followed by what changed in `M`
+(`import App.Base ← source`). A text that comes back, by an undone edit or
+another branch, is taken from the store as well.
 The human report counts them and lists the modules checked again, at most
 twenty; with `--diagnostics json` the event has `module-cache`, each entry a
 `module` and its `reason`, ordered by module. A reason names an input, never

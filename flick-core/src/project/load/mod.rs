@@ -31,6 +31,8 @@ mod imports;
 mod lexical;
 mod loader;
 mod official;
+#[cfg(feature = "native-project")]
+mod outlines;
 mod output;
 mod own;
 mod plugins;
@@ -41,17 +43,20 @@ mod precompiled;
 #[cfg(feature = "native-project")]
 mod provenance;
 mod runner;
+mod shared;
 #[cfg(feature = "native-project")]
 mod sidecar;
 mod target;
+mod tree;
 mod unknown;
 
+use checking::Kept;
 pub use checking::ModuleCache;
+#[cfg(feature = "native-project")]
+pub use checking::ModuleStore;
 pub(crate) use checking::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use checking::prove_file;
-#[cfg(feature = "native-project")]
-pub use checking::{ModuleStore, SavedModule};
 #[cfg(feature = "contracts")]
 pub use definitions::{Definitions, definitions};
 pub use entry::{MainKind, host_services, main_kind};
@@ -84,39 +89,18 @@ use crate::plugin::expansion::Expansion;
 use crate::plugin::{EditorBlock, Expander};
 use crate::resolve::{Interface, ModuleSyntax};
 use crate::source::{FileId, SourceMap, Span};
-use crate::syntax::{HeadCatalog, Parse, std_head_catalog_arc};
+#[cfg(any(feature = "contracts", feature = "native-project"))]
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::{HeadCatalog, std_head_catalog_arc};
 use crate::types;
 use files::expected_name;
 use output::Root;
 use precompiled::Precompiled;
-
-struct Loaded {
-    path: PathBuf,
-    file: FileId,
-    root: Root,
-    parse: Arc<Parse>,
-    syntax: Arc<ModuleSyntax>,
-    /// From the header, else from the path; empty for neither.
-    name: String,
-    /// The module with its plugin blocks expanded, when it has any.
-    expansion: Option<Arc<Expansion>>,
-    /// Its plugin blocks, as editors ask their plugins about them.
-    editing: Vec<EditorBlock>,
-    /// The package whose plugin gives its code, for a file of another language.
-    loader: Option<String>,
-    /// A named application compiled as a separate generated module.
-    virtual_of: Option<Virtual>,
-    member_of: Option<StaticMember>,
-    scope_of: Option<LexicalScope>,
-}
+use shared::Shared;
+use tree::Tree;
 
 include!("loaded.rs");
-
-#[derive(Clone)]
-struct Virtual {
-    at: Span,
-    capture: StaticCapture,
-}
 
 struct Loader<'a> {
     expression_serial: usize,
@@ -137,9 +121,11 @@ struct Loader<'a> {
     #[cfg(feature = "native-project")]
     packages: Packages,
     modules: Vec<Loaded>,
+    /// The files that modules are from.
+    paths: HashSet<PathBuf>,
     by_name: BTreeMap<String, usize>,
     /// The built-in modules a run reads, by name.
-    from_packages: BTreeMap<String, Interface>,
+    from_packages: BTreeMap<String, Shared>,
     diagnostics: Vec<Diagnostic>,
     /// With `Some`, the IR of each module that checks without errors.
     lowered: Option<Vec<Option<Lowered>>>,
@@ -167,7 +153,7 @@ struct Loader<'a> {
     plugin_attributes: Arc<[types::PluginAttribute]>,
     /// What a test companion sees of its module, by the module's name: all
     /// it declares. Only a run that loads the companion makes one.
-    privates: BTreeMap<String, Interface>,
+    privates: BTreeMap<String, Arc<Interface>>,
     /// Per-REPL-module private-view grants (`repl_module -> focused_module`)
     /// for `:module <M>` exploration.
     repl_private_access: BTreeMap<String, String>,
@@ -180,6 +166,8 @@ struct Loader<'a> {
     all_contracted: HashSet<(String, String)>,
     /// The contracts checked per module during this run.
     checked_contracts: Vec<Vec<ir::CheckedContract>>,
+    /// The IR a cache in memory keeps of the modules the run lowered.
+    kept_ir: BTreeMap<usize, Arc<Kept>>,
 }
 
 /// A module's IR, model declarations, proofs, and plugin-projected target facts.
@@ -304,8 +292,13 @@ fn run_in(
         #[cfg(feature = "native-project")]
         packages,
         modules: Vec::new(),
+        paths: HashSet::new(),
         by_name: BTreeMap::new(),
-        from_packages: target_override.map_or_default(|o| o.external_interfaces.clone()),
+        from_packages: target_override.map_or_default(|o| {
+            (o.external_interfaces.iter())
+                .map(|(name, interface)| (name.clone(), interface.clone().into()))
+                .collect()
+        }),
         diagnostics,
         lowered: (!check_only || lower_packages_only || environment_preflight).then(Vec::new),
         lower_packages_only,
@@ -319,12 +312,17 @@ fn run_in(
         preloaded_plugins: HashMap::new(),
         plugin_metadata: HashMap::new(),
         plugin_attributes: Arc::from([]),
-        privates: target_override.map_or_default(|o| o.external_privates.clone()),
+        privates: target_override.map_or_default(|o| {
+            (o.external_privates.iter())
+                .map(|(name, view)| (name.clone(), Arc::new(view.clone())))
+                .collect()
+        }),
         repl_private_access: target_override.map_or_default(|o| o.repl_private_access.clone()),
         mode,
         selected_roots: HashSet::new(),
         all_contracted: HashSet::new(),
         checked_contracts: Vec::new(),
+        kept_ir: BTreeMap::new(),
     };
     loader.init_plugin_metadata();
     let mut roots: Vec<(Root, PathBuf)> = roots
@@ -354,7 +352,7 @@ fn run_in(
         loader.lower_packages_only = false;
     }
     loader.size_lowered();
-    let interfaces = loader.resolve_all(&edges);
+    let checked = loader.resolve_all(&edges, library_target);
     if let Some(cache) = &mut loader.cache {
         // modules no longer loaded are dropped
         cache.retain_loaded(&loader.modules);
@@ -378,13 +376,17 @@ fn run_in(
             environment::validate_module_when(cond, None, None, &env_ctx, &mut loader.diagnostics);
         }
     }
-    loader.check_entry(&interfaces, library_target);
+    loader.diagnostics.extend(checked.entry);
     let failed = loader
         .diagnostics
         .iter()
         .any(|d| d.severity == Severity::Error);
-    let mut compiled =
-        output::collect_compiled(loader.lowered.take(), failed, interfaces, &loader.modules);
+    let mut compiled = output::collect_compiled(
+        loader.lowered.take(),
+        failed,
+        checked.exported,
+        &loader.modules,
+    );
     let fresh = loader.finish_packages(
         &mut compiled,
         !check_only || environment_preflight,
@@ -398,17 +400,21 @@ fn run_in(
         let c = &compiled[i];
         // the code of a module with a loaded test companion exports to it all
         // it declares; a build never loads a companion, nor makes this code
-        let mut exports = ir::exports(&c.ir, privates.get(&c.name).unwrap_or(&c.interface));
+        let view = privates.get(&c.name).unwrap_or(&c.interface);
+        let mut exports = ir::exports(&c.ir, view);
         exports.host.clone_from(&c.ir.exports.host);
         exports.no_alloc.clone_from(&c.ir.exports.no_alloc);
         #[cfg(not(slim))]
         ir::keep_lowered_evidence(&mut exports, &c.ir);
         exports
     });
+    let kept: BTreeMap<&Path, &Kept> = (loader.kept_ir.iter())
+        .map(|(&i, kept)| (loader.modules[i].path.as_path(), &**kept))
+        .collect();
     for (c, exports) in compiled.iter_mut().zip(exported) {
         if exports != c.ir.exports {
-            let cache = loader.cache.as_deref_mut();
-            ModuleCache::edit_ir(cache, &c.path, &mut c.ir, |ir| ir.exports = exports);
+            let kept = kept.get(c.path.as_path()).copied();
+            Kept::edit(kept, &mut c.ir, |ir| ir.exports = exports);
         }
     }
     // a module's package names the tags of its constructors: its source
@@ -420,8 +426,8 @@ fn run_in(
         for c in &mut compiled {
             let package = c.package.clone().or_else(|| own.clone());
             if package != c.ir.package {
-                let cache = loader.cache.as_deref_mut();
-                ModuleCache::edit_ir(cache, &c.path, &mut c.ir, |ir| ir.package = package);
+                let kept = kept.get(c.path.as_path()).copied();
+                Kept::edit(kept, &mut c.ir, |ir| ir.package = package);
             }
         }
     }
