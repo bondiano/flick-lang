@@ -158,6 +158,7 @@ mod prepare_ops_data;
 mod prepare_ops_handlers;
 pub mod profile;
 pub mod profile_record;
+pub mod restore;
 mod run_stats;
 pub mod session;
 mod session_exec;

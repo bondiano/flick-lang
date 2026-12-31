@@ -27,7 +27,7 @@ use sha2::{Digest as _, Sha256};
 use super::heap_types::HeapSnapshot;
 use super::{
     BundledVmPlugin, GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord,
-    PreparedMetadata, VmImage, compiler_hash, memory_ir_hash,
+    PreparedImage, PreparedMetadata, VmImage, compiler_hash, memory_ir_hash,
 };
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
@@ -234,6 +234,11 @@ fn parse_header(bytes: &[u8]) -> Result<(ImageHash, ImageHash, u32), ImageError>
             "expected at least {HEADER_BYTES}-byte header, got {} bytes",
             bytes.len()
         )));
+    }
+    if PreparedImage::is_one(bytes) {
+        return Err(ImageError::Corrupt(
+            "it is a prepared image, which only `flick-vm run` starts".into(),
+        ));
     }
     if &bytes[0..4] != IMAGE_MAGIC {
         return Err(ImageError::Corrupt(format!(
