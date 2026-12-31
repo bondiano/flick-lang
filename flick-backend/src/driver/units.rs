@@ -219,7 +219,8 @@ impl Units<'_> {
                     summary: summary.value,
                 })
                 .collect();
-            self.call(|backend| backend.plan(&request, &summaries))
+            let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
+            self.call(|backend| backend.plan(&request, &summaries, &mut inputs.clone()))
         })
     }
 
@@ -242,7 +243,8 @@ impl Units<'_> {
                     report: unit.value.report.clone(),
                 })
                 .collect();
-            self.call(|backend| backend.conclude(&request, facts, &reports))
+            let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
+            self.call(|backend| backend.conclude(&request, facts, &reports, &mut inputs.clone()))
         })
     }
 

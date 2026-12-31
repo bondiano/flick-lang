@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_backend::units::{EmissionPlan, ModuleSummary, PlannedUnit, Remainder};
 use flick_backend::{
-    BuildRequest, BuildResult, DeclaredInputs, Diagnostic, JavascriptFile, JavascriptProjection,
-    ModuleRole,
+    BuildRequest, BuildResult, Diagnostic, Inputs, JavascriptFile, JavascriptProjection, ModuleRole,
 };
 use flick_backend_support::bridge_select;
 use flick_backend_support::reach::Key;
@@ -63,9 +62,9 @@ struct Program<'a> {
 pub(super) fn plan(
     request: &BuildRequest,
     summaries: &[ModuleSummary],
+    inputs: &mut dyn Inputs,
 ) -> Result<EmissionPlan, Vec<Diagnostic>> {
-    let mut inputs = DeclaredInputs::new(&[], |_| None).map_err(failure)?;
-    let mut data = Data::read(request, &mut inputs)?;
+    let mut data = Data::read(request, inputs)?;
     supported(request, &data)?;
     data.check_exports(request)?;
     if !request

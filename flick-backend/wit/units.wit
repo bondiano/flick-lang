@@ -52,7 +52,8 @@ interface units {
     summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
     /// Plans the emission from the summaries of all modules, in the order of
     /// `request.modules`. The program of the request has no modules and no
-    /// files, so its exports have empty spans.
+    /// files, so its exports have empty spans. Its inputs are those no module
+    /// names, which the request of each module has too.
     plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
     /// Emits the module `request.module-root` of the request `summarize`
     /// accepted.

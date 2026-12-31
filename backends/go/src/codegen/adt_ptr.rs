@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use flick_backend_support::Known;
 use flick_ir::{IrType, TypeDecl, TypeRef};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtRepr, AdtShape, AdtSlot, AdtVariant};
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, OptPayload, OptRepr, TypeDecls, unfold_head};
@@ -15,7 +16,7 @@ use super::record::{RecordShape, RecordSlot};
 use super::tuple::{TupleShape, TupleSlot};
 
 /// One resolved recursive ADT entry in a [`PtrAdtGroup`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct PtrAdtEntry {
     pub(super) module: String,
     pub(super) name: String,
@@ -27,7 +28,7 @@ pub(super) struct PtrAdtEntry {
 
 /// Shared closed group of recursive ADT layouts so nested `field_go_type`
 /// and `slot_go_type` lookups can upgrade back-edge stubs without cyclic `Arc`s.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct PtrAdtGroup {
     pub(super) entries: Vec<PtrAdtEntry>,
     /// Cycle-free reachability of boxed `flickrt.Value` slots per entry.

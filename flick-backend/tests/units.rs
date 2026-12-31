@@ -32,6 +32,16 @@ fn module(request: &BuildRequest) -> &str {
     request.module_root.as_deref().expect("one module")
 }
 
+/// The input of the whole program, which no module names.
+const SHARED: &str = "shared";
+
+/// A call for the whole program has what no module names, and no more.
+fn only_shared(request: &BuildRequest, inputs: &mut dyn Inputs) {
+    let ids: Vec<_> = request.inputs.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, [SHARED]);
+    assert!(inputs.read(SHARED).is_ok());
+}
+
 impl Backend for ByModule {
     fn describe(&self) -> Descriptor {
         let mut descriptor = common::descriptor();
@@ -81,8 +91,9 @@ impl BackendUnits for ByModule {
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>> {
-        assert!(request.inputs.is_empty());
+        only_shared(request, inputs);
         let facts = summaries.iter().map(|s| s.summary.clone());
         let facts = facts.collect::<Vec<_>>().join(&b';');
         let units = summaries.iter().map(|s| PlannedUnit {
@@ -110,6 +121,7 @@ impl BackendUnits for ByModule {
         if self.refuses == Some(name) {
             return Err(vec![common::diagnostic()]);
         }
+        assert!(inputs.read(SHARED).is_ok());
         let mut bytes = [facts, b"\n"].concat();
         bytes.extend(inputs.read(&request.sources[0].input).expect("the source"));
         if self.unstable {
@@ -142,8 +154,9 @@ impl BackendUnits for ByModule {
         request: &BuildRequest,
         facts: &[u8],
         reports: &[UnitReport],
+        inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        assert!(request.inputs.is_empty());
+        only_shared(request, inputs);
         let mut result = common::result();
         let mut bytes = facts.to_vec();
         for given in reports {
@@ -204,6 +217,12 @@ fn request(texts: [&str; 3]) -> BuildRequest {
             size: text.len() as u64,
         });
     }
+    request.inputs.push(Input {
+        id: SHARED.into(),
+        kind: InputKind::Resource,
+        sha256: sha256(SHARED.as_bytes()),
+        size: SHARED.len() as u64,
+    });
     request.program = program.to_cbor();
     request
 }
@@ -224,6 +243,9 @@ fn build(backend: &ByModule, texts: [&str; 3], kept: &Kept, edit: fn(&mut BuildR
         authorize_launch: &common::authorize_launch,
     };
     let read = |id: &str| {
+        if id == SHARED {
+            return Some(SHARED.into());
+        }
         let at: usize = id.strip_prefix("source/")?.parse().ok()?;
         Some(texts[at].as_bytes().to_vec())
     };
@@ -301,7 +323,8 @@ fn the_closing_call_runs_again_when_a_report_changes() {
 fn each_input_of_the_target_and_the_component_misses() {
     let (backend, kept) = (ByModule::default(), Kept::default());
     build(&backend, TEXTS, &kept, |_| ()).expect("no failure");
-    let edits: [fn(&mut BuildRequest); 4] = [
+    let edits: [fn(&mut BuildRequest); 5] = [
+        |r| r.inputs.last_mut().expect("the shared one").kind = InputKind::Lockfile,
         |r| r.backend.sha256 = sha256(b"another component"),
         |r| r.target.profile = Profile::Release,
         |r| r.target.runtime_abis[0].version = "0.5.1".into(),

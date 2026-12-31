@@ -736,7 +736,9 @@ The interface has four operations, with `inputs.read` as the only host import:
   `module-root`, built-in modules included. It holds the module's IR, sources,
   foreign bindings, projections and exports alone, with the files numbered
   anew, so a change in another module leaves it as it was. Its
-  `required-capabilities` are those of the module's own items.
+  `required-capabilities` are those of the module's own items. An input that no
+  module names, such as a binding table or a lockfile, belongs to the whole
+  program: the request of every call has it.
 - `plan(request, summaries) -> emission-plan` gets the request without any
   module's code, and the summaries of all its modules. It answers with the
   `facts` each module's emission may know of the others, the `roots` that are

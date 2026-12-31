@@ -1263,6 +1263,7 @@ dependencies = [
  "flick-ir",
  "flick-pretty",
  "serde",
+ "serde_bytes",
  "serde_json",
  "toml 1.1.8+spec-1.1.0",
 ]

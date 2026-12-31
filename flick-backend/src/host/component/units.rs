@@ -15,9 +15,7 @@ use crate::units::{
     BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
     UNITS_CAPABILITY, UnitReport,
 };
-use crate::{
-    Artifact, BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Inputs, VERSION,
-};
+use crate::{Artifact, BuildRequest, BuildResult, Descriptor, Diagnostic, Inputs, VERSION};
 
 type Answer<T> = Result<T, Vec<bindings::flick::backend::types::Diagnostic>>;
 
@@ -126,6 +124,7 @@ impl BackendUnits for WasmBackend {
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>> {
         let wire = convert::request(request);
         let summaries: Vec<_> = (summaries.iter())
@@ -134,7 +133,7 @@ impl BackendUnits for WasmBackend {
                 summary: s.summary.clone(),
             })
             .collect();
-        let plan = self.unit_call(request, &mut DeclaredInputs::empty(), |i, store| {
+        let plan = self.unit_call(request, inputs, |i, store| {
             i.flick_backend_units().call_plan(store, &wire, &summaries)
         })?;
         Ok(EmissionPlan {
@@ -175,6 +174,7 @@ impl BackendUnits for WasmBackend {
         request: &BuildRequest,
         facts: &[u8],
         reports: &[UnitReport],
+        inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
         let wire = convert::request(request);
         let reports: Vec<_> = (reports.iter())
@@ -183,7 +183,7 @@ impl BackendUnits for WasmBackend {
                 report: r.report.clone(),
             })
             .collect();
-        let result = self.unit_call(request, &mut DeclaredInputs::empty(), |i, store| {
+        let result = self.unit_call(request, inputs, |i, store| {
             i.flick_backend_units()
                 .call_conclude(store, &wire, facts, &reports)
         })?;

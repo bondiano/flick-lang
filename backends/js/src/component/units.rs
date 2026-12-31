@@ -96,8 +96,9 @@ impl BackendUnits for Javascript {
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>> {
-        plan::plan(request, summaries)
+        plan::plan(request, summaries, inputs)
     }
 
     fn emit(

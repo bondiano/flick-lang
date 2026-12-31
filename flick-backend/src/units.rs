@@ -45,11 +45,13 @@ pub trait BackendUnits: Backend {
     ) -> Result<Vec<u8>, Vec<Diagnostic>>;
 
     /// Plans the emission of the modules of `request`, whose program has
-    /// none, from their summaries in the same order.
+    /// none, from their summaries in the same order. Its inputs are those no
+    /// module names; the request of a module has them too.
     fn plan(
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>>;
 
     /// Emits the only module of `request`, its `module_root`.
@@ -67,6 +69,7 @@ pub trait BackendUnits: Backend {
         request: &BuildRequest,
         _facts: &[u8],
         _reports: &[UnitReport],
+        _inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
         let id = &request.backend.identity.id;
         Err(vec![Diagnostic {
@@ -98,7 +101,7 @@ macro_rules! export_units {
                 $crate::units::EmissionPlan,
                 ::std::vec::Vec<$crate::Diagnostic>,
             > {
-                $crate::units::BackendUnits::plan(&$backend, &request, &summaries)
+                $crate::units::BackendUnits::plan(&$backend, &request, &summaries, &mut $inputs)
             }
             fn emit(
                 request: $crate::BuildRequest,
@@ -115,7 +118,13 @@ macro_rules! export_units {
                 reports: ::std::vec::Vec<$crate::units::UnitReport>,
             ) -> ::std::result::Result<$crate::BuildResult, ::std::vec::Vec<$crate::Diagnostic>>
             {
-                $crate::units::BackendUnits::conclude(&$backend, &request, &facts, &reports)
+                $crate::units::BackendUnits::conclude(
+                    &$backend,
+                    &request,
+                    &facts,
+                    &reports,
+                    &mut $inputs,
+                )
             }
         }
         $crate::units::bindings::export_unit_world!($component);
