@@ -40,7 +40,7 @@ pub fn published_interfaces<'a>(
             &checked_interfaces,
         );
         #[cfg(target_arch = "wasm32")]
-        let mut published = module.interface.clone();
+        let mut published = (*module.interface).clone();
         if let Some(targets) = targets {
             published.targets = targets.to_vec();
         }

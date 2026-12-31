@@ -99,25 +99,15 @@ impl Loader<'_> {
         // a check that lowers packages to save them needs no more of the others
         let compiles = self.lowered.is_some()
             && !(said.iter().chain(&entry)).any(|d| d.severity == Severity::Error);
-        let wanted: Vec<usize> = (0..self.modules.len())
-            .filter(|&i| {
-                let package = matches!(self.modules[i].root, Root::Package(_));
-                compiles && (package || !self.lower_packages_only)
-            })
-            .collect();
-        let mut exported: Vec<Option<Arc<Interface>>> = vec![None; self.modules.len()];
-        for (&i, interface) in wanted.iter().zip(parallel(&wanted, |i| interfaces.at(i))) {
-            exported[i] = interface;
-        }
+        let exported = interfaces.of_all(|module| {
+            let package = matches!(module.root, Root::Package(_));
+            compiles && (package || !self.lower_packages_only)
+        });
         #[cfg(feature = "ide")]
-        let analyzed: Vec<Analyzed> = if self.ide.is_some() {
-            (0..self.modules.len())
-                .filter(|&i| self.modules[i].scope_of.is_none())
-                .flat_map(|i| interfaces.analyzed(i, found[i].as_ref()))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let analyzed: Vec<Analyzed> = (found.iter().enumerate())
+            .filter(|(i, _)| self.ide.is_some() && self.modules[*i].scope_of.is_none())
+            .flat_map(|(i, found)| interfaces.analyzed(i, found.as_ref()))
+            .collect();
         let kept = self.cache.is_some() && !checking.stores();
         self.diagnostics = said;
         #[cfg(feature = "ide")]
@@ -260,9 +250,9 @@ pub(in crate::project::load) struct Resolved {
 /// What the check of one module found, as far as the run needs it.
 pub(super) struct Found {
     pub(super) diagnostics: Vec<Diagnostic>,
-    pub(super) whole: Option<Arc<Output>>,
     pub(super) body: Option<Arc<Body>>,
     pub(super) private: Option<Arc<Interface>>,
+    pub(super) whole: Option<Arc<Output>>,
 }
 
 /// Which modules a run needs with all that their check gave.
@@ -292,6 +282,19 @@ impl Interfaces<'_, '_> {
             None => Plain(self.checking).exported(name),
         };
         Some(self.checking.placed_export(read(name)?, &read))
+    }
+
+    /// What each module that is `wanted` exports.
+    fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<Arc<Interface>>> {
+        let modules = self.checking.modules;
+        let wanted: Vec<usize> = (0..modules.len())
+            .filter(|&i| wanted(&modules[i]))
+            .collect();
+        let mut exported = vec![None; modules.len()];
+        for (&i, interface) in wanted.iter().zip(parallel(&wanted, |i| self.at(i))) {
+            exported[i] = interface;
+        }
+        exported
     }
 
     /// What module `i` exports, also one whose name another module has.

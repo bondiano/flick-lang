@@ -251,15 +251,15 @@ fn moves(
         if owner != own && !owners.contains_key(owner) {
             owners.insert(owner.clone(), exported(owner));
         }
-        any |= declared(export, owners).is_some_and(|at| at != export.at);
+        any |= declared(export, owners).is_some_and(|declared| declared.at != export.at);
     }
     (interface.modules.values()).fold(any, |any, part| moves(part, own, owners, exported) || any)
 }
 
 fn place(interface: &mut Interface, owners: &Owners) {
     for export in &mut interface.exports {
-        if let Some(at) = declared(export, owners) {
-            export.at = at;
+        if let Some(declared) = declared(export, owners) {
+            export.at = declared.at;
         }
     }
     for part in interface.modules.values_mut() {
@@ -267,9 +267,8 @@ fn place(interface: &mut Interface, owners: &Owners) {
     }
 }
 
-/// Where the module that declares the name of `export` now says it is.
-fn declared(export: &Export, owners: &Owners) -> Option<Option<[u32; 2]>> {
+/// What the module that declares the name of `export` now says of it.
+fn declared<'o>(export: &Export, owners: &'o Owners) -> Option<&'o Export> {
     let owner = owners.get(&export.entity.module)?.as_ref()?;
-    let declared = (owner.exports.iter()).find(|declared| declared.entity == export.entity)?;
-    Some(declared.at)
+    (owner.exports.iter()).find(|declared| declared.entity == export.entity)
 }

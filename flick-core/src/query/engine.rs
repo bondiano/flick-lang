@@ -464,6 +464,5 @@ impl<C: ?Sized> Reads<'_, C> {
                 return Ok(Some(read.node));
             }
         }
-        Ok(None)
     }
 }

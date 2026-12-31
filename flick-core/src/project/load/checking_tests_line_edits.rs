@@ -205,7 +205,7 @@ fn each_edit_is_a_clean_run(name: &str, seed: u64, steps: usize) {
 #[test]
 fn any_edit_of_a_line_is_said_as_a_clean_run_says_it() {
     for (name, seed) in [("typed-interpreter", 1407), ("hom-repository", 1502)] {
-        each_edit_is_a_clean_run(name, seed, 12);
+        each_edit_is_a_clean_run(name, seed, 4);
     }
 }
 

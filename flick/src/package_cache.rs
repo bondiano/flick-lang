@@ -172,7 +172,7 @@ impl Saved {
             root,
             binary: format!("{PREFIX}{fingerprint}-"),
             salt: format!("{fingerprint} {}", builtins::implicit_hash()),
-            fingerprint: fingerprint.to_owned(),
+            fingerprint: fingerprint.clone(),
         })
     }
 
