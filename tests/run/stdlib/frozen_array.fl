@@ -24,8 +24,8 @@ let round_trip xs =
   let (before, a) = OwnedArray.backing_id (OwnedArray.from_list xs)
   let (total, frozen) = sum 0 0 (OwnedArray.freeze_unique a)
   let (n, frozen) = OwnedArray.frozen_length frozen
-  let (after, a) = OwnedArray.backing_id (write 0 10 (OwnedArray.thaw_unique frozen))
-  show (OwnedArray.same_backing before after, total, n, xs, OwnedArray.freeze a)
+  let (after, again) = OwnedArray.backing_id (write 0 10 (OwnedArray.thaw_unique frozen))
+  show (OwnedArray.same_backing before after, total, n, xs, OwnedArray.freeze again)
 
 // A part is frozen while the other one is written, and both join again.
 part : Unit ->{State} String

@@ -156,3 +156,43 @@ fn other_targets_refuse_to_hand_the_storage_over() {
         }
     }
 }
+
+/// Native code keeps the storage of a frozen array too. The case prints
+/// whether the array has the backing it had before.
+#[test]
+#[ignore = "runs LLVM tools and a native binary; run `just e2e-tests`"]
+fn native_code_thaws_an_array_in_place() {
+    if !common::has_llvm_native_tools() {
+        return;
+    }
+    let manifest = APP.replace(
+        "[tools]\n",
+        "[tools]\n\"flick/native\" = [\"opt\", \"llc\", \"clang\"]\n",
+    );
+    let root = project(
+        "storage_reuse_native",
+        &[
+            ("flick.toml", manifest.as_str()),
+            (
+                "src/App/Main.fl",
+                include_str!("../../tests/run/stdlib/frozen_array.fl"),
+            ),
+        ],
+    );
+    for profile in ["debug", "release"] {
+        let build = flick_in(
+            &root,
+            &["build", "--target", "native", "--profile", profile],
+        );
+        let err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "{profile}:\n{err}");
+        let run = Command::new(root.join("dist/flick-main"))
+            .output()
+            .expect("native binary executes");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            include_str!("../../tests/run/stdlib/frozen_array.stdout"),
+            "{profile}"
+        );
+    }
+}
