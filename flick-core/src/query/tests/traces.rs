@@ -395,6 +395,25 @@ mod saved {
     }
 
     #[test]
+    fn a_graph_starts_from_the_answers_of_two_others() {
+        let one = Files::of(&[("lib", "1"), ("main", "+ lib")]);
+        let two = Files::of(&[("own", "2"), ("lib", "1"), ("main", "+ own lib")]);
+        let shelf = Shelf::default();
+        let of = |files: &Files| {
+            let mut graph = Graph::default();
+            kept::<Number>(&mut graph, &shelf, providers(), files, "main");
+            reopened(&graph)
+        };
+        let mut both = of(&two);
+        both.adopt(of(&one));
+        for (files, number) in [(&two, 3), (&one, 1), (&two, 3)] {
+            let found = kept::<Number>(&mut both, &shelf, providers(), files, "main");
+            assert_eq!((found, ran(&both)), (number, Vec::<String>::new()));
+            both = reopened(&both);
+        }
+    }
+
+    #[test]
     fn a_query_no_one_asks_for_leaves_after_a_while() {
         let files = Files::of(&[("a", "1"), ("b", "2")]);
         let mut graph = Graph::default();

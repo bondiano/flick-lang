@@ -47,8 +47,9 @@ impl SharedPackages {
 
     /// What the users of the packages found, of them and of all else.
     pub(super) fn graph(&self, store: &ModuleStore) -> Graph {
-        let users: BTreeSet<&String> =
-            (self.dirs.iter()).filter_map(|dir| self.users.get(dir)).collect();
+        let users: BTreeSet<&String> = (self.dirs.iter())
+            .filter_map(|dir| self.users.get(dir))
+            .collect();
         let mut graphs = users.into_iter().filter_map(|name| load(store, name));
         let mut all = graphs.next().unwrap_or_default();
         graphs.for_each(|graph| all.adopt(graph));
