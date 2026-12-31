@@ -61,7 +61,8 @@ fn app(name: &str) -> PathBuf {
     )
 }
 
-/// What `--timings` counted of the emission, by the end of its label.
+/// What `--timings` counted of the emission, by the end of its label, and how
+/// often the build read the whole built-in library.
 type Counts = BTreeMap<String, u64>;
 
 type Files = BTreeMap<PathBuf, Vec<u8>>;
@@ -91,12 +92,15 @@ fn build(root: &Path, cache: &str) -> (Files, Counts) {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|event| event["type"] == "timings")
         .expect("a timings event");
-    let counts = (timings["counters"].as_array().into_iter().flatten())
+    let mut counts: Counts = (timings["counters"].as_array().into_iter().flatten())
         .filter_map(|c| {
             let label = c["label"].as_str()?.strip_prefix("emission ")?;
             Some((label.to_owned(), c["count"].as_u64()?))
         })
         .collect();
+    let whole = (timings["phases"].as_array().into_iter().flatten())
+        .filter(|p| p["label"] == "built-in modules read from indexed cache");
+    counts.insert("library reads".into(), whole.count() as u64);
     let mut files = BTreeMap::new();
     let mut dirs = vec![app.join("dist")];
     while let Some(dir) = dirs.pop() {
@@ -133,6 +137,7 @@ fn an_edit_emits_the_modules_it_reaches_and_the_files_of_a_clean_build() {
             Vec::<PathBuf>::new(),
             "{file}"
         );
+        assert_eq!(counts["library reads"], 0, "{file}");
         ["modules summarized", "plans made", "units emitted"].map(|label| counts[label])
     };
     // a body: its importers know no more of it than before

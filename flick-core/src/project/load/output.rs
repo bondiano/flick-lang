@@ -129,6 +129,26 @@ pub struct Compilation {
     pub native_overrides: Option<NativeOverrideEnv>,
 }
 
+#[cfg(not(slim))]
+impl Compilation {
+    /// This compilation with `modules` in the place of its own, which are not
+    /// copied.
+    pub(crate) fn with_modules(&self, modules: Vec<Compiled>) -> Self {
+        Self {
+            modules,
+            libraries: self.libraries.clone(),
+            #[cfg(feature = "native-project")]
+            target_dependencies: self.target_dependencies.clone(),
+            #[cfg(feature = "native-project")]
+            provenance_records: self.provenance_records.clone(),
+            package_when: self.package_when.clone(),
+            own_package_when: self.own_package_when.clone(),
+            environment: self.environment.clone(),
+            native_overrides: self.native_overrides.clone(),
+        }
+    }
+}
+
 /// A module that checked cleanly, lowered to the IR.
 #[cfg_attr(not(slim), derive(Clone))]
 pub struct Compiled {

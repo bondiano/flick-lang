@@ -2,13 +2,15 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::thread;
 
 use flick_core::build::{LoweredBuiltin, builtin_edges_cached, builtin_module_at};
 use flick_core::iface::{self, Interface};
 use flick_core::ir;
+use flick_core::parallel::parallel;
 use flick_core::project::Compilation;
 use flick_core::world::PerWorld;
+
+use super::reachability::Reachability;
 
 /// Precomputed dependency edges when an indexed stdlib bundle header is already
 /// present; returns `None` on a cold cache so callers lower only reachable modules.
@@ -72,23 +74,37 @@ pub(super) fn referenced_builtins(
     }
 }
 
-/// Resolves reachable built-in module indices using precomputed `edges` without
-/// decoding any CBOR, then decodes all reachable modules in parallel.
+/// The built-in modules the code of each of the project's modules names.
+pub(super) fn named_builtins(
+    compilation: &Compilation,
+    builtin_index: &HashMap<&str, usize>,
+) -> Vec<HashSet<usize>> {
+    let modules: Vec<usize> = (0..compilation.modules.len()).collect();
+    parallel(&modules, |at| {
+        let mut named = HashSet::new();
+        (compilation.modules[at].ir).each_referenced_module(&mut |name| {
+            named.extend(builtin_index.get(name));
+        });
+        named
+    })
+}
+
+/// The built-in modules a program reaches by the precomputed `edges`, without
+/// decoding any. `named` is what [`named_builtins`] gives.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "parallel demand-driven stdlib IR selection using precomputed edges"
+    reason = "demand-driven stdlib IR selection using precomputed edges"
 )]
-pub(super) fn select_builtins_parallel<'a>(
-    stages_by_class: bool,
+pub(super) fn reached_by_edges<'a>(
     interfaces: &[Interface],
     compilation: &Compilation,
-    reachability: &super::program::Reachability<'_>,
+    reachability: &Reachability<'_>,
     builtin_names: &[&'a str],
     builtin_index: &HashMap<&'a str, usize>,
+    named: &[HashSet<usize>],
     edges: &[Vec<usize>],
     mut in_set: HashSet<&'a str>,
-) -> Vec<Option<(&'static LoweredBuiltin, Cow<'static, ir::Module>)>> {
+) -> Vec<usize> {
     let mut mask = vec![false; builtin_names.len()];
     let mut pending = Vec::new();
     let mark_idx = |name: &str,
@@ -115,7 +131,10 @@ pub(super) fn select_builtins_parallel<'a>(
             mark_idx(&item.module, &mut mask, &mut in_set, &mut pending);
         }
     }
-    for module in &compilation.modules {
+    for (module, named) in compilation.modules.iter().zip(named) {
+        for &idx in named {
+            mark_idx(builtin_names[idx], &mut mask, &mut in_set, &mut pending);
+        }
         for imp in &module.imports {
             mark_idx(imp, &mut mask, &mut in_set, &mut pending);
         }
@@ -125,9 +144,6 @@ pub(super) fn select_builtins_parallel<'a>(
         for q in &module.interface.qualifiers {
             mark_idx(q, &mut mask, &mut in_set, &mut pending);
         }
-        module.ir.each_referenced_module(&mut |dep| {
-            mark_idx(dep, &mut mask, &mut in_set, &mut pending);
-        });
         if reachability.include_type_deps {
             for entity in iface::referenced_entities(&module.interface) {
                 mark_idx(&entity.module, &mut mask, &mut in_set, &mut pending);
@@ -170,29 +186,15 @@ pub(super) fn select_builtins_parallel<'a>(
             break;
         }
     }
-    let needed: Vec<usize> = mask
-        .iter()
-        .enumerate()
+    (mask.iter().enumerate())
         .filter_map(|(i, &hit)| hit.then_some(i))
-        .collect();
-    let workers = needed.len().clamp(1, 8);
-    if workers > 1 {
-        thread::scope(|scope| {
-            for w in 0..workers {
-                let needed_ref = &needed;
-                let _ = thread::Builder::new().spawn_scoped(scope, move || {
-                    for &idx in needed_ref.iter().skip(w).step_by(workers) {
-                        let _ = builtin_module_at(idx, stages_by_class);
-                    }
-                });
-            }
-        });
-    }
-    let mut selected = (0..builtin_names.len()).map(|_| None).collect::<Vec<_>>();
-    for idx in needed {
-        if let Some(lowered) = builtin_module_at(idx, stages_by_class) {
-            selected[idx] = Some((lowered, lowered.module_for_cow(None)));
-        }
-    }
-    selected
+        .collect()
+}
+
+/// Decodes the built-in modules `needed` on several threads.
+pub(super) fn decode_builtins(
+    needed: &[usize],
+    stages_by_class: bool,
+) -> Vec<Option<&'static LoweredBuiltin>> {
+    parallel(needed, |at| builtin_module_at(at, stages_by_class))
 }

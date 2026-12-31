@@ -2,6 +2,7 @@
 //! ranges; editors convert them to their own position encoding.
 
 use std::iter;
+use std::sync::OnceLock;
 
 pub use flick_ir::{FileId, Span};
 
@@ -12,25 +13,25 @@ pub struct SourceFile {
     /// Display path; a string rather than `PathBuf` because the core also runs in wasm.
     pub path: String,
     pub text: String,
-    line_starts: Vec<u32>,
+    /// Read off the text when someone asks for a line: most files of a run
+    /// have nothing to show.
+    line_starts: OnceLock<Vec<u32>>,
 }
 
 impl SourceFile {
     fn new(path: String, text: String) -> Self {
-        let line_starts = iter::once(0)
-            .chain(text.match_indices('\n').map(|(i, _)| offset(i + 1)))
-            .collect();
         SourceFile {
             path,
             text,
-            line_starts,
+            line_starts: OnceLock::new(),
         }
     }
 
     /// 0-based line and 0-based byte column of a byte offset.
     pub fn line_col(&self, pos: u32) -> (u32, u32) {
-        let line = self.line_starts.partition_point(|&s| s <= pos) - 1;
-        (offset(line), pos - self.line_starts[line])
+        let starts = self.line_starts();
+        let line = starts.partition_point(|&s| s <= pos) - 1;
+        (offset(line), pos - starts[line])
     }
 
     /// 0-based line and UTF-16 column of a byte offset, as an editor counts
@@ -42,19 +43,23 @@ impl SourceFile {
         }
         let pos = offset(byte);
         let (line, _) = self.line_col(pos);
-        let start = self.line_starts[line as usize] as usize;
+        let start = self.line_starts()[line as usize] as usize;
         let units: usize = (self.text[start..byte].chars()).map(char::len_utf16).sum();
         (line, offset(units))
     }
 
-    /// Byte offset of the start of a 0-based line, if the line exists.
     /// The offsets where the lines start, the first at 0.
     pub fn line_starts(&self) -> &[u32] {
-        &self.line_starts
+        self.line_starts.get_or_init(|| {
+            iter::once(0)
+                .chain(self.text.match_indices('\n').map(|(i, _)| offset(i + 1)))
+                .collect()
+        })
     }
 
+    /// Byte offset of the start of a 0-based line, if the line exists.
     pub fn line_start(&self, line: u32) -> Option<u32> {
-        self.line_starts.get(line as usize).copied()
+        self.line_starts().get(line as usize).copied()
     }
 }
 
