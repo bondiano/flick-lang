@@ -26,6 +26,10 @@
       "types": "./dist/tags.d.ts",
       "default": "./dist/tags.js"
     },
+    "./usage": {
+      "types": "./dist/usage.d.ts",
+      "default": "./dist/usage.js"
+    },
     "./core": {
       "types": "./dist/core/index.d.ts",
       "default": "./dist/core/index.js"
@@ -54,6 +58,7 @@
     "dist/rt",
     "dist/internal.*",
     "dist/tags.*",
+    "dist/usage.*",
     "browser.d.mts",
     "dist/browser"
   ],

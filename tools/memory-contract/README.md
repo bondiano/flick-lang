@@ -176,11 +176,21 @@ gives the memory back.
 
 ### What Go code takes from the heap
 
-[Allocations.fl](Allocations.fl) has a function for each way Go code may or may
-not allocate. [go.mjs](go.mjs) runs every case twice with `FLICK_MEMORY`, for
+[Allocations.fl](Allocations.fl) has a function for each way a program may or
+may not allocate. [go.mjs](go.mjs) runs every case twice with `FLICK_MEMORY`, for
 1,000 and for 2,000 rounds, and divides the difference of the counted objects.
 It fails when a case begins to allocate or stops. The counts are in
 [the documentation](../../docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go).
+
+[js.mjs](js.mjs) runs the same cases with both runtimes, with a Flick function in
+place of the one of Go. The runtime counts blocks, views, leases and copies, and
+only the leases of `lent` may grow with the rounds. The bytes come from V8, from
+runs whose young generation is so large that nothing is collected. For a release
+build on RT the check says which cases take any, because a counter that stands
+still does not show it. The program also keeps four bytes of a block of a
+megabyte: what the engine still holds at the end has to include all of it. The
+numbers are in
+[the documentation](../../docs/src/content/docs/reference/codegen.md#what-a-run-took).
 
 Beside each count `goHeap` in the report has the values that escape to the heap
 in the functions a round runs, as `go build -gcflags=-m` says of the emitted
@@ -401,6 +411,16 @@ release. Круг — это один проход цикла, проход пу
 дважды, на 1000 и на 2000 проходов, и делит разницу посчитанных объектов. Если
 случай начал или перестал выделять память, проверка падает. Сами числа —
 [в документации](../../docs/src/content/docs/ru/reference/codegen.md#что-известно-о-памяти-на-go).
+
+[js.mjs](js.mjs) запускает те же случаи с обеими средами выполнения; вместо
+функции Go там функция на Flick. Среда выполнения считает блоки, представления,
+заимствования слотов и копии, и с числом проходов могут расти только
+заимствования в `lent`. Байты сообщает V8: в этих запусках молодое поколение
+кучи так велико, что сборки мусора не бывает. Для релизной сборки с RT проверка
+знает, какие случаи берут память, потому что неподвижный счётчик этого не
+покажет. Программа также хранит четыре байта из блока в мегабайт: в конце движок
+должен удерживать его целиком. Числа —
+[в документации](../../docs/src/content/docs/ru/reference/codegen.md#сколько-взял-запуск).
 
 Рядом с каждым числом в `goHeap` отчёта указано, сколько значений уходит в кучу
 в функциях одного прохода, по словам `go build -gcflags=-m` о сгенерированном
