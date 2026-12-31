@@ -35,7 +35,7 @@ export const jsSharedAdopt = (value: unknown): Cells => {
 };
 
 export const jsSharedPost = (port: unknown, cells: Cells): void => {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a value without the method throws here
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, unicorn/require-post-message-target-origin -- a value without the method throws here, and only a window has an origin
   (port as Port).postMessage(cells);
 };
 

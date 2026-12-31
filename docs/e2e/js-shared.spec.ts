@@ -39,5 +39,5 @@ test("workers of a page have the same cells only where the browser isolates it",
   expect(refused["isolated"]).toBe(false);
   expect(refused["made"]).toContain("Cross-Origin-Opener-Policy: same-origin");
   expect(refused["adopted"]).toBe(16384);
-  expect(refused["posted"]).toContain("could not be cloned");
+  expect(refused["posted"]).toContain("requires self.crossOriginIsolated");
 });

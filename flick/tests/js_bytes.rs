@@ -162,8 +162,7 @@ stale=0
 split=0
 ";
 
-const UNSHARED: &str =
-    "TypeError: only a `SharedArrayBuffer`, or an `Int32Array` over one, has cells that workers share";
+const UNSHARED: &str = "TypeError: only a `SharedArrayBuffer`, or an `Int32Array` over one, has cells that workers share";
 
 /// Four workers run the program itself on threads of their own, and hold them:
 /// a run on one thread would never get past the first meeting.
@@ -175,6 +174,40 @@ fn workers_have_the_same_cells() {
         include_str!("js_shared/Main.fl"),
         include_str!("js_shared/host.mjs"),
         &SHARED.replace("UNSHARED", UNSHARED),
+    );
+}
+
+/// A page that is not isolated from other origins has no `SharedArrayBuffer`.
+const ALONE: &str = "\
+module App.Main exposing (main)
+
+import Host
+import Js.Shared exposing (SharedError(..))
+import Platform
+
+isolated : Unit ->{IO} Bool
+foreign isolated from \"./host.mjs\" \"isolated\"
+  arity 0
+
+main : Unit ->{IO, Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (isolated ()))
+  try Platform.stdout_line (show (Js.Shared.size (Js.Shared.make 1))) with
+  | SharedError why -> Platform.stdout_line why
+";
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn a_host_without_shared_memory_refuses_the_cells() {
+    prints(
+        "js_unshared",
+        ALONE,
+        "delete globalThis.SharedArrayBuffer;
+export const isolated = () => \"SharedArrayBuffer\" in globalThis;",
+        "false
+Error: this host has no shared memory; a browser gives it to a page served with \
+         `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+",
     );
 }
 

@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "e8006f151734c43b"
+source_hash: "d470922e24c0af39"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick

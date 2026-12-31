@@ -47,7 +47,10 @@ rounds : Int
 let rounds = 10000
 
 races : Int
-let races = 500
+let races = 20000
+
+batch : Int
+let batch = 20
 
 // where each cell is
 arrived : Int
@@ -80,20 +83,18 @@ let flag = 8
 unordered : Int
 let unordered = 9
 
-left : Int
-let left = 10
-
-right : Int
-let right = 11
-
 stale : Int
-let stale = 12
+let stale = 10
 
 split : Int
-let split = 13
+let split = 11
 
-saw : Int
-let saw = 14
+summed : Int
+let summed = 12
+
+// the cells of the races come after these
+scalars : Int
+let scalars = 13
 
 at : Shared -> Int -> Cell
 let at shared index =
@@ -168,39 +169,39 @@ let follow shared =
   if raised == rounds then () else follow shared
 
 // Two agents store to a cell each and read the other. Two more read both cells
-// from opposite sides. Every one of them leaves what it saw first and second.
+// from opposite sides. Each leaves a mark when it saw the first and not the
+// second. Every race has cells of its own, and one barrier starts many of them:
+// agents that meet before each race are too far apart to see a late store.
 race : Shared -> Int -> Int ->{State} Unit
 let race shared id time =
-  let (mine, other) =
-    if id == 0 || id == 2 then
-      (at shared left, at shared right)
-    else
-      (at shared right, at shared left)
-  meet shared (time * 2 - 1)
+  let place which = at shared (scalars + which * races + time)
+  let own = if id == 0 || id == 2 then 0 else 1
+  let mine = place own
+  let other = place (1 - own)
+  let mark = place (2 + id)
   let first =
     if id < 2 then
-      Js.Shared.store time mine
-      time
+      Js.Shared.store 1 mine
+      1
     else
       Js.Shared.load mine
   let second = Js.Shared.load other
-  let split_here = first == time && second < time
-  Js.Shared.store (if split_here then time else 0) (at shared (saw + id))
-  meet shared (time * 2)
-  if id == 0 then judge shared time
+  if first == 1 && second == 0 then Js.Shared.store 1 mark
 
 // one order for all: a store is not late for both, and the two readers do not
 // see the stores in different orders
 judge : Shared -> Int ->{State} Unit
 let judge shared time =
-  let split_at id = Js.Shared.load (at shared (saw + id)) == time
-  if split_at 0 && split_at 1 then add shared stale 1
-  if split_at 2 && split_at 3 then add shared split 1
+  let marked id = Js.Shared.load (at shared (scalars + (2 + id) * races + time)) == 1
+  if marked 0 && marked 1 then add shared stale 1
+  if marked 2 && marked 3 then add shared split 1
 
 work : Int -> Shared ->{State} Unit
 let work id shared =
-  for time <- List.range 1 races do race shared id time
-  let base = races * 2
+  for time <- List.range 0 races do
+    if time % batch == 0 then meet shared (time / batch + 1)
+    race shared id time
+  let base = races / batch
   meet shared (base + 1)
   count shared rounds (0 - 1) 0
   meet shared (base + 2)
@@ -210,7 +211,9 @@ let work id shared =
   meet shared (base + 4)
   if id == 0 then publish shared 1 else follow shared
   meet shared (base + 5)
-  if id == 0 then Js.Shared.store (Js.Shared.load (at shared added)) (at shared saw)
+  if id == 0 then
+    Js.Shared.store (Js.Shared.load (at shared added)) (at shared summed)
+    for time <- List.range 0 races do judge shared time
   meet shared (base + 6)
   take_back shared rounds
 
@@ -222,12 +225,12 @@ let started shared id =
 
 lead : Unit ->{IO, State, Async, Host.Console; SharedError} Unit
 let lead () =
-  let shared = Js.Shared.make 18
-  ended (List.map_effect (started shared) (List.range 0 (agents - 1)))
+  let shared = Js.Shared.make (scalars + 6 * races)
+  ended (List.map_effect (started shared) (List.range 0 agents))
   let get index = Js.Shared.load (at shared index)
   let all = agents * rounds
-  line "meetings" (show (get arrived == agents * (races * 2 + 6)))
-  line "added" (show (get saw) ++ ", each once " ++ show (get earlier == all / 2 * (all - 1)))
+  line "meetings" (show (get arrived == agents * (races / batch + 6)))
+  line "added" (show (get summed) ++ ", each once " ++ show (get earlier == all / 2 * (all - 1)))
   line "taken back" (show (get added))
   line "exchanged" (show (get exchanged))
   line "tokens" (show (get token + get tokens == all / 2 * (all + 1)))
