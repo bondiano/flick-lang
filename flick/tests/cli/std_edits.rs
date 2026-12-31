@@ -104,10 +104,18 @@ fn a_run_after_an_edit_of_std_keeps_what_a_clean_one_does() {
     let std = copy_packages(&root);
     let text = |module: &str| {
         let path = std.join(format!("src/{module}.fl"));
-        let text = fs::read_to_string(&path).expect("a module of std");
-        move |rest: &str| fs::write(&path, format!("{text}\n{rest}")).expect("write")
+        fs::read_to_string(&path)
+            .map(|text| (path, text))
+            .expect("a module of std")
     };
     let (function, latch) = (text("Function"), text("Latch"));
+    let function =
+        |rest: &str| fs::write(&function.0, format!("{}\n{rest}", function.1)).expect("write");
+    let header = "module Latch exposing (..)\n";
+    let imports = latch
+        .1
+        .replace(header, &format!("{header}\nimport Function\n"));
+    let latch = |rest: &str| fs::write(&latch.0, format!("{imports}\n{rest}")).expect("write");
     function("spare : Int\nlet spare = 1\n");
     latch("spare_too : Int\nlet spare_too = Function.spare\n");
     assert!(

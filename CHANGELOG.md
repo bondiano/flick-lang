@@ -35,6 +35,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   another is checked again for the values its text names, and for types, classes
   and instances: a function added to a module that much of the project imports
   takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
+  After an edit of a `std` of your own, only the built-in modules it reaches are
+  checked and compiled again: `flick build` takes 0.6 s, not 3.3.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
