@@ -116,6 +116,9 @@ pub struct State {
     pub leases: Vec<u32>,
     /// Generative storage regions, retained until this declaration's constraints settle.
     pub storage_blocks: Vec<(u32, Span)>,
+    /// Those of `storage_blocks` that are variables of a callback's type: the
+    /// block is that of the caller, so the variable is what cannot escape.
+    pub callback_regions: Vec<u32>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.
     pub pending_borrow: Option<(Range, String, bool)>,
     /// The lambda written as a loan's callback, whether the loan is
@@ -396,7 +399,7 @@ impl Checker<'_> {
             .regions
             .storage_blocks
             .iter()
-            .find(|(id, _)| *id == skolem)
+            .find(|(id, _)| *id == skolem && !self.cx.regions.callback_regions.contains(id))
         {
             let mut diagnostic = diagnostics::Diagnostic::error(
                 codes::G002,

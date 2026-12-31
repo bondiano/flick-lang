@@ -289,6 +289,7 @@ impl<'c> Checker<'c> {
         let mark = self.classes.givens.len();
         let (body, skolems, givens) = self.skolemize(target);
         self.note_leases(&skolems, &body);
+        self.open_handles(&skolems, &body, self.span(node));
         let is_borrow = self.cx.regions.pending_borrow.is_some();
         if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
