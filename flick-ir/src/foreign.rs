@@ -203,7 +203,8 @@ pub enum Retention {
     Owner,
 }
 
-/// The part of a type that must change when a value crosses the Effect bridge.
+/// The part of a type that must change when a value crosses the Effect bridge
+/// or, for `Bytes` and `Lent`, any boundary with a host outside the runtime.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
     #[default]
@@ -233,11 +234,33 @@ pub enum Shape {
     Handlers,
     Exit,
     Failure,
+    /// `Bytes`, which the host has as a copy in an array of its own.
+    Bytes,
+    /// A range of `UInt8`, or a writer: its elements in place, until the call
+    /// returns.
+    Lent {
+        writes: bool,
+    },
 }
 
 impl Shape {
     pub fn is_data(&self) -> bool {
         matches!(self, Shape::Data)
+    }
+
+    /// Whether `Bytes` or elements in place are somewhere in it.
+    pub fn has_bytes(&self) -> bool {
+        match self {
+            Shape::Bytes | Shape::Lent { .. } => true,
+            Shape::Fun { args, result, .. } => {
+                args.iter().any(Shape::has_bytes) || result.has_bytes()
+            }
+            Shape::Eff(inner) | Shape::List(inner) | Shape::Option(inner) => inner.has_bytes(),
+            Shape::Result(error, value) => error.has_bytes() || value.has_bytes(),
+            Shape::Tuple(items) => items.iter().any(Shape::has_bytes),
+            Shape::Record(fields) => fields.iter().any(|(_, field)| field.has_bytes()),
+            _ => false,
+        }
     }
 }
 

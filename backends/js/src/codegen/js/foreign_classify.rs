@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use flick_ir::Shape;
 
 use super::foreign::copies;
+use super::host_bytes::converts_bytes;
 use crate::codegen::{EffectBridge, Options, Resolved, SyncCalls};
 use crate::effects::{
     belongs_to, bindings, requires_adapter, runtime_specifier, selected_on_kernel,
@@ -30,6 +31,7 @@ fn plain(f: &Foreign) -> bool {
         && info.callbacks.iter().all(|c| matches!(c, None | Some(1)))
         && !(info.result.nullable || info.result.unit)
         && copies(f).is_none()
+        && !converts_bytes(f)
 }
 
 /// Whether `f` is plain except for one or more multi-argument pure callbacks
@@ -53,6 +55,7 @@ pub(super) fn plain_with_callbacks(f: &Foreign) -> bool {
             .any(|c| matches!(c, Some(n) if *n >= 2))
         && !(info.result.nullable || info.result.unit)
         && copies(f).is_none()
+        && !converts_bytes(f)
 }
 
 /// Whether `f` is unbridged on the active runtime and can expose a direct

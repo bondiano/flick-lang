@@ -31,7 +31,9 @@ same hashSetInsert hashSetMember hashSetRehash hashSetRemove hashSetSize hashSet
 same hashSetToSeq hashSetUnion hashSetWith identity int64BitAnd int64BitNot int64BitOr
 same int64BitXor int64ShiftLeft int64ShiftRight int64ShiftRightUnsigned intAbs intCheckedAdd
 same intCheckedDiv intCheckedMul intCheckedRem intCheckedSub intFromFloat intParse intTruncate
-same intUnsafeDiv intUnsafeRem jsonParse jsonStringify layerMerge layerOverride layerRun
+same intUnsafeDiv intUnsafeRem jsBufferCopy jsBufferCopyFrom jsBufferCopyRange jsBufferCopyTo
+same jsBufferLend jsBufferLength jsBufferMake jsBufferOfBytes jsBufferToBytes
+same jsonParse jsonStringify layerMerge layerOverride layerRun
 same layerSucceed lazyDone lazyForce lazyMake lazyMakeLocal listAll listAny listCompare
 same listConcat listDrop listEachEffect listEquals listFilter listFilterMap listFind
 same listFindIndex listFlatMap listFold listFoldEffect listFoldRight listGet listHash
@@ -75,5 +77,7 @@ varies atomicFieldCompareExchange atomicFieldFetchAdd atomicFieldFetchSub atomic
 varies atomicFieldStore atomicFieldSwap atomicRefCompareExchange atomicRefLoad atomicRefMake
 varies atomicRefSamePublication atomicRefStore atomicRefSwap atomicRefValue atomicRefVersion
 varies browserMount
-varies jsArrayFromList jsArrayMake jsArrayPush jsArraySet jsErrorMessage platformArgs processSpawn
+varies jsArrayFromList jsArrayMake jsArrayPush jsArraySet jsBufferAdopt jsBufferTransfer
+varies jsErrorMessage jsSharedAdopt jsSharedCompareExchange jsSharedFetchAdd jsSharedLoad
+varies jsSharedMake jsSharedPost jsSharedSize jsSharedStore jsSharedSwap platformArgs processSpawn
 varies promiseCallback snapshot snapshotDefault timeout timeoutOption

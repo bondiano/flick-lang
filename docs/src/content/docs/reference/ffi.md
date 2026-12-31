@@ -359,6 +359,9 @@ Rendered directly from the `flick/js` backend descriptor:
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -434,7 +437,7 @@ value of a `Promise` or `Effect`, and what a callback is given or returns.
 JS may sort the array it got in place or change an object it returned
 earlier; the Flick value stays as it was. Primitives, `JsValue`, opaque types
 and functions pass as they are, and a callback without data keeps its
-identity.
+identity. `Bytes` cross as a [`Uint8Array`](#bytes-on-javascript).
 
 `Js.Array` exposes mutable JS arrays through effectful operations.
 `Js.Array.from_list` copies a Flick list into a JS array, and
@@ -461,6 +464,116 @@ and `Record.set`. Converting a structural record to `Json` with `Codec.json`
 emits keys in canonical order, and decoding any JSON object key order produces
 a canonical structural record; `codec` blocks keep their declared wire key
 order on encoding and canonicalize the decoded structural record.
+
+### Bytes on JavaScript
+
+`Bytes` are immutable, so a host never gets the bytes themselves. It gets a
+copy in a `Uint8Array` of its own, and what it returns is copied too: its
+visible bytes alone, from a `Uint8Array`, a Node `Buffer` or a `DataView`. A
+later write on either side does not reach the other. The same holds inside
+lists, options, records and results, for the value of a `Promise`, and for what
+a callback takes and gives. A view whose buffer was detached or cut off fails
+the call, and `catch` gets the error. Nothing is converted inside a `JsValue`,
+an opaque type, a type variable or a data type of your own: there the host has
+an object it cannot look into.
+
+To let a host work on bytes in place, keep them in a `Js.Buffer`: one
+`ArrayBuffer` with one owner. Its bytes are lent as a slot of
+[`BufferPool`](../buffers/#ranges-in-place), and a range of all of them reaches
+the host as a `Uint8Array` over the memory itself:
+
+```flick
+# import Buffer.Range exposing (Writer)
+# import BufferPool
+# import Js.Buffer exposing (BufferError)
+# import UInt8
+#
+randomize : Writer u UInt8 ->{mut u} Unit
+foreign randomize from inline "(bytes) => { crypto.getRandomValues(bytes); }"
+  retention call
+  reviewed "web-crypto"
+
+key : Unit ->{State} Js.Buffer.Buffer
+let key () =
+  let buffer = Js.Buffer.make 32
+  ignore (Js.Buffer.borrow buffer (BufferPool.lend_writer _ 0 32 randomize))
+  buffer
+
+send : JsValue -> Js.Buffer.Buffer ->{IO} Result (BufferError, Js.Buffer.Buffer) Unit
+let send = Js.Buffer.transfer
+```
+
+| What the host does | What to pass |
+| - | - |
+| Keeps the bytes, or needs few of them | `Bytes`, a copy |
+| Reads or writes them before it returns | `Range u UInt8` or `Writer u UInt8` over a whole `Js.Buffer`, with `retention call` and `reviewed` |
+| Works on them in an `Async` call, or may fail | `Js.Buffer.Buffer` with `retention call` and `reviewed`; the host gets the `ArrayBuffer` |
+| Keeps the memory for good | `Js.Buffer.Buffer` with `owned i` and `reviewed` |
+| Is a `Worker` or a `MessagePort` | `Js.Buffer.transfer`, or [`Js.Shared`](#cells-that-workers-share) for numbers both sides change |
+
+- A view gives a host the whole `ArrayBuffer` under it, as `bytes.buffer`. A
+  range is therefore lent only when it covers its buffer. Any other range fails
+  before the call, the same in debug and in release: a part of a `Js.Buffer`, a
+  range of an arena or a `Buffer.Local`, and a slot of a pool, whose arena is
+  one buffer for all slots. A `Lease` of `UInt8` as a parameter is
+  `FLICK-F013`.
+- `Js.Buffer.copy_from buffer lease start` fills a buffer from a slot, and
+  `copy_to` copies it back when the host has written to it. `copy_range` gives
+  the `Bytes` of any range.
+- A call whose `Writer` is lent the same buffer as another range is a defect,
+  and the host function does not run. An empty range is an empty array of its
+  own.
+- That the host writes only to the bytes of a `Writer`, and that nothing uses
+  them after the call, is what `reviewed` stands for. A host that detaches the
+  memory of a loan is told on: the loan ends with a defect.
+- `Js.Buffer.transfer port buffer` posts the memory without a copy, and the
+  next message of the other side is the `ArrayBuffer`. When the host refuses
+  the message, `Err` gives the buffer back. `Ok` says that the memory left and
+  not that anyone received it: a closed port and a stopped worker take it too.
+  To send a clone and keep the owner, transfer `Js.Buffer.copy buffer`.
+- `Js.Buffer.adopt` takes the memory of an `ArrayBuffer`, or of a view of a
+  whole one, and detaches the host's own object. It refuses a part of a buffer,
+  shared memory, and memory that cannot move, as that of `WebAssembly.Memory`
+  and the pool of Node's `Buffer`; the host's object then stays as it was.
+
+### Cells that workers share
+
+A worker has a heap of its own. `Js.Buffer.transfer` moves memory to it, and
+every other value of a program stays where it is: an `atomic` field or an
+`AtomicRef` has one order for the fibers of one worker, and no other worker
+reaches it. `Js.Shared` has `Int` cells that several workers have at once, in a
+`SharedArrayBuffer`:
+
+```flick
+# import Js.Shared exposing (SharedError)
+#
+// one worker counts, and any other reads the count
+finished : JsValue ->{IO, State; SharedError} Int
+let finished message =
+  let shared = Js.Shared.adopt message
+  match Js.Shared.cell shared 0 with
+  | Some count -> Js.Shared.fetch_add 1 count + 1
+  | None -> 0
+```
+
+- `make count` gives cells of zero, `post port shared` sends them, and `adopt`
+  takes them from the message. Both sides then have the same cells. `cell`
+  gives one of them by its index, or `None`.
+- `load`, `store`, `swap`, `fetch_add`, `fetch_sub` and `compare_exchange` are
+  one step each for all workers, and all workers see these steps in one order.
+  Each is an operation of `Atomics` on 32 bits, which ECMAScript says is
+  lock-free. The arithmetic wraps as that of `Int`.
+- A result of `post` says that the message left, and not that anyone received
+  it. A receiver that may not have the memory gets the event `messageerror`.
+- Nothing waits for a cell to change. A loop over `load` holds its thread, so
+  call `Effect.yield_now` between two attempts, or send a message.
+- A host that does not share memory refuses: `make` ends with `SharedError`. A
+  browser shares it only with a page that is isolated from other origins, which
+  the headers `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` ask for. `adopt` refuses an
+  ordinary `ArrayBuffer`, as a write to it would reach nobody.
+- Only `Int` cells are shared. A snapshot of an `AtomicRef` is an object of one
+  heap, so send its value as a copy.
 
 ### Storage mutation, borrowing, and retention at the boundary
 
@@ -493,8 +606,9 @@ atomic storage records cannot cross external foreign bindings unwrapped
   each range it takes, and it has `retention call` and
   `reviewed "<fingerprint>"`. Its result and its other parameters have no
   region, so nothing gives the loan back, and a callback among them has no row.
-  Anything else is `FLICK-F001`. Of the official backends only `flick/go` gives
-  a host [bytes in place](#bytes-in-place); the others refuse a range with
+  Anything else is `FLICK-F001`. Of the official backends `flick/go` gives a
+  host the bytes of [any range](#bytes-in-place), and `flick/js` those of a
+  [whole `Js.Buffer`](#bytes-on-javascript); the others refuse a range with
   `FLICK-F013`.
 - **Callbacks and opaque handles:** direct non-`effect` external bindings
   reject suspending `Async` callbacks (use `Js.promise_callback` or
@@ -941,6 +1055,7 @@ error too. Nothing is inferred that a declaration cannot show: a call is
 | `string`, `number`, `boolean`, `bigint` | `String`, `Float`, `Bool`, `BigInt` |
 | `void`, `undefined` result | `Unit` |
 | `any`, `unknown` | `JsValue`; refused with `strict = true` |
+| `Uint8Array` | `Bytes`, [a copy](#bytes-on-javascript) in both directions |
 | `T[]`, `[A, B]` | `List T`, `(A, B)` |
 | `x?: T`, `x: T \| undefined` | `Option T` with `optional i` |
 | `...xs: T[]` | `List T` with `variadic` |

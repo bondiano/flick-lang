@@ -43,6 +43,9 @@ export {
 } from "@flick-lang/runtime/core/Arena";
 export { bufferPoolFree, bufferPoolMake, bufferPoolRelease, staticArea } from "@flick-lang/runtime/core/BufferPool";
 export * from "./bytes.ts";
+export * from "./js_buffer.ts";
+export * from "@flick-lang/runtime/core/host_loan";
+export * from "@flick-lang/runtime/core/js_shared";
 export * from "@flick-lang/runtime/core/atomic";
 export * from "@flick-lang/runtime/core/atomic_ref";
 export * from "@flick-lang/runtime/core/local_array";

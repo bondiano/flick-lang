@@ -381,7 +381,7 @@ packages its template uses.
 | `rpc` | `Rpc`, `Server` and `Config` | `std`, `stream`, `http` |
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
-| `js` | `Js`, `Js.Array`, `JsError` | compiler core |
+| `js` | `Js`, `Js.Array`, `Js.Buffer`, `Js.Shared`, `JsError` | `std` |
 | `machine` | `Machine` | `std` |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
