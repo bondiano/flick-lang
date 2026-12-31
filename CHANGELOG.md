@@ -130,6 +130,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   a value, whose choices a check tries in every order. `Machine.Channel`,
   `Machine.Clock` and `Machine.Journal` model a network, time and a store that
   takes a turn with its commands. `.iface` is version 61.
+- The TypeScript of `[(1, "a")] ++ rest`, a list of tuples written before `++`,
+  type-checks. It was `TS2322`.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.
