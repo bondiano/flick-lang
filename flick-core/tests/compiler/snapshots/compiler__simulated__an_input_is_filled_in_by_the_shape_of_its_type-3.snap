@@ -1,0 +1,17 @@
+---
+source: flick-core/tests/compiler/simulated.rs
+expression: wrong
+---
+Unfit(Unfit { at: ["Send", "size", "Box", "width"], why: OutOfRange })
+Unfit(Unfit { at: ["Send", "size", "Box", "sides", "1"], why: OutOfRange })
+Unfit(Unfit { at: ["Send", "size", "Box", "width"], why: NoNumber })
+Unfit(Unfit { at: ["Send", "weight"], why: NoNumber })
+Unfit(Unfit { at: ["Send", "weight"], why: Missing })
+Unfit(Unfit { at: ["Send", "to", "1", "Some"], why: NoNumber })
+Unfit(Unfit { at: ["Send", "to"], why: Other })
+Unfit(Unfit { at: ["Send", "size"], why: NoSuch })
+Unfit(Unfit { at: ["Send", "size"], why: Missing })
+Unfit(Unfit { at: ["Sign"], why: Closed })
+Unfit(Unfit { at: [], why: Missing })
+Unfit(Unfit { at: [], why: NoSuch })
+Unfit(Unfit { at: [], why: Missing })

@@ -3,32 +3,15 @@
 module View exposing (view)
 
 import Act exposing (Handle)
+import Bits exposing (box, button, say, select, toggle)
 import Chart exposing (Chart, Reading, outcomes, rules_of)
 import Graph exposing (Drawing, Rule, State)
 import Model exposing (Model, Picked(..), Status(..))
+import Panel exposing (panel)
 import Picture exposing (picture)
 import Ui exposing (Ui(..), plugin ui)
-import Ui.Event exposing (Action)
 import Ui.Node as Node
 import Words exposing (channel_word, describe, tr, went)
-
-box : String -> List Ui -> Ui
-let box class_name = Ui.div { class_name }
-
-/// A named button that is on or off.
-toggle : String -> Bool -> Action -> Ui
-let toggle label on click =
-  Ui.with_host
-    { ...Ui.host; class_name = Some "fc-button"; aria_pressed = Some on }
-    (Ui.button { disabled = false; on_click = fun _ -> click } [Ui.text label])
-
-button : String -> String -> Bool -> Action -> Ui
-let button label sign disabled click =
-  Ui.attributes
-    [("title", label)]
-    (Ui.with_host
-      { ...Ui.host; class_name = Some "fc-button"; aria_label = Some label }
-      (Ui.button { disabled; on_click = fun _ -> click } [Ui.text sign]))
 
 name_of : Drawing -> String
 let name_of one =
@@ -39,9 +22,6 @@ let name_of one =
 /// A machine of the file, or of a module that it imports.
 chooser : Handle -> Model -> Ui
 let chooser handle m =
-  let option one =
-    let chosen = if Model.key one == m.chosen then [("selected", "")] else []
-    Ui.tag "option" (List.append [("value", Model.key one)] chosen) [Ui.text (name_of one)]
   match m.machines with
   | [] -> Ui.empty
   | [one] ->
@@ -49,15 +29,11 @@ let chooser handle m =
       { ...Ui.host; class_name = Some "fc-only" }
       (Ui.span { class_name = "" } [Ui.text (name_of one)])
   | all ->
-    Tree
-      (Node.element
-        (Node.Html "select")
-        [
-          { name = "class"; value = "fc-select" },
-          { name = "aria-label"; value = tr m.ru "Machine" "Автомат" },
-        ]
-        [Node.on_input (Act.set_machine handle)]
-        (List.map (fun one -> Ui.to_node (Ui.keyed (Model.key one) (option one))) all))
+    select
+      { id = ""; class_name = "fc-select"; label = tr m.ru "Machine" "Автомат"; wrong = false }
+      (List.map (fun one -> (Model.key one, name_of one)) all)
+      m.chosen
+      (Act.set_machine handle)
 
 toolbar : Handle -> Model -> Ui
 let toolbar handle m =
@@ -76,15 +52,12 @@ let toolbar handle m =
         placeholder = tr ru "Find…" "Найти…"
         on_input = (Act.set_query handle _.value)
       }),
+    toggle (tr ru "Simulate" "Симуляция") m.sim.on (Act.simulate handle (not m.sim.on)),
     toggle (tr ru "Neighbours" "Соседи") m.near (Act.set_near handle (not m.near)),
     button (tr ru "Zoom out" "Уменьшить") "−" empty (Act.zoom_by handle 0.8),
     button (tr ru "Fit the chart" "Показать целиком") "⤢" empty (Act.fit handle),
     button (tr ru "Zoom in" "Увеличить") "+" empty (Act.zoom_by handle 1.25),
   ]
-
-say : String -> String -> Ui
-let say class_name text =
-  Ui.with_host { ...Ui.host; role = Some "status" } (box class_name [Ui.text text])
 
 /// Why there is no picture, or why it may not be of this text.
 notice : Model -> Ui
@@ -270,7 +243,14 @@ let view handle m =
     match (m.chart, Model.reading m) with
     | (Some chart, Some reading) -> [
       box "fc-stage" [picture handle m reading chart, legend m reading],
-      box "fc-side" [details handle m reading, outline handle m reading],
+      box
+        "fc-side"
+        (
+          if m.sim.on then
+            [panel handle m reading]
+          else
+            [details handle m reading, outline handle m reading]
+        ),
     ]
     | _ -> [box "fc-stage" []]
   box base [toolbar handle m, notice m, box "fc-body" stage]

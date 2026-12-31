@@ -213,7 +213,7 @@ impl Checker<'_> {
         let message = format!("`{shown}` is shorter with `{form}`, the same function");
         let edit = self.edit(start, end, &form);
         let rewrite = Rewrite {
-            rule: after.1.rule(),
+            rule: after.1.rule().into(),
             safety: after.1.safety(),
             costs: [before, after].map(|(tokens, family)| Cost {
                 tokens: u32::try_from(tokens).unwrap_or(u32::MAX),

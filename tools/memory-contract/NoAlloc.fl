@@ -37,7 +37,7 @@ marks : Int -> Int
 let marks rounds = mut {
   match LocalBuffer.make (Buffer.double (Buffer.double Buffer.one)) 4 0 with
   | None -> -1
-  | Some b -> if mark b rounds then digits (LocalBuffer.freeze b) else -2
+  | Some b -> if mark b rounds then digits (LocalBuffer.to_list b) else -2
 }
 
 digits : List Int -> Int

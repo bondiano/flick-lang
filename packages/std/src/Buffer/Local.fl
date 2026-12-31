@@ -12,7 +12,9 @@ module Buffer.Local exposing (
   fill,
   copy,
   lend,
-  freeze,
+  to_list,
+  snapshot,
+  clone,
   build,
 )
 
@@ -143,20 +145,34 @@ let lend b start count body =
     | Err e -> Err e
 
 /// An independent list of the initialized elements. The mutable buffer
-/// stays usable. Elements themselves are shared.
-freeze : Mutable s m n a ->{mut s} List a
-let freeze b =
+/// stays usable. A mutable value among the elements is shared; `snapshot`
+/// admits none.
+to_list : Mutable s m n a ->{mut s} List a
+let to_list b =
   match b with
   | Mutable slots p ->
     let xs = Local.Array.to_list slots
     if p.used == Local.Array.length slots then xs else List.slice 0 p.used xs
+
+/// The initialized elements as they are now, which nothing changes any more:
+/// the list is a copy and its elements are immutable.
+snapshot : DeepImmutable a => Mutable s m n a ->{mut s} List a
+let snapshot b = to_list b
+
+/// Another buffer with the capacity of `b` and the elements it has now. Both
+/// are written and grow on their own, but hold the same elements, a mutable
+/// value included.
+clone : Mutable s Managed n a ->{mut s} Mutable s Managed n a
+let clone b =
+  match b with
+  | Mutable slots p -> Mutable (Local.Array.clone slots) (prefix p.used)
 
 // Instantiate the writer at the buffer's region before running it and
 // taking the snapshot. Only the initialized list leaves the block.
 finish : Mutable s Managed n a -> (Mutable s Managed n a ->{mut s} Unit)^c ->{mut s} List a
 let finish b writer =
   writer b
-  freeze b
+  to_list b
 
 /// Run a local writer, then return its initialized prefix with the original
 /// capacity and fresh managed storage. The writer cannot keep the handle.

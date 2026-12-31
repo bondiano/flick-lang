@@ -1,0 +1,151 @@
+/// The controls for what an input holds, one for each value that its types
+/// have, with what the compiler says is wrong with it.
+module Fill exposing (held_by)
+
+import Act exposing (Handle)
+import Bits exposing (box, button, select)
+import Index
+import Model exposing (Model)
+import Run exposing (Form(..), Made)
+import Sim
+import Ui exposing (Ui(..))
+import Words exposing (tr)
+
+/// Where a value goes: its name for the reader, and its place in the input.
+type alias Place = { label : String; at : String }
+
+complaint : Model -> String -> Option String
+let complaint m at =
+  let ru = m.ru
+  match m.sim.unfit with
+  | Some one when one.is == "unfit" && String.join "/" one.at == at ->
+    Some
+      (
+        match Option.with_default "" one.why with
+        | "missing" -> tr ru "Fill this in." "Заполните это поле."
+        | "no-number" -> tr ru "This is no number of this type." "Это не число этого типа."
+        | "out-of-range" ->
+          tr ru "This is outside the range of the type." "Это за пределами диапазона типа."
+        | "closed" ->
+          tr
+            ru
+            "Only the module of this type makes its values."
+            "Значения этого типа создаёт только его модуль."
+        | _ -> tr ru "This does not fit the type." "Это не подходит типу."
+      )
+  | _ -> None
+
+id_of : String -> String
+let id_of at = "fc-f-\{at}"
+
+/// A control with its name and what is wrong with it.
+field : Model -> Place -> Ui -> Ui
+let field m { label; at } control =
+  let id = id_of at
+  let wrong why = Ui.tag "p" [("id", "\{id}-wrong"), ("class", "fc-wrong")] [Ui.text why]
+  box "fc-field" [
+    Ui.tag "label" [("for", id)] [Ui.text label],
+    control,
+    complaint m at |> Option.map wrong |> Option.with_default Ui.empty,
+  ]
+
+/// A line of text, with a hint of what goes there.
+entry : Handle -> Model -> Place -> String -> Ui
+let entry handle m place hint =
+  let id = id_of place.at
+  let wrong = Option.is_some (complaint m place.at)
+  field
+    m
+    place
+    (Ui.with_host
+      {
+        ...Ui.host
+        id = Some id
+        class_name = Some "fc-entry"
+        aria_invalid = Some wrong
+        aria_describedby = if wrong then Some "\{id}-wrong" else None
+      }
+      (Ui.input {
+        value = Index.find "" place.at m.sim.drafts
+        placeholder = hint
+        on_input = fun one -> Act.lead handle (Sim.fill place.at one.value)
+      }))
+
+/// One of several values, each with its name for the reader.
+choice : Handle -> Model -> Place -> List (String, String) -> Ui
+let choice handle m place options =
+  field
+    m
+    place
+    (select
+      {
+        id = id_of place.at
+        class_name = "fc-select"
+        label = place.label
+        wrong = Option.is_some (complaint m place.at)
+      }
+      options
+      (Index.find "" place.at m.sim.drafts)
+      (fun value -> Act.lead handle (Sim.fill place.at value)))
+
+group : Place -> List Ui -> Ui
+let group place children =
+  Ui.tag "fieldset" [] (List.append [Ui.tag "legend" [] [Ui.text place.label]] children)
+
+numbered : Place -> Int -> Place
+let numbered place i = { label = Int.to_string (i + 1); at = "\{place.at}/\{i}" }
+
+several : Handle -> Model -> Place -> Form -> Ui
+let rec several handle m place of =
+  let ru = m.ru
+  let count = Index.find "" place.at m.sim.drafts |> Int.parse |> Option.with_default 0
+  let resize to = Act.lead handle (Sim.fill place.at (Int.to_string to))
+  let items = List.map (fun i -> filled handle m (numbered place i) of) (List.range 0 count)
+  group place [
+    Ui.fragment items,
+    button (tr ru "Add an item" "Добавить элемент") "+" false (resize (count + 1)),
+    button (tr ru "Remove the last item" "Убрать последний") "−" (count == 0) (resize (count - 1)),
+  ]
+
+/// A constructor of a type, and what the chosen one holds.
+constructor : Handle -> Model -> Place -> String -> Ui
+let rec constructor handle m place ty =
+  let all = Sim.form_of m.sim ty
+  let nothing = ("", tr m.ru "choose…" "выберите…")
+  let options = List.append [nothing] (List.map (fun one -> (one.name, one.name)) all)
+  let chosen = List.find (_.name == Index.find "" place.at m.sim.drafts) all
+  let held one = held_by handle m "\{place.at}/\{one.name}" one
+  Ui.fragment [
+    choice handle m place options,
+    chosen |> Option.map held |> Option.with_default Ui.empty,
+  ]
+
+/// The controls for a value of one type.
+filled : Handle -> Model -> Place -> Form -> Ui
+let rec filled handle m place form =
+  match form with
+  | Whole (Some least) (Some most) -> entry handle m place "\{least} … \{most}"
+  | Whole _ _ | Number | Text -> entry handle m place ""
+  | Truth -> choice handle m place [("", "false"), ("true", "true")]
+  | Nothing -> Ui.empty
+  | Several of -> several handle m place of
+  | Tuple all ->
+    group place (List.map_indexed (fun i form -> filled handle m (numbered place i) form) all)
+  | Record all ->
+    let one { label; form } = filled handle m { label; at = "\{place.at}/\{label}" } form
+    group place (List.map one all)
+  | Choose ty -> constructor handle m place ty
+  | Closed ty ->
+    let text = tr m.ru "\{ty} hides its constructors." "\{ty} скрывает свои конструкторы."
+    field m place (Ui.paragraph [Ui.text text])
+
+/// The controls for what a constructor at a place holds.
+held_by : Handle -> Model -> String -> Made -> Ui
+let rec held_by handle m at one =
+  // values without labels of their own are told apart by their number
+  let label i =
+    if List.length one.fields > 1 then "\{one.name} \{Int.to_string (i + 1)}" else one.name
+  Ui.fragment
+    (List.map_indexed
+      (fun i (at, form) -> filled handle m { label = label i; at } form)
+      (Sim.fields at one))

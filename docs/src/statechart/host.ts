@@ -15,11 +15,15 @@ export interface Problem {
   readonly message: string;
 }
 
+/** Runs a machine of `source` with the choices in `run`, both as JSON. */
+export type Simulate = (source: string, run: string, signal: AbortSignal) => Promise<string>;
+
 /** Shows a place of `source` in the editor beside the view. */
 export type Reveal = (source: string, start: Place, end: Place) => void;
 
 interface Update {
-  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "resized";
+  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "resized";
+  readonly number: number;
   readonly file: string;
   readonly text: string;
   readonly reply: string;
@@ -29,7 +33,7 @@ interface Update {
 
 type Viewport = typeof start;
 
-const nothing: Omit<Update, "about"> = { file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
+const nothing: Omit<Update, "about"> = { number: 0, file: "", text: "", reply: "", at: { line: 0, character: 0 }, problems: [] };
 
 /** How far a pointer goes before a press is a drag. */
 const DRAG = 4;
@@ -39,17 +43,20 @@ export class Host {
   declare readonly "~flick/brand": "Act.Host";
   readonly #root: HTMLElement;
   readonly #reveal: Reveal;
+  readonly #simulate: Simulate;
   readonly #queue: Array<Update> = [];
   readonly #scope = new AbortController();
   readonly #pointers = new Map<number, { x: number; y: number }>();
   #wake: (() => void) | undefined;
+  #running = new AbortController();
   #view: Viewport = start;
   #dragged = false;
   #seen = false;
 
-  constructor(root: HTMLElement, reveal: Reveal) {
+  constructor(root: HTMLElement, reveal: Reveal, simulate: Simulate) {
     this.#root = root;
     this.#reveal = reveal;
+    this.#simulate = simulate;
     const { signal } = this.#scope;
     root.addEventListener("wheel", (event) => this.#wheel(event), { signal, passive: false });
     root.addEventListener("pointerdown", (event) => this.#down(event), { signal });
@@ -68,7 +75,10 @@ export class Host {
       this.#seen = seen;
     });
     observer.observe(root);
-    signal.addEventListener("abort", () => observer.disconnect());
+    signal.addEventListener("abort", () => {
+      observer.disconnect();
+      this.#running.abort();
+    });
   }
 
   /** The editor has another text of `file`, or another file. */
@@ -109,6 +119,19 @@ export class Host {
       await promise;
     }
     throw signal.reason;
+  }
+
+  /** The answer has the number of its question; a later question ends the one before. */
+  runMachine(source: string, number: number, run: string): void {
+    this.#running.abort();
+    const { signal } = this.#running = new AbortController();
+    this.#simulate(source, run, signal).then(
+      (reply) => this.#tell({ ...nothing, about: "ran", number, reply }),
+      (error: unknown) => {
+        if (signal.aborted) return;
+        this.#tell({ ...nothing, about: "stuck", number, reply: error instanceof Error ? error.message : String(error) });
+      },
+    );
   }
 
   showSource(source: string, start: Place, end: Place): void {
@@ -203,6 +226,8 @@ export class Host {
 
 export const next = (host: Host, signal: AbortSignal): Promise<Update> => host.next(signal);
 export const showSource = (host: Host, source: string, start: Place, end: Place): void => host.showSource(source, start, end);
+export const runMachine = (host: Host, source: string, number: number, run: string): void => host.runMachine(source, number, run);
+export const writeClipboard = (_: Host, text: string): void => void navigator.clipboard.writeText(text).catch(() => undefined);
 export const pane = (host: Host): { width: number; height: number } => host.pane();
 export const viewport = (host: Host): Viewport => host.view;
 export const look = (host: Host, view: Viewport): void => host.look(view);

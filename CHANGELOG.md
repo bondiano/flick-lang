@@ -36,6 +36,16 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   `Static.area`. A `Buffer.Stack` gives one error there, not several.
   On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
   writes it: blocks, views, leases, copies and what the engine still holds.
+- A project with a warning is cached like any other. Before, one warning made
+  every `flick build` and `flick test` compile again and every `flick check`
+  check that module again. The cached run says the same warnings.
+- Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
+  `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
+  another mutable buffer. `OwnedArray.freeze` takes the only owner.
+  `Buffer.Local.freeze` took none and is `Buffer.Local.to_list` now.
+- `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
+  On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
+  other targets refuse them.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
@@ -94,11 +104,15 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   and invariants, and `Machine.Inspect` tells why an event was decided so.
   The playground and VS Code draw
   [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
-  where a picked rule is picked in the source as well.
+  where a picked rule is picked in the source as well, and
+  [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
+  without carrying out a command.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.
+- On a page of `Ui` a `select` shows the option that the view marks `selected`,
+  also after the reader has picked another.
 - A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows

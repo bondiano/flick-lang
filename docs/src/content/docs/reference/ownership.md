@@ -933,7 +933,7 @@ let twice () =
 The array stays with the code that made it. It is not `Send`, so a fiber
 cannot capture one (`FLICK-T120`), and an `Owned` record cannot hold one
 (`FLICK-T117`). To move storage to another owner, fill an `OwnedArray` instead
-and hand it off; `OwnedArray.from_list (MutableArray.to_list a)` copies the
+and hand it off; `OwnedArray.thaw (MutableArray.snapshot a)` copies the
 elements of an existing array. Choose by where the state lives:
 
 | Array | Lives in | Aliases | Crosses to another owner |
@@ -1000,6 +1000,111 @@ of a mutable backing allocation:
     exiting; `try_parallel_chunks` exposes the recovered `OwnedArray` in
     `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
     only after every borrow has ended.
+
+## Copying, freezing and thawing buffers
+
+`Local.Array`, `MutableArray`, `Buffer.Local` and `OwnedArray` name their
+conversions alike. What the result shares with its source follows from the name:
+
+| Conversion | Takes | Gives | Storage of the result | Elements |
+| - | - | - | - | - |
+| `to_list` | a buffer, which stays usable | a list | a copy | any; mutable ones are shared |
+| `snapshot` | a buffer, which stays usable | a list that never changes | a copy | `DeepImmutable` |
+| `clone` | a buffer, which stays usable | another buffer of its kind | a copy | any; mutable ones are shared |
+| `freeze` | an `OwnedArray`, consumed | a list that never changes | not promised | `DeepImmutable` |
+| `into_list` | an `OwnedArray`, consumed | a list | not promised | any, `Owned` ones too |
+| `thaw` | a list, which stays usable | a new buffer | a copy | `DeepImmutable` |
+| `from_list` | a list, which stays usable | a new buffer | a copy | any; mutable ones are shared |
+
+An `OwnedArray` admits less, because two arrays may never reach one mutable
+value: its `from_list` and `clone` take `DeepImmutable` elements only, and it has
+no `to_list`. Its `snapshot` and `clone` give the owner back beside the result.
+A `Buffer.Local` is filled by `make` and `copy` instead of `thaw`.
+
+A copy is a copy of the buffer, not of what its elements lead to:
+
+```flick
+module App.Twins exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray
+
+type alias Cell = { mut value : Int }
+
+/// Both arrays hold one cell, so this is 7 and not 1.
+seen_through_the_source : Unit ->{State; IndexError} Int
+let seen_through_the_source () =
+  let cell : Cell = { value = 1 }
+  let cells = MutableArray.make 1 cell
+  let copy = MutableArray.clone cells
+  (MutableArray.get copy 0).value = 7
+  (MutableArray.get cells 0).value
+
+/// Numbers cannot change: the snapshot stays `[1, 2]`.
+snapshot_stays : Unit ->{State; IndexError} List Int
+let snapshot_stays () =
+  let numbers = MutableArray.thaw [1, 2]
+  let before = MutableArray.snapshot numbers
+  MutableArray.set numbers 0 9
+  before
+```
+
+`MutableArray.snapshot cells` would be `FLICK-T122`: contents that somebody can
+still change are no snapshot. `freeze` needs the only owner, so that nobody can
+write afterwards. It exists for `OwnedArray` alone; a later use of the array is
+`FLICK-T106`, inside a loan of it too. A `MutableArray` may have other bindings,
+and the array of a `mut` block has none outside it, so there `snapshot` is the
+last step. None of these functions promises to reuse the storage or to copy
+deeply.
+
+### Reusing the storage
+
+Two more conversions of an `OwnedArray` never copy an element. A
+`FrozenArray a` (`affine type`) is an array nobody writes to for now. It has
+one owner, and that is the whole proof: `thaw_unique` can give the storage back
+to be written, on every target that has `OwnedArray`.
+
+```flick
+module App.Reuse exposing (..)
+
+import OwnedArray exposing (OwnedArray)
+
+/// Reads the first element of frozen contents and writes to them again. The
+/// storage is the same all the way.
+round_trip : OwnedArray Int ->{State} OwnedArray Int
+let round_trip a =
+  let frozen = OwnedArray.freeze_unique a
+  let (_, frozen) = OwnedArray.frozen_get 0 frozen
+  OwnedArray.thaw_unique frozen
+
+/// The storage as a list, or a copy of the part this owner has. JavaScript only.
+publish : OwnedArray Int ->{State} List Int
+let publish a =
+  match OwnedArray.freeze_zero_copy a with
+  | Ok xs -> xs
+  | Err part -> OwnedArray.freeze part
+```
+
+| Function | Takes | Gives |
+| - | - | - |
+| `freeze_unique` | an `OwnedArray`, consumed | a `FrozenArray` |
+| `frozen_length`, `frozen_get` | a `FrozenArray` | the answer and the `FrozenArray` |
+| `thaw_unique` | a `FrozenArray`, consumed | the `OwnedArray` |
+| `share` | a `FrozenArray`, consumed | `Ok` with a list, or `Err` with the `FrozenArray` |
+| `freeze_zero_copy` | an `OwnedArray`, consumed | `Ok` with a list, or `Err` with the `OwnedArray` |
+
+`share` and `freeze_zero_copy` turn the storage itself into an ordinary list.
+
+- They need a list and an array to look the same in memory (`storage.reuse`).
+  On other targets the build stops at the call with `FLICK-P012` or
+  `FLICK-P013`. They never copy instead.
+- The range has to cover the whole storage. A part of a split array comes back
+  in `Err`, unchanged: `join` the parts first, or use `freeze`.
+- An empty array is no exception: its empty storage becomes the empty list.
+- There is no way back. A list may have any number of holders, and nothing
+  counts them, so `thaw_unique` takes no list, and `thaw` copies it.
+- Whatever consumed the array has it for good. A later use of it, or one while
+  a slice of it is lent, is `FLICK-T106`.
 
 ## Deterministic parallel collections (`Parallel`)
 
@@ -1080,6 +1185,8 @@ prints the same lines on JS, Go and the VM. The tour runs
 | `atomic` fields, `AtomicRef` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
 | Work of `Workers n` runs at the same time | no: fibers take turns | yes: goroutines | no: fibers take turns | |
 | `OwnedArray.split_at` and `join` copy no elements | yes | yes | yes | |
+| `freeze_unique` and `thaw_unique` copy no elements | yes | yes | yes | |
+| `share` and `freeze_zero_copy` | yes | no: a list has typed elements | no: a list is another object | no |
 | Lock-free progress | no: cooperative | scalars; `AtomicRef.load` | no: cooperative | |
 
 The first four rows say that a program gives the same result, not that it runs
@@ -1088,11 +1195,11 @@ that. The [progress table](#progress-guarantees-per-operation-and-profile-atomic
 has each operation. The table describes the compiler of this version of the
 documentation; `Atomic.Progress` answers for the program that is running.
 
-Not available yet: hash maps, queues and builders on local storage, freezing a
-mutable buffer without a copy, and exporting a graph from an arena. A `mut`
-block is always written: the compiler offers it as a fix (`FLICK-E001`) and
-never adds one by itself. A spread `{ ...r; field = value }` of a mutable
-record makes a new record; nested mutable values stay shared.
+Not available yet: hash maps, queues and builders on local storage, and
+exporting a graph from an arena. A `mut` block is always written: the compiler
+offers it as a fix (`FLICK-E001`) and never adds one by itself. A spread
+`{ ...r; field = value }` of a mutable record makes a new record; nested
+mutable values stay shared.
 
 ## Foreign ownership contracts (FFI)
 

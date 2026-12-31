@@ -13,7 +13,8 @@ use super::look::{Look, Owner};
 #[cfg(feature = "native-project")]
 use super::stored;
 use super::{
-    Checking, Diagnostic, FileId, Interface, Loaded, Output, ir, private_view, reads as narrow,
+    Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view,
+    reads as narrow,
 };
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 
@@ -214,9 +215,9 @@ pub(super) struct Said;
 
 pub(super) struct Report {
     pub(super) diagnostics: Vec<Diagnostic>,
-    /// Whether another process may take it as it is.
+    /// The file of the module, when another process may take the report.
     #[cfg_attr(not(feature = "native-project"), expect(dead_code))]
-    storable: bool,
+    kept: Option<FileId>,
 }
 
 impl<'a> Query<Checking<'a>> for Said {
@@ -227,9 +228,11 @@ impl<'a> Query<Checking<'a>> for Said {
 
     fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Report, Stopped> {
         let output = reads.get::<Module>(path)?;
+        let diagnostics = output.diagnostics.clone();
+        let fails = diagnostics.iter().any(|d| d.severity == Severity::Error);
         Ok(Report {
-            diagnostics: output.diagnostics.clone(),
-            storable: output.diagnostics.is_empty() && output.refused.is_empty(),
+            diagnostics,
+            kept: (!fails && output.refused.is_empty()).then(|| reads.context.at(path).file),
         })
     }
 
@@ -239,14 +242,15 @@ impl<'a> Query<Checking<'a>> for Said {
 
     #[cfg(feature = "native-project")]
     fn encode(value: &Report) -> Option<Vec<u8>> {
-        value.storable.then(Vec::new)
+        stored::encode_warnings(value.kept?, &value.diagnostics)
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(_: &Checking<'a>, _: &str, _: &[u8]) -> Option<Report> {
+    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Report> {
+        let file = checking.at(path).file;
         Some(Report {
-            diagnostics: Vec::new(),
-            storable: true,
+            diagnostics: stored::decode_warnings(file, bytes)?,
+            kept: Some(file),
         })
     }
 }

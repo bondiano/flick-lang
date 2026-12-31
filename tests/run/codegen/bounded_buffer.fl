@@ -53,19 +53,19 @@ let writes () = mut {
   match (LocalBuffer.make four 1 7, Buffer.fin four 3, Buffer.exact four [10, 20, 30, 40]) with
   | (Some b, Some last, Some source) ->
     let alias = b
-    let before = LocalBuffer.freeze b
+    let before = LocalBuffer.to_list b
     let hidden = LocalBuffer.read b last
     let gap = LocalBuffer.write b last 9
     let skipped = LocalBuffer.fill b 2 1 100
     let negative = LocalBuffer.fill b 0 (-1) 100
     let filled = LocalBuffer.fill b 1 2 8
     let wrote = LocalBuffer.write alias last 9
-    let snapshot = LocalBuffer.freeze b
+    let snapshot = LocalBuffer.to_list b
     let overflow = LocalBuffer.fill b 2 2147483647 100
     let beyond = LocalBuffer.set b 4 100
     let low = LocalBuffer.set b (-1) 100
     let too_many = LocalBuffer.copy b 1 source
-    let unchanged = LocalBuffer.freeze alias
+    let unchanged = LocalBuffer.to_list alias
     let copied =
       match Buffer.slice 1 2 source with
       | Err reason -> Err reason
@@ -81,7 +81,7 @@ let writes () = mut {
         ]
       && [LocalBuffer.length alias, LocalBuffer.capacity b] == [4, 4]
       && [hidden, LocalBuffer.read b last, LocalBuffer.get b 0] == [None, Some 9, Some 20]
-      && [before, snapshot, unchanged, LocalBuffer.freeze b]
+      && [before, snapshot, unchanged, LocalBuffer.to_list b]
         == [[7], [7, 8, 8, 9], [7, 8, 8, 9], [20, 30, 8, 9]]
   | _ -> false
 }
@@ -93,7 +93,7 @@ let empty () = mut {
   | Some b ->
     let noop = LocalBuffer.fill b 0 0 3
     let invalid = LocalBuffer.set b 0 1
-    noop == Ok () && not invalid && LocalBuffer.get b 0 == None && LocalBuffer.freeze b == []
+    noop == Ok () && not invalid && LocalBuffer.get b 0 == None && LocalBuffer.to_list b == []
 }
 
 builder : Int -> Bool

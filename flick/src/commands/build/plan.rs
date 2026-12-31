@@ -43,5 +43,6 @@ pub struct BuildPlan {
     pub release: bool,
     /// Whether the build cache may store the result: only then does the
     /// backend's generation run twice to show that it is deterministic.
+    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
     pub cacheable: bool,
 }

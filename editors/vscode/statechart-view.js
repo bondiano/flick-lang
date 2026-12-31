@@ -28,6 +28,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
   let ready = false;
   let timer;
   let pending;
+  let running;
   let listeners = [];
 
   const post = (message) => {
@@ -38,7 +39,20 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     clearTimeout(timer);
     pending?.cancel();
     pending = undefined;
+    stop("the file has changed");
   }
+
+  /** Ends the run that is asked for, and tells the page, which waits for it. */
+  function stop(why) {
+    if (!running) return;
+    const { request, number } = running;
+    running = undefined;
+    request.cancel();
+    post({ about: "stuck", number, why });
+  }
+
+  const older = "the Flick language server is older than this view";
+  const reason = (error) => (error instanceof Error ? error.message : String(error));
 
   async function query(client, asked) {
     const version = asked.version;
@@ -55,14 +69,44 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     } catch (error) {
       if (!current()) return;
       if (error?.code === -32601) {
-        post({ about: "failed", text, why: "the Flick language server is older than this view" });
+        post({ about: "failed", text, why: older });
       } else {
-        const why = error instanceof Error ? error.message : String(error);
+        const why = reason(error);
         post({ about: "failed", text, why });
         logError(`Failed to read the state machines: ${why}`);
       }
     } finally {
       if (pending === request) pending = undefined;
+      request.dispose();
+    }
+  }
+
+  /** Runs a machine of the text that the view shows, with the choices of the reader. */
+  async function simulate({ number, source, run }) {
+    stop("another run was asked for");
+    const request = new vscode.CancellationTokenSource();
+    const own = { request, number };
+    running = own;
+    const asked = document;
+    const version = asked?.version;
+    const stuck = (why) => {
+      if (running === own) stop(why);
+    };
+    try {
+      const client = getClient();
+      if (!client) return stuck("the Flick language server is not running");
+      // the server knows no unsaved text of a closed file
+      if (asked?.isClosed) return stuck("the file is closed");
+      if (asked?.getText() !== source) return stuck("the file has changed");
+      const textDocument = client.code2ProtocolConverter.asTextDocumentIdentifier(asked);
+      const result = await client.sendRequest("flick/simulate", { textDocument, run: JSON.parse(run) }, request.token);
+      if (result?.version !== version) return stuck("the file has changed");
+      if (running !== own) return;
+      running = undefined;
+      post({ about: "ran", number, reply: JSON.stringify(result) });
+    } catch (error) {
+      stuck(error?.code === -32601 ? older : reason(error));
+    } finally {
       request.dispose();
     }
   }
@@ -132,6 +176,8 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       cursor();
     } else if (message?.about === "reveal") {
       reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
+    } else if (message?.about === "simulate") {
+      void simulate(message);
     }
   }
 

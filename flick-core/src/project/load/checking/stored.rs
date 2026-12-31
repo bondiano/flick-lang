@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use super::ModuleCache;
 use super::queries::{Body, Kept};
-use super::{Checking, FileId, IFACE_VERSION, Interface, comparable_copy, ir};
+use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface, comparable_copy, ir};
 use crate::query::{Fingerprint, Values};
 
 /// Where a host keeps what the checks of a project found, by names, and the
@@ -56,6 +56,34 @@ impl Checking<'_> {
 /// The digest of what importers read of `exported`.
 pub(in crate::project::load) fn exported_digest(exported: &Interface) -> Fingerprint {
     Fingerprint::of(&serde_json::to_vec(&comparable_copy(exported)).unwrap_or_default())
+}
+
+/// The warnings of the module in `file` with their spans in file 0, in no bytes
+/// when there are none; `None` when one has a span in another file.
+pub(super) fn encode_warnings(file: FileId, warnings: &[Diagnostic]) -> Option<Vec<u8>> {
+    if warnings.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut warnings = warnings.to_vec();
+    let mut own = true;
+    for warning in &mut warnings {
+        warning.each_span_mut(&mut |span| {
+            own &= span.file == file;
+            span.file = FileId::default();
+        });
+    }
+    own.then(|| serde_json::to_vec(&warnings).ok()).flatten()
+}
+
+pub(super) fn decode_warnings(file: FileId, bytes: &[u8]) -> Option<Vec<Diagnostic>> {
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut warnings: Vec<Diagnostic> = serde_json::from_slice(bytes).ok()?;
+    for warning in &mut warnings {
+        warning.each_span_mut(&mut |span| span.file = file);
+    }
+    Some(warnings)
 }
 
 #[derive(Serialize, Deserialize)]

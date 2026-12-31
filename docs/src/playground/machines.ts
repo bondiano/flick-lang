@@ -2,7 +2,7 @@
 // editor. The view itself and what it shows are in Flick.
 import type { Host, Place } from "../statechart/statechart.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
-import { machines } from "./compiler.ts";
+import { machines, simulate } from "./compiler.ts";
 import { onCursor, showRange } from "./editor.ts";
 
 let opening: Promise<Host> | undefined;
@@ -24,7 +24,7 @@ const open = async (): Promise<Host> => {
   if (root === null) throw new Error("The playground has no place for a statechart");
   const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
     showRange(source, offset(source, start), offset(source, end));
-  });
+  }, simulate);
   onCursor((source, at) => host.cursor(source, place(source, at)));
   return host;
 };

@@ -16,6 +16,9 @@ module Local.Array exposing (
   set,
   try_set,
   to_list,
+  snapshot,
+  clone,
+  thaw,
 )
 
 @lang index_error
@@ -48,8 +51,8 @@ store : Array s a -> Int -> a ->{mut s} Unit
 foreign store from "flick:storage" "arrayStore"
   retention call
 
-snapshot : Array s a ->{mut s} List a
-foreign snapshot from "flick:storage" "arrayToList"
+read_all : Array s a ->{mut s} List a
+foreign read_all from "flick:storage" "arrayToList"
   retention call
 
 init_list : Int -> (Int -> a)^c -> List a
@@ -106,9 +109,26 @@ let try_set a index x =
   else
     false
 
-/// A list of the current elements, independent of later writes.
+/// A list of the current elements, independent of later writes. A mutable
+/// value among them stays the one in the array; `snapshot` admits none.
 to_list : Array s a ->{mut s} List a
-let to_list a = snapshot a
+let to_list a = read_all a
+
+/// The current contents, which nothing changes any more: the list is a copy
+/// and its elements are immutable.
+snapshot : DeepImmutable a => Array s a ->{mut s} List a
+let snapshot a = read_all a
+
+/// Another array with the elements `a` has now. A write to one of the two does
+/// not show in the other, but both hold the same elements, a mutable value
+/// included.
+clone : Array s a ->{mut s} Array s a
+let clone a = copy_list (read_all a)
+
+/// A mutable copy of `xs`. No write through it can reach `xs`, because the
+/// elements are immutable.
+thaw : DeepImmutable a => List a ->{mut s} Array s a
+let thaw xs = copy_list xs
 
 instance Index (Array s a) Int {mut s} a =
   let index_get a index = get_option a index
