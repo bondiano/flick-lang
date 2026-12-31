@@ -147,7 +147,7 @@ fn adapter_only_builtin_modules_emit_pure_lazy_stubs_without_adapter() {
         lang: &known,
         adapter_stubs: Some(&stubs),
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
 
     for module_name in &listed_modules {
@@ -246,7 +246,7 @@ let main () =
                 lang: &known,
                 adapter_stubs: None,
                 types: None,
-                sync_foreigns: None,
+                sync_calls: None,
             },
         )
         .code

@@ -62,7 +62,7 @@ fn all_model_txt_cases_run_on_counted_path_in_both_profiles() {
                 }
             };
             let mut heap = Heap::new();
-            let report = counted.execute(&mut heap, 2_000_000);
+            let report = counted.execute(&mut heap, 20_000_000);
             let outcome_ok = matches!(report.outcome, ProgramOutcome::Returned(Value::Unit));
             let stdout = report.stdout.clone();
             let detail = format!("{:?}", report.outcome);

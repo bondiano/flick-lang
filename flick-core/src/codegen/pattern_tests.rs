@@ -48,7 +48,7 @@ fn emit_target(text: &str, release: bool, typescript: bool, rt: bool) -> String 
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     super::js(&ir, &options).code
 }

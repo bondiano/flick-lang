@@ -88,6 +88,24 @@ fn mutually_tail_recursive_functions_run_as_one_loop() {
 }
 
 #[test]
+fn a_function_over_local_state_loops_on_its_tail_call() {
+    let text = "module App exposing (..)\n\n\
+         fill : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let fill i a = if Local.Array.try_set a i i then fill (i + 1) a else i\n\n\
+         ping : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let ping i a = if Local.Array.try_set a i 0 then pong (i + 1) a else i\n\n\
+         pong : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let pong i a = if Local.Array.try_set a i 1 then ping (i + 1) a else i\n";
+    for js in [compile(text), on_rt(text)] {
+        let fill = export_of(&js, "fill");
+        assert!(fill.contains("for (;;)"), "{fill}");
+        assert!(!fill.contains("fill("), "{fill}");
+        assert!(js.contains("const ping$rec = ($f, $l0, $l1) =>"), "{js}");
+        assert!(!js.contains("pong("), "{js}");
+    }
+}
+
+#[test]
 fn a_loop_walks_a_list_by_offset_unless_its_rest_escapes() {
     let text = "module App.Walk exposing (..)\n\
          pairs : Float -> List Float -> Float\n\
@@ -197,7 +215,7 @@ fn compile_rt(text: &str, release: bool) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }
@@ -252,7 +270,7 @@ fn rt_hoists_closed_operations_and_keeps_local_dict_at_call_site() {
             lang: &known,
             adapter_stubs: None,
             types: None,
-        sync_foreigns: None,
+        sync_calls: None,
         };
         let platform_js = js(&platform, &options).code;
         assert!(

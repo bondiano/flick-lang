@@ -1,70 +1,107 @@
-// A fixed set of equal buffers in a placed arena, lent one at a time. A lease
-// is the slot's buffer itself. Each slot records the owner holding it, so that
-// owner's close returns every slot it still holds.
+// A fixed set of equal buffers in a placed arena, lent one at a time. Each
+// lease is an object of its own over the one view of the block, so a lease
+// that was returned gives no right to the slot when the slot is lent again.
 import { item } from "../internal.ts";
-import { type ArenaBuffer, PlacedArena, SLOT_BYTES, WIDTHS } from "./Arena.ts";
+import { ArenaBuffer, type Items, type Placed, PlacedArena, SLOT_BYTES, fillItems, layoutOf } from "./Arena.ts";
 import { none, type Option, some } from "./data.ts";
 
-const pools = /*#__PURE__*/ new WeakMap<ArenaBuffer, BufferPool>();
+class Lease extends ArenaBuffer {
+  readonly pool: BufferPool;
+  readonly slot: number;
+  /** The owner whose close returns the slot. */
+  readonly holder: object;
+  readonly zeroOnReturn: boolean;
 
-// Zero the exact byte range, including all bytes of i64 and floating-point elements.
-const zero = (slot: ArenaBuffer): void => {
-  const block = slot.arena.block();
-  new Uint8Array(block.buffer, block.byteOffset + slot.start, slot.count * item(WIDTHS, slot.code)).fill(0);
-};
+  constructor(items: Items, first: number, count: number, pool: BufferPool, slot: number, holder: object, zeroOnReturn: boolean) {
+    super(items, first, count);
+    this.pool = pool;
+    this.slot = slot;
+    this.holder = holder;
+    this.zeroOnReturn = zeroOnReturn;
+  }
 
-export class BufferPool {
-  readonly slots: ReadonlyArray<ArenaBuffer>;
-  readonly #holders: Array<object | undefined>;
-  readonly #zeroOnReturn: Array<boolean> = [];
+  /** Clears every byte of its elements. */
+  zero(items: Items): void {
+    fillItems(items, items instanceof BigInt64Array ? 0n : 0, this.first, this.first + this.count);
+  }
+}
+
+export class BufferPool implements Placed {
+  #items: Items | undefined;
+  // The first element of slot 0 and the elements from one slot to the next.
+  readonly #first: number;
+  readonly #stride: number;
+  readonly #count: number;
+  readonly #leases: Array<Lease | undefined> = [];
+  // A bit for each free slot.
+  readonly #vacant: Array<number> = [];
+  readonly #slots: number;
   #free: number;
+  #borrower: object | undefined;
 
-  constructor(slots: ReadonlyArray<ArenaBuffer>) {
-    this.slots = slots;
-    this.#holders = slots.map(() => undefined);
-    this.#free = slots.length;
-    for (const slot of slots) pools.set(slot, this);
+  constructor(items: Items, first: number, stride: number, count: number, slots: number) {
+    this.#items = items;
+    this.#first = first;
+    this.#stride = stride;
+    this.#count = count;
+    this.#slots = this.#free = slots;
+    for (let i = 0; i < slots; i++) {
+      this.#leases.push(undefined);
+      this.#vacant[i >> 5] = (this.#vacant[i >> 5] ?? 0) | (1 << (i & 31));
+    }
   }
 
   get free(): number {
     return this.#free;
   }
 
+  /** Whether the last lease went to `holder`, which has not closed since. */
+  lendsTo(holder: object): boolean {
+    return this.#borrower === holder;
+  }
+
   /** The first free slot, now held by `holder`. */
   acquire(holder: object, zeroed = false): Option<ArenaBuffer> {
-    const i = this.#free === 0 ? -1 : this.#holders.indexOf(undefined);
-    const slot = this.slots[i];
-    if (slot === undefined) return none;
-    if (zeroed) {
-      zero(slot);
-      this.#zeroOnReturn[i] = true;
-    }
-    this.#holders[i] = holder;
+    if (this.#free === 0) return none;
+    const items = this.#items;
+    if (items === undefined) throw new Error("the arena of the pool is closed");
+    let word = 0;
+    while (item(this.#vacant, word) === 0) word += 1;
+    const bits = item(this.#vacant, word);
+    const slot = word * 32 + 31 - Math.clz32(bits & -bits);
+    const lease = new Lease(items, this.#first + slot * this.#stride, this.#count, this, slot, holder, zeroed);
+    if (zeroed) lease.zero(items);
+    this.#vacant[word] = bits & (bits - 1);
+    this.#leases[slot] = lease;
     this.#free -= 1;
-    return some(slot);
+    this.#borrower = holder;
+    return some(lease);
   }
 
-  release(slot: ArenaBuffer): void {
-    const i = this.slots.indexOf(slot);
-    if (i < 0 || this.#holders[i] === undefined) throw new Error("the lease is not held");
-    this.#returnSlot(i);
-  }
-
-  #returnSlot(i: number): void {
-    if (this.#zeroOnReturn[i]) {
-      zero(item(this.slots, i));
-      this.#zeroOnReturn[i] = false;
-    }
-    this.#holders[i] = undefined;
+  release(lease: Lease): void {
+    const { items, slot } = lease;
+    if (this.#leases[slot] !== lease || items === undefined) throw new Error("the lease is not held");
+    if (lease.zeroOnReturn) lease.zero(items);
+    lease.retire();
+    this.#leases[slot] = undefined;
+    this.#vacant[slot >> 5] = item(this.#vacant, slot >> 5) | (1 << (slot & 31));
     this.#free += 1;
   }
 
-  /** Returns every slot `holder` still holds. */
+  /** Returns every slot `holder` still holds, when it closes. */
   reclaim(holder: object): void {
-    for (let i = 0; i < this.#holders.length; i++) {
-      if (this.#holders[i] !== holder) continue;
-      this.#returnSlot(i);
+    if (this.#borrower === holder) this.#borrower = undefined;
+    for (let i = 0; this.#free < this.#slots && i < this.#slots; i++) {
+      const lease = this.#leases[i];
+      if (lease?.holder === holder) this.release(lease);
     }
+  }
+
+  retire(): void {
+    for (const lease of this.#leases) lease?.retire();
+    this.#items = undefined;
+    this.#leases.length = 0;
+    this.#free = this.#slots;
   }
 }
 
@@ -75,34 +112,33 @@ export class BufferPool {
  */
 export const bufferPoolMake = (arena: PlacedArena, spec: number, shape: readonly [number, number], fill: unknown): Option<BufferPool> => {
   const [elements, count] = shape;
-  const align = Math.floor(spec / 8);
-  const width = WIDTHS[spec % 8];
-  if (width === undefined || align < width || (align & (align - 1)) !== 0) return none;
-  if (!Number.isSafeInteger(elements) || elements < 0 || !Number.isSafeInteger(count) || count < 1) return none;
-  let at = arena.offset;
-  let cost = SLOT_BYTES;
+  const layout = layoutOf(spec);
+  if (layout === undefined || !Number.isSafeInteger(elements) || elements < 0 || !Number.isSafeInteger(count) || count < 1) return none;
+  const { width, align } = layout;
+  const start = arena.start(align);
+  const payload = elements * width;
+  const stride = Math.ceil(payload / align) * align;
+  // the last slot has no padding after it
+  const end = start + (count - 1) * stride + payload;
+  if (end - arena.offset + (count + 1) * SLOT_BYTES > arena.remaining) return none;
+  const items = arena.view(spec);
+  const first = start / width;
   for (let k = 0; k < count; k++) {
-    const pad = (align - (at % align)) % align;
-    at += pad + elements * width;
-    cost += pad + elements * width + SLOT_BYTES;
+    const at = first + (k * stride) / width;
+    fillItems(items, fill, at, at + elements);
   }
-  if (cost > arena.remaining) return none;
-  arena.requests += 1;
-  const slots: Array<ArenaBuffer> = [];
-  for (let k = 0; k < count; k++) {
-    const slot = arena.buffer(spec, elements, fill);
-    if (slot._tag === "None") throw new Error("a checked pool slot did not fit");
-    slots.push(slot.value);
-  }
-  return some(new BufferPool(slots));
+  arena.offset = end;
+  arena.requests += count + 1;
+  const pool = new BufferPool(items, first, stride / width, elements, count);
+  arena.adopt(pool);
+  return some(pool);
 };
 
 export const bufferPoolFree = (pool: BufferPool): number => pool.free;
 
 export const bufferPoolRelease = (lease: ArenaBuffer): void => {
-  const pool = pools.get(lease);
-  if (pool === undefined) throw new Error("the lease belongs to no pool");
-  pool.release(lease);
+  if (!(lease instanceof Lease)) throw new Error("the lease belongs to no pool");
+  lease.pool.release(lease);
 };
 
 /**
@@ -112,7 +148,7 @@ export const bufferPoolRelease = (lease: ArenaBuffer): void => {
  */
 export const staticArea = (spec: number, count: number, fill: unknown): BufferPool => {
   // the pool's record, then its slot's record and elements
-  const bytes = 2 * SLOT_BYTES + count * (WIDTHS[spec % 8] ?? 0);
+  const bytes = 2 * SLOT_BYTES + count * (layoutOf(spec)?.width ?? 0);
   const pool = bufferPoolMake(new PlacedArena(new ArrayBuffer(bytes)), spec, [count, 1], fill);
   if (pool._tag === "None") throw new Error("a checked static area did not fit");
   return pool.value;

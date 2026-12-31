@@ -7,6 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeF
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
 import { goHeap } from "./go.mjs";
+import { instances } from "./js.mjs";
 import { marks, owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
@@ -147,6 +148,7 @@ std = "0.5.0"
 }
 const ownersApp = standalone("Owners");
 const allocationsApp = standalone("Allocations");
+const instancesApp = standalone("Instances");
 
 // What the compiler says about the memory of each file it has built.
 const memoryReports = new Map();
@@ -269,6 +271,14 @@ function hosts(profile, app, ...expected) {
   record(profile, "go", go, ...hostRun(go, []), ...expected);
 }
 
+// Every run finds the area as the program reserved it.
+async function runsApart(profile) {
+  for (const runtime of ["rt", "effect"]) {
+    const file = build(instancesApp, profile, `js-${runtime}`, ["--target", "js", "--runtime", runtime], "flick-main.js");
+    record(profile, `js-${runtime}`, file, (await instances(file)).join("\n"), {}, "instances", "found [0]\n".repeat(3).trim());
+  }
+}
+
 // Each program must be refused with one error, at `at`, before anything is
 // written: a caller-owned file in the output directory shows partial output.
 const refusals = [
@@ -332,6 +342,7 @@ for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
     vm(profile, app, ...expected);
     hosts(profile, app, ...expected);
   }
+  await runsApart(profile);
   vm(profile, steadyApp, "no-alloc", answers(steady));
   report.goHeap.push(goHeap(profile, { app: allocationsApp, env, build, run, reports: memoryReports }));
   console.log(`go ${profile}: allocations of ${report.goHeap.at(-1).cases.length} cases passed`);

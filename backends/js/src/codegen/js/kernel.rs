@@ -19,7 +19,7 @@ pub(super) struct StageLift<'a> {
 }
 
 pub(super) fn calls(kernel: bool) -> Calls {
-    if kernel { Calls::Direct } else { Calls::Pure }
+    if kernel { Calls::Direct } else { Calls::Sync }
 }
 impl<'d> Gen<'_, 'd> {
     pub(super) fn calls(&self) -> Calls {

@@ -63,7 +63,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     (js(&ir, &options).code, counters)
 }

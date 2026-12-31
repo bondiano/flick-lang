@@ -72,7 +72,7 @@ fn emit_js_with_config(
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     (js(&ir, &options).code, counters)
 }
@@ -291,7 +291,7 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     let output = js(&ir, &options);
     assert!(

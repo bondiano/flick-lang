@@ -13,7 +13,9 @@ use super::kernel::StageLift;
 #[cfg(feature = "release-opt")]
 use super::layout::LAYOUT;
 use super::{Gen, Tail, names, view};
-use crate::codegen::tail::{Target, binds, has_tail_call, jumpable, passed_on, self_call};
+use crate::codegen::tail::{
+    Target, binds, has_tail_call, in_region, jumpable, passed_on, self_call,
+};
 use crate::ir::{BinOp, Expr, ExprKind, Lit, Param, Pat, Stage};
 
 impl<'d> Gen<'_, 'd> {
@@ -76,6 +78,7 @@ impl<'d> Gen<'_, 'd> {
         uncurried: bool,
     ) -> Js<'d> {
         let a = self.a;
+        let body = in_region(body);
         let saved = (
             mem::take(&mut self.buf),
             self.generator,

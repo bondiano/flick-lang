@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use flick_ir::Shape;
 
 use super::foreign::copies;
-use crate::codegen::{EffectBridge, Options, Resolved, SyncForeigns};
+use crate::codegen::{EffectBridge, Options, Resolved, SyncCalls};
 use crate::effects::{
     belongs_to, bindings, requires_adapter, runtime_specifier, selected_on_kernel,
 };
-use crate::ir::{Binding, Foreign, ForeignMode, Item, ItemKind, Module};
+use crate::ir::{Binding, ExprKind, Foreign, ForeignMode, Item, ItemKind, Module, Stage};
 
 /// Whether the JS function itself can stand for `f` in release: a pure
 /// import called with its arguments as they are and returning its result.
@@ -154,24 +154,39 @@ pub(super) fn plain_foreigns(
         .collect()
 }
 
-/// Collects `(module, name) -> (dicts, arity)` for every runtime-owned
-/// `ForeignMode::Sync` binding that runs natively on `rt` without crossing the
-/// Effect bridge: calling one at full arity without an explicit `Within` owner
-/// returns a plain JS value directly (never a `Run` or `Instruction`).
-pub fn collect_sync_foreigns(
+/// The functions of `modules` whose full call at a Sync stage, without an
+/// explicit `Within` owner, returns a plain JS value on `rt` and never a `Run`
+/// or an `Instruction`: those of Flick, which run what they call themselves,
+/// and the runtime's own `ForeignMode::Sync` bindings that do not cross the
+/// Effect bridge.
+pub fn collect_sync_calls(
     modules: &[Module],
     resolved: &[Resolved],
     rt: bool,
     bridge: EffectBridge,
-) -> SyncForeigns {
+) -> SyncCalls {
     let mut out = HashMap::new();
     if !rt {
         return out;
     }
     for module in modules {
         for item in &module.items {
-            let ItemKind::Foreign(f) = &item.kind else {
-                continue;
+            let f = match &item.kind {
+                ItemKind::Foreign(f) => f,
+                ItemKind::Value {
+                    name, dicts, body, ..
+                } => {
+                    if let ExprKind::Lambda { params, .. } = &body.kind
+                        && let Some((last, before)) = params.split_last()
+                        && last.stage == Stage::Sync
+                        && before.iter().all(|p| p.stage == Stage::Pure)
+                    {
+                        let key = (module.name.clone(), name.clone());
+                        out.insert(key, (dicts.len(), params.len()));
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             if f.mode != ForeignMode::Sync
                 || f.taken() != f.stages.len()

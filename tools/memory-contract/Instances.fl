@@ -1,0 +1,31 @@
+/// A static area belongs to one run of the program: `js.mjs` keeps two runs in
+/// one process while both hold it, then stops one and starts it again.
+module Instances exposing (main)
+
+import Arena
+import Buffer
+import BufferPool
+import Effect
+import Host
+import Platform
+import Static exposing (Area)
+
+starts : Area Buffer.Managed 1 Int
+let starts =
+  Static.area Arena.managed_memory { element = Arena.i32; align = 4; capacity = Buffer.one } 0
+
+main : Unit ->{State, Host.Console, Async; AppError} Unit
+let main () = scope {
+  match Static.claim starts with
+  | Err _ -> Platform.stdout_line "claimed by another run"
+  | Ok lease ->
+    let found =
+      BufferPool.borrow lease (fun slot ->
+        let before = BufferPool.copy_out slot
+        BufferPool.fill 1 slot
+        before
+      )
+    Platform.stdout_line ("found " ++ show found)
+    Effect.never ()
+    BufferPool.release lease
+}
