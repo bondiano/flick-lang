@@ -191,8 +191,9 @@ fn a_run_of_the_built_file_shows_in_its_report() {
         args.push(image);
         let alone = logged(&dir, vm, &args);
         let peaks = &alone["peaks"];
-        // the areas stay for the whole run
-        assert_eq!(peaks["buffers"], 88, "{alone}");
+        // 88 bytes are the budgets of both areas, and the VM keeps its own table beside each
+        let buffers = peaks["buffers"].as_u64().expect("a number");
+        assert!((89..1024).contains(&buffers), "{alone}");
         assert!(peaks["heap"].as_u64() > Some(0), "{alone}");
         assert!(alone["allocator"].as_u64() > peaks["bytecode"].as_u64());
         assert!(alone["engine"].as_str().expect("named").contains(tier));
@@ -205,7 +206,7 @@ fn a_run_of_the_built_file_shows_in_its_report() {
 
         set(&measured);
         let shown = report(&dir);
-        assert_eq!(known(&shown, "buffers at most"), Some(88));
+        assert_eq!(known(&shown, "buffers at most"), Some(buffers));
         assert_eq!(
             known(&shown, "allocator at most"),
             alone["allocator"].as_u64()
@@ -225,7 +226,7 @@ fn a_run_of_the_built_file_shows_in_its_report() {
         args.push(image);
         let beside = logged(&dir, flick, &args);
         assert_eq!(beside["artifact"], alone["artifact"]);
-        assert_eq!(beside["peaks"]["buffers"], 88);
+        assert_eq!(beside["peaks"]["buffers"], buffers);
         assert!(beside["unmeasured"]["allocator"].is_string(), "{beside}");
         assert_eq!(known(&report(&dir), "allocator at most"), None);
         set(APP);
@@ -233,7 +234,10 @@ fn a_run_of_the_built_file_shows_in_its_report() {
 
     assert!(build(&dir, &["--exe"]).status.success());
     let executable = logged(&dir, &packed, &[]);
-    assert_eq!(executable["peaks"]["buffers"], 88);
+    assert!(
+        executable["peaks"]["buffers"].as_u64() > Some(88),
+        "{executable}"
+    );
     set(&measured);
     let shown = flick_no_path(
         &dir,

@@ -183,7 +183,12 @@ fn a_call_above_the_budget_is_refused_and_the_next_one_runs() {
     let mut vm = EmbeddedVm::new(SandboxConfig::untrusted().with_heap_bytes(BUDGET));
     vm.load_image(&image).expect("load");
     let sum = vm.lookup_export("App.Lists", "sum").expect("sum");
-    let mut call = |n| vm.call(&sum, &[EmbedValue::Int(n)]).expect("a call");
+    let mut live = Vec::new();
+    let mut call = |n| {
+        let outcome = vm.call(&sum, &[EmbedValue::Int(n)]).expect("a call");
+        live.push(vm.heap_live_bytes());
+        outcome
+    };
     let returned = |n| CallOutcome::Returned(EmbedValue::Int(n));
     assert_eq!(call(10), returned(45));
     let refused = call(100_000);
@@ -192,7 +197,8 @@ fn a_call_above_the_budget_is_refused_and_the_next_one_runs() {
         "{refused:?}"
     );
     assert_eq!(call(20), returned(190));
-    assert_eq!(vm.heap_live_bytes(), 0, "both calls gave everything back");
+    // the first call made the constants of the module, which stay
+    assert_eq!(live, [live[0]; 3], "a refused call keeps nothing");
 
     let log = vm.memory_log(&file).expect("the file is there");
     assert!(log.peaks["heap"] > 0, "{log:?}");

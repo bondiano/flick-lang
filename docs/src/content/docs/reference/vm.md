@@ -550,7 +550,7 @@ measured = "run.json"
 | In the report | What it is |
 | - | - |
 | `heap at most` | the blocks of the objects and the tables that find them |
-| `buffers at most` | what arenas, buffer pools and static areas reserve |
+| `buffers at most` | what arenas, buffer pools and static areas reserve, with the table the VM keeps for each. So it is more than `static` of the image, which has the budgets alone |
 | `frames`, `registers`, `arguments`, `scratch` | the buffers of the Engine |
 | `scheduler` | the same buffers of all fibers that wait |
 | `bytecode` | the image once it is decoded, and the code prepared from it |
