@@ -73,8 +73,9 @@ interface types {
     enum abi-conversion { none, copy, view }
     /// Which direction(s) a value-ABI entry is valid in at a foreign boundary.
     enum abi-direction { %in, out, both }
-    /// One entry in a backend's versioned value-ABI table, keyed by lang item
-    /// or structural type constructor (`tuple`, `function`).
+    /// One entry in a backend's versioned value-ABI table, keyed by lang item,
+    /// structural type constructor (`tuple`, `function`) or elements in place
+    /// (`range`, `writer`, `lease`).
     record value-abi-entry {
         key: string,
         flick-type: string,

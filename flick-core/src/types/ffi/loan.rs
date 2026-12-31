@@ -9,7 +9,7 @@ use crate::types::{Checker, Elem};
 use flick_ir::Retention;
 
 /// Where `Range` and `Writer` are declared.
-const RANGE_MODULE: &str = "Buffer.Range.Core";
+pub(super) const RANGE_MODULE: &str = "Buffer.Range.Core";
 
 /// The region and the element of a `Range u a` or `Writer u a`.
 fn range_parts(ty: &Type) -> Option<(&Type, &Type)> {

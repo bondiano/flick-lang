@@ -17,6 +17,8 @@ pub(super) mod spec;
 #[cfg(not(target_arch = "wasm32"))]
 mod value_abi;
 #[cfg(not(target_arch = "wasm32"))]
+mod value_abi_bytes;
+#[cfg(not(target_arch = "wasm32"))]
 mod value_abi_c;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod value_abi_doc;
@@ -110,10 +112,12 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        if !self.options.stages_by_class
-            && !self.storage_primitive(source_owner)
-            && let Some(refusal) = self.sync_refusal(&pending, &binders, &params, &stages, &body)
-        {
+        let refusal = if self.options.stages_by_class || self.storage_primitive(source_owner) {
+            None
+        } else {
+            self.sync_refusal(&pending, &binders, &params, &stages, &body)
+        };
+        if let Some(refusal) = refusal {
             self.bad_meta(decl, refusal);
         }
         let alternate = pending.native_override.is_none() && range(pending.span) != decl.range();
@@ -184,15 +188,17 @@ impl Checker<'_> {
             self.check_native_lends(scheme, &params, &info, span);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.check_pending_foreign_value_abi(
-            decl,
-            group.as_ref(),
-            pending.native_override.as_ref().map(|(r, _, _)| *r),
-            &info,
-            &params,
-            &body,
-            span,
-        );
+        if refusal.is_none() {
+            self.check_pending_foreign_value_abi(
+                decl,
+                group.as_ref(),
+                pending.native_override.as_ref().map(|(r, _, _)| *r),
+                &info,
+                &params,
+                &body,
+                span,
+            );
+        }
         if let Some((override_range, backend_id, enabled)) = pending.native_override {
             self.typing.native_overrides.push((
                 decl.range(),

@@ -1,6 +1,6 @@
 // A foreign function whose row is `mut u` alone borrows the elements of a
 // loan: the host reads or writes them in place until the call returns.
-module App.ByteLoansPass exposing (..)
+module App.Main exposing (..)
 
 import Buffer exposing (RangeError)
 import Buffer.Range exposing (Range, Writer)
