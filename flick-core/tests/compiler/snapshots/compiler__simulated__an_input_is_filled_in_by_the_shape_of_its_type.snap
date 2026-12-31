@@ -10,16 +10,16 @@ expression: forms
         {
           "kind": "record",
           "fields": [
-            [
-              "size",
-              {
+            {
+              "label": "size",
+              "form": {
                 "kind": "choice",
                 "ty": "App.Upload.Size"
               }
-            ],
-            [
-              "to",
-              {
+            },
+            {
+              "label": "to",
+              "form": {
                 "kind": "tuple",
                 "of": [
                   {
@@ -31,13 +31,13 @@ expression: forms
                   }
                 ]
               }
-            ],
-            [
-              "weight",
-              {
+            },
+            {
+              "label": "weight",
+              "form": {
                 "kind": "number"
               }
-            ]
+            }
           ]
         }
       ]
@@ -67,9 +67,9 @@ expression: forms
           {
             "kind": "record",
             "fields": [
-              [
-                "sides",
-                {
+              {
+                "label": "sides",
+                "form": {
                   "kind": "list",
                   "of": {
                     "kind": "whole",
@@ -77,15 +77,15 @@ expression: forms
                     "most": "255"
                   }
                 }
-              ],
-              [
-                "width",
-                {
+              },
+              {
+                "label": "width",
+                "form": {
                   "kind": "whole",
                   "least": "-128",
                   "most": "127"
                 }
-              ]
+              }
             ]
           }
         ]

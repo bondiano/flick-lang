@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use flick_core::project::Descriptions;
 use flick_core::source::SourceMap;
 use flick_explore::form::Inputs;
-use flick_explore::simulate::{Answer, Choice, Command, Halt, Simulated, simulate};
+use flick_explore::simulate::{Answer, Choice, Command, Held, Moment, Simulated, simulate};
 use flick_spec::Levels;
 use serde_json::{Value, json};
 
@@ -48,16 +48,21 @@ fn complete(step: usize, place: usize, name: &str) -> Value {
     json!({ "of": { "step": step, "place": place }, "input": { "con": name, "fields": [] } })
 }
 
+fn moment(at: &Moment) -> String {
+    let fields = at.fields.iter();
+    let fields = fields.map(|Held { label, value }| format!(" {label}={value}"));
+    format!("{}{}", at.phase, fields.collect::<String>())
+}
+
 fn told(run: &Simulated) -> String {
-    let mut out = format!("start: {:?}\n", run.start);
+    let mut out = format!("start: {}\n", moment(&run.start));
     for step in &run.steps {
         writeln!(
             out,
-            "{}: {:?} {} {:?} [{}]",
+            "{}: {:?} {} [{}]",
             step.input,
             step.answer,
-            step.after.phase,
-            step.after.fields,
+            moment(&step.after),
             step.commands.join(", ")
         )
         .expect("text");
@@ -71,7 +76,10 @@ fn told(run: &Simulated) -> String {
                 .collect();
             let parts = inner.parts.iter();
             let parts: Vec<_> = parts
-                .map(|part| format!("{:?} [{}]", part.from, part.commands.join(", ")))
+                .map(|part| {
+                    let state = part.state.as_deref().unwrap_or("");
+                    format!("{:?} {state} [{}]", part.of, part.commands.join(", "))
+                })
                 .collect();
             writeln!(
                 out,
@@ -79,7 +87,7 @@ fn told(run: &Simulated) -> String {
                 inner.input,
                 looked.join(", "),
                 parts.join(", "),
-                inner.after.phase,
+                moment(&inner.after),
                 inner.waiting.join(", ")
             )
             .expect("text");
@@ -186,24 +194,21 @@ fn a_fault_leaves_the_state_as_it_was() {
         assert_eq!(run.steps[0].commands, [""; 0]);
         assert_eq!(run.steps[1].answer, Answer::Accepted);
         kept(&machine, &run);
-        let Answer::Fault(halt) = run.steps[0].answer.clone() else {
-            panic!("{}", told(&run));
-        };
-        (halt, run.steps[0].inside.len())
+        (run.steps[0].answer.clone(), run.steps[0].inside.len())
     };
     let queue = halt(
         "raise Save raise Notify",
         "raise Save raise Notify raise Notify",
     );
-    assert_eq!(queue.0, Halt::QueueFull { queue: 2 });
+    assert_eq!(queue.0, Answer::QueueFull { queue: 2 });
     let steps = halt("microsteps = 3", "microsteps = 2");
-    assert_eq!(steps, (Halt::StepsExceeded { microsteps: 2 }, 2));
+    assert_eq!(steps, (Answer::StepsExceeded { microsteps: 2 }, 2));
     let circle = halt("-> stay emit Notified", "-> stay raise Notify");
-    assert!(matches!(circle.0, Halt::Cycle { .. }), "{circle:?}");
+    assert!(matches!(circle.0, Answer::Cycle { .. }), "{circle:?}");
     let refused = halt("  on Open + Notify -> stay emit Notified\n", "");
-    let (event, reason) = ("Notify".into(), "Unhandled".into());
+    let (event, why) = ("Notify".into(), "Unhandled".into());
     // the event that no rule takes is shown with the states that were asked
-    assert_eq!(refused, (Halt::EventRefused { event, reason }, 3));
+    assert_eq!(refused, (Answer::EventRefused { event, why }, 3));
 }
 
 const PARCEL: &str = "module App.Upload exposing (..)

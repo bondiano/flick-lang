@@ -34,7 +34,7 @@ pub enum Form {
         of: Vec<Form>,
     },
     Record {
-        fields: Vec<(String, Form)>,
+        fields: Vec<Field>,
     },
     /// One of the constructors of a type, by its name in [`Forms::types`].
     Choice {
@@ -45,6 +45,12 @@ pub enum Form {
     Closed {
         ty: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Field {
+    pub label: String,
+    pub form: Form,
 }
 
 /// A constructor, with the forms of what it holds.
@@ -161,7 +167,10 @@ impl Inputs<'_> {
             },
             IrType::Record { fields, tail: None } => Form::Record {
                 fields: (fields.iter())
-                    .map(|(label, ty)| (label.clone(), self.form(ty, waiting)))
+                    .map(|(label, ty)| Field {
+                        label: label.clone(),
+                        form: self.form(ty, waiting),
+                    })
                     .collect(),
             },
             _ => Form::Closed { ty: ty.to_string() },

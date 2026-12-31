@@ -98,9 +98,9 @@ fn a_person_leads_the_machine_of_the_text() {
     let steps = ran["run"]["steps"].as_array().expect("steps").iter();
     let steps = steps.map(|step| json!([step["answer"], step["after"]["phase"]]));
     let expected = [
-        json!(["accepted", "Open.Wide"]),
-        json!([{ "rejected": "Unhandled" }, "Open.Wide"]),
-        json!(["accepted", "Locked"]),
+        json!([{ "is": "accepted" }, "Open.Wide"]),
+        json!([{ "is": "rejected", "why": "Unhandled" }, "Open.Wide"]),
+        json!([{ "is": "accepted" }, "Locked"]),
     ];
     assert_eq!(steps.collect::<Vec<_>>(), expected);
 
@@ -109,7 +109,7 @@ fn a_person_leads_the_machine_of_the_text() {
     machines(&mut session, &other);
     let again = run(&session, &choices);
     assert_ne!(again["digest"], ran["digest"]);
-    assert_eq!(again["run"]["steps"][1]["answer"], "accepted");
+    assert_eq!(again["run"]["steps"][1]["answer"]["is"], "accepted");
 
     // a type that hides its constructors gets no form and no value
     let sealed = (DOOR.replace("Push | Lock", "Push | Lock (OrderedSet Int)"))
@@ -123,7 +123,7 @@ fn a_person_leads_the_machine_of_the_text() {
     let lock = json!([{ "input": { "con": "Lock", "fields": [{ "con": "OrderedSet" }] } }]);
     let closed = &run(&session, &lock)["run"];
     assert_eq!(closed["forms"]["events"][1]["fields"][0]["kind"], "closed");
-    assert_eq!(closed["stopped"]["unfit"]["why"], "closed");
+    assert_eq!(closed["stopped"]["why"], "closed");
 
     machines(&mut session, &DOOR.replace("-> Locked", "-> Nowhere"));
     assert_eq!(run(&session, &choices), json!({}));

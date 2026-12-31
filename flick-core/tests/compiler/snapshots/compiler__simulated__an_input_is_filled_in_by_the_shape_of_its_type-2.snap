@@ -2,11 +2,11 @@
 source: flick-core/tests/compiler/simulated.rs
 expression: told(&run)
 ---
-start: Moment { phase: "Idle", fields: [("sent", "0")] }
-Send { size = Small; to = ("", None); weight = 0.25 }: Rejected("GuardFailed") Idle [("sent", "0")] []
-  Send { size = Small; to = ("", None); weight = 0.25 }: Idle Idle+Send ConditionFailed |  | in Idle, waiting []
-Send { size = Box { sides = [0u8, 255u8]; width = -128i8 }; to = ("Ada", Some -7); weight = 1000.0 }: Accepted Idle [("sent", "1")] []
-  Send { size = Box { sides = [0u8, 255u8]; width = -128i8 }; to = ("Ada", Some -7); weight = 1000.0 }: Idle Idle+Send Taken |  | in Idle, waiting []
+start: Idle sent=0
+Send { size = Small; to = ("", None); weight = 0.25 }: Rejected { why: "GuardFailed" } Idle sent=0 []
+  Send { size = Small; to = ("", None); weight = 0.25 }: Idle Idle+Send ConditionFailed |  | in Idle sent=0, waiting []
+Send { size = Box { sides = [0u8, 255u8]; width = -128i8 }; to = ("Ada", Some -7); weight = 1000.0 }: Accepted Idle sent=1 []
+  Send { size = Box { sides = [0u8, 255u8]; width = -128i8 }; to = ("Ada", Some -7); weight = 1000.0 }: Idle Idle+Send Taken | Rule  [] | in Idle sent=1, waiting []
 stopped: None
   scenario "simulated" {
     start

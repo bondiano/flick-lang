@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use flick_ir::Lit;
 use flick_spec::Term;
 
-use crate::simulate::{Answer, Command, Given, Halt, Moment, Step, Waits};
+use crate::simulate::{Answer, Command, Given, Moment, Step, Waits};
 
 /// The scenario of these steps, each with what it was given.
 pub fn written(
@@ -45,9 +45,13 @@ pub fn written(
         };
         let refused = match &step.answer {
             Answer::Accepted => None,
-            Answer::Late(_) => Some(String::new()),
-            Answer::Rejected(_) => Some(given.refused.as_ref().map_or_else(String::new, reason)),
-            Answer::Fault(halt) => Some(stopped(halt)),
+            Answer::Late { .. } => Some(String::new()),
+            Answer::Rejected { .. } => {
+                Some(given.refused.as_ref().map_or_else(String::new, reason))
+            }
+            Answer::QueueFull { .. } => Some(stopped("QueueFull")),
+            Answer::EventRefused { .. } => Some(stopped("EventRefused")),
+            Answer::StepsExceeded { .. } | Answer::Cycle { .. } => Some(stopped("StepsExceeded")),
         };
         if let Some(why) = refused {
             line.push_str(" expect rejected");
@@ -109,12 +113,7 @@ fn reason(why: &Term) -> String {
     }
 }
 
-fn stopped(halt: &Halt) -> String {
-    let fault = match halt {
-        Halt::QueueFull { .. } => "QueueFull",
-        Halt::EventRefused { .. } => "EventRefused",
-        Halt::StepsExceeded { .. } | Halt::Cycle { .. } => "StepsExceeded",
-    };
+fn stopped(fault: &str) -> String {
     format!("(Denied (Machine.Unsettled Machine.{fault}))")
 }
 

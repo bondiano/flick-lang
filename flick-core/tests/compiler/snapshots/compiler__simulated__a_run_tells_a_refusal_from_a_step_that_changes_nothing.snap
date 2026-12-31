@@ -2,21 +2,21 @@
 source: flick-core/tests/compiler/simulated.rs
 expression: told(&run)
 ---
-start: Moment { phase: "Writing", fields: [("bytes", "0")] }
-Append { count = 2 }: Accepted Writing [("bytes", "2")] []
-  Append { count = 2 }: Writing Writing+Append Taken |  | in Writing, waiting []
-Report: Accepted Writing [("bytes", "2")] [Progress 2]
-  Report: Writing Writing+Report Taken | Rule [Progress 2] | in Writing, waiting []
-Append { count = 3 }: Rejected("GuardFailed") Writing [("bytes", "2")] []
-  Append { count = 3 }: Writing Writing+Append ConditionFailed |  | in Writing, waiting []
-Seal: Accepted Sealed [("bytes", "2")] []
-  Seal: Writing Writing+Seal Taken | Exit("Writing") [], Entry("Sealed") [] | in Sealed, waiting []
-Publish: Accepted Publishing [("bytes", "2")] [Audit, Commit 2]
-  Publish: Sealed Sealed+Publish Taken | Exit("Sealed") [], Rule [Audit, Commit 2], Entry("Publishing") [] | in Publishing, waiting []
-Cancel: Accepted Uncertain [("bytes", "2")] []
-  Cancel: Publishing Publishing+Cancel Taken | Exit("Publishing") [], Entry("Uncertain") [] | in Uncertain, waiting []
-Cancel: Rejected("Denied Pending") Uncertain [("bytes", "2")] []
-  Cancel: Uncertain Uncertain+Cancel Refused |  | in Uncertain, waiting []
+start: Writing bytes=0
+Append { count = 2 }: Accepted Writing bytes=2 []
+  Append { count = 2 }: Writing Writing+Append Taken | Rule  [] | in Writing bytes=2, waiting []
+Report: Accepted Writing bytes=2 [Progress 2]
+  Report: Writing Writing+Report Taken | Rule  [Progress 2] | in Writing bytes=2, waiting []
+Append { count = 3 }: Rejected { why: "GuardFailed" } Writing bytes=2 []
+  Append { count = 3 }: Writing Writing+Append ConditionFailed |  | in Writing bytes=2, waiting []
+Seal: Accepted Sealed bytes=2 []
+  Seal: Writing Writing+Seal Taken | Exit Writing [], Rule  [], Entry Sealed [] | in Sealed bytes=2, waiting []
+Publish: Accepted Publishing bytes=2 [Audit, Commit 2]
+  Publish: Sealed Sealed+Publish Taken | Exit Sealed [], Rule  [Audit, Commit 2], Entry Publishing [] | in Publishing bytes=2, waiting []
+Cancel: Accepted Uncertain bytes=2 []
+  Cancel: Publishing Publishing+Cancel Taken | Exit Publishing [], Rule  [], Entry Uncertain [] | in Uncertain bytes=2, waiting []
+Cancel: Rejected { why: "Denied Pending" } Uncertain bytes=2 []
+  Cancel: Uncertain Uncertain+Cancel Refused |  | in Uncertain bytes=2, waiting []
 5.1 Commit 2: CommitConfirmed CommitRejected OutcomeUnknown ResolvedAbsent ResolvedPublished, settled None
 stopped: None
   scenario "simulated" {

@@ -16,6 +16,7 @@ use crate::awaited::Awaited;
 use crate::explored::Explored;
 use crate::form::{Forms, Inputs, Unfit};
 use crate::inside::Fault;
+use crate::value::refused;
 use crate::written::written;
 
 /// More inputs than these are not run.
@@ -63,8 +64,14 @@ pub struct Simulated {
 pub struct Moment {
     /// With the states around it, `Open.Dirty`.
     pub phase: String,
-    /// The rest, each field by its label.
-    pub fields: Vec<(String, String)>,
+    pub fields: Vec<Held>,
+}
+
+/// A field of the state that is not the phase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Held {
+    pub label: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,29 +90,30 @@ pub struct Step {
     pub inside: Vec<Inner>,
 }
 
+/// What became of an input. The state stays after all but the first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "is", rename_all = "kebab-case")]
 pub enum Answer {
     Accepted,
     /// Why, as a refusal of the machine.
-    Rejected(String),
+    Rejected {
+        why: String,
+    },
     /// The command had its outcome, or was asked for again, so the machine
     /// never saw this one.
-    Late(&'static str),
-    /// The internal events came to no good end, and the state stays.
-    Fault(Halt),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case", rename_all_fields = "kebab-case")]
-pub enum Halt {
+    Late {
+        why: &'static str,
+    },
+    /// More internal events wait than may.
     QueueFull {
         queue: usize,
     },
+    /// The machine refuses an internal event.
     EventRefused {
         event: String,
-        reason: String,
+        why: String,
     },
+    /// An event still waits after as many rules as may run.
     StepsExceeded {
         microsteps: usize,
     },
@@ -130,21 +138,23 @@ pub struct Inner {
     pub after: Moment,
 }
 
-/// The commands that one part of a rule asks for.
+/// One part of a rule: leaving states, the rule itself, entering states.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Part {
-    pub from: From,
+    pub of: Of,
+    /// The state that is left or entered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// What it asks for.
     pub commands: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum From {
-    /// Leaving this state.
-    Exit(String),
+pub enum Of {
+    Exit,
     Rule,
-    /// Entering this state.
-    Entry(String),
+    Entry,
 }
 
 /// A command that a completion may be of.
@@ -164,14 +174,14 @@ pub struct Waits {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "is", rename_all = "kebab-case")]
 pub enum Stopped {
     /// What was chosen is no input of the machine.
     Unfit(Unfit),
     /// It is an outcome of a command that the run has not, or not of that one.
     NoCommand,
     /// The rules have no description for it.
-    Unknown(String),
+    Unknown { what: String },
     /// There are more than [`LONGEST`].
     TooLong,
 }
@@ -262,9 +272,9 @@ impl Run<'_, '_, '_> {
             inside: Vec::new(),
         };
         if let Some(why) = late {
-            step.answer = Answer::Late(why);
+            step.answer = Answer::Late { why };
         } else {
-            let unknown = |why: Unsupported| Stopped::Unknown(why.what);
+            let unknown = |why: Unsupported| Stopped::Unknown { what: why.what };
             let after = self
                 .decide(channel, &mut given, &mut step)
                 .map_err(unknown)?;
@@ -333,7 +343,7 @@ impl Run<'_, '_, '_> {
                     let inner = self.inner(asked, &shown, &[], waiting);
                     step.inside.push(inner);
                 }
-                step.answer = Answer::Fault(halt(fault));
+                step.answer = halt(fault);
                 return Ok(None);
             }
         }
@@ -345,7 +355,7 @@ impl Run<'_, '_, '_> {
                     let inner = self.inner(asked, &shown, &[], Vec::new());
                     step.inside.push(inner);
                 }
-                step.answer = Answer::Rejected(crate::value::refused(&why));
+                step.answer = Answer::Rejected { why: refused(&why) };
                 given.refused = Some(why);
                 Ok(None)
             }
@@ -394,10 +404,11 @@ impl Run<'_, '_, '_> {
                 Target::Reenter(name) => same.count().min(name.split('.').count() - 1),
             };
             let exits = left.iter().skip(kept).rev();
-            let exits = exits.map(|name| (From::Exit(name.clone()), emits(machine, name, false)));
+            let exits =
+                exits.map(|name| (Of::Exit, Some(name.clone()), emits(machine, name, false)));
             let own = rule.asks.iter().filter(|ask| matches!(ask, Ask::Emit(_)));
             let mut from: Vec<_> = exits.collect();
-            from.push((From::Rule, own.count()));
+            from.push((Of::Rule, None, own.count()));
             from.extend(entering(machine, &entered, kept));
             from
         });
@@ -458,11 +469,15 @@ fn moment(machine: &Machine, shown: &Term) -> Moment {
     let rest = fields.iter().filter(|(label, _)| label != "phase");
     let written = Path(&shown.clone().field("phase")).to_string();
     let phase = phase(machine, shown);
-    let held = (written != phase).then(|| ("phase".to_owned(), written));
-    let rest = rest.map(|(label, value)| (label.clone(), value.to_string()));
+    let held = |label: &str, value: String| Held {
+        label: label.to_owned(),
+        value,
+    };
+    let own = (written != phase).then(|| held("phase", written));
+    let rest = rest.map(|(label, value)| held(label, value.to_string()));
     Moment {
         phase,
-        fields: held.into_iter().chain(rest).collect(),
+        fields: own.into_iter().chain(rest).collect(),
     }
 }
 
@@ -483,54 +498,53 @@ fn emits(machine: &Machine, state: &str, entering: bool) -> usize {
     emitted.filter(|ask| matches!(ask, Ask::Emit(_))).count()
 }
 
+/// A part of a rule, and how many commands it asks for.
+type Asks = (Of, Option<String>, usize);
+
 /// The states that are entered after the first `kept` of the active ones, each
 /// with the number of commands that it asks for.
-fn entering(machine: &Machine, active: &[String], kept: usize) -> Vec<(From, usize)> {
+fn entering(machine: &Machine, active: &[String], kept: usize) -> Vec<Asks> {
     let entered = active.iter().skip(kept);
     entered
-        .map(|name| (From::Entry(name.clone()), emits(machine, name, true)))
+        .map(|name| (Of::Entry, Some(name.clone()), emits(machine, name, true)))
         .collect()
 }
 
 /// The commands by the part that asked for each. All are of the rule where
 /// the numbers do not add up.
-fn parts(from: Vec<(From, usize)>, commands: &[String]) -> Vec<Part> {
-    let all: usize = from.iter().map(|(_, count)| count).sum();
-    if all != commands.len() {
-        return vec![Part {
-            from: From::Rule,
-            commands: commands.to_vec(),
-        }];
-    }
+fn parts(from: Vec<Asks>, commands: &[String]) -> Vec<Part> {
+    let all: usize = from.iter().map(|(_, _, count)| count).sum();
+    let from = match commands.len() {
+        len if len == all => from,
+        len => vec![(Of::Rule, None, len)],
+    };
     let mut rest = commands;
-    let mut parts = Vec::new();
-    for (from, count) in from {
+    let part = |(of, state, count)| {
         let (own, after) = rest.split_at(count);
         rest = after;
-        if count > 0 || !matches!(from, From::Rule) {
-            parts.push(Part {
-                from,
-                commands: own.to_vec(),
-            });
+        Part {
+            of,
+            state,
+            commands: own.to_vec(),
         }
-    }
-    parts
+    };
+    from.into_iter().map(part).collect()
 }
 
 fn texts(terms: &[Term]) -> Vec<String> {
     terms.iter().map(Term::to_string).collect()
 }
 
-fn halt(fault: &Fault) -> Halt {
+fn halt(fault: &Fault) -> Answer {
     match fault {
-        Fault::QueueFull { queue } => Halt::QueueFull { queue: *queue },
-        Fault::EventRefused { event, reason } => Halt::EventRefused {
+        Fault::QueueFull { queue } => Answer::QueueFull { queue: *queue },
+        Fault::EventRefused { event, reason } => Answer::EventRefused {
             event: event.to_string(),
-            reason: reason.to_string(),
+            why: reason.to_string(),
         },
-        Fault::StepsExceeded { microsteps } => Halt::StepsExceeded {
+        Fault::StepsExceeded { microsteps } => Answer::StepsExceeded {
             microsteps: *microsteps,
         },
-        Fault::Cycle { again } => Halt::Cycle { again: *again },
+        Fault::Cycle { again } => Answer::Cycle { again: *again },
     }
 }
