@@ -89,6 +89,27 @@ fn the_machines_of_a_file_follow_its_edits() {
     assert_eq!(door["source"], Value::Null);
     assert!(!door.to_string().contains("Worn"), "{door}");
 
+    // a machine that a person leads: a package keeps the rules of its own
+    let mut led = |of: &Value, choices: Value| {
+        let run = json!({ "module": of["module"], "name": of["name"], "choices": choices });
+        let params = json!({ "textDocument": { "uri": document }, "run": run });
+        lsp.request("flick/simulate", &params)
+    };
+    let press = json!({ "input": { "con": "Press" } });
+    let ran = led(lamp, json!([press, press]))["result"].clone();
+    assert_eq!(
+        [&ran["version"], &ran["digest"]],
+        [&json!(1), &lamp["digest"]]
+    );
+    let steps = &ran["run"]["steps"];
+    assert_eq!(
+        [&steps[0]["after"]["phase"], &steps[1]["after"]["phase"]],
+        ["On", "Off"]
+    );
+    assert_eq!(led(door, json!([]))["result"], json!({ "version": 1 }));
+    let wrong = led(lamp, json!([{ "event": "Press" }]));
+    assert_eq!(wrong["error"]["code"], -32602, "{wrong}");
+
     // an edit that is not saved, with a wide character before the machine
     let mut change = |version: i32, text: &str| {
         lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": document, "version": version }, "contentChanges": [{ "text": text }] }));

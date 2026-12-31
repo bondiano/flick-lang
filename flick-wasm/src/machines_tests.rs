@@ -1,4 +1,4 @@
-use serde_json::{Value, from_str};
+use serde_json::{Value, from_str, json};
 
 use crate::Session;
 use crate::tests::populate_test_package;
@@ -80,4 +80,51 @@ fn the_machines_of_the_text_follow_its_edits() {
     assert_eq!(machines(&mut session, &broken), Value::Array(Vec::new()));
     let none = "module Main exposing (x)\n\nx : Int\nlet x = 1\n";
     assert_eq!(machines(&mut session, none), Value::Array(Vec::new()));
+}
+
+fn run(session: &Session, choices: &Value) -> Value {
+    let led = json!({ "module": "Main", "name": "State$machine", "choices": choices });
+    from_str(&session.simulate(&led.to_string()).expect("a request")).expect("a reply")
+}
+
+#[test]
+fn a_person_leads_the_machine_of_the_text() {
+    let mut session = session();
+    let door = machines(&mut session, DOOR);
+    let push = json!({ "input": { "con": "Push" } });
+    let choices = json!([push, push, { "input": { "con": "Lock" } }]);
+    let ran = run(&session, &choices);
+    assert_eq!(ran["digest"], door[0]["digest"]);
+    let steps = ran["run"]["steps"].as_array().expect("steps").iter();
+    let steps = steps.map(|step| json!([step["answer"], step["after"]["phase"]]));
+    let expected = [
+        json!(["accepted", "Open.Wide"]),
+        json!([{ "rejected": "Unhandled" }, "Open.Wide"]),
+        json!(["accepted", "Locked"]),
+    ];
+    assert_eq!(steps.collect::<Vec<_>>(), expected);
+
+    // the same choices after an edit
+    let other = DOOR.replace("on Open + Lock", "on Open + Push -> stay\n  on Open + Lock");
+    machines(&mut session, &other);
+    let again = run(&session, &choices);
+    assert_ne!(again["digest"], ran["digest"]);
+    assert_eq!(again["run"]["steps"][1]["answer"], "accepted");
+
+    // a type that hides its constructors gets no form and no value
+    let sealed = (DOOR.replace("Push | Lock", "Push | Lock (OrderedSet Int)"))
+        .replace("Open + Lock ->", "Open + Lock _ ->")
+        .replace(
+            "import Platform",
+            "import OrderedSet exposing (OrderedSet)\nimport Platform",
+        );
+    let sealed = machines(&mut session, &sealed);
+    assert_eq!(sealed.as_array().map(Vec::len), Some(1));
+    let lock = json!([{ "input": { "con": "Lock", "fields": [{ "con": "OrderedSet" }] } }]);
+    let closed = &run(&session, &lock)["run"];
+    assert_eq!(closed["forms"]["events"][1]["fields"][0]["kind"], "closed");
+    assert_eq!(closed["stopped"]["unfit"]["why"], "closed");
+
+    machines(&mut session, &DOOR.replace("-> Locked", "-> Nowhere"));
+    assert_eq!(run(&session, &choices), json!({}));
 }
