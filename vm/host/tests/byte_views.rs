@@ -11,7 +11,9 @@ use std::cell::Cell;
 
 use flick_core::ir::memory::{Name, Program};
 use flick_vm_engine::{execute_prepared_outcome, prepare};
-use flick_vm_reference::{Heap, HostMode, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm_reference::{
+    Error, Heap, HostMode, LimitKind, ProgramOutcome, Value, execute_program_outcome,
+};
 
 const FUEL: u64 = 2_000_000_000;
 
@@ -113,12 +115,17 @@ let rest bytes total =
 drained : Int -> Int -> Int
 let drained size n = turns n (fun _ -> rest (filled size) 0) 0
 
-last_of : Int -> Option Bytes
-let last_of size = Bytes.slice (size - 1) size (filled size)
+// parts of many large values, after the values are gone
+kept : Int -> Int -> Int -> Int
+let kept start size n =
+  let parts = List.map (fun _ -> Bytes.slice start size (filled size)) (List.range 0 n)
+  List.sum (List.map read parts)
 
-// one byte of each of many large values, after the values are gone
 short_of_many : Int -> Int -> Int
-let short_of_many size n = List.sum (List.map read (List.map (fun _ -> last_of size) (List.range 0 n)))
+let short_of_many size n = kept (size - 1) size n
+
+most_of_many : Int -> Int -> Int
+let most_of_many size n = kept 1 size n
 
 k4 : Size 4096
 let k4 =
@@ -266,5 +273,25 @@ fn a_short_slice_does_not_keep_the_whole() {
             most < 4 * size.unsigned_abs() as usize,
             "{most} bytes at once"
         );
+    }
+}
+
+/// A view counts its own bytes against the limit, and they are at least half
+/// of what it holds.
+#[test]
+fn views_reach_the_limit_of_the_heap() {
+    let compilation = support::compiled("Views", VIEWS);
+    let names = [Name::new("Views", "most_of_many")];
+    let program = support::lowered(&compilation, &names, true).expect("lowered");
+    for tier in tiers(&program, &names[0]) {
+        let mut heap = Heap::new();
+        heap.set_byte_limit(Some(1 << 20));
+        let outcome = tier(&mut heap, vec![Value::Int(1 << 16), Value::Int(64)]);
+        let limit = Error::LimitExceeded(LimitKind::HeapMemory);
+        assert!(
+            matches!(&outcome, ProgramOutcome::Fault(fault) if *fault == limit),
+            "{outcome:?}"
+        );
+        heap.finish().expect("nothing is left");
     }
 }
