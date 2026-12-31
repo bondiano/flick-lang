@@ -33,7 +33,7 @@ mod view;
 pub use view::{ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.
-pub const VERSION: &str = "0.36.0";
+pub const VERSION: &str = "0.37.0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {

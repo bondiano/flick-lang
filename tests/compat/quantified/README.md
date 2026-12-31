@@ -26,6 +26,7 @@ quantified constraints held by GADT constructors.
 | Allocation-free functions | #2014 | `59` | `0.35.0` | `[0.35.0, 0.36.0)` | IR `0.35.0` adds `Exports.no_alloc`, the `@no_alloc` demands a backend confirms or refuses. An older reader would drop them and build a function nobody checked, so it is refused by version; `.iface` is unchanged. |
 | Guaranteed host stack buffers | #2038 | `59` | `0.36.0` | `[0.36.0, 0.37.0)` | IR `0.36.0` adds `MemoryPlace::{HostStack, VmFrame}` and `StorageOp::StackBuffer*` (`memory.host-stack`), so older readers cannot silently drop host stack placement obligations; `.iface` is unchanged. |
 | State machines of a module | #925 | `60` | `0.36.0` | `[0.36.0, 0.37.0)` | `.iface` v60 lists the `machine` blocks of a module (`machines`): graph, digest and, when published, the rules. A v59 reader would report that the module has none. IR is unchanged. |
+| Bytes at a foreign call | #2063 | `61` | `0.37.0` | `[0.37.0, 0.38.0)` | IR `0.37.0` adds `Shape::Bytes` and `Shape::Lent`: which parts of a foreign call are bytes to copy and which a loan of a range. An older reader would hand a host the runtime's own value, so it is refused by version; `.iface` is unchanged. |
 
 ## Fixture Matrix
 
@@ -59,7 +60,8 @@ quantified constraints held by GADT constructors.
 - `ir_0_33_quantified.json` and `ir_0_33_quantified_gadt.json` — IR `0.33.0` before the static area intrinsic, rejected with `Error::Version { found: "0.33.0" }` in JSON and CBOR.
 - `ir_0_34_quantified.json` and `ir_0_34_quantified_gadt.json` — IR `0.34.0` before the `@no_alloc` demands, rejected with `Error::Version { found: "0.34.0" }` in JSON and CBOR.
 - `ir_0_35_quantified.json` and `ir_0_35_quantified_gadt.json` — IR `0.35.0` before host stack buffer storage operations, rejected with `Error::Version { found: "0.35.0" }` in JSON and CBOR.
-- `ir_0_36_quantified.json` — current IR `0.36.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
-- `ir_0_36_quantified_gadt.json` — current IR `0.36.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
-- `ir_0_37_future_unknown_dict.json` — future IR `0.37.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.37.0" }` in JSON and CBOR.
-- `ir_0_36_malformed_unknown_dict.json` — same-version IR `0.36.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.
+- `ir_0_36_quantified.json` and `ir_0_36_quantified_gadt.json` — IR `0.36.0` before bytes and loans at a foreign call, rejected with `Error::Version { found: "0.36.0" }` in JSON and CBOR.
+- `ir_0_37_quantified.json` — current IR `0.37.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
+- `ir_0_37_quantified_gadt.json` — current IR `0.37.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
+- `ir_0_38_future_unknown_dict.json` — future IR `0.38.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.38.0" }` in JSON and CBOR.
+- `ir_0_37_malformed_unknown_dict.json` — same-version IR `0.37.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.
