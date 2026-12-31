@@ -64,7 +64,8 @@ impl Checker<'_> {
                 "a foreign function only borrows the elements of a `Range u` or `Writer u`: it needs the row `mut u` and no other service or error, `retention call`, `reviewed`, no region in its result or another parameter, and no callback with a row",
             )
         } else {
-            stages.contains(&Stage::Sync).then_some(
+            // a runtime that chooses the stages by class has no other call
+            (!self.options.stages_by_class && stages.contains(&Stage::Sync)).then_some(
                 "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
             )
         }

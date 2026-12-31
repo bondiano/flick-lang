@@ -230,6 +230,17 @@ jsArrayFromList adapter
 jsArrayMake adapter
 jsArrayPush adapter
 jsArraySet adapter
+jsBufferAdopt adapter
+jsBufferCopy adapter
+jsBufferCopyFrom adapter
+jsBufferCopyRange adapter
+jsBufferCopyTo adapter
+jsBufferLend adapter
+jsBufferLength adapter
+jsBufferMake adapter
+jsBufferOfBytes adapter
+jsBufferToBytes adapter
+jsBufferTransfer adapter
 jsErrorMessage adapter
 promiseCallback adapter
 snapshot adapter

@@ -2,7 +2,7 @@
 import { ArenaBuffer } from "./Arena.ts";
 
 /** A `Range`, which names its cells, or a `Writer`, which has only a block. */
-interface Loan {
+export interface Loan {
   readonly _0: {
     readonly offset: number;
     readonly length: number;
@@ -11,16 +11,23 @@ interface Loan {
   };
 }
 
+export const MOVED = "the host moved the memory of a `Js.Buffer` that was only lent to it";
+
 const refuse = (reason: string): never => {
-  throw new Error(`${reason}: copy them with \`Js.Buffer.of_range\` and lend the copy`);
+  throw new Error(`${reason}: copy them with \`Js.Buffer.copy_from\` or \`Js.Buffer.copy_range\` and give it the copy`);
 };
 
-const bytesOf = ({ _0: { offset, length, block, cells } }: Loan): Uint8Array => {
+const storageOf = ({ _0: { block, cells } }: Loan): unknown => block ?? cells?._0;
+
+const bytesOf = (loan: Loan): Uint8Array => {
+  const { offset, length } = loan._0;
   if (length === 0) return new Uint8Array(0);
-  const storage = block ?? cells?._0;
+  const storage = storageOf(loan);
   if (!(storage instanceof ArenaBuffer)) return refuse("the bytes of a `Buffer.Local` are in an ordinary array");
   const items = storage.at(offset);
   if (!(items instanceof Uint8Array)) return refuse("the elements are no bytes");
+  // a view of nothing had bytes until its buffer was detached
+  if (items.length === 0) throw new Error(MOVED);
   // any view gives the host its whole buffer
   const whole = items.buffer.byteLength;
   if (storage.first + offset !== 0 || length !== whole) {
@@ -39,4 +46,16 @@ export const lentBytes = (loan: Loan, ...others: ReadonlyArray<Loan>): Uint8Arra
     throw new Error("a writer shares elements with another range of the same foreign call");
   }
   return bytes;
+};
+
+/** The bytes of `loan`, wherever they are, to copy at once. */
+export const loanView = (loan: Loan): Uint8Array => {
+  const { offset, length } = loan._0;
+  if (length === 0) return new Uint8Array(0);
+  const storage = storageOf(loan);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the other storage is a `Local.Array`
+  const slots = storage instanceof ArenaBuffer ? storage.at(offset) : (storage as Array<number>);
+  const first = storage instanceof ArenaBuffer ? storage.first + offset : offset;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the elements of the loan are bytes
+  return slots instanceof Uint8Array ? slots.subarray(first, first + length) : Uint8Array.from(slots.slice(first, first + length) as Array<number>);
 };

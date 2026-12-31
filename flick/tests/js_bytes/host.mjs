@@ -53,7 +53,4 @@ export const give = (kind) => {
 export const giveLater = async (kind) => { await null; return give(kind); };
 
 export const eachPart = (f) => f(large.subarray(2, 3)) + f(large.subarray(3, 5));
-let handler;
-export const listen = (f) => { handler = f; };
-export const emit = () => handler(large.subarray(2, 5)).then ? "promise" : "done";
 export const reason = (error) => (error instanceof TypeError ? "TypeError: " : "") + error.message;

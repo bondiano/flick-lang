@@ -7,7 +7,14 @@ use flick_pretty::docvec;
 use super::Gen;
 use super::bridge::Toward;
 use super::doc::{After, Before, Js, array, call, object};
+use crate::effects::owned;
 use crate::ir::Foreign;
+
+/// Whether `f` borrows elements: such a call needs no runtime, so what it
+/// gives is its result and no effect.
+pub(super) fn is_loan(f: &Foreign) -> bool {
+    (f.adapter.shapes.iter()).any(|shape| matches!(shape, Shape::Lent { .. }))
+}
 
 /// Whether the arguments or the result of `f` have bytes to convert.
 pub(super) fn converts_bytes(f: &Foreign) -> bool {
@@ -37,8 +44,8 @@ impl<'d> Gen<'_, 'd> {
         call(self.a, convert, &[plan, out, value])
     }
 
-    /// The bytes of argument `i` in place, when it is a loan. A writer is
-    /// checked against every other loan of the call.
+    /// The bytes of argument `i` in place, when it is a loan to a host. A
+    /// writer is checked against every other loan of the call.
     pub(super) fn lent_bytes(
         &mut self,
         f: &Foreign,
@@ -49,6 +56,10 @@ impl<'d> Gen<'_, 'd> {
         let Some(Shape::Lent { writes }) = shapes.get(i) else {
             return None;
         };
+        // the runtime knows a loan as it is
+        if f.binding.from().is_some_and(owned) {
+            return Some(self.leaf(&params[i]));
+        }
         let others = (shapes.iter().zip(params).enumerate())
             .filter(|(j, (shape, _))| *writes && *j != i && matches!(shape, Shape::Lent { .. }))
             .map(|(_, (_, param))| param);

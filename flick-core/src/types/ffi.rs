@@ -114,7 +114,7 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        let refusal = if self.options.stages_by_class || self.storage_primitive(source_owner) {
+        let refusal = if self.storage_primitive(source_owner) {
             None
         } else {
             self.sync_refusal(&pending, &binders, &params, &stages, &body)

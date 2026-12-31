@@ -10,9 +10,6 @@ use std::process::Command;
 
 use common::{APP, flick_in, project};
 
-const HOST: &str = include_str!("js_bytes/host.mjs");
-const MAIN: &str = include_str!("js_bytes/Main.fl");
-
 const EXPECTED: &str = "\
 whole=Uint8Array [1,2,3,4] at 0 of 4
 slice=Uint8Array [2,3] at 0 of 2
@@ -41,20 +38,17 @@ const DETACHED: &str =
     "TypeError: the bytes of the host are gone: their buffer was detached or cut off";
 const OTHER: &str = "TypeError: `Bytes` come from a `Uint8Array` or a `DataView`";
 
-#[test]
-#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
-fn bytes_are_copied_both_ways() {
-    let expected = EXPECTED
-        .replace("DETACHED", DETACHED)
-        .replace("OTHER", OTHER);
+/// Builds and runs the program with both runtimes and both profiles, and
+/// compares what it prints.
+fn prints(name: &str, main: &str, host: &str, expected: &str) {
     for runtime in ["rt", "effect"] {
         let config = format!("{APP}\n[target.js]\nruntime = \"{runtime}\"\n");
         let root = project(
-            &format!("js_bytes_{runtime}"),
+            &format!("{name}_{runtime}"),
             &[
                 ("flick.toml", &config),
-                ("src/App/Main.fl", MAIN),
-                ("src/App/host.mjs", HOST),
+                ("src/App/Main.fl", main),
+                ("src/App/host.mjs", host),
             ],
         );
         for profile in ["debug", "release"] {
@@ -75,4 +69,59 @@ fn bytes_are_copied_both_ways() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn bytes_are_copied_both_ways() {
+    let expected = EXPECTED
+        .replace("DETACHED", DETACHED)
+        .replace("OTHER", OTHER);
+    let host = include_str!("js_bytes/host.mjs");
+    prints(
+        "js_bytes",
+        include_str!("js_bytes/Main.fl"),
+        host,
+        &expected,
+    );
+}
+
+/// What a host does with the memory of a `Js.Buffer`: in place, as a copy of
+/// what cannot be lent, and for good.
+const LOANS: &str = r#"filled=Ok "[7,7,7,7] of 4", before [0, 0, 0, 0]
+same=Ok true
+empty=Ok "[] of 0"
+failed=Error: the disk is gone [9, 9, 7, 7]
+part=refused after 0
+local=refused after 0, copied [9, 7]
+overlap=refused after 0
+stolen=refused after 0
+callback=Ok 26, then 104
+pool=refused after 0, copied true [7, 7, 7] [6, 6, 6, 6, 6, 6, 6, 6], back (false, true) [6, 6, 6, 6, 6, 7, 7, 7]
+buffer=[1, 2, 3, 4]
+view=[1, 2, 3, 4]
+data view=[1, 2, 3, 4]
+resizable=[5, 5, 5, 5]
+part=TypeError: the view has 3 of the 4 bytes of its buffer
+shared=TypeError: only an `ArrayBuffer`, or a view of one, can change its owner
+wasm=TypeError: the host does not move this memory
+detached=TypeError: the `ArrayBuffer` has been detached already
+text=TypeError: only an `ArrayBuffer`, or a view of one, can change its owner
+pooled=true
+alias=[7, 7] and 0 bytes left
+open=gone, [1,2,3]
+none=TypeError: port.postMessage is not a function, kept [1, 2, 3]
+refuses=Error: no room, kept [1, 2, 3]
+closed=gone, nothing
+cloned=[1,2,3], here [9, 9, 9]
+worked=[3, 4, 5]
+stopped=gone
+late=timed out, then [77,77]
+"#;
+
+#[test]
+#[ignore = "runs JS builds and Node; run `just e2e-tests`"]
+fn a_host_uses_a_whole_buffer_in_place_or_takes_it() {
+    let host = include_str!("js_loans/host.mjs");
+    prints("js_loans", include_str!("js_loans/Main.fl"), host, LOANS);
 }

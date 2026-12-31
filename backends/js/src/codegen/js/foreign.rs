@@ -13,6 +13,7 @@ pub use super::foreign_classify::collect_sync_calls;
 pub(super) use super::foreign_classify::{
     plain_callback_foreigns, plain_foreigns, plain_with_callbacks, unbridged_callback_foreign,
 };
+use super::host_bytes::is_loan;
 use super::{Gen, names};
 use crate::effects::{
     belongs_to, bindings, effect_specifier, owned, requires_adapter, rt_export_file,
@@ -117,7 +118,8 @@ impl<'d> Gen<'_, 'd> {
             .checked_sub(1)
             .and_then(|i| f.stages.get(i))
             .copied()
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !is_loan(f);
         if f.arity == 0 && params.is_empty() && f.dicts == 0 && f.mode == ForeignMode::Pure {
             if self.kernel
                 && !self.options.effect_bridge.available()

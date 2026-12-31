@@ -14,8 +14,8 @@ const MAX_DEPTH: usize = 8;
 #[derive(Clone, Copy)]
 pub(super) struct Walk {
     depth: usize,
-    /// Whether the function is one of the runtime, which takes `Bytes` and
-    /// ranges as they are.
+    /// Whether the function is one of the runtime, which takes `Bytes` as they
+    /// are.
     trusted: bool,
 }
 
@@ -64,7 +64,7 @@ impl Checker<'_> {
             .map(|param| {
                 if hidden(param) {
                     Shape::Handlers
-                } else if let Some(writes) = self.lent_bytes(param).filter(|_| !walk.trusted) {
+                } else if let Some(writes) = self.lent_bytes(param) {
                     Shape::Lent { writes }
                 } else {
                     self.shape(param, walk)
