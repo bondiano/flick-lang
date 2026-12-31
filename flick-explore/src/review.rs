@@ -54,6 +54,8 @@ impl File {
 pub struct Reviewed {
     pub choices: Vec<Choice>,
     pub recorded: Vec<Recorded>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub undone: Vec<Undone>,
     /// The run goes on from here for ever.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again: Option<Again>,
@@ -105,6 +107,14 @@ pub struct Wrong {
     pub fields: Vec<String>,
     /// The places of the commands.
     pub commands: Vec<usize>,
+}
+
+/// What the program decided in the state after a step, and did not keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Undone {
+    pub step: usize,
+    pub why: String,
+    pub said: Recorded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -178,7 +188,6 @@ impl Reviewed {
             _ => None,
         };
         let inputs = inputs.open();
-        let machine = inputs.machine;
         let mut reviewed = Reviewed {
             recorded: vec![Recorded::default()],
             ..Reviewed::default()
@@ -188,22 +197,41 @@ impl Reviewed {
         let mut attempts = HashMap::new();
         let (mut known, mut last) = (true, 0);
         for (number, line) in &trace.lines {
-            let (channel, attempt, said) = match line {
-                Line::Turn { turn, input, .. } => {
+            let told = match line {
+                Line::Turn {
+                    turn,
+                    input,
+                    decided,
+                } => {
                     turns.insert(*turn, reviewed.recorded.len());
                     known &= *turn == last + 1;
                     last = *turn;
-                    match input {
-                        Input::Event(said) => (Channel::Event, None, said),
-                        Input::Outcome { attempt, was } => {
-                            (Channel::Completion, Some(attempt), was)
-                        }
-                    }
+                    Told::of(input, Some(decided))
                 }
                 Line::Late { attempt, outcome } => {
                     // the check cannot say whether the machine would have it
                     known &= ended != Some(number);
-                    (Channel::Completion, Some(attempt), outcome)
+                    Told {
+                        channel: Channel::Completion,
+                        attempt: Some(attempt),
+                        said: outcome,
+                        decided: None,
+                    }
+                }
+                Line::Undone {
+                    after,
+                    input,
+                    decided,
+                    why,
+                } => {
+                    let (said, _) = Told::of(input, Some(decided)).recorded(inputs, *number);
+                    let step = turns.get(after).copied();
+                    reviewed.undone.push(Undone {
+                        step: step.unwrap_or(reviewed.recorded.len() - 1),
+                        why: why.clone(),
+                        said,
+                    });
+                    continue;
                 }
                 Line::Sent {
                     turn,
@@ -231,20 +259,8 @@ impl Reviewed {
                 }
                 Line::End { .. } => continue,
             };
-            let mut recorded = Recorded {
-                line: Some(*number),
-                attempt: attempt.cloned(),
-                ..Recorded::default()
-            };
-            let ty = match channel {
-                Channel::Completion => &machine.completion,
-                _ => &machine.event,
-            };
-            let value = recorded.value(inputs, ty, said);
-            recorded.input = value.as_ref().map(|(_, text)| text.clone());
-            recorded.decided(inputs, line);
-            let of = attempt.map(|name| attempts.get(name).copied());
-            let term = value.and_then(|(term, _)| term);
+            let (recorded, term) = told.recorded(inputs, *number);
+            let of = told.attempt.map(|name| attempts.get(name).copied());
             // without this input nobody knows the state that the next one met
             known &= term.is_some() && of != Some(None);
             if let (true, Some(term)) = (known, term) {
@@ -259,7 +275,18 @@ impl Reviewed {
         reviewed
     }
 
-    /// The step of a run that the lines up to this one lead to.
+    /// The step that this line is a part of, or else that the lines up to it
+    /// lead to. The model does something else there.
+    fn differs_in(&mut self, line: usize) -> usize {
+        let mut undone = self.undone.iter_mut();
+        if let Some(one) = undone.find(|one| one.said.line == Some(line)) {
+            one.said.differs = true;
+            return one.step;
+        }
+        self.step_of(line)
+    }
+
+    /// The step that the lines up to this one lead to.
     fn step_of(&self, line: usize) -> usize {
         let last = (self.recorded.iter()).rposition(|one| one.line.is_some_and(|at| at <= line));
         last.unwrap_or(0)
@@ -274,7 +301,7 @@ impl Reviewed {
             Some((Verdict::Conforms, _)) => return,
             Some((Verdict::Incomplete { .. }, agreed)) => (self.step_of(agreed) + 1, None),
             Some((Verdict::Differs(it), _)) => {
-                let first = self.step_of(it.line);
+                let first = self.differs_in(it.line);
                 (first, Some(first))
             }
         };
@@ -292,6 +319,49 @@ impl Reviewed {
         if let Some(first) = first {
             self.recorded[first].differs = true;
         }
+    }
+}
+
+/// What a line says of one input.
+#[derive(Clone, Copy)]
+struct Told<'t> {
+    channel: Channel,
+    attempt: Option<&'t String>,
+    said: &'t Said,
+    /// None for an input that the program kept from the machine.
+    decided: Option<&'t Decided>,
+}
+
+impl<'t> Told<'t> {
+    const fn of(input: &'t Input, decided: Option<&'t Decided>) -> Self {
+        let (channel, attempt, said) = match input {
+            Input::Event(said) => (Channel::Event, None, said),
+            Input::Outcome { attempt, was } => (Channel::Completion, Some(attempt), was),
+        };
+        Told {
+            channel,
+            attempt,
+            said,
+            decided,
+        }
+    }
+
+    /// The same for a view, with the input if the machine has such a one.
+    fn recorded(self, inputs: Inputs<'_>, line: usize) -> (Recorded, Option<Term>) {
+        let machine = inputs.machine;
+        let mut recorded = Recorded {
+            line: Some(line),
+            attempt: self.attempt.cloned(),
+            ..Recorded::default()
+        };
+        let ty = match self.channel {
+            Channel::Completion => &machine.completion,
+            _ => &machine.event,
+        };
+        let value = recorded.value(inputs, ty, self.said);
+        recorded.input = value.as_ref().map(|(_, text)| text.clone());
+        recorded.decided(inputs, self.decided);
+        (recorded, value.and_then(|(term, _)| term))
     }
 }
 
@@ -350,9 +420,9 @@ impl Recorded {
         }
     }
 
-    fn decided(&mut self, inputs: Inputs<'_>, line: &Line) {
+    fn decided(&mut self, inputs: Inputs<'_>, decided: Option<&Decided>) {
         let machine: &Machine = inputs.machine;
-        let Line::Turn { decided, .. } = line else {
+        let Some(decided) = decided else {
             self.answer = Some(Answer::Late { why: "" });
             return;
         };

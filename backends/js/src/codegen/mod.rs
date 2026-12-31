@@ -10,17 +10,18 @@ pub mod ts;
 pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, order, tail};
 #[cfg(feature = "component")]
 pub use js::{ModuleFormat, js_with_format};
-pub use js::{collect_adapter_stubs, js, relative};
+pub use js::{StubItem, adapter_stubs, collect_adapter_stubs, js, relative, stub_items};
 #[cfg(feature = "release-opt")]
 pub use js::{
-    collect_sync_calls, direct_methods, exported_worker, exported_worker_for, program_layouts,
+    SyncCandidate, collect_sync_calls, direct_methods, exported_worker, exported_worker_for,
+    program_layouts, sync_candidates,
 };
-#[cfg(feature = "component")]
-pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
+#[cfg(feature = "component")]
+pub use lexical::{js_parts_with_format, lexical_rows};
 pub use names::{ident, instance as instance_export, qualified_id, tag};
 #[cfg(feature = "release-opt")]
-pub use reach::{ReachedBuiltins, reachable_builtin_items};
+pub use reach::{ReachModule, ReachedBuiltins, reachable_builtin_items};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

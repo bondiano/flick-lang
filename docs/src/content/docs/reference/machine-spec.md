@@ -548,6 +548,7 @@ Each is one JSON object, which any other language can write too:
 | Line | Written when |
 | - | - |
 | `Turn` | the program has decided on an event or an outcome. It has what others may see of the new state and the commands in their order, or the reason of the refusal |
+| `Undone` | the program decided, but did not store the new state. It has the last turn that the program knew of, the decision, and why it was not kept |
 | `Sent` | a command is about to run. `attempt` is a name that no other try has |
 | `Late` | an outcome came for an attempt that the machine waits for no more. The machine does not get it |
 | `Gap` | something is missing here, and why |
@@ -592,12 +593,14 @@ The answer is about this run, as the program told it. It does not cover other
 runs, or what the program did and left out. `Sent` does not show that a command
 had an effect. The command lists the attempts that no recorded outcome
 settles. It does not compare the order of the `Sent` lines with that of the
-commands. A record starts in the first state of the machine, and it does not tell
-whether the program stored a state after it decided.
+commands. A record starts in the first state of the machine. Whether a decision
+was stored is known only from the program: `Undone` says that it was not, and is
+checked in the state in which it was made.
 
 [`examples/traced-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/traced-upload)
 records a real upload: a rename that times out, a look at the disk, a second
-attempt and the late answer to the first.
+attempt and the late answer to the first. A program may also tell its lines
+[while it runs](../machine/#following-a-running-program).
 
 ## In an editor
 

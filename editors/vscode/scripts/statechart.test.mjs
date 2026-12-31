@@ -3,6 +3,7 @@
 //
 //   node --test editors/vscode/scripts/statechart.test.mjs
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -308,4 +309,41 @@ test("a run of a machine is asked for and answered under its number", async () =
   simulate(7);
   assert.deepEqual(last(), { about: "stuck", number: 7, why: "the file is closed" });
   assert.equal(h.about("ran").length, 1);
+});
+
+test("the extension asks a running program for the page, and says why when there is no answer", async () => {
+  const h = harness(file("/work/Order.fl", "machine Order {}"));
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const got = [];
+  const server = createServer(async (request, response) => {
+    let text = "";
+    for await (const part of request) text += part;
+    got.push([request.method, request.url, text]);
+    if (request.url === "/away") response.writeHead(307, { location: "/machines" }).end();
+    else if (request.url === "/long") response.end(" ".repeat(20_000_001));
+    else response.writeHead(request.url === "/machines" ? 200 : 404).end('{"_tag":"Closed"}');
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const at = (path) => `http://127.0.0.1:${port}${path}`;
+  const ask = async (number, address) => {
+    h.events.message.fire({ about: "ask", number, address, question: '{"key":"k"}' });
+    for (let turn = 0; turn < 2000; turn++) {
+      const [answer] = h.posted.filter((one) => (one.about === "fed" || one.about === "unfed") && one.number === number);
+      if (answer) return answer;
+      await sleep(10);
+    }
+    return assert.fail("no answer came");
+  };
+  try {
+    assert.deepEqual(await ask(1, at("/machines")), { about: "fed", number: 1, reply: '{"_tag":"Closed"}' });
+    assert.deepEqual(await ask(2, at("/other")), { about: "unfed", number: 2, why: "HTTP 404" });
+    assert.equal((await ask(3, at("/away"))).about, "unfed", "a key goes nowhere else");
+    assert.deepEqual(got, [["POST", "/machines", '{"key":"k"}'], ["POST", "/other", '{"key":"k"}'], ["POST", "/away", '{"key":"k"}']]);
+    assert.deepEqual(await ask(5, at("/long")), { about: "unfed", number: 5, why: "the answer is larger than 20 MB" });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal((await ask(4, at("/machines"))).about, "unfed", "nothing listens there now");
 });

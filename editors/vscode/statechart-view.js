@@ -1,10 +1,23 @@
 const REFRESH_DELAY_MS = 75;
+const ANSWER_LIMIT_MS = 10_000;
+const ANSWER_LIMIT = 20_000_000;
 
 function flickFile(document) {
   return document?.languageId === "flick" && document.uri.scheme === "file";
 }
 
 const place = ({ line, character }) => ({ line, character });
+
+/** The text of an answer, as far as a view takes it. */
+async function textOf(answer) {
+  let text = "";
+  if (!answer.body) return text;
+  for await (const part of answer.body.pipeThrough(new TextDecoderStream())) {
+    text += part;
+    if (text.length > ANSWER_LIMIT) throw new Error("the answer is larger than 20 MB");
+  }
+  return text;
+}
 
 /** The page: one script and one style of the extension, and nothing from elsewhere. */
 function page(webview, root, vscode, russian) {
@@ -111,6 +124,25 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     }
   }
 
+  /** Asks a running program for the page, which may load nothing itself. */
+  async function ask({ number, address, question }) {
+    try {
+      const answer = await fetch(address, {
+        method: "POST",
+        body: question,
+        // the key goes to this address and to no other
+        redirect: "error",
+        signal: AbortSignal.timeout(ANSWER_LIMIT_MS),
+      });
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      post({ about: "fed", number, reply: await textOf(answer) });
+    } catch (error) {
+      // `fetch` says only that it failed, and has the reason as the cause
+      const cause = error?.cause;
+      post({ about: "unfed", number, why: cause?.code ?? cause?.message ?? reason(error) });
+    }
+  }
+
   function problems() {
     if (!document) return;
     const found = vscode.languages.getDiagnostics(document.uri).map(({ range, message }) => ({
@@ -178,6 +210,8 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
     } else if (message?.about === "simulate") {
       void simulate(message);
+    } else if (message?.about === "ask") {
+      void ask(message);
     }
   }
 

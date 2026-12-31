@@ -1,0 +1,119 @@
+/// `Machine.Live`: two uploads that are followed at once by a reader that
+/// comes late, asks with a wrong key, falls behind and is locked out.
+module Main exposing (main)
+
+import Host
+import List
+import Machine.Live as Live exposing (Answer(..), Feed)
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
+import Codec
+import Json
+import Platform
+import Redacted
+import Result
+import String
+
+start : String
+let start = Trace.start { name = "Upload"; digest = "d1" } { name = "here"; version = "1" }
+
+took : Int -> String -> String -> List String -> Line
+let took turn event view commands =
+  Turn {
+    turn
+    input = Event (Shown event)
+    decided = Took { view = Shown view; commands = List.map Shown commands }
+  }
+
+question : String -> Option String -> Int -> String
+let question key run after =
+  match Codec.encode_result Live.ask_codec { key; run; after } with
+  | Ok json -> Json.stringify json
+  | Err _ -> "?"
+
+told : Answer -> String
+let told answer =
+  match answer with
+  | Closed -> "closed"
+  | Unread -> "unread"
+  | Here page ->
+    let machines =
+      page.machines
+      |> List.map (fun one ->
+        let ended = if one.ended then " ended" else ""
+        let view =
+          match one.view with
+          | Some (Shown view) -> view
+          | Some (Redacted why) -> why
+          | None -> "at the start"
+        "\{one.name} after \{show one.turns} turns and \{show one.lines} lines \{view}\{ended}"
+      )
+    let lines =
+      page.lines
+      |> List.map (fun one -> "  \{show one.at} = \{show one.id}.\{show one.line} \{one.text}")
+    let head = "\{page.run} up to \{show page.last}, left out \{show page.left_out}"
+    String.join "\n" (List.concat [[head], machines, lines])
+
+ask : String -> String -> Feed ->{State, Host.Console} Unit
+let ask what text feed =
+  let answer = Live.answer text feed
+  let answer = Json.parse answer |> Result.bind (Codec.decode_result Live.answer_codec)
+  Platform.stdout_line "== \{what}"
+  match answer with
+  | Ok answer -> Platform.stdout_line (told answer)
+  | Err _ -> Platform.stdout_line "no answer"
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let feed = Live.make { run = "r1"; lines = 3; machines = 2; values = true }
+  let a = Live.follow { name = "a"; start } feed
+  let b = Live.follow { name = "b"; start } feed
+  let tell = Live.tell
+  a |> tell (took 1 "Append { count = 2 }" "{ phase = Writing, bytes = 2 }" [])
+  ask "before it is open" (question "" None 0) feed
+  Live.open_ (Redacted.make "k") feed
+  ask "a wrong key" (question "l" None 0) feed
+  ask "the beginning of the key" (question "" None 0) feed
+  ask "no question" "k" feed
+  ask "the first page" (question "k" None 0) feed
+  b |> tell (took 1 "Append { count = 1 }" "{ phase = Writing, bytes = 1 }" [])
+  a |> tell (took 2 "Seal" "{ phase = Sealed, bytes = 2 }" [])
+  a
+  |> tell
+    (Undone {
+      after = 2
+      input = Event (Shown "Publish")
+      decided = Refused (Shown "Unhandled")
+      why = "another one was first"
+    })
+  ask "what came since" (question "k" (Some "r1") 2) feed
+  a |> tell (took 3 "Publish" "{ phase = Publishing, bytes = 2 }" ["Audit", "Commit 2"])
+  a |> tell (Sent { turn = 3; command = 2; attempt = "a1" })
+  a |> tell (Late { attempt = "a0"; outcome = Shown "CommitRejected" })
+  Live.finish a
+  // the record is whole, and stays so
+  a |> tell (Gap "after the end")
+  Live.finish a
+  ask "too late for some" (question "k" (Some "r1") 1) feed
+  ask "of an earlier run" (question "k" (Some "r0") 90) feed
+  let c = Live.follow { name = "c"; start } feed
+  let d = Live.follow { name = "d"; start } feed
+  c |> tell (Gap "the disk was full")
+  d |> tell (Gap "nobody follows this one")
+  ask "one makes room, and one is too many" (question "k" (Some "r1") 8) feed
+  Live.open_ (Redacted.make "new") feed
+  ask "the key of before" (question "k" (Some "r1") 8) feed
+  Live.close feed
+  ask "closed" (question "new" (Some "r1") 8) feed
+  let private = Live.make { run = "r2"; lines = 3; machines = 1; values = false }
+  Live.open_ (Redacted.make "k") private
+  let e = Live.follow { name = "e"; start } private
+  e |> tell (took 1 "Append { count = 2 }" "{ phase = Writing }" ["Audit"])
+  e
+  |> tell
+    (Undone {
+      after = 1
+      input = Outcome { attempt = "e1"; was = Redacted "not for user 7" }
+      decided = Refused (Redacted "over the limit of 100")
+      why = "Append { count = 3 } was first"
+    })
+  ask "without values" (question "k" None 0) private
