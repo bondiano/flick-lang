@@ -61,10 +61,12 @@ bytesEmpty @flick-lang/runtime/core/bytes
 bytesEncodeBase64Url @flick-lang/runtime/core/bytes
 bytesEncodeUtf8 @flick-lang/runtime/core/bytes
 bytesEqualConstantTime @flick-lang/runtime/core/bytes
+bytesFromHost @flick-lang/runtime/core/bytes
 bytesFromList @flick-lang/runtime/core/bytes
 bytesGet @flick-lang/runtime/core/bytes
 bytesLength @flick-lang/runtime/core/bytes
 bytesSlice @flick-lang/runtime/core/bytes
+bytesToHost @flick-lang/runtime/core/bytes
 bytesToList @flick-lang/runtime/core/bytes
 checkEmail @flick-lang/runtime/rt/schema
 checkNonEmpty @flick-lang/runtime/rt/schema
@@ -227,6 +229,7 @@ hashSetUnion @flick-lang/runtime/rt/collections
 hashSetWith @flick-lang/runtime/rt/collections
 hashString @flick-lang/runtime/rt/hash
 hostArguments @flick-lang/runtime/rt/entry
+hostBytes @flick-lang/runtime/rt/host_bytes
 hostClock @flick-lang/runtime/rt/entry
 hostConsole @flick-lang/runtime/rt/entry
 hostEnvironment @flick-lang/runtime/rt/entry
@@ -257,6 +260,17 @@ jsArrayFromList @flick-lang/runtime/core/list
 jsArrayMake @flick-lang/runtime/core/list
 jsArrayPush @flick-lang/runtime/core/list
 jsArraySet @flick-lang/runtime/core/list
+jsBufferAdopt @flick-lang/runtime/core/js_buffer
+jsBufferCopy @flick-lang/runtime/core/js_buffer
+jsBufferCopyFrom @flick-lang/runtime/core/js_buffer
+jsBufferCopyRange @flick-lang/runtime/core/js_buffer
+jsBufferCopyTo @flick-lang/runtime/core/js_buffer
+jsBufferLend @flick-lang/runtime/core/js_buffer
+jsBufferLength @flick-lang/runtime/core/js_buffer
+jsBufferMake @flick-lang/runtime/core/js_buffer
+jsBufferOfBytes @flick-lang/runtime/core/js_buffer
+jsBufferToBytes @flick-lang/runtime/core/js_buffer
+jsBufferTransfer @flick-lang/runtime/core/js_buffer
 jsErrorMessage @flick-lang/runtime/rt/describe
 jsonParse @flick-lang/runtime/rt/schema
 jsonStringify @flick-lang/runtime/rt/schema
@@ -269,6 +283,7 @@ lazyDone @flick-lang/runtime/rt/effect/Lazy
 lazyForce @flick-lang/runtime/rt/effect/Lazy
 lazyMake @flick-lang/runtime/rt/effect/Lazy
 lazyMakeLocal @flick-lang/runtime/rt/effect/Lazy
+lentBytes @flick-lang/runtime/core/host_loan
 listAll @flick-lang/runtime/core/list
 listAny @flick-lang/runtime/core/list
 listCompare @flick-lang/runtime/core/data

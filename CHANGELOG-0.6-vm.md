@@ -98,3 +98,7 @@ The VM part of the [changelog](CHANGELOG.md).
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- On the VM, a record that takes the place of a larger one and goes into a list
+  with its fields side by side no longer damages the heap in native code. The
+  program could stop with a memory error or hang. These lists are new in 0.6, so
+  no release has this error.
