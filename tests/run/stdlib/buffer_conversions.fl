@@ -1,0 +1,102 @@
+// What `snapshot`, `clone`, `freeze` and `thaw` keep apart: the storage of a
+// copy is its own, and only a mutable value among the elements of a `clone` is
+// still the one of its source.
+module App.Main exposing (main)
+
+import Buffer
+import Buffer.Local as LocalBuffer
+import Host
+import Local.Array exposing (IndexError(..))
+import MutableArray
+import OwnedArray
+import Platform
+
+type alias Cell = { mut value : Int }
+
+shared : Unit ->{State; IndexError} String
+let shared () =
+  let source = [1, 2, 3]
+  let a = MutableArray.thaw source
+  let before = MutableArray.snapshot a
+  let copy = MutableArray.clone a
+  MutableArray.set copy 0 10
+  MutableArray.set a 2 30
+  show source ++ show before ++ show (MutableArray.to_list copy) ++ show (MutableArray.to_list a)
+
+// Two arrays, one cell: a write to it through the copy shows in the source, a
+// write to a slot of the copy does not.
+nested : Unit ->{State; IndexError} String
+let nested () =
+  let cell : Cell = { value = 1 }
+  let a = MutableArray.make 2 cell
+  let copy = MutableArray.clone a
+  (MutableArray.get copy 0).value = 7
+  MutableArray.set copy 1 { value = 5 }
+  show ((MutableArray.get a 0).value, (MutableArray.get a 1).value, (MutableArray.get copy 1).value)
+
+region : Unit ->{; IndexError} String
+let region () = mut {
+  let source = ["a", "b"]
+  let a = Local.Array.thaw source
+  let before = Local.Array.snapshot a
+  let copy = Local.Array.clone a
+  Local.Array.set copy 0 "c"
+  Local.Array.set a 1 "d"
+  show source ++ show before ++ show (Local.Array.to_list copy) ++ show (Local.Array.to_list a)
+}
+
+// A clone has the capacity and the prefix of its source, and grows alone.
+prefix : Unit -> String
+let prefix () = mut {
+  match LocalBuffer.make (Buffer.double (Buffer.double Buffer.one)) 2 1 with
+  | None -> "no buffer"
+  | Some b ->
+    let copy = LocalBuffer.clone b
+    let grown = LocalBuffer.set copy 2 9
+    let gap = LocalBuffer.set b 3 9
+    show (grown, gap, LocalBuffer.capacity copy)
+      ++ show (LocalBuffer.snapshot b)
+      ++ show (LocalBuffer.to_list copy)
+}
+
+owned : Unit ->{State} String
+let owned () =
+  let source = [1, 2, 3, 4]
+  let (before, a) = OwnedArray.snapshot (OwnedArray.thaw source)
+  let (copy, a) = OwnedArray.clone a
+  let copy =
+    match OwnedArray.set 0 10 copy with
+    | Ok written -> written
+    | Err (_, same) -> same
+  let (id, a) = OwnedArray.backing_id a
+  let (other, copy) = OwnedArray.backing_id copy
+  // a range is frozen without the elements beside it
+  let parts =
+    match OwnedArray.split_at 1 a with
+    | Ok (left, right) -> (OwnedArray.freeze left, OwnedArray.freeze right)
+    | Err (_, whole) -> (OwnedArray.freeze whole, [])
+  show source
+    ++ show before
+    ++ show (OwnedArray.freeze copy)
+    ++ show parts
+    ++ show (OwnedArray.same_backing id other)
+
+empty : Unit ->{State} String
+let empty () =
+  let nothing : List Int = []
+  let (copy, a) = OwnedArray.clone (OwnedArray.thaw nothing)
+  show (MutableArray.snapshot (MutableArray.clone (MutableArray.thaw nothing)))
+    ++ show (OwnedArray.freeze copy)
+    ++ show (OwnedArray.freeze a)
+
+main : Unit ->{Host.Console, State} Unit
+let main () =
+  try
+    Platform.stdout_line (shared ())
+    Platform.stdout_line (nested ())
+    Platform.stdout_line (region ())
+  with
+  | IndexError _ -> Platform.stdout_line "unexpected"
+  Platform.stdout_line (prefix ())
+  Platform.stdout_line (owned ())
+  Platform.stdout_line (empty ())

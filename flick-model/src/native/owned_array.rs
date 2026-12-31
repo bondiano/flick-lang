@@ -237,6 +237,17 @@ pub(super) fn into_list(args: &[Term], _: &mut String) -> Result<Term, String> {
     ))
 }
 
+pub(super) fn storage_length(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let (_, arr, _, _) = unpack(&args[0])?;
+    let slots = Term::app(array_const(ArrayOp::Length), arr);
+    Ok(Term::Let(
+        "$slots".into(),
+        None,
+        Rc::new(slots),
+        Rc::new(tuple2(Term::Var("$slots".into()), args[0].clone())),
+    ))
+}
+
 pub(super) fn as_slice(args: &[Term], _: &mut String) -> Result<Term, String> {
     Ok(tuple2(args[0].clone(), args[0].clone()))
 }

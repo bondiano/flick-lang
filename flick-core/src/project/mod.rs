@@ -16,6 +16,8 @@ mod load;
 pub mod lock;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_drawing;
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_run;
 #[cfg(feature = "machines")]
 mod machine_source;
 #[cfg(feature = "machines")]
@@ -74,6 +76,8 @@ pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(all(feature = "machines", feature = "ide"))]
 pub use machine_drawing::{Drawing, Drawings, drawings};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_run::{Led, Replayed, replayed};
 #[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
 #[cfg(feature = "machines")]

@@ -96,6 +96,8 @@ function updateElement(node, item, bindings) {
   if (item.tag === 'input' && item.attrs.has('value') && node.value !== item.attrs.get('value')) {
     node.value = item.attrs.get('value');
   }
+  // the attribute no longer moves an option that the reader has once picked
+  if (item.tag === 'option' && item.attrs.has('selected') && !node.selected) node.selected = true;
   if (!item.attrs.has('data-flick-preserve') || item.children.length) patch(node, item.children, bindings);
 }
 
