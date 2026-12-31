@@ -130,6 +130,59 @@ fn only_the_values_a_module_names_have_it_checked_again() {
     }
 }
 
+/// The compiler asks for some values by names that the text does not have.
+#[test]
+fn a_value_that_the_compiler_looks_for_has_a_module_checked_again() {
+    const TYPE: &str = "import Codec\n\ntype alias UserName = { name : String }\n  deriving Schema\n";
+    const EMPTY: &str = "spare : Int\nlet spare = 1\n";
+    let cases = [
+        (
+            "import A.Base exposing (UserName)\nimport HttpApi.Derive\n\nuse : PureCodec Json UserName\nlet use = (HttpApi.Derive.wire_codec : PureCodec Json UserName)\n",
+            TYPE,
+            "user_name : PureCodec Json UserName\nlet user_name = Codec.json UserName.schema\n",
+        ),
+        (
+            "import A.Base as Option\n\nuse : Option Int -> Int\nlet use o =\n  match o with\n  | Some x -> x\n  | None -> 0\n",
+            EMPTY,
+            "with_default : Int -> Option Int -> Int\nlet with_default d _ = d\n",
+        ),
+        (
+            "import A.Base exposing (..)\n\nonce : (Int -> Int) -> Int\nlet once f = f spare\n\nuse : Int\nlet use = once (fun x -> x)\n",
+            EMPTY,
+            "identity : Int -> Int\nlet identity n = n + 1\n",
+        ),
+    ];
+    let found = |host: &Checkout, cache: Option<&mut ModuleCache>| {
+        let roots = ["Base", "Use"].map(|name| format!("/p/src/A/{name}.fl").into());
+        let all = said_for(host, &roots, Mode::Compile, cache, 0, |project| {
+            let at = Span::new(project.config_file, 0, 0);
+            project.config.dependencies = (["std", "stream", "http"].into_iter())
+                .map(|name| Dependency {
+                    name: name.into(),
+                    source: Source::Path(format!("../repository/packages/{name}")),
+                    span: at,
+                })
+                .collect();
+        });
+        (all.0, all.1.get("A.Use").and_then(|(_, ir)| ir.clone()))
+    };
+    for (reader, base, value) in cases {
+        let hosts = ["", value].map(|value| {
+            Checkout(with_use(
+                &format!("module A.Base exposing (..)\n\n{base}\n{value}"),
+                &format!("module A.Use exposing (use)\n\n{reader}"),
+            ))
+        });
+        let [without, with] = hosts.each_ref().map(|host| found(host, None));
+        assert!(without != with, "{value} changes nothing: {:?}", with.0);
+        let mut cache = ModuleCache::default();
+        for (host, clean) in [(0, &without), (1, &with), (0, &without)] {
+            let kept = found(&hosts[host], Some(&mut cache));
+            assert!(kept == *clean, "{value}: {:?}, not {:?}", kept.0, clean.0);
+        }
+    }
+}
+
 /// A name that is wrong is told with those that are near it, which may be
 /// any others.
 #[test]

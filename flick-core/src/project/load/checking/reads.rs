@@ -9,14 +9,20 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
+use flick_plugin::snake;
+
 use crate::iface::Export;
 use crate::query::Fingerprint;
 
 use super::{Checking, Decl, Interface, K, Loaded, Node, comparable_copy};
 
 /// The words of a text, those of its comments and strings too: each name it
-/// has is among them, whatever syntax it stands in.
+/// has is among them, whatever syntax it stands in. With them are the names
+/// of values that the compiler itself looks for.
 pub(super) struct Words(HashSet<Box<str>>);
+
+/// The values that a check may ask for although no text names them.
+const UNWRITTEN: [&str; 3] = ["identity", "json", "with_default"];
 
 fn in_word(c: char) -> bool {
     matches!(c, '_' | '\'') || c.is_alphanumeric()
@@ -25,8 +31,12 @@ fn in_word(c: char) -> bool {
 impl Words {
     pub(super) fn of(text: &str) -> Self {
         let words = text.split(|c| !in_word(c)).filter(|word| !word.is_empty());
-        let words: HashSet<&str> = words.collect();
-        Self(words.into_iter().map(Box::from).collect())
+        let words: HashSet<&str> = words.chain(UNWRITTEN).collect();
+        // the codec of a type is the value named after it
+        let codecs = (words.iter())
+            .filter(|word| word.starts_with(char::is_uppercase))
+            .map(|ty| snake(ty).into());
+        Self(codecs.chain(words.iter().map(|word| (*word).into())).collect())
     }
 
     pub(super) fn fingerprint(&self) -> Fingerprint {
