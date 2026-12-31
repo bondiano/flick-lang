@@ -1651,8 +1651,10 @@ dependencies = [
  "flick-backend",
  "flick-core",
  "flick-ir",
+ "flick-plugin-machine",
  "flick-test-vm-bytes",
  "flick-test-vm-fixture",
+ "flick-vm-alloc",
  "flick-vm-core",
  "flick-vm-engine",
  "flick-vm-host",
@@ -1666,6 +1668,10 @@ dependencies = [
  "wasmparser 0.262.0",
  "wasmtime",
 ]
+
+[[package]]
+name = "flick-vm-alloc"
+version = "0.5.0"
 
 [[package]]
 name = "flick-vm-c"

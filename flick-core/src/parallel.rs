@@ -3,7 +3,7 @@
 
 /// `f` of each item, in order, spread over the available cores.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::panic;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -67,7 +67,7 @@ fn reserve_heap() {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn parallel<T>(items: &[usize], f: impl Fn(usize) -> T) -> Vec<T> {
+pub fn parallel<T>(items: &[usize], f: impl Fn(usize) -> T) -> Vec<T> {
     items.iter().map(|&i| f(i)).collect()
 }
 

@@ -132,7 +132,7 @@ fn with_modules_at<R>(
         return run(None);
     };
     let graphs = Graphs::new(&saved.root, &saved.fingerprint);
-    let mut cache = graphs.cache(saved.salt);
+    let mut cache = graphs.cache(saved.fingerprint);
     cache.explain(enabled!(Level::DEBUG));
     let result = run(Some(&mut cache));
     explain(&cache);

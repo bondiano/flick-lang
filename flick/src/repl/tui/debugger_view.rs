@@ -154,7 +154,7 @@ fn status(model: &Debugger, palette: Palette) -> (Vec<Span<'static>>, u16) {
 fn stop_style(model: &Debugger, palette: Palette) -> Style {
     match model.snapshot.stop {
         Some(StopReason::Failure { .. }) => palette.rose,
-        Some(StopReason::Breakpoint(_)) => palette.amber,
+        Some(StopReason::Breakpoint(_) | StopReason::Machine { .. }) => palette.amber,
         _ if model.snapshot.returned.is_some() => palette.green,
         _ => palette.dim,
     }
@@ -163,7 +163,7 @@ fn stop_style(model: &Debugger, palette: Palette) -> Style {
 fn is_notable_stop(model: &Debugger) -> bool {
     matches!(
         model.snapshot.stop,
-        Some(StopReason::Breakpoint(_) | StopReason::Failure { .. })
+        Some(StopReason::Breakpoint(_) | StopReason::Failure { .. } | StopReason::Machine { .. })
     ) || model.snapshot.returned.is_some()
 }
 

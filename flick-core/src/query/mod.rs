@@ -90,7 +90,7 @@ pub(crate) enum Kind {
 
 /// 128 bits of a hash of the bytes that stand for a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Fingerprint([u8; 16]);
+pub struct Fingerprint(pub(crate) [u8; 16]);
 
 impl Fingerprint {
     pub(crate) fn of(bytes: &[u8]) -> Self {

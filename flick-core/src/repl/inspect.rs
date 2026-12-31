@@ -344,7 +344,10 @@ impl Session {
             .is_some_and(|iface| is_non_effect_service(iface, short))
     }
 
-    pub(super) fn resolve_module_name(&self, name: &str) -> String {
+    /// The id of the module `name` means in the session: an alias, a module a
+    /// phrase declared, or a path as an import writes it.
+    #[must_use]
+    pub fn resolve_module_name(&self, name: &str) -> String {
         let (head, rest) = name.split_once('.').unwrap_or((name, ""));
         for (module, alias) in &self.scope.modules {
             if alias.as_deref() == Some(head) {

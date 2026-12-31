@@ -458,11 +458,14 @@ event, `Open.Dirty+Close`: it stays when the block is laid out anew, and changes
 with either name.
 
 A guard may call a function of the project, and the description holds what the
-function computes. Some code has no description: a recursive function, a
-function of a class such as `show`, a foreign one, and those of the library
-built on them, as `List.any`. The machine runs the same. A tool then reports
-that rule as unknown, never as correct. The digest is absent when the code
-calls a foreign function.
+function computes, with the calls of services and the errors that a `try` in it
+answers. Functions such as `List.any` are read where the list has a known length,
+of up to about 30 items, and where the function they are given neither calls a
+service nor fails. Some code has no description: a function of a class such as `show`, a
+foreign one and those of the library built on it, as `String.length`, and a
+function that calls itself with nothing known that changes from call to call.
+The machine runs the same. A tool then reports that rule as unknown, never as
+correct. The digest is absent when the code calls such a foreign function.
 
 The [interface](../iface/) of a package carries the graph and the digest. A
 state inside another, a command, a completion or a reason that the module does

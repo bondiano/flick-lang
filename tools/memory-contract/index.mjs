@@ -245,13 +245,20 @@ function vm(profile, app, ...expected) {
     const path = join(dir, `${name}-${profile}.json`);
     const args = ["run", "--vm-tier", tier, "--stats-json", path];
     if (native) args.push("--native", native);
-    const [actual, timing] = hostRun(join(bin, "flick-vm"), [...args, image]);
+    const log = join(dir, `${name}-${profile}-memory.json`);
+    const [actual, timing] = hostRun(join(bin, "flick-vm"), [...args, image], { env: { ...env, FLICK_MEMORY: log } });
     const stats = parseVmStats(name, readFileSync(path, "utf8"));
+    const memory = JSON.parse(readFileSync(log, "utf8"));
+    assert.equal(memory.artifact, digest(image), "the log is about another file");
+    assert.equal(memory.allocations, stats.allocations);
+    assert.equal("registers" in memory.unmeasured, tier === "reference");
+    assert.equal("native code" in memory.unmeasured, native === "on");
     assert.equal(stats.tier, tier);
     assert.equal(stats.native, native === "on");
     record(profile, name, image, actual, {
       ...timing, allocationRequests: stats.allocations, frees: stats.frees,
       nativeCalls: stats.native_calls, regionCalls: stats.region_calls,
+      storage: memory.peaks, allocatorPeakBytes: memory.allocator,
     }, ...expected);
   }
 }

@@ -99,6 +99,8 @@ pub trait SchedulerHost {
         fid: usize,
     ) -> Result<(), Error>;
     fn s_on_pending_host_cb(&mut self, fid: usize) -> Result<(), Error>;
+    /// Tells an attached debugger that `fid` runs no more.
+    fn s_debug_fiber_ended(&mut self, fid: usize);
     fn s_spawn_supervisor_fiber(
         &mut self,
         owner: usize,

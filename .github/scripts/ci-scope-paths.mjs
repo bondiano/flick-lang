@@ -54,6 +54,7 @@ export const CORE_FEATURE_CRATES = new Set([
 ]);
 
 export const VM_FEATURE_CRATES = new Set([
+  "flick-vm-alloc",
   "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-stdlib",
@@ -82,6 +83,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   "CHANGELOG-0.3.md",
   "CHANGELOG-0.4.md",
   "CHANGELOG-0.5.md",
+  "CHANGELOG-0.6-build.md",
   "CHANGELOG-0.6-vm.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
@@ -160,6 +162,7 @@ const PLUGIN_EXTRA_CRATES = new Set([
 
 const MEMORY_CRATES = new Set([
   "flick-ir",
+  "flick-vm-alloc",
   "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-engine",

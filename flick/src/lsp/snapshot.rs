@@ -1,6 +1,7 @@
 //! What the server knows of a file: the analysis of its project, or of the
 //! built-in module it is, over the documents open in the editor.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -55,6 +56,20 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
 /// Files read from the open buffers first.
 pub(crate) struct Overlay<'a> {
     docs: HashMap<PathBuf, (&'a Path, &'a str)>,
+    /// The canonical paths of the files a run read, which it then displays.
+    canonical: RefCell<HashMap<PathBuf, PathBuf>>,
+}
+
+impl Overlay<'_> {
+    /// The open buffer of the file at `path`, however the path is written.
+    fn doc(&self, path: &Path) -> Option<&(&Path, &str)> {
+        self.docs.get(path).or_else(|| {
+            let mut known = self.canonical.borrow_mut();
+            let path = known.entry(path.to_owned());
+            self.docs
+                .get(path.or_insert_with_key(|path| canonical(path)))
+        })
+    }
 }
 
 pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
@@ -63,25 +78,20 @@ pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
             .iter()
             .map(|(path, text)| (canonical(path), (path.as_path(), text.as_str())))
             .collect(),
+        canonical: RefCell::default(),
     }
 }
 
 impl Host for Overlay<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        match self
-            .docs
-            .get(path)
-            .or_else(|| self.docs.get(&canonical(path)))
-        {
+        match self.doc(path) {
             Some((_, text)) => Ok(text.as_bytes().to_vec()),
             None => fs::read(path),
         }
     }
 
     fn display(&self, path: &Path) -> String {
-        self.docs
-            .get(path)
-            .or_else(|| self.docs.get(&canonical(path)))
+        self.doc(path)
             .map_or(path, |(original, _)| *original)
             .display()
             .to_string()

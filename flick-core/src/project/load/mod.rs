@@ -3,6 +3,7 @@
 //! mapping, name collisions and import cycles, then resolves each module
 //! against the interfaces of its imports.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 #[cfg(feature = "contracts")]
@@ -123,6 +124,8 @@ struct Loader<'a> {
     modules: Vec<Loaded>,
     /// The files that modules are from.
     paths: HashSet<PathBuf>,
+    /// The files an import was looked for in, and whether they are there.
+    files: RefCell<HashMap<PathBuf, bool>>,
     by_name: BTreeMap<String, usize>,
     /// The built-in modules a run reads, by name.
     from_packages: BTreeMap<String, Shared>,
@@ -293,6 +296,7 @@ fn run_in(
         packages,
         modules: Vec::new(),
         paths: HashSet::new(),
+        files: RefCell::default(),
         by_name: BTreeMap::new(),
         from_packages: target_override.map_or_default(|o| {
             (o.external_interfaces.iter())

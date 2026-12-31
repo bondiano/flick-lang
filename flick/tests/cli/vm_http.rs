@@ -34,9 +34,17 @@ pub fn ask(address: &str, method: &str, path: &str, headers: &str, body: &str) -
     )
     .expect("send");
     let mut raw = Vec::new();
-    // A peer may reset the socket after its reply; what arrived counts.
-    let _ = stream.read_to_end(&mut raw);
+    let read = stream.read_to_end(&mut raw);
     let raw = String::from_utf8_lossy(&raw).into_owned();
+    // A peer may reset the socket after its reply; what arrived counts.
+    if let Err(error) = read
+        && !matches!(
+            error.kind(),
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+        )
+    {
+        panic!("{address} does not close the connection: {error}, after {raw:?}");
+    }
     let (head, rest) = raw
         .split_once("\r\n\r\n")
         .unwrap_or_else(|| panic!("{raw:?}"));

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::tree::{Kinds, Tree, kinds};
+use super::tree::{Kinds, Tree};
 use crate::query::Fingerprint;
 use crate::resolve::ModuleSyntax;
 use crate::source::FileId;
@@ -91,7 +91,7 @@ impl Outlines {
         syntax.place_in(FileId::default());
         let outline = Outline {
             idle: 0,
-            kinds: kinds(&tree.tree),
+            kinds: tree.kinds(),
             syntax,
         };
         self.of.insert(Fingerprint::of(text.as_bytes()), outline);

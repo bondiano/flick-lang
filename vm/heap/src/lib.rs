@@ -92,6 +92,16 @@ impl HeapWords {
         }
     }
 
+    /// The bytes the buffer has from the system: not those of a reservation
+    /// that no word has reached.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        match &self.repr {
+            Repr::Moving(words) => words.capacity() * WORD,
+            Repr::Pinned { words, .. } => words.committed(),
+        }
+    }
+
     /// Resizes to `new_len` words, filling new ones with `value`, as
     /// [`Vec::resize`] does. A pinned buffer that would outgrow its
     /// reservation, or whose pages cannot be committed, moves back into a
