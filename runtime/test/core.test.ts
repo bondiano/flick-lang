@@ -169,8 +169,12 @@ test("core has every runtime helper compiled code calls", async () => {
   const code = codegen(false);
   const helpers = [...code.matchAll(/rt\("(\w+)"\)/g)].map((m) => m[1] ?? "");
   assert.ok(helpers.length > 10);
-  for (const helper of helpers) assert.ok(core.has(helper), `\`$rt.${helper}\``);
   const kernel = await exportsOf("../src/rt/index.ts");
+  // The helpers of a foreign call are in both runtimes, not in the shared `core`:
+  // the Effect package has its own `bytes.ts` and re-exports `host_loan.ts`.
+  const adapter = read("packages/effect-ts/src/bytes.ts") + read("runtime/src/core/host_loan.ts");
+  const inBoth = (helper: string): boolean => kernel.has(helper) && adapter.includes(`export const ${helper} =`);
+  for (const helper of helpers) assert.ok(core.has(helper) || inBoth(helper), `\`$rt.${helper}\``);
   for (const [, helper] of codegen(true).matchAll(/rt\("(\w+)"\)/g)) assert.ok(helper && kernel.has(helper), `kernel \`$rt.${helper}\``);
   for (const [, helper] of `${code}\n${codegen(true)}`.matchAll(/rt_only\("(\w+)"\)/g)) assert.ok(helper && kernel.has(helper), `rt_only \`$rt.${helper}\``);
   const { Effect } = await import("../src/core/index.ts");

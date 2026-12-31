@@ -23,6 +23,7 @@ module Model exposing (
   problem_at,
   problems,
   question,
+  ran,
   reading,
   search,
   stale,
@@ -33,7 +34,7 @@ module Model exposing (
 import Chart exposing (Arrow, Card, Chart, Label, Reading, Row)
 import Graph exposing (Drawing, Place, Range, Reply, Rule, Target(..))
 import Layout exposing (Box)
-import Run
+import Review
 import Sim exposing (Sim)
 
 type Picked = Nobody | InState String | AtRule String
@@ -213,12 +214,28 @@ let aim picked m =
   | Some { channel = "event"; input } when m.sim.on -> lead (Sim.aim None input) m
   | _ -> m
 
+/// The answer about a run. A file may be about another machine than the one
+/// that the reader has chosen.
+ran : Int -> Result String Review.Reply -> Model -> Model
+let ran number reply m =
+  let next = lead (Sim.answer number reply) m
+  let named = Option.map .machine next.sim.review
+  let other =
+    named
+    |> Option.bind (fun of ->
+      List.find (fun one -> one.module_name == of.module_name && one.name == of.name) m.machines
+    )
+  match other with
+  | Some one when key one != m.chosen ->
+    redraw { ...next; chosen = key one; picked = Nobody; folded = []; sim = Sim.alone next.sim }
+  | _ -> next
+
 /// What the compiler is asked to run, while the reader leads a machine.
 question : Model -> Option String
 let question m =
   match drawing m with
   | Some one when m.sim.on && Option.is_some one.graph ->
-    Some (Run.question one.module_name one.name (Sim.choices m.sim))
+    Some (Review.question { module_name = one.module_name; name = one.name } (Sim.asked m.sim))
   | _ -> None
 
 /// Picks a state or a rule, and opens the states around it.

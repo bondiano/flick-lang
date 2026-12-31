@@ -589,7 +589,7 @@ next** stop at a refusal, a fault, a terminal state or the picked rule.
 
 After an edit the same inputs are given to the machine as it is now. If one of
 them no longer fits, the run ends before it and the panel says so. A run has at
-most 500 inputs, and fewer when the state grows to megabytes.
+most 5000 inputs, and fewer when the state grows to megabytes.
 
 A type that hides its constructors cannot be filled in, and `_` stands for its
 values. A machine that the file imports runs only if its block has `publish
@@ -600,6 +600,47 @@ model` and its module exposes every name that the chart shows.
 what it should do: correct the expectations before you keep it. The module of
 the spec has to import the constructors inside the inputs, and `Machine` if the
 run has a fault.
+
+### Going through a result or a recorded run
+
+**Open a result or a trace…** in the same panel reads what
+`flick spec verify --json` or `flick spec trace --json`
+[wrote](../machine-spec/#keeping-what-was-found), or the
+[record of a run](../machine-spec/#comparing-a-recorded-run) itself. The file
+stays on your computer, and the program that ran is not needed. The machine in
+the editor gets the inputs of the file, and the panel shows:
+
+- what the file claims, with the bounds of a search and all that it takes as
+  given;
+- whether that is so of this program. Either it was checked again here, or only
+  the file says so, or the machine, the system or the condition is another one
+  now;
+- the first step where the machine does something else than the file says. The
+  history marks such steps with `≠`, and the panel opens at the first one;
+- for each step the input, the answer, the state, the commands and the names of
+  their attempts as the file has them, beside those of the machine now.
+
+A record that has a gap, no end or values left out is never called whole, and
+the panel names the line where the check ends. After a gap nobody knows the
+state, so the machine is not led further, and only the file tells of the rest. A
+record that is too long for a run in the panel, or whose states are too large
+for it, is compared up to there, while `flick spec trace` checks all of it.
+`flick spec replay` does the same for a result whose states are too large.
+
+The file has to be about a machine of the file in the editor or of a module that
+it imports. A value of a type that hides its constructors is compared like any
+other, and the machine still shows `_` for it.
+
+A counterexample to a `temporal` condition says which steps repeat, or that
+nothing more happens, and why each `fairness` clause is kept. If a spec is about
+[a system](../machine-spec/#a-machine-among-others), **Runs on** gives the same
+inputs to another one with the same actions. The run that breaks a faulty client
+then shows where the right one goes another way.
+
+An event that you send starts a run by hand from that step, and the file stays
+beside it. The playground has no module for a `spec`, so it checks a recorded
+run again, but not a result of `verify`: open that in
+[an editor](../editor/#statechart).
 
 ## Not in the block
 

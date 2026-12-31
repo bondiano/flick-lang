@@ -6,7 +6,7 @@ use std::mem;
 
 use flick_spec::{Channel, Decision, Path, Place, Reader, Term, Unsupported};
 
-use crate::awaited::Awaited;
+use crate::awaited::{Awaited, Here};
 use crate::explored::Explored;
 use crate::inside::Inner;
 use crate::spec::{Expected, Scenario, Step};
@@ -177,10 +177,10 @@ impl Runner<'_, '_, '_> {
         self.state = state;
         let before = mem::replace(&mut self.shown, shown);
         if let (Explored::Machine(machine), Answer::Accepted(_)) = (self.model, &answer) {
+            let mut here = Here::new(machine, &self.state, &self.shown);
             for (name, handle) in &mut self.handles {
-                let now = (&self.state, &self.shown);
                 let own = command == Some(name);
-                (handle.outcomes).after(machine, now, &self.commands, own);
+                (handle.outcomes).after(&mut here, &self.commands, own);
             }
         }
         self.keep(channel, input, command, before, (&answer, inside));
@@ -277,7 +277,8 @@ impl Runner<'_, '_, '_> {
                 return Err(Verdict::Unsupported(undecided(command, at)));
             };
             let command = con.name.clone();
-            let outcomes = Awaited::new(machine, &self.state, &self.shown, command);
+            let mut here = Here::new(machine, &self.state, &self.shown);
+            let outcomes = Awaited::new(&mut here, command);
             let handle = Handle { outcomes, asked };
             self.handles.insert(name.clone(), handle);
         }

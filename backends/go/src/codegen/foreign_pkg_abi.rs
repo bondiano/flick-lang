@@ -240,6 +240,24 @@ impl GoAbiType {
     }
 }
 
+/// `ty` without the aliases at its head.
+pub(super) fn unaliased(decls: &TypeDecls, ty: &IrType) -> IrType {
+    let mut ty = ty.clone();
+    for _ in 0..MAX_DEPTH {
+        let IrType::Named { module, name, args } = &ty else {
+            break;
+        };
+        let Some(decl) = decls.get(&(module, name)).map(|info| info.decl) else {
+            break;
+        };
+        let Some(alias) = &decl.alias else {
+            break;
+        };
+        ty = subst_params(alias, &decl.params, args);
+    }
+    ty
+}
+
 fn subst_params(ty: &IrType, params: &[String], args: &[TypeRef]) -> IrType {
     if params.is_empty() || args.is_empty() {
         return ty.clone();

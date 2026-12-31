@@ -1,0 +1,26 @@
+// A foreign function whose row is `mut u` alone borrows the elements of a
+// loan: the host reads or writes them in place until the call returns.
+module App.Main exposing (..)
+
+import Buffer exposing (RangeError)
+import Buffer.Range exposing (Range, Writer)
+import BufferPool exposing (Slot)
+import UInt8
+
+checksum : Range u UInt8 ->{mut u} Int
+foreign checksum from "./host.mjs" "checksum"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// Two ranges of one loan, beside ordinary data and a pure callback.
+mix : Range u UInt8 -> Writer u UInt8 -> String -> (Int -> Int)^c ->{mut u} Bool
+foreign mix from "./host.mjs" "mix"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+sum_part : Slot u n UInt8 ->{mut u} Result RangeError Int
+let sum_part slot = BufferPool.lend slot 1 2 checksum
+
+twice : Slot u n UInt8 ->{mut u} Result RangeError Bool
+let twice slot =
+  BufferPool.lend_writer slot 0 4 (fun out -> mix (Buffer.Range.view out) out "x" (+ 1))

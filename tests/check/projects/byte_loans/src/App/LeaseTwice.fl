@@ -1,0 +1,27 @@
+// One slot reaches a foreign function through one parameter only.
+module App.LeaseTwice exposing (..)
+
+import BufferPool exposing (Lease)
+import UInt8
+
+both : Lease t m n UInt8 -> Lease t m n UInt8 ->{IO} Int
+foreign both from "./host.mjs" "both"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+give : Lease t m n UInt8 -> Lease t m n UInt8 ->{IO} Int
+foreign give from "./host.mjs" "give"
+  owned 0
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+twice : Lease t m n UInt8 ->{IO, State} Int
+let twice lease =
+  let n = both lease lease
+  //                 ^^^^^ FLICK-T119 is lent to a foreign call
+  BufferPool.release lease
+  n
+
+given : Lease t m n UInt8 ->{IO} Int
+let given lease = give lease lease
+//                           ^^^^^ FLICK-T106 was already moved

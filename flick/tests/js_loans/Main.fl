@@ -1,0 +1,334 @@
+module App.Main exposing (main)
+
+import Arena
+import Buffer exposing (RangeError, Size)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Lease, Slot)
+import Bytes exposing (Bytes)
+import Effect
+import Host
+import Js.Buffer exposing (BufferError(..))
+import JsError
+import List
+import Option
+import Platform
+import Result
+import UInt8
+
+type error LoadFailed = LoadFailed JsError.JsError
+
+describe : Range u UInt8 ->{mut u} String
+foreign describe from "./host.mjs" "describe"
+  retention call
+  reviewed "host@1.0.0"
+
+fill : Writer u UInt8 -> Int ->{mut u} Unit
+foreign fill from "./host.mjs" "fill"
+  retention call
+  reviewed "host@1.0.0"
+
+move : Writer u UInt8 -> Range u UInt8 ->{mut u} Int
+foreign move from "./host.mjs" "move"
+  retention call
+  reviewed "host@1.0.0"
+
+same : Range u UInt8 ->{mut u} Bool
+foreign same from "./host.mjs" "same"
+  retention call
+  reviewed "host@1.0.0"
+
+load_failed : JsValue -> LoadFailed
+let load_failed why = LoadFailed (JsError.from_js why)
+
+load : Js.Buffer.Buffer -> Int -> Bool ->{IO; LoadFailed} Int
+foreign load from "./host.mjs" "load"
+  retention call
+  catch load_failed
+  reviewed "host@1.0.0"
+
+each : Range u UInt8 -> (Int -> Int)^c ->{mut u} Int
+foreign each from "./host.mjs" "each"
+  retention call
+  reviewed "host@1.0.0"
+
+steal : Range u UInt8 ->{mut u} Unit
+foreign steal from "./host.mjs" "steal"
+  retention call
+  reviewed "host@1.0.0"
+
+calls : Unit ->{IO} Int
+foreign calls from "./host.mjs" "calledTimes"
+  arity 0
+
+call_kept : Int ->{IO} Int
+foreign call_kept from "./host.mjs" "callKept"
+
+linger : Js.Buffer.Buffer ->{Async} Int
+foreign linger from "./host.mjs" "linger"
+  cancel signal
+  retention call
+  reviewed "host@1.0.0"
+
+lingered_with : Unit ->{IO} String
+foreign lingered_with from "./host.mjs" "lingeredWith"
+  arity 0
+
+host_memory : String ->{IO} JsValue
+foreign host_memory from "./host.mjs" "hostMemory"
+
+aliased : Unit ->{IO} JsValue
+foreign aliased from "./host.mjs" "aliased"
+  arity 0
+
+alias_length : Unit ->{IO} Int
+foreign alias_length from "./host.mjs" "aliasLength"
+  arity 0
+
+host_port : String ->{IO} JsValue
+foreign host_port from "./host.mjs" "port"
+
+arrived : Unit ->{IO} String
+foreign arrived from "./host.mjs" "arrived"
+  arity 0
+
+close_channel : Unit ->{IO} Unit
+foreign close_channel from "./host.mjs" "closeChannel"
+  arity 0
+
+start_worker : Unit ->{IO} JsValue
+foreign start_worker from "./host.mjs" "startWorker"
+  arity 0
+
+answer : JsValue ->{Async} JsValue
+foreign answer from "./host.mjs" "answer"
+
+stop_worker : JsValue ->{Async} Unit
+foreign stop_worker from "./host.mjs" "stopWorker"
+
+eight : Size 8
+let eight = Buffer.double (Buffer.double (Buffer.double Buffer.one))
+
+line : String -> String ->{Host.Console} Unit
+let line name value = Platform.stdout_line (name ++ "=" ++ value)
+
+bytes_of : List Int -> Bytes
+let bytes_of list = Result.with_default Bytes.empty (Bytes.from_list list)
+
+// what a loan of the whole slot gives
+all : (forall (v : Region). Range v UInt8 ->{mut v} b)^c -> Slot u n UInt8 ->{mut u} Result RangeError b
+let all body slot = BufferPool.lend slot 0 (BufferPool.capacity slot) body
+
+all_to_write : (forall (v : Region). Writer v UInt8 ->{mut v} b)^c -> Slot u n UInt8 ->{mut u} Result RangeError b
+let all_to_write body slot = BufferPool.lend_writer slot 0 (BufferPool.capacity slot) body
+
+refused : (Eff {IO, State} none String)^c ->{IO, State} String
+let refused work =
+  let before = calls ()
+  let outcome = Effect.catch_defect (fun _ -> "refused") work
+  outcome ++ " after " ++ show (calls () - before)
+
+in_place : Unit ->{IO, State, Host.Console} Unit
+let in_place () =
+  let buffer = Js.Buffer.make 4
+  let before = Js.Buffer.to_bytes buffer
+  ignore (Js.Buffer.borrow buffer (all_to_write (fill _ 7) _))
+  let shown = show (Js.Buffer.borrow buffer (all describe _))
+  line "filled" (shown ++ ", before " ++ show (Bytes.to_list before))
+  ignore (Js.Buffer.borrow buffer (all same _))
+  line "same" (show (Js.Buffer.borrow buffer (all same _)))
+  let empty = Js.Buffer.make 0
+  line "empty" (show (Js.Buffer.borrow empty (all describe _)))
+  // what the host wrote before it failed stays, and the buffer is still ours
+  let failed =
+    try show (load buffer 9 true) with
+    | LoadFailed (JsError.JsError { message }) -> message
+  line "failed" (failed ++ " " ++ show (Bytes.to_list (Js.Buffer.to_bytes buffer)))
+
+// a host that would reach more than the range is not called
+part : Unit ->{IO, State} String
+let part () =
+  refused (task {
+    let buffer = Js.Buffer.of_bytes (bytes_of [1, 2, 3, 4])
+    show (Js.Buffer.borrow buffer (BufferPool.lend _ 1 2 describe))
+  })
+
+local_part : Unit ->{IO, State} String
+let local_part () =
+  refused (task {
+    mut {
+      match LocalBuffer.make eight 3 7 with
+      | None -> "none"
+      | Some b -> show (LocalBuffer.lend b 0 3 describe)
+    }
+  })
+
+local_copy : Unit -> String
+let local_copy () = mut {
+  match LocalBuffer.make eight 3 7 with
+  | None -> "none"
+  | Some b ->
+    ignore (LocalBuffer.set b 1 9)
+    match LocalBuffer.lend b 1 2 Js.Buffer.copy_range with
+    | Ok bytes -> show (Bytes.to_list bytes)
+    | Err _ -> "none"
+}
+
+overlap : Unit ->{IO, State} String
+let overlap () =
+  refused (task {
+    let buffer = Js.Buffer.make 4
+    show (Js.Buffer.borrow buffer (all_to_write (fun w -> move w (Range.view w)) _))
+  })
+
+stolen : Unit ->{IO, State} String
+let stolen () =
+  refused (task {
+    let buffer = Js.Buffer.make 4
+    show (Js.Buffer.borrow buffer (all steal _))
+  })
+
+// a callback the host keeps has what it closed over, and no byte
+callback : Unit ->{IO, State} String
+let callback () =
+  let buffer = Js.Buffer.of_bytes (bytes_of [1, 2, 3, 4])
+  let total = Js.Buffer.borrow buffer (all with_callback _)
+  show total ++ ", then " ++ show (call_kept 100)
+
+with_callback : Range u UInt8 ->{mut u} Int
+let with_callback range = each range (+ Range.length range)
+
+with_slot :
+  (forall (t : Region). Lease t Buffer.Managed 8 UInt8 ->{IO, State} String) ->{IO, State}
+  String
+let with_slot body = scope {
+  match (Arena.allocator Arena.managed_memory, Arena.budget 256) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Err _ -> "no arena"
+    | Ok arena ->
+      match BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = eight } 2 5 with
+      | Err _ -> "no pool"
+      | Ok pool ->
+        match BufferPool.acquire pool with
+        | Err _ -> "no slot"
+        | Ok lease -> body lease
+  | _ -> "no budget"
+}
+
+// a slot of a pool shares its memory with the others
+pool_part : Unit ->{IO, State} String
+let pool_part () =
+  refused (task {
+    with_slot (fun lease ->
+      let seen = show (BufferPool.borrow lease (all describe _))
+      BufferPool.release lease
+      seen
+    )
+  })
+
+// a copy goes to the host and back; until then neither sees a write of the other
+pool_copy : Unit ->{IO, State} String
+let pool_copy () =
+  with_slot (fun lease ->
+    let buffer = Js.Buffer.make 3
+    let out = Js.Buffer.copy_from buffer lease 2
+    BufferPool.borrow lease (BufferPool.fill 6 _)
+    ignore (Js.Buffer.borrow buffer (all_to_write (fill _ 7) _))
+    let copy = show (Bytes.to_list (Js.Buffer.to_bytes buffer))
+    let slot = show (BufferPool.borrow lease BufferPool.copy_out)
+    let far = Js.Buffer.copy_to buffer lease 6
+    let back = Js.Buffer.copy_to buffer lease 5
+    let after = show (BufferPool.borrow lease BufferPool.copy_out)
+    BufferPool.release lease
+    show out ++ " " ++ copy ++ " " ++ slot ++ ", back " ++ show (far, back) ++ " " ++ after
+  )
+
+shown : Js.Buffer.Buffer ->{State} String
+let shown buffer = show (Bytes.to_list (Js.Buffer.to_bytes buffer))
+
+adopted : String ->{IO, State} String
+let adopted what =
+  try shown (Js.Buffer.adopt (host_memory what)) with
+  | BufferError why -> why
+
+// after a change of the owner the host's own array reaches no byte
+alias : Unit ->{IO, State} String
+let alias () =
+  let taken =
+    try shown (Js.Buffer.adopt (aliased ())) with
+    | BufferError why -> why
+  taken ++ " and " ++ show (alias_length ()) ++ " bytes left"
+
+handed : String ->{IO, State} String
+let handed what =
+  match Js.Buffer.transfer (host_port what) (Js.Buffer.of_bytes (bytes_of [1, 2, 3])) with
+  | Ok () -> "gone, " ++ arrived ()
+  | Err (BufferError why, buffer) -> why ++ ", kept " ++ shown buffer
+
+// a clone is a copy that goes instead of the owner
+cloned : Unit ->{IO, State} String
+let cloned () =
+  let buffer = Js.Buffer.of_bytes (bytes_of [1, 2, 3])
+  let sent = Js.Buffer.transfer (host_port "open") (Js.Buffer.copy buffer)
+  ignore (Js.Buffer.borrow buffer (all_to_write (fill _ 9) _))
+  match sent with
+  | Ok () -> arrived () ++ ", here " ++ shown buffer
+  | Err _ -> "refused"
+
+// the memory goes to a worker and comes back changed, twice
+worked : Int -> JsValue -> Js.Buffer.Buffer ->{IO, State, Async} String
+let worked times worker buffer =
+  if times == 0 then
+    shown buffer
+  else
+    match Js.Buffer.transfer worker buffer with
+    | Err (BufferError why, _) -> why
+    | Ok () ->
+      let given =
+        try Ok (Js.Buffer.adopt (answer worker)) with
+        | BufferError why -> Err why
+      match given with
+      | Ok back -> worked (times - 1) worker back
+      | Err why -> why
+
+// a host that goes on after the wait has ended keeps the memory to itself
+late : Unit ->{IO, State, Async, Host.Clock} String
+let late () =
+  let waited = scope {
+    timeout_option 40.0 (task {
+      let buffer = Js.Buffer.make 2
+      show (linger buffer)
+    })
+  }
+  Option.with_default "timed out" waited ++ ", then " ++ lingered_with ()
+
+main : Unit ->{IO, State, Async, Host.Console, Host.Clock} Unit
+let main () =
+  in_place ()
+  line "part" (part ())
+  line "local" (local_part () ++ ", copied " ++ local_copy ())
+  line "overlap" (overlap ())
+  line "stolen" (stolen ())
+  line "callback" (callback ())
+  line "pool" (pool_part () ++ ", copied " ++ pool_copy ())
+  for what <- ["buffer", "view", "data view", "resizable", "part", "shared", "wasm", "detached", "text"] do
+    line what (adopted what)
+  // the pool of Node has a size of its own
+  line "pooled" (show (String.starts_with "TypeError: the view has 3 of the " (adopted "pooled")))
+  line "alias" (alias ())
+  for what <- ["open", "none", "refuses", "closed"] do
+    line what (handed what)
+  line "cloned" (cloned ())
+  let worker = start_worker ()
+  line "worked" (worked 2 worker (Js.Buffer.of_bytes (bytes_of [1, 2, 3])))
+  stop_worker worker
+  line "stopped" (handed_to worker)
+  line "late" (late ())
+  close_channel ()
+
+handed_to : JsValue ->{IO, State} String
+let handed_to worker =
+  match Js.Buffer.transfer worker (Js.Buffer.make 1) with
+  | Ok () -> "gone"
+  | Err (BufferError why, _) -> why
