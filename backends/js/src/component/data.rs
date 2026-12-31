@@ -198,11 +198,11 @@ impl Data {
     }
 
     pub fn check(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
-        flick_backend::check_storage(
-            request,
-            &self.program,
-            &flick_ir::PRIVATE_STORAGE_CAPABILITIES,
-        )?;
+        let supported: Vec<_> = flick_ir::PRIVATE_STORAGE_CAPABILITIES
+            .into_iter()
+            .chain([flick_ir::STORAGE_REUSE_CAPABILITY])
+            .collect();
+        flick_backend::check_storage(request, &self.program, &supported)?;
         if request.sources.len() != self.program.files.len()
             || self.sources.len() != request.sources.len()
         {
