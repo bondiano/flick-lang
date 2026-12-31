@@ -1075,7 +1075,7 @@ impl<'c> Checker<'c> {
             );
         }
         if inferred && let Some(stage) = stages.last_mut() {
-            stage.1 = Self::stage_effects(&inner);
+            stage.1 = self.stage_effects(&inner);
             if inner.runtime
                 && !inner.direct_runtime
                 && !inner.runtime_call_ranges.is_empty()

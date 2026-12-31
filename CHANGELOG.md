@@ -199,8 +199,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
   written.
 - A function of a `mut` block that writes the block's state and fails now says
-  so: its caller has to handle the error, or it is `FLICK-E002`. Before, the
-  error was lost, and a pure function could fail while the program ran.
+  so: its caller has to handle the error, or it is `FLICK-E002`. The same holds
+  for an error that a `try`, `catch`, `scope` or `provide` in the function
+  leaves. Before, the error was lost, and a pure function could fail while the
+  program ran.
 - A function with `mut s` in its type may now `provide` a service by a record,
   as in `provide Count impl { … }`, whose operations write that state.
 - In a runtime function, a `mut` block inside another may pass the state of

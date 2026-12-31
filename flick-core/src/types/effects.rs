@@ -247,10 +247,10 @@ impl Checker<'_> {
     }
 
     /// The rows an inferred stage ended up with, if it ran a runtime call.
-    pub fn stage_effects(stage: &Stage) -> Option<Box<Effects>> {
+    pub fn stage_effects(&self, stage: &Stage) -> Option<Box<Effects>> {
         if let Some(region) = &stage.storage.required {
             let local = Effects::local((**region).clone());
-            if !stage.storage.raises {
+            if !self.may_fail(&stage.errors) {
                 return Some(Box::new(local));
             }
             return Some(Box::new(Effects::new(local.services, stage.errors.clone())));
@@ -329,7 +329,6 @@ impl Checker<'_> {
             } else {
                 self.cx.stage.storage.at_once = true;
             }
-            self.cx.stage.storage.raises |= self.may_fail(errors);
             let site = self.cx.stage.site;
             let error_site = self.cx.stage.error_site.unwrap_or(site);
             let bound_errors = self.cx.stage.errors.clone();
@@ -393,20 +392,25 @@ impl Checker<'_> {
         self.record_call(effects, call_range);
     }
 
-    /// Whether a row of errors has a member, known or not yet.
+    /// Whether `errors`, the row of a stage, takes an error, known or not
+    /// yet: of a call, a raise, or what a construct inside the stage leaves.
     fn may_fail(&self, errors: &Type) -> bool {
         let row = self.store.normalize(errors);
-        !(row.entries.is_empty() && row.tails.is_empty())
+        !row.entries.is_empty()
+            || row.tails.iter().any(|tail| {
+                (self.cx.subrows.iter().filter(|c| c.errors))
+                    .any(|c| self.store.normalize(&c.declared).tails.contains(tail))
+            })
     }
 
     /// The errors a local step may fail with join the stage's, which a
     /// `try` or the stage's own row must take. Failing runs on the runtime.
     pub(super) fn local_errors(&mut self, errors: &Type, span: Span) {
-        if !self.may_fail(errors) {
+        let norm = self.store.normalize(errors);
+        if norm.entries.is_empty() && norm.tails.is_empty() {
             return;
         }
         self.cx.stage.storage.at_once = true;
-        self.cx.stage.storage.raises = true;
         let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
         let bound = self.cx.stage.errors.clone();
         self.sub_row(errors, &bound, site, span, true);
