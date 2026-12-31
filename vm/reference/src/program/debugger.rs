@@ -86,6 +86,10 @@ impl DebugHost for Machine<'_, '_> {
     fn debug_heap(&self) -> &Heap {
         self.heap
     }
+
+    fn debug_fiber(&self) -> usize {
+        self.active_fiber
+    }
 }
 
 impl Machine<'_, '_> {
@@ -110,26 +114,46 @@ impl Machine<'_, '_> {
                 program.op_spans.get(&(frame.block.code, index)).copied()
             });
             let function = program.debug.functions.get(&frame.block.code);
+            let returned = match block.map(|block| &block.exit) {
+                Some(Exit::Return(local)) if instruction.is_none() => {
+                    frame.locals.peek(*local).ok()
+                }
+                _ => None,
+            };
             let site = Site {
                 code: frame.block.code,
                 helper: program.debug.is_helper(frame.block.code),
                 prologue: function.and_then(|function| function.span),
                 entry: frame.block.is_root() && frame.at == 0,
+                returning: returned.is_some(),
                 span,
+                fiber: this.active_fiber,
                 depth: this.frames.len(),
                 operation,
             };
-            if instruction.is_none()
-                && run.wants_return()
-                && let Some(Exit::Return(local)) = block.map(|block| &block.exit)
-                && let Ok(value) = frame.locals.peek(*local)
+            if run.wants_return()
+                && let Some(value) = returned
             {
                 run.set_returned(render_value(this.heap, value).ok());
             }
+            let read = |value| {
+                let parameter = |at: usize| {
+                    let params = &program.functions.get(&frame.block.code)?.params;
+                    frame.locals.peek(*params.get(at)?).ok()
+                };
+                let value = match value {
+                    FrameValue::Capture(index) => this.heap.field(parameter(0)?, index).ok()?,
+                    FrameValue::Argument => parameter(1)?,
+                    FrameValue::Returned => returned?,
+                };
+                view_value(this.heap, value).ok()
+            };
             let frames = &this.frames;
-            run.before(&site, |depth| {
-                program.debug.is_helper(frames[depth].block.code)
-            })
+            run.before(
+                &site,
+                |depth| program.debug.is_helper(frames[depth].block.code),
+                read,
+            )
         })
     }
 

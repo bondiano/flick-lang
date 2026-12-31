@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use flick_vm_core::Error;
-use flick_vm_core::debug::{DebugRun, Site};
+use flick_vm_core::debug::{DebugRun, FrameValue, Site};
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::{PluginCallOutcome, PluginValue};
@@ -28,7 +28,7 @@ use super::machine::Machine;
 #[cfg(feature = "vm-plugins")]
 use super::machine::ParkReason;
 use super::opcode::Instr;
-use super::stepper_debug::value_preview;
+use super::stepper_debug::{reg_view, value_preview};
 
 impl SandboxHost for Machine<'_, '_> {
     type Id = FlatId;
@@ -119,6 +119,10 @@ impl DebugHost for Machine<'_, '_> {
 
     fn debug_heap(&self) -> &FlatHeap {
         self.heap
+    }
+
+    fn debug_fiber(&self) -> usize {
+        self.active_fiber
     }
 }
 
@@ -242,33 +246,54 @@ impl Machine<'_, '_> {
                     .map(|op| (op.effect.as_str(), op.op.as_str())),
                 _ => None,
             };
+            // `Some(None)` returns the unit value.
+            let returned = match function.instructions.get(pc) {
+                Some(Instr::Return { value }) => Some(Some(*value)),
+                Some(Instr::ReturnUnit) => Some(None),
+                _ => None,
+            };
             let site = Site {
                 code: this.image.ir_codes[code],
                 helper: function.debug.helper,
                 entry: pc == 0,
+                returning: returned.is_some(),
                 span: function.spans.get(pc).copied().flatten(),
                 prologue: function.debug.prologue,
+                fiber: this.active_fiber,
                 depth: this.frames.len(),
                 operation,
             };
+            let register = |slot: usize| {
+                let reg = this.registers.get(frame.base + slot);
+                reg.filter(|reg| reg.is_occupied()).copied()
+            };
             if run.wants_return() {
-                match function.instructions.get(pc) {
-                    Some(Instr::Return { value }) => {
-                        let reg = this
-                            .registers
-                            .get(frame.base + value)
-                            .filter(|r| r.is_occupied());
-                        run.set_returned(reg.map(|reg| value_preview(this.heap, *reg)));
+                match returned {
+                    Some(Some(slot)) => {
+                        run.set_returned(register(slot).map(|reg| value_preview(this.heap, reg)));
                     }
-                    Some(Instr::ReturnUnit) => run.set_returned(Some("()".to_owned())),
-                    _ => {}
+                    Some(None) => run.set_returned(Some("()".to_owned())),
+                    None => {}
                 }
             }
+            let read = |value| {
+                let reg = match value {
+                    FrameValue::Capture(index) => {
+                        let closure = register(*function.params.first()?)?;
+                        this.heap.closure_captures(closure)?.get(index).copied()?
+                    }
+                    FrameValue::Argument => register(*function.params.get(1)?)?,
+                    FrameValue::Returned => register(returned??)?,
+                };
+                reg_view(this.heap, reg)
+            };
             let image = this.image;
             let frames = &this.frames;
-            run.before(&site, |depth| {
-                image.functions[frames[depth].code].debug.helper
-            })
+            run.before(
+                &site,
+                |depth| image.functions[frames[depth].code].debug.helper,
+                read,
+            )
         })
     }
 

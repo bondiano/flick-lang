@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use flick_core::ir::memory::MemorySpan;
+
 use super::{DebugFrame, DebugSnapshot, DebugValue, StopReason, show_type};
 
 /// Where a frame runs: a source path and a 1-based line.
@@ -45,23 +47,35 @@ pub fn handler_chain(snapshot: &DebugSnapshot) -> Vec<String> {
 }
 
 /// What a stop prints: why and where it stopped, the value `:finish`
-/// returned with `result_ty`, the handlers around it and the frame's values.
-/// `breakpoint` is the REPL's number of the breakpoint it stopped at.
+/// returned with `result_ty`, the handlers around it and the frame's values;
+/// at a step of a machine, that step instead. `breakpoint` is the REPL's
+/// number of the breakpoint it stopped at.
 #[must_use]
 pub fn stop_report(
     stop: &StopReason,
     breakpoint: u32,
     snapshot: &DebugSnapshot,
-    place: Option<&Place>,
+    place: impl Fn(MemorySpan) -> Option<Place>,
     result_ty: Option<&str>,
 ) -> String {
     let top = snapshot.frames.first();
-    let at = top.map_or_else(String::new, |frame| frame_place(frame, place));
+    let at = top.map_or_else(String::new, |frame| {
+        frame_place(frame, frame.span.and_then(&place).as_ref())
+    });
     let mut lines = vec![match stop {
         StopReason::Breakpoint(_) => format!("stopped at breakpoint {breakpoint} in {at}"),
         StopReason::Step => format!("stopped in {at}"),
         StopReason::Failure { defect: false } => format!("stopped on a raised error in {at}"),
         StopReason::Failure { defect: true } => format!("stopped on a defect in {at}"),
+        StopReason::Machine { step, .. } => {
+            let shown = |span: Option<MemorySpan>| {
+                let (path, line) = span.and_then(&place)?;
+                Some(format!("{path}:{line}"))
+            };
+            let [block, rule] = [step.block, step.rule].map(shown);
+            let told = step.describe(block.as_deref(), rule.as_deref());
+            return format!("stopped at breakpoint {breakpoint} {}", told.join("\n"));
+        }
     }];
     // A value is returned only by the step out the stop ends; a breakpoint
     // or failure that stops it first shows none.

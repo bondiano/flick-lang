@@ -7,7 +7,8 @@ use std::sync::Arc;
 use flick_core::ir::memory::{DebugFunctionKind, Name, Program};
 
 use crate::debug::{
-    Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugRun, SourceLines, StepMode, StopReason,
+    Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugRun, Decider, SourceLines, StepMode,
+    StopReason,
 };
 
 use super::step::ActiveEval;
@@ -106,6 +107,12 @@ impl Debugger {
                         effect: effect.clone(),
                         op: op.clone(),
                     },
+                    BreakpointSpec::Machine { module, refused } => Armed::Machine {
+                        id,
+                        module: module.clone(),
+                        decider: Decider::of(program, module).ok()?,
+                        refused: *refused,
+                    },
                 })
             })
             .collect()
@@ -144,8 +151,9 @@ impl VmSession {
     /// Sets a breakpoint every debugged evaluation of this session stops on.
     ///
     /// # Errors
-    /// A function breakpoint names no function of the loaded program, or a
-    /// line breakpoint's file has no code at or after the line.
+    /// A function breakpoint names no function of the loaded program, a line
+    /// breakpoint's file has no code at or after the line, or the loaded
+    /// program has no code that decides the steps of the machine.
     pub fn add_breakpoint(&mut self, spec: BreakpointSpec) -> Result<Breakpoint, String> {
         let program = self.program.program();
         let line = match &spec {
@@ -159,6 +167,10 @@ impl VmSession {
                 Some(self.debugger.resolve_line(program, module, *file, *line)?)
             }
             BreakpointSpec::Operation { .. } => None,
+            BreakpointSpec::Machine { module, .. } => {
+                Decider::of(program, module)?;
+                None
+            }
         };
         self.debugger.next_id += 1;
         let breakpoint = Breakpoint {

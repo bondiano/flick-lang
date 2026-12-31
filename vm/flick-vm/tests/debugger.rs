@@ -1,8 +1,11 @@
 //! The VM debugger core on every tier: line and function breakpoints,
 //! stepping through handlers, typed frames, break-on-failure before
-//! finalizers, and native regions bailing out under a breakpoint.
+//! finalizers, native regions bailing out under a breakpoint, and the steps
+//! of `machine` blocks.
 
 mod debugger_support;
+#[path = "debugger/machines.rs"]
+mod machines;
 
 use flick_core::ir::memory::Name;
 use flick_vm::debug::{BreakpointSpec, DebugValue, StepMode, StopReason};

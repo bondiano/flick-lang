@@ -6,6 +6,7 @@
 //! run without breakpoints, stepping or break-on-failure attaches none.
 
 mod frames;
+mod machine;
 pub mod report;
 mod run;
 
@@ -18,6 +19,7 @@ use crate::heap::{Error, Heap};
 
 pub use frames::{DebugContinuation, DebugFrame, DebugHandler, DebugSnapshot, DebugValue};
 pub use frames::{FrameNames, preview};
+pub use machine::{Decider, Decision, FrameValue, InputKind, MachineState, MachineStep};
 pub use run::{Armed, DebugRun, Site, SourceLines};
 
 /// A breakpoint's identity in its session.
@@ -40,6 +42,9 @@ pub enum BreakpointSpec {
     /// Before a `perform` of operation `op` of `effect`, such as
     /// `Host.Console` and `stdout_line`; `Console` names it too.
     Operation { effect: String, op: String },
+    /// Before each step of the `machine` block in `module` is decided, and
+    /// when it has been; `refused` only when the step was refused.
+    Machine { module: String, refused: bool },
 }
 
 /// A breakpoint set in a session.
@@ -77,6 +82,11 @@ pub enum StopReason {
     /// scope finalizer ran for it.
     Failure {
         defect: bool,
+    },
+    /// A step of a machine is about to be decided, or has been.
+    Machine {
+        breakpoint: BreakpointId,
+        step: Box<MachineStep>,
     },
 }
 

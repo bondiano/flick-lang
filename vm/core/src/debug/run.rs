@@ -5,8 +5,10 @@ use std::mem;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{CodeId, MemorySpan};
+use flick_core::repl::PrintableValue;
 
-use super::{BreakpointId, StepMode, StopReason};
+use super::machine::Steps;
+use super::{BreakpointId, Decider, FrameValue, StepMode, StopReason};
 use crate::heap::ObjectId;
 
 /// Line starts (byte offsets, ascending, the first `0`) of each source file.
@@ -32,6 +34,12 @@ pub enum Armed {
         effect: String,
         op: String,
     },
+    Machine {
+        id: BreakpointId,
+        module: String,
+        decider: Decider,
+        refused: bool,
+    },
 }
 
 /// A source line, or a span start where the session knows no lines.
@@ -44,10 +52,13 @@ pub struct Site<'a> {
     pub helper: bool,
     /// The function's first instruction.
     pub entry: bool,
+    /// The instruction returns from the function.
+    pub returning: bool,
     pub span: Option<MemorySpan>,
     /// The span of the function's prologue, which is no place to stop.
     pub prologue: Option<MemorySpan>,
-    /// The number of frames, the top one included.
+    pub fiber: usize,
+    /// The number of frames of the fiber, the top one included.
     pub depth: usize,
     /// The effect and operation of a `perform`.
     pub operation: Option<(&'a str, &'a str)>,
@@ -74,6 +85,7 @@ pub struct DebugRun {
     breakpoints: Vec<Armed>,
     break_on_failure: bool,
     lines: Arc<SourceLines>,
+    steps: Steps,
     mode: StepMode,
     /// The number of counted frames where the current step began.
     origin: usize,
@@ -97,6 +109,7 @@ impl DebugRun {
         break_on_failure: bool,
         lines: Arc<SourceLines>,
     ) {
+        self.steps.retain(&breakpoints);
         self.breakpoints = breakpoints;
         self.break_on_failure = break_on_failure;
         self.lines = lines;
@@ -105,11 +118,18 @@ impl DebugRun {
     /// Continues after the last stop in `mode`.
     pub fn resume(&mut self, mode: StepMode) {
         self.returned = None;
-        self.mode = mode;
+        let stop = self.stop.take();
+        let undecided =
+            matches!(&stop, Some(StopReason::Machine { step, .. }) if step.decision.is_none());
+        self.mode = match mode {
+            // The whole step is what `Over` goes over: to its decision.
+            StepMode::Over if undecided => StepMode::Out,
+            mode => mode,
+        };
         self.origin = self.stop_depth.unwrap_or(usize::MAX);
         self.resume = matches!(
-            self.stop.take(),
-            Some(StopReason::Breakpoint(_) | StopReason::Step)
+            stop,
+            Some(StopReason::Breakpoint(_) | StopReason::Step | StopReason::Machine { .. })
         );
     }
 
@@ -221,8 +241,14 @@ impl DebugRun {
         }
     }
 
-    /// Decides whether to stop before the instruction at `site`.
-    pub fn before(&mut self, site: &Site<'_>, helper: impl Fn(usize) -> bool) -> bool {
+    /// Decides whether to stop before the instruction at `site`. `read` views
+    /// a value of its frame.
+    pub fn before(
+        &mut self,
+        site: &Site<'_>,
+        helper: impl Fn(usize) -> bool,
+        read: impl Fn(FrameValue) -> Option<PrintableValue>,
+    ) -> bool {
         self.track(site, helper);
         let top = *self.frames.last().expect("a running frame");
         // Generated code of a function or of its helpers carries the
@@ -236,6 +262,9 @@ impl DebugRun {
             *mark = Some(line);
             entering
         });
+        if let Some(stop) = self.steps.before(&self.breakpoints, site, span, read) {
+            return self.halt(stop);
+        }
         if let Some(id) = self.breakpoint_at(site, span, entering) {
             return self.halt(StopReason::Breakpoint(id));
         }
@@ -284,6 +313,7 @@ impl DebugRun {
                             .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
                 })
                 .then_some(*id),
+            Armed::Machine { .. } => None,
         })
     }
 
@@ -297,9 +327,11 @@ impl DebugRun {
         self.halt(StopReason::Failure { defect })
     }
 
-    /// Records the cause a failure was elected to, which it already saw.
-    pub fn saw_failure(&mut self, cause: ObjectId) {
+    /// Records the cause a failure of `fiber` was elected to, which it
+    /// already saw.
+    pub fn saw_failure(&mut self, cause: ObjectId, fiber: usize) {
         self.failure_seen = Some(cause);
+        self.steps.unwound(fiber);
     }
 }
 
@@ -320,8 +352,10 @@ mod tests {
             code,
             helper: false,
             entry,
+            returning: false,
             span: Some(span(start)),
             prologue: None,
+            fiber: 1,
             depth,
             operation: None,
         }
@@ -342,22 +376,22 @@ mod tests {
             end: 20,
         };
         run.arm(vec![line], false, lines());
-        assert!(!run.before(&site(7, true, 2, 1), |_| false));
-        assert!(run.before(&site(7, false, 11, 1), |_| false));
+        assert!(!run.before(&site(7, true, 2, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, false, 11, 1), |_| false, |_| None));
         run.resume(StepMode::Continue);
         assert!(run.take_resume(), "the stopped instruction runs unchecked");
         assert!(
-            !run.before(&site(7, false, 15, 1), |_| false),
+            !run.before(&site(7, false, 15, 1), |_| false, |_| None),
             "the same line goes on"
         );
         assert!(
-            run.before(&site(7, false, 12, 2), |_| false),
+            run.before(&site(7, false, 12, 2), |_| false, |_| None),
             "a recursive call enters it"
         );
         run.resume(StepMode::Continue);
         assert!(run.take_resume());
         assert!(
-            !run.before(&site(7, false, 16, 1), |_| false),
+            !run.before(&site(7, false, 16, 1), |_| false, |_| None),
             "the caller is still on it"
         );
     }
@@ -367,24 +401,24 @@ mod tests {
         let mut run = DebugRun::default();
         run.arm(vec![], false, lines());
         run.resume(StepMode::Into);
-        assert!(run.before(&site(1, true, 1, 1), |_| false));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         assert!(run.take_resume());
         assert!(
-            !run.before(&site(2, true, 1, 2), |_| false),
+            !run.before(&site(2, true, 1, 2), |_| false, |_| None),
             "a callee's line is skipped"
         );
-        assert!(run.before(&site(1, false, 11, 1), |_| false));
+        assert!(run.before(&site(1, false, 11, 1), |_| false, |_| None));
         run.resume(StepMode::Into);
         assert!(run.take_resume());
         assert!(
-            run.before(&site(3, true, 21, 2), |_| false),
+            run.before(&site(3, true, 21, 2), |_| false, |_| None),
             "into enters the callee"
         );
         run.resume(StepMode::Out);
         assert!(run.take_resume());
-        assert!(!run.before(&site(3, false, 22, 2), |_| false));
-        assert!(run.before(&site(1, false, 12, 1), |_| false));
+        assert!(!run.before(&site(3, false, 22, 2), |_| false, |_| None));
+        assert!(run.before(&site(1, false, 12, 1), |_| false, |_| None));
     }
 
     #[test]
@@ -396,7 +430,7 @@ mod tests {
         assert_eq!(run.stop(), Some(&StopReason::Failure { defect: false }));
         run.resume(StepMode::Continue);
         assert!(!run.on_failure(first, false), "the same failure stops once");
-        run.saw_failure(second);
+        run.saw_failure(second, 1);
         assert!(!run.on_failure(second, false), "nor once elected");
         assert!(
             run.on_failure(ObjectId::for_tests(3), true),

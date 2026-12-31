@@ -162,7 +162,9 @@ impl Debugger {
     /// out returned.
     pub(super) fn stop(&self) -> Option<String> {
         let reason = self.snapshot.stop.as_ref().map(|stop| match stop {
-            StopReason::Breakpoint(id) => format!("breakpoint {id}"),
+            StopReason::Breakpoint(id) | StopReason::Machine { breakpoint: id, .. } => {
+                format!("breakpoint {id}")
+            }
             StopReason::Step => "step".to_owned(),
             StopReason::Failure { defect: true } => "defect raised".to_owned(),
             StopReason::Failure { defect: false } => "error raised".to_owned(),
