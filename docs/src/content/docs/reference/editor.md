@@ -297,7 +297,9 @@ file icons for `.fl` and `.fln` files with VS Code's active file icon theme.
 in the panel to select it in the source; the cursor in the source picks it in
 the panel. The panel follows the active Flick file and marks the rules that have
 an error. **Simulate** runs a machine
-[by hand](../machine/#leading-a-machine-by-hand). It works without a network.
+[by hand](../machine/#leading-a-machine-by-hand) and opens
+[a counterexample or a recorded run](../machine/#going-through-a-result-or-a-recorded-run).
+It works without a network.
 
 ### Proof goals
 

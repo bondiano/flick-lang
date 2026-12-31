@@ -6,17 +6,13 @@ import Act exposing (Handle)
 import Bits exposing (box, button, given, select, toggle)
 import Chart exposing (Reading, guard_text, rules_of)
 import Fill exposing (held_by)
+import Found exposing (opener, overview, record)
 import Model exposing (Model, Picked(..))
-import Run exposing (Answer, Inner, Looked, Moment, Part, Step, Stopped, Waits)
+import Run exposing (Inner, Looked, Moment, Part, Step, Stopped, Waits)
 import Sim exposing (Goal(..), Shown, Sim)
+import Told exposing (coded, head, held, line, short, told)
 import Ui exposing (Ui(..))
 import Words exposing (tr)
-
-line : String -> Ui
-let line text = Ui.paragraph [Ui.text text]
-
-head : String -> Ui
-let head text = Ui.heading_at Ui.H3 [Ui.text text]
 
 /// The input that is filled in, and the button that gives it.
 next_input : Handle -> Model -> Ui
@@ -31,7 +27,7 @@ let next_input handle m =
     | Some one -> tr ru "Outcome of \{one.text}" "Исход команды \{one.text}"
     | None -> tr ru "Next event" "Следующее событие"
   let word =
-    if s.at < List.length (Sim.choices s) then
+    if not (Sim.goes_on s) then
       tr ru "Send in a new run" "Послать в новом прогоне"
     else if Option.is_some of then
       tr ru "Give the outcome" "Сообщить исход"
@@ -95,70 +91,23 @@ let outcomes handle m =
         { ...Ui.host; class_name = Some "fc-choices" }
         (Ui.list (List.map give waits.outcomes)),
     ]
-  match Sim.commands m.sim with
+  // a recorded run may ask for thousands
+  let all = Sim.commands m.sim
+  let earlier = List.length all - 20
+  match List.drop earlier all with
   | [] -> Ui.empty
-  | all ->
+  | last ->
     Ui.fragment [
       head (tr ru "Outcomes of commands" "Исходы команд"),
-      Ui.list (List.map one all),
+      given
+        (earlier > 0)
+        (line
+          (tr
+            ru
+            "\{earlier} earlier ones are not listed."
+            "Ещё \{earlier}, более ранних, здесь нет.")),
+      Ui.list (List.map one last),
     ]
-
-/// What became of an input, in words.
-told : Bool -> Answer -> String -> String
-let told ru answer phase =
-  let why = Option.with_default "" answer.why
-  let number value = Option.map Int.to_string value |> Option.with_default "?"
-  let same = tr ru "The state stays \{phase}." "Состояние остаётся \{phase}."
-  let fault english russian = "\{tr ru "Fault" "Сбой"}: \{tr ru english russian} \{same}"
-  match answer.is with
-  | "accepted" -> tr ru "Accepted: \{phase}." "Принято: \{phase}."
-  | "rejected" -> "\{tr ru "Refused by the machine" "Автомат отказал"}: \{why}. \{same}"
-  | "late" ->
-    tr
-      ru
-      "It never reached the machine: \{why}. \{same}"
-      "До автомата не дошло: команда уже получила исход или запрошена снова. \{same}"
-  | "queue-full" ->
-    let limit = number answer.queue
-    fault
-      "more than \{limit} internal events wait."
-      "в очереди больше внутренних событий, чем разрешено (\{limit})."
-  | "event-refused" ->
-    let event = Option.with_default "?" answer.event
-    fault
-      "the machine refuses its own event \{event} (\{why})."
-      "автомат отклонил собственное событие \{event} (\{why})."
-  | "steps-exceeded" ->
-    let limit = number answer.microsteps
-    fault "an event still waits after \{limit} rules." "после \{limit} правил ещё ждёт событие."
-  | _ ->
-    let again = number answer.again
-    fault
-      "the rules from number \{again} on run again and again."
-      "правила начиная с номера \{again} повторяются без конца."
-
-/// What a field was before.
-earlier : Option Moment -> String -> Option String
-let earlier before label =
-  before |> Option.bind (List.find (_.label == label) _.fields) |> Option.map .value
-
-/// A field, with what it was before where that is something else.
-row : String -> Option String -> String -> Ui
-let row label was value =
-  let text =
-    match was with
-    | Some was when was != value -> "\{was} → \{value}"
-    | _ -> value
-  Ui.tag "tr" [] [
-    Ui.tag "th" [("scope", "row")] [Ui.text label],
-    Ui.tag "td" (if text == value then [] else [("class", "is-changed")]) [Ui.text text],
-  ]
-
-held : Bool -> Moment -> Option Moment -> Ui
-let held ru now before =
-  let fields = List.map (fun one -> row one.label (earlier before one.label) one.value) now.fields
-  let phase = row (tr ru "state" "состояние") (Option.map .phase before) now.phase
-  Ui.tag "table" [("class", "fc-held")] [Ui.tag "tbody" [] (List.append [phase] fields)]
 
 /// What one state made of an input.
 asked : Bool -> Reading -> Looked -> String
@@ -245,7 +194,7 @@ playback : Handle -> Model -> Reading -> Ui
 let playback handle m reading =
   let ru = m.ru
   let s = m.sim
-  let count = Option.map (List.length _.steps) s.run |> Option.with_default 0
+  let count = Sim.steps_told s
   let ended = s.at >= count
   let go = Act.lead handle
   let ends = List.filter .terminal reading.graph.states |> List.map .name
@@ -285,38 +234,68 @@ let playback handle m reading =
       ]),
   ]
 
-/// All the inputs of the run, to look at the state after any of them.
+/// How many inputs are listed at a time: a file may have thousands.
+page : Int
+let page = 100
+
+/// The inputs of the run around the reader, to look at the state after any.
 history : Handle -> Model -> Ui
 let history handle m =
   let ru = m.ru
+  let s = m.sim
+  let start = s.at / page * page
+  let count = Sim.steps_told s
+  let to = Int.min count (start + page - 1)
+  let other i = Option.bind (List.at i _.recorded) s.review |> Option.exists .differs
   let one i text wrong =
-    let now = m.sim.at == i
+    let now = s.at == i
     let base = if now then "fc-line-button is-picked" else "fc-line-button"
+    let mark = if other i then " ≠" else ""
     Ui.item [
       Ui.with_host
         { ...Ui.host; class_name = Some base; aria_pressed = Some now }
         (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look i) } [
-          Ui.span { class_name = if wrong then "fc-wrong" else "" } [Ui.text text],
+          Ui.span { class_name = if wrong || other i then "fc-wrong" else "" } [
+            Ui.text "\{i}. \{text}\{mark}",
+          ],
         ]),
     ]
-  let step i step =
-    let answer = step.answer
-    let note =
-      match answer.is with
-      | "accepted" -> step.after.phase
-      | "rejected" -> tr ru "refused" "отказ"
-      | "late" -> tr ru "late" "опоздал"
-      | _ -> tr ru "fault" "сбой"
-    one (i + 1) "\{Int.to_string (i + 1)}. \{step.input} — \{note}" (answer.is != "accepted")
-  match m.sim.run with
-  | Some run ->
-    Ui.with_host
-      { ...Ui.host; class_name = Some "fc-history" }
-      (Ui.list
-        (List.append
-          [one 0 "0. \{tr ru "start" "начало"} — \{run.start.phase}" false]
-          (List.map_indexed step run.steps)))
-  | None -> Ui.empty
+  let entry i =
+    match (Sim.after s i, Option.bind (List.at i _.recorded) s.review) with
+    | (Some step, _) when i == 0 -> one 0 "\{tr ru "start" "начало"} — \{step.after.phase}" false
+    | (Some step, _) ->
+      let accepted = step.answer.is == "accepted"
+      let note = if accepted then step.after.phase else told_shortly ru step
+      one i "\{step.input} — \{note}" (not accepted)
+    | (None, Some { input }) ->
+      let input = Option.with_default "?" input
+      one i "\{input} — \{tr ru "not run" "не выполнен"}" false
+    | (None, None) -> Ui.empty
+  let more text at there =
+    given
+      there
+      (Ui.with_host
+        { ...Ui.host; class_name = Some "fc-button" }
+        (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look at) } [
+          Ui.text text,
+        ]))
+  if Option.is_none s.run && Option.is_none s.review then
+    Ui.empty
+  else
+    Ui.fragment [
+      more (tr ru "\{start} inputs before" "Ещё \{start} до этого") (start - 1) (start > 0),
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fc-history" }
+        (Ui.list (List.map entry (List.range start (to + 1)))),
+      more
+        (tr ru "\{count - to} inputs after" "Ещё \{count - to} после этого")
+        (to + 1)
+        (to < count),
+    ]
+
+/// What an input that was not accepted came to. The details have the reason.
+told_shortly : Bool -> Step -> String
+let told_shortly ru step = short ru { ...step.answer; why = None }
 
 /// The runs, when there is more than one.
 runs : Handle -> Model -> Ui
@@ -352,7 +331,7 @@ let stopped_text ru one =
 notes : Model -> Ui
 let notes m =
   let ru = m.ru
-  let wrong text = Ui.tag "p" [("class", "fc-wrong"), ("role", "status")] [Ui.text text]
+  let wrong text = Ui.tag "p" [("class", "fc-wrong"), ("role", "status")] (coded text)
   let problem =
     match m.sim.problem with
     | Some "" ->
@@ -398,17 +377,24 @@ let scenario handle m =
 panel : Handle -> Model -> Reading -> Ui
 let panel handle m reading =
   let ready = Option.is_some m.sim.run
+  let filed = Option.is_some m.sim.review
+  let by_hand = [given ready (next_input handle m), given ready (outcomes handle m)]
+  let gone_through = [
+    match Sim.stands m.sim with
+    | Some (step, before) -> result m reading step before
+    | None -> Ui.empty,
+    record m,
+    given (ready || filed) (playback handle m reading),
+    history handle m,
+  ]
+  // a file is opened to go through it
+  let body = if filed then List.append gone_through by_hand else List.append by_hand gone_through
   Ui.with_host
     { ...Ui.host; aria_label = Some (tr m.ru "Simulator" "Симулятор"); role = Some "region" }
-    (box "fc-sim" [
-      runs handle m,
-      notes m,
-      given ready (next_input handle m),
-      given ready (outcomes handle m),
-      match Sim.stands m.sim with
-      | Some (step, before) -> result m reading step before
-      | None -> Ui.empty,
-      given ready (playback handle m reading),
-      history handle m,
-      scenario handle m,
-    ])
+    (box
+      "fc-sim"
+      (List.concat [
+        [opener handle m, runs handle m, notes m, overview handle m],
+        body,
+        [scenario handle m],
+      ]))

@@ -441,8 +441,9 @@ repeats a search. A record is `same`, or the command says what is not. A
 violation that is still there is `same` too, but it does not pass. Nor does a
 spec that could not be read, which the file names under `unread`. A file of
 another version, with an unknown field or with parts that contradict one another
-is refused with exit code 2. The
-[JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
+is refused with exit code 2. The view of the machine
+[goes through the steps](../machine/#going-through-a-result-or-a-recorded-run)
+of such a file. The [JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
 field.
 
 A search takes it that any outcome of any command may come in any state, as

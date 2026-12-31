@@ -1,0 +1,251 @@
+/// A file opened beside the chart: what it says of the machine, whether that is
+/// so of the program in the editor, and each of its steps next to what the
+/// machine does now.
+module Found exposing (opener, overview, record)
+
+import Act exposing (Handle)
+import Bits exposing (box, given, select)
+import Claims exposing (assumed, claimed, counted, fair, goes_on, is_trace, part, standing)
+import Model exposing (Model)
+import Review exposing (Recorded, Review)
+import Run exposing (Moment, Step)
+import Sim
+import Told exposing (coded, head, line, short)
+import Ui exposing (Ui(..))
+import Words exposing (tr)
+
+/// Opens a file of the reader's computer. Nothing is sent anywhere.
+opener : Handle -> Model -> Ui
+let opener handle m =
+  let about =
+    tr
+      m.ru
+      "What `flick spec` found, or the recorded run of a program"
+      "Результат `flick spec` или записанный прогон программы"
+  box "fc-moves" [
+    Ui.attributes
+      [("title", about)]
+      (Ui.with_host
+        { ...Ui.host; class_name = Some "fc-button" }
+        (Ui.button { disabled = Model.stale m; on_click = fun _ -> Act.open_file handle } [
+          Ui.text (tr m.ru "Open a result or a trace…" "Открыть результат или трассу…"),
+        ])),
+  ]
+
+/// Where a check of the file has found the first difference.
+difference : Handle -> Model -> Review -> Ui
+let difference handle m review =
+  let ru = m.ru
+  let first = Sim.first_other m.sim
+  let text =
+    match (review.facts.difference, first) with
+    | (Some { line; what; recorded; expected }, _) ->
+      tr
+        ru
+        "Line \{line}, \{what}. In the file: \{recorded}. The machine: \{expected}."
+        "Строка \{line}, \{part ru what}. В файле: \{recorded}. Автомат: \{expected}."
+    | (None, Some step) ->
+      tr
+        ru
+        "The machine first does something else at step \{step}."
+        "Впервые автомат поступает иначе на шаге \{step}."
+    | (None, None) -> ""
+  let go step =
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fc-button" }
+      (Ui.button
+        { disabled = m.sim.at == step; on_click = fun _ -> Act.lead handle (Sim.look step) }
+        [Ui.text (tr ru "To the first difference" "К первому расхождению")])
+  Ui.fragment [
+    given (text != "") (Ui.tag "p" [("class", "fc-wrong")] (coded text)),
+    Option.map go first |> Option.with_default Ui.empty,
+  ]
+
+/// All that the file is about, and the systems that take its inputs.
+choices : Handle -> Model -> Review -> Ui
+let choices handle m review =
+  let ru = m.ru
+  let pick label = { id = ""; class_name = "fc-select"; label; wrong = false }
+  let titles = List.map_indexed (fun i title -> (Int.to_string i, title)) review.titles
+  let to_record text = Act.put handle (Sim.record (Int.parse text |> Option.with_default review.at))
+  let named one = "\{one.module_name}.\{one.name}"
+  let system = Option.map named review.system |> Option.with_default ""
+  let run_with text =
+    match List.find (fun one -> named one == text) review.systems with
+    | Some one -> Act.put handle (Sim.run_with one)
+    | None -> Act.lead handle identity
+  let word = tr ru "Runs on" "Выполняет система"
+  Ui.fragment [
+    match review.titles with
+    | [_] -> line (String.join "" review.titles)
+    | _ -> select (pick (tr ru "Result" "Результат")) titles (Int.to_string review.at) to_record,
+    given
+      (List.length review.systems > 1)
+      (box "fc-moves" [
+        Ui.span { class_name = "" } [Ui.text word],
+        select
+          (pick word)
+          (List.map (fun one -> (named one, one.name)) review.systems)
+          system
+          run_with,
+      ]),
+  ]
+
+/// What the file is and what it says as a whole.
+overview : Handle -> Model -> Ui
+let overview handle m =
+  let ru = m.ru
+  match m.sim.review with
+  | None -> Ui.empty
+  | Some review ->
+    let facts = review.facts
+    let (good, text) = standing ru facts review.standing
+    let given_as =
+      List.concat [
+        List.map (assumed ru) review.assumptions,
+        List.map (fun one -> tr ru "Fair: \{one}." "Справедливость: \{one}.") review.fairness,
+        List.map
+          (fun one -> tr ru "Only these values: \{one}." "Только эти значения: \{one}.")
+          facts.sampled,
+      ]
+    let items texts =
+      given (texts != []) (Ui.list (List.map (fun one -> Ui.item (coded one)) texts))
+    let loop = goes_on ru review
+    Ui.tag "section" [("class", "fc-found"), ("aria-label", tr ru "File" "Файл")] [
+      head (tr ru "What the file says" "Что говорит файл"),
+      choices handle m review,
+      line (claimed ru facts),
+      Option.map (fun seen -> line (counted ru seen)) facts.seen |> Option.with_default Ui.empty,
+      Ui.tag
+        "p"
+        [("class", if good then "fc-standing" else "fc-wrong"), ("role", "status")]
+        (coded text),
+      difference handle m review,
+      given (loop != "") (line loop),
+      items (List.map (fair ru) facts.fair),
+      given (given_as != []) (line (tr ru "Taken as given:" "Принято без проверки:")),
+      items given_as,
+      given (review.unread != []) (line (tr ru "Not checked:" "Не проверено:")),
+      items review.unread,
+    ]
+
+/// One thing that the file and the machine may both say.
+type alias Row = { label : String; file : Option String; machine : Option String; wrong : Bool }
+
+row : String -> Option String -> Option String -> Row
+let row label file machine =
+  let wrong = Option.is_some file && Option.is_some machine && file != machine
+  { label; file; machine; wrong }
+
+/// The states side by side. The one of the file may be a text that is no state
+/// of this machine.
+moments : Bool -> Option Moment -> Option Moment -> List Row
+let moments ru file machine =
+  let value label of = List.find (_.label == label) of.fields |> Option.map .value
+  let fields = Option.or_else machine file |> Option.map .fields |> Option.with_default []
+  let phase of = Option.map .phase of |> Option.filter (!= "")
+  let one { label } =
+    row label (Option.bind (value label _) file) (Option.bind (value label _) machine)
+  List.append [row (tr ru "state" "состояние") (phase file) (phase machine)] (List.map one fields)
+
+/// The step of the file and that of the machine, one row for each thing.
+rows : Bool -> Recorded -> Option Step -> List Row
+let rows ru file machine =
+  let answer = Option.map (short ru _) file.answer
+  let decided = Option.map (short ru _.answer) machine
+  // a refusal may come without its reason
+  let open = Option.exists (_.why == Some "") file.answer
+  let answers = row (tr ru "answer" "ответ") answer decided
+  let commands = Option.map .commands machine |> Option.with_default []
+  let count = Int.max (List.length file.commands) (List.length commands)
+  let command i =
+    let said =
+      List.at i file.commands |> Option.map (Option.with_default (tr ru "left out" "опущена") _)
+    let sent = List.filter (_.place == i) file.sent |> List.map .attempt
+    let tries =
+      if sent == [] then
+        ""
+      else
+        tr ru " (sent as \{String.join ", " sent})" " (отправлена: \{String.join ", " sent})"
+    let made = List.at i commands
+    let hidden = List.at i file.commands == Some None
+    let known = not hidden && Option.is_some file.answer && Option.is_some machine
+    {
+      label = tr ru "command \{i + 1}" "команда \{i + 1}"
+      file = Option.map ("\{_}\{tries}") said
+      machine = made
+      wrong = known && said != made
+    }
+  let input = Option.map .input machine |> Option.filter (!= "")
+  let attempt =
+    Option.map (fun text -> row (tr ru "attempt" "попытка") (Some text) None) file.attempt
+  List.concat [
+    [{ ...row (tr ru "input" "вход") file.input input; wrong = false }],
+    Option.to_list attempt,
+    [{ ...answers; wrong = answers.wrong && not open }],
+    moments ru file.after (Option.map .after machine),
+    List.map command (List.range 0 count),
+  ]
+
+cell : Option String -> Bool -> Ui
+let cell text mark =
+  Ui.tag "td" (if mark then [("class", "is-changed")] else []) [
+    Ui.text (Option.with_default "—" text),
+  ]
+
+/// What the file says of the step that the reader looks at, beside what the
+/// machine did.
+record : Model -> Ui
+let record m =
+  let ru = m.ru
+  let machine = Sim.after m.sim m.sim.at
+  match (m.sim.review, Sim.recorded m.sim) with
+  | (Some review, Some file) when file != nothing_said ->
+    let whose =
+      if is_trace review.facts then
+        tr ru "Recorded by the program" "Записала программа"
+      else
+        tr ru "Found by the search" "Нашёл поиск"
+    let line_of = Option.map (fun at -> tr ru ", line \{at}" ", строка \{at}") file.line
+    let head_of text = Ui.tag "th" [("scope", "col")] [Ui.text text]
+    let one { label; file; machine; wrong } =
+      Ui.tag "tr" [] [
+        Ui.tag "th" [("scope", "row")] [Ui.text label],
+        cell file wrong,
+        cell machine wrong,
+      ]
+    let title = "\{whose}\{Option.with_default "" line_of}"
+    Ui.tag "section" [("class", "fc-recorded"), ("aria-label", title)] [
+      head title,
+      given
+        (Option.is_none machine)
+        (line (tr ru "The machine was not led to this step." "До этого шага автомат не довели.")),
+      Ui.tag "table" [("class", "fc-held")] [
+        Ui.tag "thead" [] [
+          Ui.tag "tr" [] [
+            Ui.tag "td" [] [],
+            head_of (tr ru "in the file" "в файле"),
+            head_of (tr ru "the machine now" "автомат сейчас"),
+          ],
+        ],
+        Ui.tag "tbody" [] (List.map one (rows ru file machine)),
+      ],
+      Ui.each file.left_out (fun why ->
+        line (tr ru "Left out of the file: \{why}" "Опущено в файле: \{why}")
+      ),
+    ]
+  | _ -> Ui.empty
+
+/// A trace says nothing of the start.
+nothing_said : Recorded
+let nothing_said = {
+  input = None
+  line = None
+  attempt = None
+  answer = None
+  after = None
+  commands = []
+  sent = []
+  left_out = []
+  differs = false
+}
