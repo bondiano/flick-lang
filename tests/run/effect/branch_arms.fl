@@ -1,0 +1,52 @@
+// The branches of an `if` or a `match` perform different operations of one
+// handler, and each of them gets the arm of its own operation.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+service Left =
+  left : Int -> Int
+
+service Right =
+  right : Int -> Int
+  far : Int -> Int
+
+effect Stop =
+  abort stop : forall a. Int -> a
+
+type Way = Near | Away | Over
+
+services : Int -> Int
+let services n =
+  try
+    if n == 3 then Left.left n else Right.right n
+  with
+  | Left.left q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+ended : Int -> Int
+let ended n =
+  try (if n == 3 then Stop.stop n else Right.right n) + 1 with
+  | Stop.stop q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+ways : Way -> Int -> Int
+let ways way n =
+  try
+    match way with
+    | Near -> Left.left n
+    | Away -> Right.right n
+    | Over -> Right.far n
+  with
+  | Left.left q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q + 100
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line "\{services 3} \{services 4}"
+  Platform.stdout_line "\{ended 3} \{ended 4}"
+  Platform.stdout_line "\{ways Near 1} \{ways Away 1} \{ways Over 1}"

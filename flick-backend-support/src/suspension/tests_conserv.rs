@@ -535,3 +535,44 @@ fn multi_handler_ambiguity_and_specialization_budget_limit_stay_conservative() {
     );
     assert_eq!(cap_metrics.rewritten_performs, 0);
 }
+
+/// The `return` clause of a handler runs outside it, in the function that
+/// installs it.
+#[test]
+fn a_clause_that_performs_suspends_the_function_of_its_handler() {
+    let closure = |binding, code| {
+        let captures = vec![];
+        let_op(binding, Operation::Closure { code, captures })
+    };
+    let handler = handle_single_op(1, "Port", "pick", OpClass::Control, 2, Some(3), None);
+    let outer = fn_ret(
+        vec![0],
+        vec![
+            Instruction::Drop(0),
+            closure(1, 2),
+            closure(2, 3),
+            closure(3, 4),
+            let_op(4, handler),
+        ],
+        4,
+    );
+    let last = |params: Vec<u32>| fn_ret(params, vec![Instruction::Drop(0)], 1);
+    let asks = Operation::Perform {
+        effect: "Ask".into(),
+        op: "ask".into(),
+        dicts: vec![],
+        args: vec![1],
+    };
+    let clause = fn_ret(vec![0, 1], vec![Instruction::Drop(0), let_op(2, asks)], 2);
+    let functions = vec![
+        (1, outer),
+        (2, last(vec![0, 1])),
+        (3, last(vec![0, 1])),
+        (4, clause),
+    ];
+    let mut typed = mk_typed(functions, vec![]);
+    let report = analyze(&mut typed, &SuspensionConfig::default());
+    assert!(report.summaries[&1].may_suspend);
+    let asked = ("Ask".to_owned(), "ask".to_owned());
+    assert!(report.summaries[&1].unhandled_effects.contains(&asked));
+}
