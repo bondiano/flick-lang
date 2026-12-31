@@ -3,7 +3,7 @@
 use flick_ir::TypeRef;
 use flick_spec::{Channel, Decision, Term};
 
-use super::{Answer, Checker, Decided, Said, Verdict};
+use super::{Answer, Checker, Decided, Difference, Input, Occurrence, Said, Verdict, pay};
 use crate::value::{alike, refusal, refused, shown};
 
 impl Checker<'_> {
@@ -62,6 +62,59 @@ impl Checker<'_> {
             }
             (Answer::Stale, Decided::Took { .. }) => unreachable!("no decision is stale"),
         }
+    }
+
+    /// A decision that the program did not keep was made on what turn `after`
+    /// left. Others may have been kept since, and it changes nothing.
+    pub(super) fn undone(
+        &mut self,
+        line: usize,
+        after: usize,
+        input: &Input,
+        decided: &Decided,
+    ) -> Result<(), Verdict> {
+        let Some(Some(before)) = self.past.get(&after).cloned() else {
+            let why = format!("turn {after}, on which it was decided, is not before it");
+            return Err(Verdict::Incomplete { line, why });
+        };
+        // whether an outcome was late there is not said: what became of an
+        // attempt is known for the last turn alone
+        let (channel, value, of) = match input {
+            Input::Event(said) => {
+                let event = self.input(line, &self.machine.event, said)?;
+                (Channel::Event, event, None)
+            }
+            Input::Outcome { attempt, was } => {
+                let outcome = self.outcome(line, attempt, was)?;
+                (Channel::Completion, outcome, Some(attempt))
+            }
+        };
+        let shown = before.1.clone();
+        let (answer, state, view) = self.decide(line, channel, before, &value)?;
+        pay(&mut self.left, &state, answer.commands());
+        self.seen.undone += 1;
+        let compared = self.compare(line, &answer, &view, decided);
+        compared.map_err(|verdict| {
+            let Verdict::Differs(it) = verdict else {
+                return verdict;
+            };
+            // the way there does not lead through the turns after it
+            self.occurrences.truncate(after);
+            self.occurrences.push(Occurrence {
+                channel,
+                input: value,
+                command: of.map(|of| format!("attempt {of}")),
+                before: shown,
+                after: view,
+                answer,
+                inside: Vec::new(),
+            });
+            Verdict::Differs(Difference {
+                turn: after,
+                what: format!("{}, not kept", it.what),
+                ..it
+            })
+        })
     }
 
     /// Whether a recorded value is what the machine has there.

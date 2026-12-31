@@ -17,19 +17,25 @@ module Sim exposing (
   commands,
   edited,
   fields,
+  file,
   fill,
   first,
   first_other,
   form_of,
   forward,
+  follow,
   give,
   goes_on,
+  heard,
   into,
   json,
+  live,
   look,
   made,
+  newer,
   open_file,
   recorded,
+  refreshing,
   refuse,
   run_on,
   run_with,
@@ -40,6 +46,7 @@ module Sim exposing (
   state,
   steps_told,
   switch,
+  to_newest,
   toggle,
 )
 
@@ -62,16 +69,18 @@ import Run exposing (
 
 /// The inputs of one run, and the state that they lead to. Those of a `file`
 /// stay as the file has them. The `system` is the one that takes them, when it
-/// is not the machine.
+/// is not the machine. The file of a running program grows, and `live` is what
+/// tells its machine from the others.
 type alias Line = {
   choices : List Choice
   end : String
   system : Option Named
   file : Option File
+  live : Option String
 }
 
 /// What the reader had before an input that the machine may not take.
-type alias Kept = { lines : List Line; line : Int; at : Int }
+type alias Kept = { lines : List Line; line : Int; at : Int; newest : Bool }
 
 type alias Sim = {
   on : Bool
@@ -85,6 +94,13 @@ type alias Sim = {
   /// The number of the last question, and whether its answer is still to come.
   asked : Int
   waiting : Bool
+  /// A file that grows has more than the last question had, and one about that
+  /// is on its way. The reader does not wait for it.
+  behind : Bool
+  refreshing : Bool
+  /// The reader is at the newest step, and goes on to those that come after
+  /// it in a file that grows.
+  newest : Bool
   run : Option Course
   /// The run is one of the text before an edit.
   old : Bool
@@ -103,7 +119,7 @@ type alias Sim = {
 }
 
 blank : Line
-let blank = { choices = []; end = ""; system = None; file = None }
+let blank = { choices = []; end = ""; system = None; file = None; live = None }
 
 first : Sim
 let first = {
@@ -114,6 +130,9 @@ let first = {
   part = None
   asked = 0
   waiting = false
+  behind = false
+  refreshing = false
+  newest = false
   run = None
   old = false
   review = None
@@ -159,7 +178,7 @@ let keeping s = {
     if s.waiting && Option.is_some s.kept then
       s.kept
     else
-      Some { lines = s.lines; line = s.line; at = s.at }
+      Some { lines = s.lines; line = s.line; at = s.at; newest = s.newest }
   unfit = None
   part = None
 }
@@ -178,7 +197,7 @@ let give choice s =
   let line = line_of s
   let choices = List.append (List.take s.at line.choices) [choice]
   let system = Option.or_else (Option.bind .system s.review) line.system
-  let longer = { choices; end = ""; system; file = None }
+  let longer = { ...blank; choices; system }
   if goes_on s then
     { ...keeping s; lines = with_line (fun _ -> longer) s }
   else
@@ -187,6 +206,45 @@ let give choice s =
 /// Opens a file with a run.
 open_file : String -> Sim -> Sim
 let open_file text s = another { ...blank; file = Some { text; at = 0 } } (keeping s)
+
+/// Opens what a machine of a running program has told so far, or goes back to
+/// it when it is one of the runs.
+follow : String -> String -> Sim -> Sim
+let follow live text s =
+  match List.find_index (_.live == Some live) s.lines with
+  | Some line -> if line == s.line then { ...to_newest s; problem = None } else switch line s
+  | None ->
+    let line = { ...blank; file = Some { text; at = 0 }; live = Some live }
+    { ...another line (keeping s); newest = true }
+
+/// The files that running programs have now, each with what tells its machine
+/// from the others.
+heard : List (String, String) -> Sim -> Sim
+let heard files s =
+  let text_of line =
+    line.live |> Option.bind (fun live -> List.find (fun (one, _) -> one == live) files)
+  let grown line =
+    match text_of line with
+    | Some (_, text) -> { ...line; file = Some { text; at = 0 } }
+    | None -> line
+  let lines = List.map grown s.lines
+  if (line_of { ...s; lines }).file == (line_of s).file then
+    { ...s; lines }
+  else
+    { ...s; lines; behind = true; problem = None }
+
+/// What tells the machine of a running program from the others, for a run of one.
+live : Sim -> Option String
+let live s = (line_of s).live
+
+/// The text of the file that the run is of.
+file : Sim -> Option String
+let file s = (line_of s).file |> Option.map .text
+
+/// How many steps came after the one that the reader looks at, when the file
+/// of the run still grows.
+newer : Sim -> Option Int
+let newer s = live s |> Option.map (fun _ -> steps_told s - s.at)
 
 /// Goes to another record of the file.
 record : Int -> Sim -> Sim
@@ -210,7 +268,17 @@ let refuse why s = { ...s; problem = Some why }
 
 /// The next question is on its way.
 asking : Sim -> Sim
-let asking s = { ...s; asked = s.asked + 1; waiting = true }
+let asking s = {
+  ...s
+  asked = s.asked + 1
+  waiting = true
+  behind = false
+  refreshing = false
+}
+
+/// The next question is about the same run, of which there is more now.
+refreshing : Sim -> Sim
+let refreshing s = { ...asking s; waiting = false; refreshing = true }
 
 /// The text has changed, and an answer about the one before is worth nothing.
 /// The inputs stay: the next question is what comes of them now.
@@ -220,6 +288,7 @@ let edited s = {
   lines = List.map (fun line -> { ...line; end = "" }) s.lines
   asked = s.asked + 1
   waiting = false
+  refreshing = false
   kept = None
   old = true
 }
@@ -248,17 +317,32 @@ taken_back : Sim -> Sim
 let taken_back s =
   let (run, review) = if s.old || Option.is_none s.kept then (None, None) else (s.run, s.review)
   match s.kept with
-  | Some { lines; line; at } -> { ...s; lines; line; at; run; review; kept = None }
+  | Some { lines; line; at; newest } -> {
+    ...s
+    lines
+    line
+    at
+    newest
+    run
+    review
+    kept = None
+  }
   | None -> { ...s; run; review }
 
 /// What the compiler answers to a question. A later one makes it worthless.
 answer : Int -> Result String Reply -> Sim -> Sim
 let answer number reply s =
-  let done = { ...s; waiting = false; problem = None; unfit = None }
+  let done = { ...s; waiting = false; refreshing = false; problem = None; unfit = None }
   if number != s.asked then
     s
   else
     match reply with
+    // the steps that were there before are still what they were
+    | Err why | Ok { refused = Some why } when s.refreshing -> {
+      ...done
+      behind = true
+      problem = Some why
+    }
     | Err why | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
     | Ok { run = None; unsupported; review } -> {
       ...done
@@ -271,7 +355,13 @@ let answer number reply s =
     | Ok { run = Some run; review } ->
       match (run.stopped, s.kept, review) with
       | (Some stopped, Some _, None) -> { ...taken_back done; unfit = Some stopped }
-      | (_, kept, _) -> ran run kept { ...done; review }
+      | (_, kept, _) ->
+        let next = ran run kept { ...done; review }
+        // what the reader fills in has nothing to do with the new steps
+        let next = if s.refreshing then { ...next; of = s.of; input = s.input } else next
+        let stays = Option.is_none (live s) || Option.is_some s.part || not s.newest
+        let at = if stays then next.at else steps_told next
+        { ...next; at; newest = at >= steps_told next }
 
 ran : Course -> Option Kept -> Sim -> Sim
 let ran run kept s =
@@ -311,17 +401,17 @@ let alone s = { ...s; lines = [line_of s]; line = 0 }
 switch : Int -> Sim -> Sim
 let switch line s =
   let next = { ...s; line; part = None; unfit = None; of = None; review = None }
-  { ...next; at = List.length (choices next) }
+  { ...next; at = List.length (choices next); newest = true }
 
 /// Looks at the state after a number of steps.
 look : Int -> Sim -> Sim
-let look at s = {
-  ...s
-  at = Int.max 0 (Int.min at (steps_told s))
-  part = None
-  unfit = None
-  of = None
-}
+let look at s =
+  let at = Int.max 0 (Int.min at (steps_told s))
+  { ...s; at; newest = at >= steps_told s; part = None; unfit = None; of = None }
+
+/// Looks at the last step, and at those that come after it as they come.
+to_newest : Sim -> Sim
+let to_newest s = look (steps_told s) s
 
 /// One rule of a step and a part of it.
 type alias Shown = { inner : Int; part : Option Part }
