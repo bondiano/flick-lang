@@ -11,7 +11,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
 #[cfg(feature = "native-project")]
 use std::mem;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "native-project")]
+use std::path::Path;
+use std::path::PathBuf;
 #[cfg(feature = "native-project")]
 use std::str;
 use std::sync::Arc;
