@@ -529,4 +529,5 @@ machine/inspect_flat
 machine/live
 machine/nested_upload
 machine/order
+machine/service
 machine/upload

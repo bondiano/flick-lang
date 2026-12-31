@@ -1,0 +1,82 @@
+module App.Line exposing (Action(..), Note(..), line, once)
+
+import App.Answers as Answers exposing (Answers, Kept)
+import App.Client as Client exposing (Packet(..), Taken(..), Wire)
+import App.Upload as Upload exposing (Completion(..), Phase)
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Service as Service exposing (Model(..), Session)
+import Machine.System as System exposing (System)
+
+/// The client publishes or reads an answer, or something happens to one.
+type Action = Publish | Read | Wire Answers.Choice
+
+type Note = Sent Int | Stale Int
+
+type alias World = { client : Upload.State; issued : Int; wire : Session (Kept Packet) }
+
+type alias View = { phase : Phase; issued : Int; unread : Int }
+
+/// The client of the program reads an answer from this wire.
+read : Answers Packet Note -> World -> Decision World Note Unit
+let read (Model { operations }) world =
+  let ran =
+    Service.run
+      world.wire
+      (fun calls -> provide Wire ({ receive = Service.ask calls operations.receive }) {
+        Client.admit world.issued
+      })
+  let next = { ...world; wire = ran.session }
+  match ran.result with
+  | None -> Rejected Unhandled
+  | Some (Old attempt) -> Accepted next [Stale attempt]
+  | Some (Fresh completion) ->
+    match Upload.complete world.client completion with
+    | Accepted client _ -> Accepted { ...next; client } []
+    | Rejected _ -> Rejected Unhandled
+
+/// Each attempt is refused.
+publish : World -> Decision World Note Unit
+let publish world =
+  let issued = world.issued + 1
+  let { now; before } = world.wire
+  let now = { ...now; coming = now.coming ++ [Packet issued CommitRejected] }
+  match Upload.step world.client Upload.Publish with
+  | Accepted client _ when issued <= 2 ->
+    Accepted { client; issued; wire = { now; before } } [Sent issued]
+  | _ -> Rejected Unhandled
+
+step : Answers Packet Note -> World -> Action -> Decision World Note Unit
+let step wire world action =
+  match action with
+  | Publish -> publish world
+  | Read -> read wire world
+  | Wire choice ->
+    match Service.happen wire world.wire choice with
+    | Some (next, notes) -> Accepted { ...world; wire = next } notes
+    | None -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+line : { wire : Answers Packet Note } -> System World Action Note Unit View
+let line { wire } =
+  let (Model { observe }) = wire
+  System.make {
+    initial = { client = sealed; issued = 0; wire = Service.start wire }
+    step = step wire
+    observe = fun world -> {
+      phase = (Upload.observe world.client).phase
+      issued = world.issued
+      unread = (observe world.wire.now).unread
+    }
+    done = (_.issued == 2)
+  }
+
+once : System World Action Note Unit View
+let once = line { wire = Answers.answers { copies = 1 } }

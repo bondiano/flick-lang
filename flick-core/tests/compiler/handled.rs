@@ -42,7 +42,8 @@ fn local_state_is_read_as_the_program_writes_it() {
     );
 }
 
-fn gives(module: &str, printed: &str) {
+/// `shown` of a program is a list of names with numbers, which it prints.
+pub fn gives(module: &str, printed: &str) {
     let module = module.replace("module Main", "module App.Calls");
     let shown = read(&module, |reader, _| {
         reader.global("App.Calls", "shown", nowhere())

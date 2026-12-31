@@ -25,6 +25,8 @@ pub mod machine_editor;
 #[cfg(feature = "native-project")]
 pub mod machines;
 pub mod memory_placement;
+#[cfg(feature = "native-project")]
+pub mod modelled;
 pub mod module_contract_publication;
 #[cfg(feature = "native-project")]
 pub mod records;

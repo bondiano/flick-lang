@@ -118,7 +118,11 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
   that tells its lines with `Machine.Live` while it runs. A check reads code
   that [calls a service](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service)
-  or fails where a `try` in it answers, and the library's functions of lists.
+  or fails where a `try` in it answers, writes the state of its own `mut` block,
+  and the library's functions of lists. `Machine.Service` makes
+  [a model of a service](docs/src/content/docs/reference/machine-spec.md#a-model-of-a-service)
+  a value: late, lost and repeated answers are choices that a check tries in
+  every order.
   `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.

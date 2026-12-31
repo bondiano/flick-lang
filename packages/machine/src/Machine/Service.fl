@@ -1,0 +1,177 @@
+/// Services as a check sees them. A program calls a service, and what comes
+/// back is not up to it: a message may be late, lost or refused. A model is a
+/// value that says what each call gets, what may happen by itself, and what the
+/// service remembers. Nothing here calls the service, so a check that takes the
+/// same choices ends in the same place every time, on every target.
+module Machine.Service exposing (
+  Calls,
+  Change,
+  Model(..),
+  Part,
+  Ran,
+  Reply(..),
+  Session,
+  Wait,
+  ask,
+  choice_at,
+  fails,
+  happen,
+  operation_at,
+  returns,
+  run,
+  start,
+  waits,
+)
+
+/// What a call of an operation gets.
+type Reply failure value =
+  /// The call returns this value.
+  | Returned value
+  /// The call fails with this error of the operation.
+  | Failed failure
+  /// Nothing yet. The call waits for something that happens later.
+  | Waiting
+
+/// The service after a call or after something that happened to it, with what
+/// the state does not show.
+type alias Change state note = { state : state; notes : List note }
+
+/// A service that a check can go through.
+type Model state operations choice note view =
+  | Model {
+    initial : state
+    /// A function for each operation: from the state and the argument of the
+    /// call to the state after it, and what the call gets.
+    operations : operations
+    /// What each choice does, or `None` where it cannot happen now. A check
+    /// tries every one that can.
+    happen : state -> choice -> Option (Change state note)
+    /// What a condition sees of the service.
+    observe : state -> view
+  }
+
+/// The call returns `value`.
+returns : state -> value -> (Change state note, Reply failure value)
+let returns state value = ({ state; notes = [] }, Returned value)
+
+/// The call fails.
+fails : state -> failure -> (Change state note, Reply failure value)
+let fails state failure = ({ state; notes = [] }, Failed failure)
+
+/// The call waits. It leaves nothing behind, so the state is as it was.
+waits : state -> (Change state note, Reply failure value)
+let waits state = ({ state; notes = [] }, Waiting)
+
+/// Where a larger state keeps the state of one of its services.
+type alias Part whole part = { get : whole -> part; put : part -> whole -> whole }
+
+/// An operation of one of several services whose states are parts of a whole.
+/// A client that calls two of them in one step needs one state for both.
+operation_at :
+  Part whole part ->
+  (part -> argument -> (Change part note, reply)) ->
+  whole ->
+  argument ->
+  (Change whole note, reply)
+let operation_at part operation whole argument =
+  let (change, reply) = operation (part.get whole) argument
+  ({ state = part.put change.state whole; notes = change.notes }, reply)
+
+/// What may happen to one of several services.
+choice_at :
+  Part whole part ->
+  (part -> choice -> Option (Change part note)) ->
+  whole ->
+  choice ->
+  Option (Change whole note)
+let choice_at part happen whole choice =
+  happen (part.get whole) choice
+  |> Option.map (fun change -> { state = part.put change.state whole; notes = change.notes })
+
+/// A service between two steps of its client. A client that waits in the middle
+/// of a step starts that step anew and gets the same answers as before: `before`
+/// has the state at each call that was answered. Compare it with the rest, since
+/// clients that see the same may have got here by different answers.
+type alias Session state = { now : state; before : List state }
+
+/// A service that nobody called yet.
+start : Model state operations choice note view -> Session state
+let start (Model model) = { now = model.initial; before = [] }
+
+/// The service after this choice, or `None` when it cannot happen now.
+happen :
+  Model state operations choice note view ->
+  Session state ->
+  choice ->
+  Option (Session state, List note)
+let happen (Model model) session choice =
+  model.happen session.now choice
+  |> Option.map (fun change -> ({ ...session; now = change.state }, change.notes))
+
+/// The code called an operation that has no answer yet.
+effect Wait =
+  abort wait : forall a. Unit -> a
+
+/// The calls of one step while it runs.
+type alias Calls state note = {
+  mut now : state
+  mut before : List state
+  mut again : List state
+  mut notes : List note
+}
+
+/// How a step ended: `result` is `None` when the client waits.
+type alias Ran state note value = {
+  session : Session state
+  result : Option value
+  notes : List note
+}
+
+/// Runs a step of a client, whose service `ask` answers. The step handles the
+/// errors of the service, so none of them takes away what the calls did.
+run :
+  Session state ->
+  (forall s. Local s (Calls state note) ->{mut s, Wait} value) ->
+  Ran state note value
+let run session step = mut {
+  let calls : Local s (Calls state note) = {
+    now = session.now
+    before = session.before
+    again = session.before
+    notes = []
+  }
+  let result =
+    try Some (step calls) with
+    | Wait.wait () -> None
+  let before = if Option.is_some result then [] else calls.before
+  { session = { now = calls.now; before }; result; notes = calls.notes }
+}
+
+/// Answers a call by an operation of a model.
+ask :
+  Local s (Calls state note) ->
+  (state -> argument -> (Change state note, Reply (Errors e) value)) ->
+  argument ->{mut s, Wait; e}
+  value
+let ask calls operation argument =
+  match calls.again with
+  | [first, ...rest] ->
+    calls.again = rest
+    let (_, reply) = operation first argument
+    answer reply
+  | [] ->
+    let (change, reply) = operation calls.now argument
+    match reply with
+    | Waiting -> Wait.wait ()
+    | _ ->
+      calls.before = calls.before ++ [calls.now]
+      calls.now = change.state
+      calls.notes = calls.notes ++ change.notes
+      answer reply
+
+answer : Reply (Errors e) value ->{Wait; e} value
+let answer reply =
+  match reply with
+  | Returned value -> value
+  | Failed failure -> Fail.fail failure
+  | Waiting -> Wait.wait ()

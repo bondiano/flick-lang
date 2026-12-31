@@ -339,6 +339,112 @@ let taken issued packet =
 Проверка пишет `cannot check`, если ветка использует `resume` и если ошибка
 возникает только в одной ветви условия, а его значение неизвестно.
 
+### Модель сервиса
+
+Там ответ приносит само действие. Модель описывает, что сервис делает сам: что
+получает вызов, что после него остаётся и что может случиться позже. Это значение
+из `Machine.Service`, поэтому пакет может дать модель своего сервиса:
+
+```flick
+module App.Answers exposing (Answers, Choice(..), Kept, answers)
+
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply)
+
+/// The answers on their way to the client, and those that it can read.
+type alias Kept packet = { coming : List packet; here : List packet; copies : Int }
+
+/// What may happen by itself: the next answer arrives, or a copy of it does.
+type Choice = Arrive | Repeat
+
+type alias Answers packet note =
+  Model
+    (Kept packet)
+    {
+      receive : Kept packet -> Unit -> (Change (Kept packet) note, Reply (Errors none) packet)
+    }
+    Choice
+    note
+    { unread : Int }
+
+/// So many copies come in all.
+answers : { copies : Int } -> Answers packet note
+let answers { copies } =
+  Model {
+    initial = { coming = []; here = []; copies }
+    operations = {
+      receive = fun kept () ->
+        match kept.here with
+        | [first, ...rest] -> Service.returns { ...kept; here = rest } first
+        | [] -> Service.waits kept
+    }
+    happen = fun kept choice ->
+      match (choice, kept.coming) with
+      | (Arrive, [first, ...rest]) ->
+        Some { state = { ...kept; coming = rest; here = kept.here ++ [first] }; notes = [] }
+      | (Repeat, [first, ..._]) when kept.copies > 0 ->
+        let state = { ...kept; here = kept.here ++ [first]; copies = kept.copies - 1 }
+        Some { state; notes = [] }
+      | _ -> None
+    observe = ({ unread = List.length _.here })
+  }
+```
+
+Вызов возвращает значение, завершается ошибкой операции или ждёт. Выбор, который
+сейчас невозможен, даёт `None`. Задайте каждому выбору предел, который хранится в
+состоянии, как `copies` здесь: без предела всегда найдётся следующее состояние, и
+перебор [закончится на своём ограничении](#инварианты).
+
+`Service.run` выполняет шаг клиента, а `Service.ask` отвечает на его вызовы
+операциями модели:
+
+```flick
+module App.Reading exposing (Note(..), read)
+
+import App.Answers exposing (Answers, Kept)
+import App.Client as Client exposing (Packet, Taken, Wire)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type Note = Sent Int | Stale Int
+
+/// One step of the client: it waits for an answer and looks whose it is.
+read : Answers Packet Note -> Int -> Session (Kept Packet) -> Ran (Kept Packet) Note Taken
+let read (Model { operations }) issued session =
+  Service.run session (fun calls ->
+    provide Wire ({ receive = Service.ask calls operations.receive }) { Client.admit issued }
+  )
+```
+
+Мир системы хранит сеанс, в начале это `Service.start model`:
+
+| Действие системы | Что делает `step` |
+| - | - |
+| `Read` | `read model world.issued world.wire`. Поле `session` ответа — следующий сеанс. `result` равен `None`, если клиент ждёт |
+| `Wire Choice` | `Service.happen model world.wire choice` или отказ, если там `None` |
+
+Значения `Choice` перебор находит сам и пробует их в каждом состоянии.
+В сценарии один из них выбирает `send Wire Answers.Repeat`.
+
+- Клиент может ждать посреди шага, когда на часть вызовов ответ уже получен.
+  Сеанс помнит состояние при каждом из них. Потом шаг начинается заново,
+  получает до этого места те же ответы, и ничто не происходит дважды. Два сеанса,
+  которые показывают в `observe` одно и то же, остаются двумя состояниями, если
+  дальше ведут себя по-разному.
+- Для двух сервисов в одном шаге держите состояния обоих в одной записи.
+  `Service.operation_at` и `Service.choice_at` относят операцию и выбор одного
+  из них к его полю. У сервисов одного вида поля свои, поэтому один не отвечает
+  за другой.
+- Ошибка операции попадает в `try` вокруг `provide`. В отличие от
+  [слоя](../services/#слои-и-provide), `try` внутри клиента её не видит.
+- Один и тот же выбор даёт один и тот же результат на каждой цели, и в тесте, и
+  в проверке, а сам сервис не вызывается.
+- Вывод зависит от кода модели так же, как от кода системы, даже если модель из
+  пакета. С настоящим сервисом её ничто не сравнивает: за то, что он ведёт себя
+  так же, ручается автор модели.
+
+Вызов, на который никто не отвечает, даёт `cannot check`, как и условия, которым
+он нужен. Программа работает по-прежнему.
+
 ## Что должно случиться в конце концов
 
 Инвариант говорит, что ничего плохого не происходит. То, что хорошее всё-таки
