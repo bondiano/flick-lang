@@ -14,7 +14,7 @@ use flick_ir::Module;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The program's lang items, which count only in its built-in modules.
-fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
+pub(super) fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
     let sourced: Vec<_> = (request.modules.iter())
         .filter(|m| m.role != ModuleRole::Builtin)
         .map(|m| m.name.as_str())
@@ -323,7 +323,7 @@ fn emit_builtins(
         let kept = reached.map_or_default(|r| r.of_module(mod_idx, module));
         if let Some(same) = done.get(&name).filter(|m| m.kept == kept) {
             pending.extend(same.imports.iter().cloned());
-            artifacts.push(same.artifact.clone());
+            artifacts.push((mod_idx, same.artifact.clone()));
             continue;
         }
         let pruned = reached.map(|_| Module {
@@ -341,7 +341,7 @@ fn emit_builtins(
         let output = codegen::js(emitted, options);
         pending.extend(output.imports.iter().cloned());
         let artifact = artifact(options.path(&name), ArtifactKind::Source, output.code);
-        artifacts.push(artifact.clone());
+        artifacts.push((mod_idx, artifact.clone()));
         let imports = output.imports;
         done.insert(
             name,
@@ -352,7 +352,10 @@ fn emit_builtins(
             },
         );
     }
-    Ok((artifacts, missing))
+    // in the order of the program, as an emission in units has them
+    artifacts.sort_by_key(|(at, _)| *at);
+    let artifacts = artifacts.into_iter().map(|(_, artifact)| artifact);
+    Ok((artifacts.collect(), missing))
 }
 
 fn schema_aot_steps(
@@ -428,7 +431,7 @@ pub(super) fn artifact(path: String, kind: ArtifactKind, text: String) -> Artifa
     }
 }
 
-fn mapped(
+pub(super) fn mapped(
     request: &BuildRequest,
     data: &Data,
     facts: &flick_backend::JavascriptFile,
@@ -475,7 +478,7 @@ pub(super) fn mapped_with_path(
     ));
 }
 
-fn package_json(request: &BuildRequest, typescript: bool) -> Artifact {
+pub(super) fn package_json(request: &BuildRequest, typescript: bool) -> Artifact {
     let ext = if typescript { "ts" } else { "js" };
     let runners: Vec<_> = request
         .entries

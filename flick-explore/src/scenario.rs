@@ -62,6 +62,15 @@ pub enum Answer {
     Stale,
 }
 
+impl Answer {
+    pub(crate) fn commands(&self) -> &[Term] {
+        match self {
+            Answer::Accepted(commands) => commands,
+            _ => &[],
+        }
+    }
+}
+
 /// A command that a scenario gave a name.
 struct Handle {
     outcomes: Awaited,

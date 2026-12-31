@@ -1,0 +1,56 @@
+package flick:backend@0.1.0;
+
+/// Optional emission of a program in units (`flick:backend/units@0.1.0`), so
+/// that an edit emits again only the units it changed. A unit is one module.
+/// A backend that has it for a profile says so with the capability
+/// `flick.units.debug` or `flick.units.release`.
+///
+/// The host keeps each answer under a digest of everything the call was
+/// given, together with the component's own digest. A call therefore gets all
+/// that it may use, and the emission of a module learns of the others only
+/// what the plan tells it in `facts`.
+///
+/// The files of the emitted units and of the plan are those `generate` gives
+/// for the whole program, byte for byte. When a call refuses, because the
+/// program is wrong or because its options need the whole of it, the host
+/// falls back to `generate`, whose diagnostics are the ones reported.
+interface units {
+    use types.{artifact, build-request, build-result, diagnostic};
+
+    /// What `summarize` answered for one module.
+    record module-summary { module: string, summary: list<u8> }
+    /// A module the build may need, with what its emission may know of the
+    /// rest of the program.
+    record planned-unit { module: string, facts: list<u8> }
+    record emission-plan {
+        units: list<planned-unit>,
+        /// The units emitted in any case. Another one is emitted once the
+        /// code of an emitted unit `needs` it.
+        roots: list<string>,
+        /// The files, steps and launches that depend on no unit's code.
+        rest: build-result,
+    }
+    record emitted-unit {
+        artifacts: list<artifact>,
+        /// The modules this code loads; one the plan does not name is no unit.
+        needs: list<string>,
+    }
+
+    /// Checks the module `request.module-root`, the only one of the request,
+    /// and tells what a plan needs to know of it. The files of the request
+    /// are only those of the module.
+    summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
+    /// Plans the emission from the summaries of all modules, in the order of
+    /// `request.modules`. The program of the request has no modules and no
+    /// files, so its exports have empty spans.
+    plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
+    /// Emits the module `request.module-root` of the request `summarize`
+    /// accepted.
+    emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
+}
+
+/// Optional world exported alongside `world backend` by backends that emit in units.
+world unit-emission {
+    import inputs;
+    export units;
+}

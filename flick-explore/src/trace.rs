@@ -79,10 +79,18 @@ pub struct Seen {
     pub sent: usize,
     /// The outcomes that came after the last one an attempt can have.
     pub late: usize,
+    /// The decisions that the program did not keep.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub undone: usize,
     /// The values that the adapter left out.
     pub redacted: usize,
     /// The attempts that no recorded outcome settled.
     pub open: Vec<String>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde gives a reference")]
+const fn is_none(count: &usize) -> bool {
+    *count == 0
 }
 
 /// A command of an accepted turn.
@@ -103,6 +111,9 @@ struct Checker<'m> {
     left: Option<(usize, usize)>,
     state: Term,
     view: Term,
+    /// The state after a turn and what it shows, for the turns that a decision
+    /// was made on that the program did not keep.
+    past: BTreeMap<usize, Option<(Term, Term)>>,
     turn: usize,
     /// How many lines came before the end.
     lines: usize,
@@ -136,13 +147,21 @@ pub fn check_in_view(inputs: Inputs<'_>, trace: &Trace) -> Checked {
 
 fn decide_again(inputs: Inputs<'_>, left: Option<(usize, usize)>, trace: &Trace) -> Checked {
     let machine = inputs.machine;
-    let view = machine.show(&machine.initial);
+    let state = machine.initial.clone();
+    let view = machine.show(&state);
+    let view = view.unwrap_or(Term::Record(Vec::new()));
+    let named = trace.lines.iter().filter_map(|(_, line)| match line {
+        Line::Undone { after: 0, .. } => Some((0, Some((state.clone(), view.clone())))),
+        Line::Undone { after, .. } => Some((*after, None)),
+        _ => None,
+    });
     let mut checker = Checker {
+        past: named.collect(),
         machine,
         inputs,
         left,
-        state: machine.initial.clone(),
-        view: view.unwrap_or(Term::Record(Vec::new())),
+        state,
+        view,
         turn: 0,
         lines: 0,
         lost: matches!(trace.lines.last(), Some((_, Line::End { lines, .. })) if *lines >= trace.lines.len()),
@@ -250,7 +269,9 @@ impl Checker<'_> {
             self.lines += 1;
         }
         let mut incomplete = line.missing(self.turn, self.lines);
-        if matches!(line, Line::Turn { .. } | Line::Late { .. }) {
+        let decides =
+            |line: &Line| !matches!(line, Line::Sent { .. } | Line::Gap(_) | Line::End { .. });
+        if decides(line) {
             incomplete = incomplete.or_else(|| self.too_large());
         }
         if let Some(why) = incomplete {
@@ -272,9 +293,15 @@ impl Checker<'_> {
                     return Err(self.differs(number, "an outcome", &recorded, expected));
                 }
                 self.seen.late += 1;
-                self.hold(&[]);
+                pay(&mut self.left, &self.state, &[]);
                 Ok(())
             }
+            Line::Undone {
+                after,
+                input,
+                decided,
+                ..
+            } => self.undone(number, *after, input, decided),
             Line::Gap(_) | Line::End { .. } => Ok(()),
         }
     }
@@ -290,13 +317,6 @@ impl Checker<'_> {
         }
         *inputs -= 1;
         None
-    }
-
-    /// An input led to this state and asked for these.
-    fn hold(&mut self, commands: &[Term]) {
-        if let Some((_, bytes)) = &mut self.left {
-            *bytes = bytes.saturating_sub(held(&self.state, commands));
-        }
     }
 
     /// What an outcome says, once it can be one of the attempt.
@@ -408,13 +428,12 @@ impl Checker<'_> {
         if let Answer::Accepted(commands) = &answer {
             self.seen.commands += commands.len();
         }
+        if let Some(past) = self.past.get_mut(&self.turn) {
+            *past = Some((state.clone(), view.clone()));
+        }
+        pay(&mut self.left, &state, answer.commands());
         (self.state, self.view) = (state, view);
-        let commands = match &answer {
-            Answer::Accepted(commands) => commands.as_slice(),
-            _ => &[],
-        };
-        self.hold(commands);
-        if matches!(answer, Answer::Accepted(_)) {
+        if let Answer::Accepted(commands) = &answer {
             let own = of.map(|of| self.attempts[of]);
             let mut here = Here::new(self.machine, &self.state, &self.view);
             for (place, asked) in &mut self.asked {
@@ -461,5 +480,12 @@ impl Checker<'_> {
             None => "that turn asked for no such command",
         };
         Err(self.differs(line, "a command", &recorded, expected))
+    }
+}
+
+/// Counts a state and the commands beside it against what is `left`.
+fn pay(left: &mut Option<(usize, usize)>, state: &Term, commands: &[Term]) {
+    if let Some((_, bytes)) = left {
+        *bytes = bytes.saturating_sub(held(state, commands));
     }
 }

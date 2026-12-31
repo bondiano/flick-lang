@@ -1,0 +1,95 @@
+/// Uploads with a state that several writers share. A writer decides on what it
+/// has read, and of two that have read the same revision, the first is stored.
+/// Each upload tells a `Machine.Live.Feed` what becomes of it.
+module Shop.Desk exposing (Asked(..), Desk, Memory, ask, close, late, open_, read, send)
+
+import AtomicRef exposing (AtomicRef)
+import Int
+import List
+import Machine exposing (Decision(..))
+import Machine.Live as Live exposing (Feed, Followed)
+import Machine.Trace as Trace exposing (Input(..), Line(..), Said(..))
+import Semaphore exposing (Semaphore)
+import Shop.Shown
+import Shop.Upload as Upload exposing (Command(..))
+
+/// What is stored of an upload. A refusal is a turn too, and stores nothing
+/// that another writer has to know.
+type alias Memory = { revision : Int; turn : Int; state : Upload.State }
+
+type Desk =
+  | Desk { name : String; stored : AtomicRef Memory; turns : Semaphore; followed : Followed }
+
+/// What an upload is asked: an event, or the outcome of an attempt.
+type Asked = Do Upload.Event | Answered String Upload.Completion
+
+open_ : { name : String; start : String } -> Feed ->{Alloc, State} Desk
+let open_ about feed =
+  Desk {
+    name = about.name
+    stored = AtomicRef.make { revision = 0; turn = 0; state = Upload.initial }
+    // the lines of the feed have the order of the turns
+    turns = Semaphore.make 1
+    followed = Live.follow about feed
+  }
+
+read : Desk ->{State} Memory
+let read (Desk { stored }) = AtomicRef.get stored
+
+input : Asked -> Input
+let input asked =
+  match asked with
+  | Do event -> Event (Shown (show event))
+  | Answered attempt outcome -> Outcome { attempt; was = Shown (show outcome) }
+
+/// Decides on `known` and stores that, or gives nothing when another writer was
+/// first. Otherwise it gives the names of the commands to send.
+ask : Memory -> Asked -> Desk ->{State, Async} Option (List Upload.Command)
+let ask known asked (Desk { stored; turns; followed }) =
+  let decision =
+    match asked with
+    | Do event -> Upload.step known.state event
+    | Answered _ outcome -> Upload.complete known.state outcome
+  let decided = Trace.decided Upload.observe decision
+  let input = input asked
+  Semaphore.with_permit
+    turns
+    (task {
+      let now = AtomicRef.get stored
+      let turn = now.turn + 1
+      if now.revision != known.revision then
+        let why = "revision \{Int.to_string now.revision} was stored first"
+        Live.tell (Undone { after = known.turn; input; decided; why }) followed
+        None
+      else
+        let (next, commands) =
+          match decision with
+          | Accepted state commands -> ({ revision = now.revision + 1; turn; state }, commands)
+          | Rejected _ -> ({ ...now; turn }, [])
+        AtomicRef.store next stored
+        Live.tell (Turn { turn; input; decided }) followed
+        Some commands
+    })
+
+is_commit : Upload.Command -> Bool
+let is_commit command =
+  match command with
+  | Commit _ -> true
+  | Audit -> false
+
+/// The commit of the last turn goes out, under a name for this attempt.
+send : String -> List Upload.Command -> Desk ->{State} Unit
+let send attempt commands (Desk { stored; followed }) =
+  let turn = (AtomicRef.get stored).turn
+  match List.find_index is_commit commands with
+  | Some at -> Live.tell (Sent { turn; command = at + 1; attempt }) followed
+  | None -> ()
+
+/// An outcome that the upload waits for no more.
+late : String -> Upload.Completion -> Desk ->{State} Unit
+let late attempt outcome (Desk { followed }) =
+  Live.tell (Late { attempt; outcome = Shown (show outcome) }) followed
+
+/// The upload is over.
+close : Desk ->{State} Unit
+let close (Desk { followed }) = Live.finish followed

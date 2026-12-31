@@ -3,6 +3,7 @@
 /// and a gap comes after it.
 module ReviewTest
 
+import Door exposing (recorded, right, run)
 import Fixture
 import statechart.Graph as Graph
 import Model
@@ -10,24 +11,6 @@ import Review
 import Run exposing (Choice)
 import Sim exposing (Goal(..), Sim)
 import Test
-
-moment : String -> String
-let moment phase = "{\"phase\":\"\{phase}\",\"fields\":[]}"
-
-step : String -> String
-let step phase =
-  "{\"channel\":\"event\",\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[],\"inside\":[]}"
-
-run : List String -> String
-let run phases =
-  "\"run\":{\"forms\":{\"events\":[{\"name\":\"Push\"}],\"completions\":[],\"types\":{}},\"start\":\{moment "Open"},\"asked\":[],\"steps\":[\{String.join "," (List.map step phases)}],\"awaited\":[],\"scenario\":\"\"}"
-
-recorded : Int -> String -> Bool -> String
-let recorded line phase differs =
-  "{\"line\":\{line},\"input\":\"Push\",\"answer\":{\"is\":\"accepted\"},\"after\":\{moment phase},\"commands\":[null,\"Creak\"],\"sent\":[{\"place\":1,\"attempt\":\"creak-1\"}],\"left_out\":[],\"differs\":\{differs},\{right}}"
-
-right : String
-let right = "\"wrong\":{\"answer\":false,\"fields\":[],\"commands\":[]}"
 
 nothing : String -> String
 let nothing left_out =

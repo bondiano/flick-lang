@@ -59,8 +59,9 @@ fn decided(machine: &str, lines: &[Value]) -> usize {
     assert!(why.contains("too large"), "{steps}: {why}");
     let seen = facts.seen.as_ref().expect("a check");
     // the texts of a run have a limit of their own
-    assert!(steps <= seen.turns + seen.late, "{steps}: {seen:?}");
-    seen.turns + seen.late
+    let inputs = seen.turns + seen.late + seen.undone;
+    assert!(steps <= inputs, "{steps}: {seen:?}");
+    inputs
 }
 
 #[test]
@@ -75,8 +76,16 @@ fn a_small_file_does_not_make_a_view_work_without_an_end() {
             .map(|n| turn(n, &event(name(n)), &took(&[])))
             .collect()
     };
-    let inputs = decided(GROWING, &grown(14, 414));
-    assert!((14..100).contains(&inputs), "{inputs}");
+    let undone = |_| {
+        json!({ "_tag": "Undone", "_0": {
+            "after": 14, "input": event("Same"), "decided": took(&[]), "why": "another one was first",
+        } })
+    };
+    let first = grown(14, 14).into_iter();
+    for lines in [grown(14, 414), first.chain((0..400).map(undone)).collect()] {
+        let inputs = decided(GROWING, &lines);
+        assert!((14..100).contains(&inputs), "{inputs}");
+    }
     let inputs = decided(VAULT, &grown(20, 100));
     assert!((20..60).contains(&inputs), "{inputs}");
 

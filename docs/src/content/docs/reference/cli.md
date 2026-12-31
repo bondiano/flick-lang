@@ -345,6 +345,13 @@ stored only when both answers are equal. `run`, `test`, `inspect`, the REPL's
 backend checks its target beside these calls, and its refusal is what the
 build reports, whatever they answered.
 
+A backend may emit a profile
+[in units](https://github.com/bondiano/flick-lang/blob/main/docs/backends/contract.md#optional-emission-in-units).
+A build that misses the cache then emits again only the modules whose code the
+edit can have changed and takes the others from the package store, checked by
+their digests. Only the emitted ones are asked for twice. The files are those of
+a clean build.
+
 Checked packages can also come from a read-only replica. Set
 `FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
 file containing `endpoint`, `namespace`, `builder` and `catalog_sha256`.
@@ -515,7 +522,10 @@ call, `backend check-target`, `backend generate #1` and `backend
 determinism replay generate #2`, all three at once, with their parts `host
 inputs & request`, `instantiate` and `guest call`; the validation of each
 result, `backend cache key`, `backend external tool steps`, `backend
-outputs`, and `backend emission residual`, the time no phase names. Phases
+outputs`, and `backend emission residual`, the time no phase names. A backend that emits
+in units has `backend units: read`, `generate` and
+`write` in place of the validation, the encoding and the component calls, and
+the report counts the modules it summarized and the units it emitted. Phases
 that run at once overlap, so they add up to more than the stage. `Sizes`
 in the human report, and `metrics` in the event, give the bytes the backend
 request carries: `program_bytes` (the CBOR program), `inputs_bytes` and that

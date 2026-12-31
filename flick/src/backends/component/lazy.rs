@@ -96,13 +96,22 @@ impl Lazy {
         fuel: Option<NonZeroU64>,
     ) -> Result<Arc<dyn Backend>, Vec<Diagnostic>> {
         match fuel {
-            Some(fuel) => Ok(Arc::new(
-                self.wasm()
-                    .map_err(Self::refused)?
-                    .with_generation_fuel(fuel),
-            )),
+            Some(_) => Ok(Arc::new(self.for_build(fuel)?)),
             None => Ok(self.clone()),
         }
+    }
+
+    /// The loaded component for one build, with `fuel` for each of its
+    /// generations.
+    pub(super) fn for_build(
+        &self,
+        fuel: Option<NonZeroU64>,
+    ) -> Result<WasmBackend, Vec<Diagnostic>> {
+        let backend = self.wasm().map_err(Self::refused)?;
+        Ok(fuel.map_or_else(
+            || backend.for_build(),
+            |fuel| backend.with_generation_fuel(fuel),
+        ))
     }
 
     fn refused(why: String) -> Vec<Diagnostic> {

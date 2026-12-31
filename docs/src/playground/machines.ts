@@ -1,6 +1,6 @@
 // The statechart of the module in the editor, beside the compiler and the
 // editor. The view itself and what it shows are in Flick.
-import type { Host, Place } from "../statechart/statechart.ts";
+import type { AskProgram, Host, Place } from "../statechart/statechart.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
 import { machines, simulate } from "./compiler.ts";
 import { onCursor, showRange } from "./editor.ts";
@@ -8,6 +8,8 @@ import { onCursor, showRange } from "./editor.ts";
 let opening: Promise<Host> | undefined;
 /** How many programs the editor has opened: the one it has now is that many. */
 let opened = 0;
+
+const view = () => import("../statechart/statechart.ts");
 
 const place = (source: string, offset: number): Place => {
   const before = source.slice(0, offset);
@@ -18,13 +20,29 @@ const place = (source: string, offset: number): Place => {
 const offset = (source: string, { line, character }: Place): number =>
   source.split("\n").slice(0, line).reduce((sum, text) => sum + text.length + 1, character);
 
+/** The program lets a page of any site ask, and answers one that has its key. */
+const askProgram: AskProgram = async (address, question, signal) => {
+  const answer = await fetch(address, {
+    method: "POST",
+    body: question,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    // the key goes to this address and to no other
+    redirect: "error",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  });
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+  const { textOf } = await view();
+  return textOf(answer);
+};
+
 const open = async (): Promise<Host> => {
-  const { openStatechart } = await import("../statechart/statechart.ts");
+  const { openStatechart } = await view();
   const root = document.getElementById("fp-machines");
   if (root === null) throw new Error("The playground has no place for a statechart");
   const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
     showRange(source, offset(source, start), offset(source, end));
-  }, simulate);
+  }, simulate, askProgram);
   onCursor((source, at) => host.cursor(source, place(source, at)));
   return host;
 };

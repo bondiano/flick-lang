@@ -155,6 +155,13 @@ fn told(replayed: &Replayed) -> String {
             }
             _ => {}
         }
+        for undone in review.reviewed.undone.iter().filter(|one| one.step == i) {
+            let said = &undone.said;
+            let mark = if said.differs { "≠" } else { " " };
+            let input = said.input.as_deref().unwrap_or("?");
+            let answer = said.answer.as_ref().map_or("-".into(), word);
+            writeln!(out, "{mark}    not kept: {input}: {answer}, {}", undone.why).expect("text");
+        }
     }
     if let Some(again) = review.reviewed.again {
         writeln!(out, "  then {again:?}").expect("text");
@@ -310,6 +317,34 @@ fn a_file_that_does_not_say_all_never_passes_as_one_that_does() {
             let (line, why) = (facts.line, facts.why);
             writeln!(out, "  up to line {line:?} because {why:?}").expect("text");
         }
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn a_decision_that_was_not_kept_is_told_at_the_state_it_was_made_in() {
+    let machine = upload();
+    let lines = trace(&machine);
+    let undone = |decided: &Value| {
+        json!({ "_tag": "Undone", "_0": {
+            "after": 3, "input": event("Publish"), "decided": decided, "why": "another one was first",
+        } })
+    };
+    let mut out = String::new();
+    let publishing = took("Publishing", 2, &["Audit", "Commit 2"]);
+    for (name, decided) in [
+        ("as the machine", publishing),
+        ("otherwise", refused("Unhandled")),
+    ] {
+        let mut lines = lines.clone();
+        // the turn that another one took is kept before
+        lines.insert(5, undone(&decided));
+        *lines.last_mut().expect("an end") = end(10, 15);
+        writeln!(out, "== {name}").expect("text");
+        out.push_str(&told(&opened(
+            &[("Upload", &machine)],
+            asked(&text(&lines), 0, None),
+        )));
     }
     insta::assert_snapshot!(out);
 }

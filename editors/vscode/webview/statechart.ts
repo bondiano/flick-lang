@@ -9,6 +9,8 @@ type Message =
   | { readonly about: "failed"; readonly text: string; readonly why: string }
   | { readonly about: "ran"; readonly number: number; readonly reply: string }
   | { readonly about: "stuck"; readonly number: number; readonly why: string }
+  | { readonly about: "fed"; readonly number: number; readonly reply: string }
+  | { readonly about: "unfed"; readonly number: number; readonly why: string }
   | { readonly about: "cursor"; readonly at: Place }
   | { readonly about: "problems"; readonly problems: ReadonlyArray<Problem> };
 
@@ -17,8 +19,21 @@ declare const acquireVsCodeApi: () => { postMessage(message: unknown): void };
 const editor = acquireVsCodeApi();
 const root = document.getElementById("flick-statechart");
 if (root === null) throw new Error("The page has no place for a statechart");
-/** The run that the extension was asked for last: the view waits for no other. */
-let asked = { number: 0, resolve: (_: string): void => undefined, reject: (_: Error): void => undefined };
+/** What the extension was asked for last: the view waits for no other. */
+interface Asked {
+  readonly number: number;
+  readonly resolve: (reply: string) => void;
+  readonly reject: (why: Error) => void;
+}
+
+const nothing: Asked = { number: 0, resolve: () => undefined, reject: () => undefined };
+let run = nothing;
+let program = nothing;
+
+const next = (before: Asked): readonly [Asked, Promise<string>] => {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  return [{ number: before.number + 1, resolve, reject }, promise];
+};
 
 const host = openStatechart(
   root,
@@ -26,11 +41,18 @@ const host = openStatechart(
   (source, start, end) => {
     editor.postMessage({ about: "reveal", source, start, end });
   },
-  (source, run) => {
-    const { promise, resolve, reject } = Promise.withResolvers<string>();
-    asked = { number: asked.number + 1, resolve, reject };
-    editor.postMessage({ about: "simulate", number: asked.number, source, run });
-    return promise;
+  (source, choices) => {
+    const [asked, reply] = next(run);
+    run = asked;
+    editor.postMessage({ about: "simulate", number: asked.number, source, run: choices });
+    return reply;
+  },
+  // the extension is on the computer of the program, and this page may not be
+  (address, question) => {
+    const [asked, reply] = next(program);
+    program = asked;
+    editor.postMessage({ about: "ask", number: asked.number, address, question });
+    return reply;
   },
 );
 
@@ -47,9 +69,13 @@ addEventListener("message", ({ data }: MessageEvent<Message>) => {
     case "failed":
       return host.failed(data.text, data.why);
     case "ran":
-      return data.number === asked.number ? asked.resolve(data.reply) : undefined;
+      return data.number === run.number ? run.resolve(data.reply) : undefined;
     case "stuck":
-      return data.number === asked.number ? asked.reject(new Error(data.why)) : undefined;
+      return data.number === run.number ? run.reject(new Error(data.why)) : undefined;
+    case "fed":
+      return data.number === program.number ? program.resolve(data.reply) : undefined;
+    case "unfed":
+      return data.number === program.number ? program.reject(new Error(data.why)) : undefined;
     case "cursor":
       return host.cursor(text, data.at);
     case "problems":
