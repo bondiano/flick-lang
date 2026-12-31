@@ -26,13 +26,14 @@ pub mod memory_placement;
 pub mod module_contract_publication;
 #[cfg(feature = "native-project")]
 pub mod records;
-#[cfg(feature = "native-project")]
+#[cfg(all(feature = "ide", feature = "native-project"))]
 pub mod reviewed;
 #[cfg(feature = "native-project")]
 pub mod saved_machines;
 #[cfg(feature = "native-project")]
 pub mod searches;
 pub mod service_implementation_contracts;
+#[cfg(feature = "native-project")]
 pub mod simulated;
 pub mod source_package_layout;
 #[cfg(feature = "native-project")]
