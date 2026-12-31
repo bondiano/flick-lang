@@ -13,7 +13,9 @@ use flick_ir::{ModuleChecker, ProgramView};
 
 use super::{ENCODE_STACK, Failure, Generated, preflight_handshake, snapshot};
 use crate::request::{invalid_ir, program_files, validate_around, validate_source_spans_view};
-use crate::units::{BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, UNITS_CAPABILITY};
+use crate::units::{
+    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, Remainder, UNITS_CAPABILITY, UnitReport,
+};
 use crate::{
     BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Policy, Profile, cache_key,
     sha256, validate_result,
@@ -43,6 +45,8 @@ pub struct UnitCounts {
     pub units: usize,
     /// Those emitted anew.
     pub emitted: usize,
+    /// Whether the plan's closing call ran.
+    pub concluded: bool,
 }
 
 /// Why a build did not finish in units.
@@ -140,17 +144,22 @@ impl Units<'_> {
         let summarized = summaries.iter().filter(|s| s.ran).count();
         let plan = self.plan(&units, summaries)?;
         let emitted = self.emissions(&units, &plan.value)?;
+        let rest = match plan.value.rest {
+            Remainder::Known(value) => Answered { value, ran: false },
+            Remainder::Closing(facts) => self.conclude(&facts, &emitted)?,
+        };
         let counts = UnitCounts {
             modules: units.len(),
             summarized,
             planned: plan.ran,
             units: emitted.len(),
-            emitted: emitted.iter().filter(|unit| unit.ran).count(),
+            emitted: emitted.iter().filter(|(_, unit)| unit.ran).count(),
+            concluded: rest.ran,
         };
-        let mut result = plan.value.rest;
+        let mut result = rest.value;
         let rest = result.artifacts;
         result.artifacts = (emitted.into_iter())
-            .flat_map(|unit| unit.value.artifacts)
+            .flat_map(|(_, unit)| unit.value.artifacts)
             .chain(rest)
             .collect();
         Ok((result, counts))
@@ -214,12 +223,36 @@ impl Units<'_> {
         })
     }
 
-    /// The units the roots of `plan` lead to, in the order of the program.
+    /// The remainder a plan leaves to a closing call with `facts`.
+    fn conclude(
+        &self,
+        facts: &[u8],
+        emitted: &[(String, Answered<EmittedUnit>)],
+    ) -> Result<Answered<BuildResult>, Stop> {
+        let request = self.split.plan();
+        let mut parts = vec!["conclude".to_owned(), cache_key(&request), sha256(facts)];
+        for (module, unit) in emitted {
+            parts.push(sha256(module.as_bytes()));
+            parts.push(sha256(&unit.value.report));
+        }
+        self.answer("", &key(&parts), || {
+            let reports: Vec<_> = (emitted.iter())
+                .map(|(module, unit)| UnitReport {
+                    module: module.clone(),
+                    report: unit.value.report.clone(),
+                })
+                .collect();
+            self.call(|backend| backend.conclude(&request, facts, &reports))
+        })
+    }
+
+    /// The units the roots of `plan` lead to with their modules, in the order
+    /// of the program.
     fn emissions(
         &self,
         units: &[Unit],
         plan: &EmissionPlan,
-    ) -> Result<Vec<Answered<EmittedUnit>>, Stop> {
+    ) -> Result<Vec<(String, Answered<EmittedUnit>)>, Stop> {
         let units: HashMap<&str, &Unit> = units.iter().map(|u| (u.name.as_str(), u)).collect();
         let planned: HashMap<&str, usize> = (plan.units.iter().enumerate())
             .map(|(at, unit)| (unit.module.as_str(), at))
@@ -248,10 +281,12 @@ impl Units<'_> {
             (answered, needs)
         });
         let mut emitted: Vec<_> = (plan.units.iter().zip(emitted))
-            .filter_map(|(given, unit)| Some((units[given.module.as_str()].module, unit?)))
+            .filter_map(|(given, unit)| Some((units[given.module.as_str()], unit?)))
             .collect();
-        emitted.sort_by_key(|(at, _)| *at);
-        emitted.into_iter().map(|(_, unit)| unit).collect()
+        emitted.sort_by_key(|(unit, _)| unit.module);
+        (emitted.into_iter())
+            .map(|(unit, answered)| Ok((unit.name.clone(), answered?)))
+            .collect()
     }
 
     /// The answer kept under `key`, or the one `call` gives.

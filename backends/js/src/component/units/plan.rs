@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use flick_backend::units::{EmissionPlan, ModuleSummary, PlannedUnit};
+use flick_backend::units::{EmissionPlan, ModuleSummary, PlannedUnit, Remainder};
 use flick_backend::{
     BuildRequest, BuildResult, DeclaredInputs, Diagnostic, JavascriptFile, JavascriptProjection,
     ModuleRole,
@@ -120,7 +120,7 @@ pub(super) fn plan(
         roots: (own_modules(request).map(str::to_owned))
             .chain(request.entries.iter().filter_map(|e| e.runner.clone()))
             .collect(),
-        rest: rest(request, &data, &lang)?,
+        rest: Remainder::Known(rest(request, &data, &lang)?),
     })
 }
 

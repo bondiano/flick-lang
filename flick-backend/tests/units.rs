@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use flick_backend::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, UNITS_CAPABILITY,
+    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
+    UNITS_CAPABILITY, UnitReport,
 };
 use flick_backend::{
     Artifact, ArtifactKind, Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, Failure,
@@ -22,6 +23,8 @@ use flick_ir::{FileId, ItemKind, Program};
 struct ByModule {
     refuses: Option<&'static str>,
     unstable: bool,
+    /// Whether the last file is made from what the units reported.
+    closes: bool,
     calls: AtomicU32,
 }
 
@@ -89,7 +92,11 @@ impl BackendUnits for ByModule {
         Ok(EmissionPlan {
             units: units.collect(),
             roots: vec!["App".into()],
-            rest: common::result(),
+            rest: if self.closes {
+                Remainder::Closing(b"closed over".to_vec())
+            } else {
+                Remainder::Known(common::result())
+            },
         })
     }
 
@@ -121,7 +128,29 @@ impl BackendUnits for ByModule {
             } else {
                 vec![]
             },
+            report: (inputs
+                .read(&request.sources[0].input)
+                .expect("the source")
+                .len())
+            .to_string()
+            .into_bytes(),
         })
+    }
+
+    fn conclude(
+        &self,
+        request: &BuildRequest,
+        facts: &[u8],
+        reports: &[UnitReport],
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        assert!(request.inputs.is_empty());
+        let mut result = common::result();
+        let mut bytes = facts.to_vec();
+        for given in reports {
+            bytes.extend([b" ", given.module.as_bytes(), b":", &given.report].concat());
+        }
+        result.artifacts[0].bytes = bytes;
+        Ok(result)
     }
 }
 
@@ -243,6 +272,29 @@ fn an_edit_runs_the_calls_of_its_module() {
     // nothing emits the last module
     let unused = [TEXTS[0], EDITED, EDITED];
     assert_eq!(ran(build(&backend, unused, &kept, |_| ())), (1, false, 0));
+}
+
+#[test]
+fn the_closing_call_runs_again_when_a_report_changes() {
+    let backend = ByModule {
+        closes: true,
+        ..ByModule::default()
+    };
+    let kept = Kept::default();
+    let last = |built: Built| {
+        let (result, counts) = built.expect("no failure").expect("units");
+        let bytes = result.artifacts.last().expect("a file").bytes.clone();
+        (String::from_utf8(bytes).expect("text"), counts.concluded)
+    };
+    let cold = last(build(&backend, TEXTS, &kept, |_| ()));
+    assert_eq!(cold, ("closed over App:17 Other:17".into(), true));
+    assert!(!last(build(&backend, TEXTS, &kept, |_| ())).1);
+    // another body of the same length reports the same
+    let same = [TEXTS[0], "let main () = []\n", TEXTS[2]];
+    assert_eq!(last(build(&backend, same, &kept, |_| ())), (cold.0, false));
+    let longer = [TEXTS[0], "let main () = [()]\n", TEXTS[2]];
+    let longer = last(build(&backend, longer, &kept, |_| ()));
+    assert_eq!(longer, ("closed over App:17 Other:19".into(), true));
 }
 
 #[test]

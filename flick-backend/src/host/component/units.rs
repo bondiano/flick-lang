@@ -12,9 +12,12 @@ use super::super::units::bindings::UnitEmission;
 use super::super::units::bindings::exports::flick::backend::units as wire;
 use super::{State, WasmBackend, bindings, convert};
 use crate::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, UNITS_CAPABILITY,
+    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
+    UNITS_CAPABILITY, UnitReport,
 };
-use crate::{Artifact, BuildRequest, DeclaredInputs, Descriptor, Diagnostic, Inputs, VERSION};
+use crate::{
+    Artifact, BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Inputs, VERSION,
+};
 
 type Answer<T> = Result<T, Vec<bindings::flick::backend::types::Diagnostic>>;
 
@@ -142,7 +145,10 @@ impl BackendUnits for WasmBackend {
                 })
                 .collect(),
             roots: plan.roots,
-            rest: convert::result(plan.rest),
+            rest: match plan.rest {
+                wire::Remainder::Known(result) => Remainder::Known(convert::result(result)),
+                wire::Remainder::Closing(facts) => Remainder::Closing(facts),
+            },
         })
     }
 
@@ -160,7 +166,28 @@ impl BackendUnits for WasmBackend {
         Ok(EmittedUnit {
             artifacts,
             needs: unit.needs,
+            report: unit.report,
         })
+    }
+
+    fn conclude(
+        &self,
+        request: &BuildRequest,
+        facts: &[u8],
+        reports: &[UnitReport],
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        let wire = convert::request(request);
+        let reports: Vec<_> = (reports.iter())
+            .map(|r| wire::UnitReport {
+                module: r.module.clone(),
+                report: r.report.clone(),
+            })
+            .collect();
+        let result = self.unit_call(request, &mut DeclaredInputs::empty(), |i, store| {
+            i.flick_backend_units()
+                .call_conclude(store, &wire, facts, &reports)
+        })?;
+        Ok(convert::result(result))
     }
 }
 

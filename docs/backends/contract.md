@@ -729,7 +729,7 @@ version `0.1.0`. The host then keeps every answer from one build to the next, an
 edit runs again only the calls whose input it changed. A backend without the
 interface keeps getting the whole program.
 
-The interface has three operations, with `inputs.read` as the only host import:
+The interface has four operations, with `inputs.read` as the only host import:
 
 - `summarize(request) -> list<u8>` checks one module and tells what a plan
   needs to know of it. The request is `per-module` with that module as its
@@ -740,11 +740,14 @@ The interface has three operations, with `inputs.read` as the only host import:
 - `plan(request, summaries) -> emission-plan` gets the request without any
   module's code, and the summaries of all its modules. It answers with the
   `facts` each module's emission may know of the others, the `roots` that are
-  emitted in any case, and the files, steps and launches that hold no
-  module's code.
+  emitted in any case, and a remainder: the files, steps and launches that hold
+  no module's code, or the facts `conclude` makes them from.
 - `emit(request, facts) -> emitted-unit` emits the module `summarize`
   accepted. A module the emitted code `needs` is emitted too when the plan
-  has it.
+  has it. Its `report` tells `conclude` what it needs to know of the code.
+- `conclude(request, facts, reports) -> build-result` makes the remainder when the
+  plan asked for it, from the request of `plan` and the reports of the emitted
+  units. It runs again only when a report or its facts change.
 
 The host keeps an answer under a digest of everything the call was given and the
 component's own digest. The plan is keyed by the digests of the summaries, so an
@@ -764,7 +767,7 @@ diagnostics are the ones reported.
 | The descriptor has | The host sends | Of an edit |
 | - | - | - |
 | no `flick.units.*` for the profile | the whole program, `check-target` and `generate` | everything runs |
-| `flick.units.debug` or `flick.units.release` at `0.1.0`, and the component exports the interface | the modules, `summarize`, `plan` and `emit` | the calls whose input changed run |
+| `flick.units.debug` or `flick.units.release` at `0.1.0`, and the component exports the interface | the modules, `summarize`, `plan`, `emit` and `conclude` | the calls whose input changed run |
 | the same, but the component does not export the interface | nothing: the component is refused when it is loaded | |
 | the same at another version, or a capability the host does not know | the whole program | everything runs |
 | not a capability that the program requires | the whole program; the diagnostic names the capability (`FLICK-P012` from `flick check`) | |
