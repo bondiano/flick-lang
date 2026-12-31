@@ -21,7 +21,7 @@ interface Machine {
   readonly graph?: { readonly states: ReadonlyArray<{ readonly name: string }> };
   readonly source?: { readonly digest: string; readonly rules: Record<string, unknown> };
 }
-interface Answer { readonly errors: boolean; readonly machines: ReadonlyArray<Machine> }
+interface Answer { readonly errors: boolean; readonly elsewhere: boolean; readonly machines: ReadonlyArray<Machine> }
 
 test("the suites of the view pass", () => {
   execFileSync(flick, ["test", "--target", "js"], { cwd: path.join(here, "statechart"), env, stdio: "pipe" });
@@ -105,6 +105,6 @@ test("a module that a project imports gives its machine without a place", async 
   const own = answer(LAMP.replace("module Lamp", "module Main"));
   assert.deepEqual(Object.keys(own.machines[0]!.source!.rules), ["Dark+Press", "Light+Press"]);
   // an error leaves no machine, and is told apart from a file without one
-  assert.deepEqual(answer(LAMP.replace("-> Light", "-> Nowhere")), { errors: true, machines: [] });
-  assert.deepEqual(answer("module Main exposing (one)\n\none : Int\nlet one = 1\n"), { errors: false, machines: [] });
+  assert.deepEqual(answer(LAMP.replace("-> Light", "-> Nowhere")), { errors: true, elsewhere: false, machines: [] });
+  assert.deepEqual(answer("module Main exposing (one)\n\none : Int\nlet one = 1\n"), { errors: false, elsewhere: false, machines: [] });
 });
