@@ -333,7 +333,7 @@ e2e-go-archived-cases archive:
 # Go checks that apply once to the whole platform.
 e2e-go-platform:
     FLICK_E2E_GO_ONLY=1 cargo test --profile e2e -p flick --test go_main --test unicode_path -- --ignored exit_codes_follow_the_outcome_and_signals run_and_test_use_the_go_executable a_project_builds_runs_and_tests_under_a_non_ascii_path
-    cargo test --profile e2e -p flick --test go_direct_ffi --test go_ffi_command -- --ignored
+    cargo test --profile e2e -p flick --test go_byte_loans --test go_direct_ffi --test go_ffi_command -- --ignored
 
 # The compiler in the `e2e` profile, built as a dependency of its own tests:
 # their dev-dependencies turn on features of the compiler's crates, so a plain
@@ -832,7 +832,7 @@ wasm-machines:
     node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_machines_bg.wasm
     @wasm="docs/src/playground/wasm/flick_machines_bg.wasm"; gz=$(gzip -6c "$wasm" | wc -c); \
     echo "flick_machines_bg.wasm: $(wc -c < "$wasm") bytes, $gz gzipped"; \
-    test "$gz" -le 2450000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first
+    test "$gz" -le 2550000 # reason: only the statechart view loads it; 2,346,896 bytes gzipped and 7,342,930 raw at first, 2,509,832 and 7,885,118 since it reads evidence and recorded runs and checks them against the machine
 
 # Build the latest tagged release's browser compiler + JS backend component into
 # `docs/public/compiler/release/` for the playground/tour compiler selector

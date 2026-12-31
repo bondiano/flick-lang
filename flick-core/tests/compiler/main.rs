@@ -26,6 +26,8 @@ pub mod memory_placement;
 pub mod module_contract_publication;
 #[cfg(feature = "native-project")]
 pub mod records;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+pub mod reviewed;
 #[cfg(feature = "native-project")]
 pub mod saved_machines;
 #[cfg(feature = "native-project")]

@@ -403,7 +403,7 @@ impl Term {
 
     /// About how much memory a value takes: a byte for a letter and 100 for a
     /// part, the same on every computer.
-    pub(crate) fn bytes(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         100 + match self {
             Term::Lit(Lit::String(text) | Lit::BigInt(text)) => text.len(),
             _ => self.children().into_iter().map(Term::bytes).sum(),

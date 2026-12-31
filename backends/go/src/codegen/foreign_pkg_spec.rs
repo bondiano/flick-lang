@@ -7,6 +7,7 @@ use flick_ir::{Binding as IrBinding, Foreign, ForeignMode, IrType};
 use super::foreign::is_relative;
 use super::foreign_global::parse_go_global;
 use super::foreign_pkg_conv::GoAbiType;
+use super::foreign_pkg_loan::GoParam;
 use super::go_type::{GoType, TypeDecls};
 use super::shape::Types;
 
@@ -209,7 +210,7 @@ pub(super) fn direct_go_types(
         return Types::default();
     }
     for p in &param_tys {
-        if GoAbiType::classify(lang, decls, p, 0).is_none() {
+        if GoParam::classify(lang, decls, p, false).is_none() {
             return Types::default();
         }
     }

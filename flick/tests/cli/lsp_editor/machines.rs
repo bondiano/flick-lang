@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::common::example;
 use crate::official_packages;
+use crate::spec_policy::spec;
 
 const DOOR: &str = "module Shop.Door exposing (Event(..), Phase(..), State, initial, step)
 
@@ -62,11 +64,13 @@ fn app(name: &str) -> PathBuf {
     )
 }
 
-/// The server with the lamp open, and its document.
-fn opened(app: &Path) -> (Lsp, String) {
-    let document = uri(&app.join("src/App/Lamp.fl"));
+/// The server with this file open, and its document.
+fn opened(app: &Path, file: &str) -> (Lsp, String) {
+    let file = app.join(file);
+    let text = fs::read_to_string(&file).expect("read");
+    let document = uri(&file);
     let mut lsp = Lsp::start(app);
-    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": document, "languageId": "flick", "version": 1, "text": LAMP } }));
+    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": document, "languageId": "flick", "version": 1, "text": text } }));
     (lsp, document)
 }
 
@@ -77,7 +81,7 @@ fn the_machines_of_a_file_follow_its_edits() {
         let out = flick_in(dir, &["inspect", module, "--emit", "machine"]);
         serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
     };
-    let (mut lsp, document) = opened(&app);
+    let (mut lsp, document) = opened(&app, "src/App/Lamp.fl");
     let asked = json!({ "textDocument": { "uri": document } });
     let shown = lsp.request("flick/machines", &asked)["result"].clone();
     assert_eq!(
@@ -141,7 +145,7 @@ fn the_machines_of_a_file_follow_its_edits() {
 
 #[test]
 fn a_person_leads_a_machine_of_the_file() {
-    let (mut lsp, document) = opened(&app("lsp_machine_led"));
+    let (mut lsp, document) = opened(&app("lsp_machine_led"), "src/App/Lamp.fl");
     let mut led = |module: &str, choices: Value| {
         let run = json!({ "module": module, "name": "State$machine", "choices": choices });
         let params = json!({ "textDocument": { "uri": document }, "run": run });
@@ -165,4 +169,34 @@ fn a_person_leads_a_machine_of_the_file() {
     );
     let wrong = led("App.Lamp", json!([{ "event": "Press" }]));
     assert_eq!(wrong["error"]["code"], -32602, "{wrong}");
+}
+
+/// The client that takes any answer for one to its last attempt goes wrong at
+/// the fifth action, and the one that is right does something else before.
+#[test]
+fn what_the_command_found_opens_in_the_editor() {
+    let dir = example("verified-upload", "examples/verified-upload-editor");
+    let [found, _] = spec(&dir, &["verify", "FaultyClient", "--json"], 1);
+    let (mut lsp, document) = opened(&dir, "src/Shop/Upload.fl");
+    let mut open = |system: Value| {
+        let file = json!({ "text": found });
+        let run =
+            json!({ "module": "", "name": "", "choices": [], "system": system, "file": file });
+        let params = json!({ "textDocument": { "uri": document }, "run": run });
+        lsp.request("flick/simulate", &params)["result"].clone()
+    };
+    let faulty = open(Value::Null);
+    assert_eq!(faulty["review"]["standing"]["is"], "again", "{faulty}");
+    let evidence: Value = serde_json::from_str(&found).expect("JSON");
+    let steps = evidence["records"][0]["evidence"]["steps"].as_array();
+    let steps = steps.expect("the steps of a counterexample").len();
+    let made = |answer: &Value| answer["run"]["steps"].as_array().map_or(0, Vec::len);
+    assert_eq!((steps, made(&faulty)), (5, 5));
+
+    let right = open(json!({ "module": "Shop.Client", "name": "volatile" }));
+    let recorded = right["review"]["recorded"].as_array().expect("steps");
+    let differs = recorded.iter().position(|one| one["differs"] == true);
+    assert_eq!(differs, Some(4), "{right}");
+    assert_eq!(right["run"]["steps"][3]["commands"], json!(["Stale 1"]));
+    assert_eq!(right["run"]["steps"][4]["answer"]["is"], "rejected");
 }
