@@ -64,8 +64,18 @@ fn app(name: &str) -> PathBuf {
 /// What `--timings` counted of the emission, by the end of its label.
 type Counts = BTreeMap<String, u64>;
 
+type Files = BTreeMap<PathBuf, Vec<u8>>;
+
+/// The files only one of two builds has, or that differ.
+fn differing(one: &Files, other: &Files) -> Vec<PathBuf> {
+    (one.keys().chain(other.keys()))
+        .filter(|path| one.get(*path) != other.get(*path))
+        .cloned()
+        .collect()
+}
+
 /// The files of a debug build of `root/app` with the caches in `cache`.
-fn build(root: &Path, cache: &str) -> (BTreeMap<PathBuf, Vec<u8>>, Counts) {
+fn build(root: &Path, cache: &str) -> (Files, Counts) {
     let app = root.join("app");
     let out = Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(["build", "--profile", "debug", "--timings"])
@@ -118,7 +128,11 @@ fn an_edit_emits_the_modules_it_reaches_and_the_files_of_a_clean_build() {
         let (files, counts) = build(&root, "cache");
         clean += 1;
         let (expected, _) = build(&root, &format!("clean-{clean}"));
-        assert!(files == expected, "{file} differs from a clean build");
+        assert_eq!(
+            differing(&files, &expected),
+            Vec::<PathBuf>::new(),
+            "{file}"
+        );
         ["modules summarized", "plans made", "units emitted"].map(|label| counts[label])
     };
     // a body: its importers know no more of it than before
@@ -157,5 +171,8 @@ fn a_damaged_pack_is_made_again() {
     fs::write(&base, BASE.replace("n * 2.0", "n * 3.0")).expect("write");
     let (files, again) = build(&root, "cache");
     assert_eq!(again, cold);
-    assert!(files == build(&root, "clean").0);
+    assert_eq!(
+        differing(&files, &build(&root, "clean").0),
+        Vec::<PathBuf>::new()
+    );
 }
