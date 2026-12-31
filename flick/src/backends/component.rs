@@ -438,6 +438,10 @@ impl Package {
         launch::static_areas(files, &self.pin)
     }
 
+    pub(crate) fn runtime(&self, files: &[Artifact]) -> Vec<RuntimeDependency> {
+        launch::runtime(files, &self.pin)
+    }
+
     pub(super) fn cache_identity(&self, options: &[OptionValue]) -> String {
         let runtimes = match runtimes::runtime(&*self.backend, &self.root, options) {
             Ok(pins) => {

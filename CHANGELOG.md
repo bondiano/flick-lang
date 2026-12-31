@@ -26,6 +26,8 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
   for that very file, with the Go compiler, its settings and every
   `Static.area`. A `Buffer.Stack` gives one error there, not several.
+  On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
+  writes it: blocks, views, leases, copies and what the engine still holds.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.

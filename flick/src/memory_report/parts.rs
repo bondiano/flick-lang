@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use flick_backend::ArtifactKind;
+use flick_backend::{ArtifactKind, sha256};
 use flick_core::project::memory::{Known, Use};
 #[cfg(feature = "vm")]
 use flick_vm::image::{VmImage, image_parts};
@@ -11,7 +11,7 @@ use flick_vm::image::{VmImage, image_parts};
 use flick_vm::quickbin::{has_quickbin_trailer, quickbin_parts};
 
 use super::{Basis, Figure, Quantity, Stage};
-use crate::artifact::Artifact;
+use crate::artifact::{Artifact, MANIFEST};
 
 mod go;
 mod wasm;
@@ -31,6 +31,23 @@ pub(super) fn stage(file: &Artifact) -> Option<Stage> {
         (Some("js" | "mjs"), ArtifactKind::Source) => Some(Stage::GeneratedSource),
         _ => None,
     }
+}
+
+/// The identity of a program an engine loads from several files: the paths of
+/// its modules and of the manifest of its build with their hashes. The program
+/// computes the same for its memory log (`runtime/src/rt/runner/memory.ts`).
+pub(super) fn modules(artifacts: &[Artifact]) -> String {
+    let mut files: Vec<_> = (artifacts.iter())
+        .filter(|file| {
+            let extension = Path::new(&file.path).extension().and_then(OsStr::to_str);
+            matches!(extension, Some("js" | "mjs")) || file.path == MANIFEST
+        })
+        .collect();
+    files.sort_by_key(|file| &file.path);
+    let all = files.iter().fold(String::new(), |all, file| {
+        all + &file.path + "\0" + &sha256(&file.contents)
+    });
+    sha256(all.as_bytes())
 }
 
 /// The compiler `bytes` name as theirs, with its settings.

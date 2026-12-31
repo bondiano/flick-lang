@@ -21,6 +21,7 @@ const cases = {
   error: [true, "halves", "half", "step"],
   reserved: [false, "written", "step"],
   lent: [true, "lent", "reserved", "written", "step"],
+  "short view": [false, "kept", "step"],
 };
 const rounds = 1000;
 // The area of 16 numbers of 4 bytes, with the records of its pool and slot.
