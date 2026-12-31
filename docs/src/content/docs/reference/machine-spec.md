@@ -293,6 +293,48 @@ is a limit of the search, and the answer is then `unknown`.
 has a client that keeps its promise in 26 states, and one that takes an answer to
 an earlier attempt and breaks it after five actions.
 
+### A client that calls a service
+
+The client of a program asks for the answer: it calls a service. A `try` gives
+the call the answer that an action brings, so a check goes through the code that
+the program runs:
+
+```flick
+module App.Client exposing (Packet(..), Taken(..), Wire(..), admit, taken)
+
+import App.Upload as Upload exposing (Completion(..))
+
+/// An answer with the attempt that it is of.
+type Packet = Packet Int Completion
+
+type Taken = Old Int | Fresh Completion
+
+service Wire =
+  receive : Unit -> Packet
+
+/// The client of the program: it waits for an answer and looks whose it is.
+admit : Int ->{Wire} Taken
+let admit issued =
+  let (Packet attempt completion) = Wire.receive ()
+  if attempt == issued then Fresh completion else Old attempt
+
+/// What it does when this packet comes.
+taken : Int -> Packet -> Taken
+let taken issued packet =
+  try admit issued with
+  | Wire.receive () -> packet
+```
+
+`step` of the system decides by `taken world.issued (Packet 1 CommitRejected)`.
+The program gives `Wire` a handler that reads the network, and a check never
+runs that one.
+
+A call is read when a `try` or a `provide` around it answers, in this function or
+in one that called it. An arm may call the service of a handler further out. An
+error goes to the arm that takes it, as in the program. A check says
+`cannot check` where an arm uses `resume`, and where an error comes in one branch
+of a condition that is not known.
+
 ## What must happen in the end
 
 An invariant says that nothing bad happens. That something good happens at last
@@ -611,9 +653,10 @@ machine. Completion does not offer the names of the machine.
 
 ## What cannot be checked
 
-Some code has no [description](../machine/#reading-the-rules): a recursive
-function, a function of a class, a foreign one and what the library builds on
-them, as `List.any`. A scenario or an invariant that needs such code does not
+Some code has no [description](../machine/#reading-the-rules): a function of a
+class, a foreign one and what the library builds on it, as `String.length`, a
+loop, and a function that calls itself with nothing known that changes from call
+to call. A scenario or an invariant that needs such code does not
 pass. It says `cannot check`, with the call. No command runs that code to find
 out. A rule with such code leaves every invariant `unknown`, unless the search
 finds that it does not hold.

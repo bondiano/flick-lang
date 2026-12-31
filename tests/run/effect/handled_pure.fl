@@ -1,0 +1,166 @@
+/// Pure functions whose bodies call services, fail and stop: each `try` and
+/// `provide` answers here, so nothing is left for the caller.
+module Main exposing (main, shown)
+
+import Console
+import Host
+import List
+
+type error Lost = Lost Int
+
+type error Torn = Torn
+
+type Packet = Packet Int Bool
+
+service Wire =
+  receive : Unit -> Packet
+  send : Int ->{; Lost} Int
+
+service Clock =
+  now : Unit -> Int
+
+service Port =
+  pick : Int ->{; Lost, Torn} Int
+
+effect Stop =
+  abort stop : forall a. Int -> a
+
+arrived : Unit ->{Wire, Clock} Int
+let arrived () =
+  let (Packet first _) = Wire.receive ()
+  let (Packet second _) = Wire.receive ()
+  first * 100 + second * 10 + Clock.now ()
+
+both : Int
+let both =
+  try arrived () with
+  | Wire.receive () -> Packet 1 true
+  | Wire.send n -> n
+  | Clock.now () -> 2
+
+// the arm of the inner handler asks the outer one
+nested : Int
+let nested =
+  try
+    try arrived () with
+    | Wire.receive () -> Packet (Clock.now ()) true
+    | Wire.send n -> n
+  with
+  | Clock.now () -> 3
+
+provided : Int
+let provided =
+  let clock = { now = fun () -> 4 }
+  provide Clock clock {
+    try arrived () with
+    | Wire.receive () -> Packet (Clock.now ()) true
+    | Wire.send n -> n
+  }
+
+sent : Int ->{Wire; Lost} Int
+let sent n =
+  let m = Wire.send n
+  m + 1
+
+// of two handlers of one service the inner one calls the outer one
+twice : Int
+let twice =
+  try
+    try sent 3 with
+    | Wire.send n -> Wire.send (n * 10)
+    | Wire.receive () -> Packet 0 true
+  with
+  | Wire.send n -> n + 1
+  | Wire.receive () -> Packet 0 true
+  | Lost _ -> 0
+
+// an error of an arm is outside its handler, so the innermost `Lost` has no part in it
+passed : Int
+let passed =
+  try
+    try
+      try sent 3 with
+      | Lost n -> 0 - n
+    with
+    | Wire.send n -> Fail.fail (Lost (n * 10))
+    | Wire.receive () -> Packet 0 true
+  with
+  | Lost n -> n
+
+// each error comes to its own arm, though each type has one constructor
+chosen : Int -> Int
+let chosen n =
+  try
+    try Port.pick n + Port.pick (n + 1) with
+    | Port.pick 2 -> Fail.fail Torn
+    | Port.pick n when n > 7 -> Fail.fail (Lost n)
+    | Port.pick 5 -> Fail.fail (Lost 5)
+    | Port.pick n -> n
+  with
+  | Torn -> 1000
+  | Lost n when n > 5 -> 2000
+  | Lost n -> n
+
+// an argument no arm takes goes to the handler around
+partly : Int
+let partly =
+  try
+    try Port.pick 1 + Port.pick 2 with
+    | Port.pick 1 -> 10
+  with
+  | Port.pick n -> n * 100
+  | Lost n -> n
+  | Torn -> 0
+
+kept : Int -> Result Lost Int
+let kept n = result { if n > 1 then Fail.fail (Lost n) else n + 1 }
+
+value : Result Lost Int -> Int
+let value kept =
+  match kept with
+  | Ok n -> n
+  | Err (Lost n) -> 0 - n
+
+// what comes after an error does not run: `again` has no end
+again : Int -> Int
+let rec again n = again n
+
+skipped : Int
+let skipped =
+  try
+    let n = Fail.fail (Lost 1) + 1
+    again n
+  with
+  | Lost n -> n
+
+// an arm that stops gives the value of its `try`, and `return` does not see it
+ended : Bool -> Int
+let ended early =
+  try
+    if early then Stop.stop 7
+    1
+  with
+  | return n -> n + 100
+  | Stop.stop n -> n
+
+shown : List (String, Int)
+let shown = [
+  ("both", both),
+  ("nested", nested),
+  ("provided", provided),
+  ("twice", twice),
+  ("passed", passed),
+  ("torn", chosen 1),
+  ("lost", chosen 4),
+  ("lost far", chosen 7),
+  ("picked", chosen 3 - 2),
+  ("partly", partly),
+  ("kept", value (kept 1)),
+  ("not kept", value (kept 2)),
+  ("skipped", skipped),
+  ("stopped", ended true),
+  ("ended", ended false),
+]
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

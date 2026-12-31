@@ -20,7 +20,7 @@ impl<'a> Reader<'a> {
                 Err(condition) => {
                     let [yes, no] = [true, false].map(|holds| {
                         let value = value.clone().branch(&condition, holds);
-                        self.arms(&value, &arms[i..], env, at)
+                        self.branch(at, |reader| reader.arms(&value, &arms[i..], env, at))
                     });
                     return Term::choose(condition, yes, no);
                 }
@@ -40,9 +40,9 @@ impl<'a> Reader<'a> {
                 Some(true) => return self.expr(&arm.body, &env_of_arm),
                 Some(false) => {}
                 None => {
-                    let yes = self.expr(&arm.body, &env_of_arm);
+                    let yes = self.branch(at, |reader| reader.expr(&arm.body, &env_of_arm));
                     let left = value.clone().assume(&test, false);
-                    let no = self.arms(&left, rest, env, at);
+                    let no = self.branch(at, |reader| reader.arms(&left, rest, env, at));
                     return Term::choose(test, yes, no);
                 }
             }
@@ -87,8 +87,11 @@ impl<'a> Reader<'a> {
                     name: con.name.clone(),
                     at: Place::default(),
                 };
-                let sole = (self.declaration(&con.module, &con.ty))
-                    .is_some_and(|ty| ty.constructors.len() == 1);
+                // an error may be of another type than the pattern
+                let other = matches!(value, Term::Con(is, _) if (&is.module, &is.ty) != (&of.module, &of.ty));
+                let sole = !other
+                    && (self.declaration(&con.module, &con.ty))
+                        .is_some_and(|ty| ty.constructors.len() == 1);
                 let is = if sole { holds } else { value.clone().is(&of) };
                 let fields = fields.iter().enumerate();
                 self.each(

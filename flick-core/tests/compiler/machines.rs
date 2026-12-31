@@ -302,7 +302,7 @@ fn an_interface_keeps_what_the_module_does_not_export() {
 fn code_no_term_says_has_its_place() {
     let guard = "when some_guests data.inside";
     for (instead, what, at) in [
-        ("when List.any (> data.inside) [1, 2]", "List.", "when"),
+        ("when Int.bit_and data.inside 1 == 1", "Int.", "when"),
         (
             "when show data.inside == \"1\"",
             "a function of a class",
