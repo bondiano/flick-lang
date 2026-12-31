@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::heap::Error;
 use crate::plugins_abi::HostBound;
+use crate::shared_bytes::SharedBytes;
 
 /// A buffer of a plugin, the WIT record `buffer`: `handle` names it to the
 /// plugin, `len` counts its bytes.
@@ -59,7 +60,7 @@ pub struct BufferView {
     buffer: Buffer,
     held: AtomicBool,
     /// The bytes, once the VM has them: those it adopted, or took.
-    bytes: OnceLock<Vec<u8>>,
+    bytes: OnceLock<SharedBytes>,
 }
 
 impl fmt::Debug for BufferView {
@@ -86,7 +87,7 @@ impl BufferView {
     /// A view of `buffer`, which `host` adopted from `bytes`, the VM's
     /// copy, which it keeps to read.
     #[must_use]
-    pub fn adopted(host: Arc<dyn BufferHost>, buffer: Buffer, bytes: Vec<u8>) -> Self {
+    pub fn adopted(host: Arc<dyn BufferHost>, buffer: Buffer, bytes: SharedBytes) -> Self {
         let view = Self::new(host, buffer);
         let _ = view.bytes.set(bytes);
         view
@@ -123,7 +124,7 @@ impl BufferView {
     ///
     /// # Errors
     /// When the plugin fails to give them.
-    pub fn bytes(&self) -> Result<&[u8], Error> {
+    pub fn bytes(&self) -> Result<&SharedBytes, Error> {
         if let Some(bytes) = self.bytes.get() {
             return Ok(bytes);
         }
@@ -133,17 +134,7 @@ impl BufferView {
             ));
         }
         let taken = self.host.take(self.buffer)?;
-        Ok(self.bytes.get_or_init(|| taken))
-    }
-
-    /// The bytes, moved out of the view without a copy, so a buffer lent
-    /// out of it stays where it is.
-    ///
-    /// # Errors
-    /// When the plugin fails to give them.
-    pub fn take_bytes(&mut self) -> Result<Vec<u8>, Error> {
-        self.bytes()?;
-        Ok(self.bytes.take().unwrap_or_default())
+        Ok(self.bytes.get_or_init(|| taken.into()))
     }
 }
 
@@ -159,7 +150,7 @@ impl Drop for BufferView {
 /// plugin's buffer.
 #[derive(Debug)]
 pub enum ByteBuf {
-    Owned(Vec<u8>),
+    Owned(SharedBytes),
     View(Box<BufferView>),
 }
 
@@ -181,7 +172,7 @@ impl ByteBuf {
     ///
     /// # Errors
     /// When the plugin fails to give them.
-    pub fn bytes(&self) -> Result<&[u8], Error> {
+    pub fn bytes(&self) -> Result<&SharedBytes, Error> {
         match self {
             Self::Owned(bytes) => Ok(bytes),
             Self::View(view) => view.bytes(),
@@ -191,7 +182,7 @@ impl ByteBuf {
 
 impl From<Vec<u8>> for ByteBuf {
     fn from(bytes: Vec<u8>) -> Self {
-        Self::Owned(bytes)
+        Self::Owned(bytes.into())
     }
 }
 
@@ -237,16 +228,16 @@ mod tests {
         let made = host.adopt(b"abc").expect("adopts");
         let view = BufferView::new(Arc::clone(&host), made);
         assert!(view.is_of(&host));
-        assert_eq!(view.bytes().expect("taken"), b"abc");
+        assert_eq!(view.bytes().expect("taken")[..], *b"abc");
         // taken: the plugin holds nothing, and a second read is the VM's
         assert_eq!(view.buffer(), None);
-        assert_eq!(view.bytes().expect("kept"), b"abc");
+        assert_eq!(view.bytes().expect("kept")[..], *b"abc");
         drop(view);
         assert!(table.discarded.lock().expect("table").is_empty());
 
         let kept = host.adopt(b"de").expect("adopts");
-        let view = BufferView::adopted(Arc::clone(&host), kept, b"de".to_vec());
-        assert_eq!(view.bytes().expect("the VM's copy"), b"de");
+        let view = BufferView::adopted(Arc::clone(&host), kept, b"de".to_vec().into());
+        assert_eq!(view.bytes().expect("the VM's copy")[..], *b"de");
         assert_eq!(view.buffer(), Some(kept));
         drop(view);
         assert_eq!(*table.discarded.lock().expect("table"), [kept.handle]);

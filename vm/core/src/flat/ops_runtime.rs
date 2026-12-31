@@ -17,6 +17,7 @@ use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::heap::{AsciiState, Error};
 use crate::plugins_buffers::ByteBuf;
+use crate::shared_bytes::SharedBytes;
 
 #[derive(Clone, Copy, Debug)]
 pub enum FlatReason<'a> {
@@ -91,8 +92,8 @@ impl FlatHeap {
         }
     }
 
-    pub fn alloc_bytes(&mut self, bytes: Vec<u8>) -> FlatVal {
-        self.alloc_byte_buf(ByteBuf::Owned(bytes))
+    pub fn alloc_bytes(&mut self, bytes: impl Into<SharedBytes>) -> FlatVal {
+        self.alloc_byte_buf(ByteBuf::Owned(bytes.into()))
     }
 
     /// `Bytes` of the VM's own or, as a call's result, a plugin's buffer.

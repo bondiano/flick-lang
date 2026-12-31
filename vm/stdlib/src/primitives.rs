@@ -30,6 +30,7 @@ mod bigint_conversion;
 mod bigint_norm;
 mod bigint_ops;
 mod bytes_ops;
+pub use bytes_ops::slice_bytes;
 mod cause_ops;
 mod cause_pretty;
 mod check_eval;

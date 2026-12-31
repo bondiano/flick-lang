@@ -469,7 +469,7 @@ impl SimGpu {
         }
         let rb = self.readbacks.remove(&id).expect("checked");
         self.staging = self.staging.saturating_sub(rb.staging);
-        let bytes = heap.allocate(Data::Bytes(rb.data));
+        let bytes = heap.allocate(Data::Bytes(rb.data.into()));
         let some = heap.construct("Prelude.Option.Some", vec![bytes])?;
         ok(heap, some)
     }

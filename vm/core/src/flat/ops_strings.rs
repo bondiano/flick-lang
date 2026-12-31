@@ -6,12 +6,18 @@ use super::layout::{OBJ_BYTES, OBJ_STRING, OBJ_UTF16, word0_kind, word1_aux_id};
 use super::val::FlatVal;
 use crate::heap::{AsciiState, Data, Error, StringRef, StringUnits};
 use crate::sandbox::LimitKind;
+use crate::shared_bytes::SharedBytes;
 
 impl FlatHeap {
     /// The contents of a `Bytes` value, in place; a plugin's are taken out of
     /// it the first time. `Bytes` never change, and the buffer stays put while
     /// a reference to `val` is held.
     pub fn bytes_slice(&self, val: FlatVal) -> Result<&[u8], Error> {
+        self.shared_bytes(val).map(|bytes| &**bytes)
+    }
+
+    /// The contents of a `Bytes` value, to slice or keep without a copy.
+    pub fn shared_bytes(&self, val: FlatVal) -> Result<&SharedBytes, Error> {
         let ptr = self.check_ptr(val)?;
         if word0_kind(self.word0(ptr)) != OBJ_BYTES {
             return Err(Error::ExpectedObject);
