@@ -126,7 +126,7 @@ mod tests {
         let stale = |before: &str| {
             let mut d = shorten(file, 0, "y");
             d.fixes[0].rewrite = Some(Rewrite {
-                rule: "canonical.operator",
+                rule: "canonical.operator".into(),
                 safety: Safety::DesugaringEquivalent,
                 costs: [Cost { tokens: 2, rank: 9 }, Cost { tokens: 1, rank: 2 }],
                 before: before.to_owned(),
