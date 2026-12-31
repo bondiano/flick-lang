@@ -68,9 +68,7 @@ type alias Start = {
 /// decided, but in what it did with that.
 decided :
   (Show view, Show command, Show reason) =>
-  (state -> view) ->
-  Decision state command reason ->
-  Decided
+  (state -> view) -> Decision state command reason -> Decided
 let decided observe decision =
   match decision with
   | Accepted next commands ->

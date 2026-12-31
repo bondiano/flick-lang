@@ -174,8 +174,7 @@ let moved line one =
 kept : Int -> Int -> Line -> (Memory -> Memory)^{}
 let kept limit id it now =
   match List.find (_.id == id) now.machines with
-  | None -> now
-  | Some one ->
+  | Some one when not one.ended ->
     let one = moved it one
     let at = now.last + 1
     let machines = List.map (fun other -> if other.id == id then one else other) now.machines
@@ -183,9 +182,10 @@ let kept limit id it now =
     let lines = Chunk.append line now.lines
     let lines = if Chunk.size lines > limit then Chunk.drop 1 lines else lines
     { ...now; machines; last = at; lines }
+  | _ -> now
 
 /// Tells the feed what the machine did. Call it in the order in which things
-/// happened, as for a file.
+/// happened, as for a file. A record that is whole takes no more lines.
 tell : Line -> Followed ->{State} Unit
 let tell line (Followed (Feed { memory; options }) id) =
   let limit = options.lines
@@ -195,17 +195,20 @@ let tell line (Followed (Feed { memory; options }) id) =
 /// Tells the feed that the record of the machine is whole. It may make room
 /// for another one then.
 finish : Followed ->{State} Unit
-let finish followed =
-  let Followed (Feed { memory }) id = followed
-  match List.find (_.id == id) (AtomicRef.get memory).machines with
-  | Some { turns; lines } -> tell (End { turns; lines }) followed
-  | None -> ()
+let finish (Followed (Feed { memory; options }) id) =
+  let ended now =
+    match List.find (_.id == id) now.machines with
+    | Some { turns; lines } -> kept options.lines id (End { turns; lines }) now
+    | None -> now
+  change memory ended
+
+/// Stands for what the program says in words of its own, which may have a
+/// value in them.
+unsaid : String
+let unsaid = "the program does not show values"
 
 hidden : Said -> Said
-let hidden said =
-  match said with
-  | Shown _ -> Redacted "the program does not show values"
-  | Redacted _ -> said
+let hidden _ = Redacted unsaid
 
 hidden_input : Input -> Input
 let hidden_input input =
@@ -225,8 +228,13 @@ let without_values line =
   match line with
   | Turn { turn; input; decided } ->
     Turn { turn; input = hidden_input input; decided = hidden_decision decided }
-  | Undone { after; input; decided; why } ->
-    Undone { after; input = hidden_input input; decided = hidden_decision decided; why }
+  | Undone { after; input; decided } ->
+    Undone {
+      after
+      input = hidden_input input
+      decided = hidden_decision decided
+      why = unsaid
+    }
   | Late { attempt; outcome } -> Late { attempt; outcome = hidden outcome }
   | Sent _ | Gap _ | End _ -> line
 

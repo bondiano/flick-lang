@@ -41,6 +41,7 @@ closed
 == closed
 closed
 == without values
-r2 up to 1, left out 0
-e after 1 turns and 1 lines the program does not show values
+r2 up to 2, left out 0
+e after 1 turns and 2 lines the program does not show values
   1 = 1.1 {"_tag":"Turn","_0":{"decided":{"_tag":"Took","_0":{"commands":[{"_tag":"Redacted","_0":"the program does not show values"}],"view":{"_tag":"Redacted","_0":"the program does not show values"}}},"input":{"_tag":"Event","_0":{"_tag":"Redacted","_0":"the program does not show values"}},"turn":1}}
+  2 = 1.2 {"_tag":"Undone","_0":{"after":1,"decided":{"_tag":"Refused","_0":{"_tag":"Redacted","_0":"the program does not show values"}},"input":{"_tag":"Outcome","_0":{"attempt":"e1","was":{"_tag":"Redacted","_0":"the program does not show values"}}},"why":"the program does not show values"}}

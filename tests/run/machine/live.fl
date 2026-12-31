@@ -90,6 +90,9 @@ let main () =
   a |> tell (Sent { turn = 3; command = 2; attempt = "a1" })
   a |> tell (Late { attempt = "a0"; outcome = Shown "CommitRejected" })
   Live.finish a
+  // the record is whole, and stays so
+  a |> tell (Gap "after the end")
+  Live.finish a
   ask "too late for some" (question "k" (Some "r1") 1) feed
   ask "of an earlier run" (question "k" (Some "r0") 90) feed
   let c = Live.follow { name = "c"; start } feed
@@ -103,6 +106,14 @@ let main () =
   ask "closed" (question "new" (Some "r1") 8) feed
   let private = Live.make { run = "r2"; lines = 3; machines = 1; values = false }
   Live.open_ (Redacted.make "k") private
-  Live.follow { name = "e"; start } private
-  |> tell (took 1 "Append { count = 2 }" "{ phase = Writing }" ["Audit"])
+  let e = Live.follow { name = "e"; start } private
+  e |> tell (took 1 "Append { count = 2 }" "{ phase = Writing }" ["Audit"])
+  e
+  |> tell
+    (Undone {
+      after = 1
+      input = Outcome { attempt = "e1"; was = Redacted "not for user 7" }
+      decided = Refused (Redacted "over the limit of 100")
+      why = "Append { count = 3 } was first"
+    })
   ask "without values" (question "k" None 0) private
