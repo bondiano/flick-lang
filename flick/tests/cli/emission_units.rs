@@ -1,7 +1,10 @@
-//! A debug JavaScript build emits again only the modules an edit reaches,
-//! and writes the files a clean build writes.
+//! A debug build emits again only the modules an edit reaches, and writes
+//! the files a clean build writes.
 
 use crate::common;
+
+#[path = "emission_units/go.rs"]
+mod go;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -77,9 +80,14 @@ fn differing(one: &Files, other: &Files) -> Vec<PathBuf> {
 
 /// The files of a debug build of `root/app` with the caches in `cache`.
 fn build(root: &Path, cache: &str) -> (Files, Counts) {
+    build_with(root, cache, &[])
+}
+
+fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
     let app = root.join("app");
     let out = Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(["build", "--profile", "debug", "--timings"])
+        .args(args)
         .args(["--diagnostics", "json"])
         .current_dir(&app)
         .env("XDG_CACHE_HOME", root.join(cache))

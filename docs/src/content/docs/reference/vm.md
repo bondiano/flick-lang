@@ -531,6 +531,48 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 - The [flick-bench](https://github.com/bondiano/flick-bench) corpus, pinned in [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), adds `bench.vm.ns_per_instr` (nanoseconds per interpreted instruction, from the slope between its `small` and `small2` scales), `bench.{vm.interp,vm.native,go,js}.ratio` (geometric means of Flick's CPU time relative to hand-written Rust) and the deterministic `bench.vm.dispatches`. The corpus also measures Go, JavaScript, Java, OCaml, Erlang, Python and Lua on GitHub-hosted runners and publishes the results at [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (default `engine off`) builds `flick-vm` in the `profiling` Cargo profile (symbols, frame pointers) and records a `perf` CPU profile of the image.
 
+### What a run took
+
+`flick-vm run`, and an executable made with `--exe`, write what the run took to
+the file that `FLICK_MEMORY` names. `flick.toml` names it for
+[`flick build --memory-report`](../cli/#memory-profile-and-report):
+
+```sh
+flick build --target vm
+FLICK_MEMORY=run.json flick-vm run dist/main.fvm
+```
+
+```toml
+[target.vm.memory]
+version = 1
+measured = "run.json"
+```
+
+| In the report | What it is |
+| - | - |
+| `heap at most` | the blocks of the objects and the tables that find them |
+| `buffers at most` | what arenas, buffer pools and static areas reserve, with the table the VM keeps for each. So it is more than `static` of the image, which has the budgets alone |
+| `frames`, `registers`, `arguments`, `scratch` | the buffers of the Engine |
+| `scheduler` | the same buffers of all fibers that wait |
+| `bytecode` | the image once it is decoded, and the code prepared from it |
+| `verifier` | what reading, checking and preparing the image took above that. The program starts without it |
+| `allocator at most` | the most the whole process had from the allocator of the system |
+| `heap after the run` | what it still had when the run was over |
+
+The parts were at their most at different moments, so their sum is not the peak
+of the process. With native code the pages of the heap and of the compiled code
+are mapped beside the allocator, whose number leaves them out.
+
+What nothing measures is shown as unknown, with the reason: the stack of the
+thread, the pages of native code, and on Reference the frames and registers,
+which it does not have. `flick run dist/main.fvm` writes a log too, but the
+compiler is in the same process, so `allocator`, `bytecode` and `verifier` are
+unknown. An embedder asks `EmbeddedVm::memory_log`. A run from source has no
+built file, so it writes nothing.
+
+The log holds for one file, by its SHA-256, and names the tier. Nothing is
+counted unless `FLICK_MEMORY` is set.
+
 ### Quickbin executables (`--exe` / `FLKQ`)
 
 For `--exe`, a nonempty `FLICK_VM_BIN` selects the binary directly. Otherwise the compiler looks for `runtimes/<runtime>/flick-vm` relative to the directory containing `flick`, then for a sibling `flick-vm`. On Windows the filename is `flick-vm.exe`. Lookup is offline and never searches `PATH`. The binary must match the requested distribution exactly, even for pure code. An unqualified build requires `dev`.

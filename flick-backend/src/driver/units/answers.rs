@@ -6,7 +6,8 @@ use std::mem;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::units::{EmissionPlan, EmittedUnit};
+use crate::BuildResult;
+use crate::units::{EmissionPlan, EmittedUnit, Remainder};
 
 pub(super) trait Answer: Sized {
     fn encode(&self) -> Vec<u8>;
@@ -32,14 +33,24 @@ trait Payloads: Clone + Serialize + DeserializeOwned {
 impl Payloads for EmissionPlan {
     fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
         let facts = self.units.iter_mut().map(|unit| &mut unit.facts);
-        let artifacts = self.rest.artifacts.iter_mut().map(|a| &mut a.bytes);
-        facts.chain(artifacts).collect()
+        let rest = match &mut self.rest {
+            Remainder::Known(result) => result.payloads(),
+            Remainder::Closing(facts) => vec![facts],
+        };
+        facts.chain(rest).collect()
+    }
+}
+
+impl Payloads for BuildResult {
+    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
+        self.artifacts.iter_mut().map(|a| &mut a.bytes).collect()
     }
 }
 
 impl Payloads for EmittedUnit {
     fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
-        self.artifacts.iter_mut().map(|a| &mut a.bytes).collect()
+        let artifacts = self.artifacts.iter_mut().map(|a| &mut a.bytes);
+        artifacts.chain([&mut self.report]).collect()
     }
 }
 
@@ -91,6 +102,7 @@ mod tests {
                 artifact("c", b"3"),
             ],
             needs: vec!["List".into()],
+            report: b"seen".to_vec(),
         };
         let bytes = unit.encode();
         assert_eq!(EmittedUnit::decode(&bytes), Some(unit));
