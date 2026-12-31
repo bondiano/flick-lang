@@ -2,13 +2,12 @@
 
 use std::path::Path;
 
-use super::{Loader, Root};
+use super::{Loader, Root, Shared};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes;
 use crate::iface::{self, Namespace};
 use crate::project::config::{self, Kind};
 use crate::project::{Project, is_module_name, module_path};
-use crate::resolve::Interface;
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 use crate::types::{Effects, Elem, Type, show_type};
@@ -112,41 +111,47 @@ pub fn main_kind(t: &Type) -> Result<MainKind, String> {
 impl Loader<'_> {
     /// Each entry of an app is a source module that exports `main`, its own
     /// or re-exported, of a type a runner can start.
-    pub(super) fn check_entry(&mut self, interfaces: &[Option<Interface>], library_target: bool) {
-        if library_target {
-            return;
+    pub(super) fn check_entry(
+        &self,
+        interfaces: &dyn Fn(&str) -> Option<Shared>,
+        library_target: bool,
+    ) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        let app = (self.project).filter(|p| p.config.kind == Kind::App && !library_target);
+        if let Some(project) = app {
+            for entry in &project.config.entries {
+                self.check_one_entry(project, entry, interfaces, &mut found);
+            }
         }
-        let Some(project) = self.project.filter(|p| p.config.kind == Kind::App) else {
-            return;
-        };
-        for entry in &project.config.entries {
-            self.check_one_entry(project, entry, interfaces);
-        }
+        found
     }
 
     fn check_one_entry(
-        &mut self,
+        &self,
         project: &Project,
         entry: &config::Entry,
-        interfaces: &[Option<Interface>],
+        interfaces: &dyn Fn(&str) -> Option<Shared>,
+        diagnostics: &mut Vec<Diagnostic>,
     ) {
         let (span, runner, client) = (entry.span, entry.runner.as_ref(), entry.client);
         let (name, entry) = (entry.name.as_str(), entry.module.as_str());
         let error = |message: String| Diagnostic::error(codes::P011, message, span);
         if !is_module_name(entry) {
-            self.diagnostics
-                .push(error(format!("`{entry}` is not a module name")));
+            diagnostics.push(error(format!("`{entry}` is not a module name")));
             return;
         }
         let expected = project.source_root().join(module_path(entry));
         let shown = Path::new(&project.config.source_dir).join(module_path(entry));
         match self.by_name.get(entry).copied() {
             Some(i) if self.modules[i].root == Root::Source => {
-                let interface = interfaces[i].as_ref();
+                let interface = interfaces(entry);
                 // `main` may be re-exported: the runner imports it from the module that defines it
-                let Some(main) = interface.and_then(|i| i.find(Namespace::Value, "main")) else {
+                let Some(main) = interface
+                    .as_ref()
+                    .and_then(|i| i.find(Namespace::Value, "main"))
+                else {
                     if interface.is_some() {
-                        self.diagnostics.push(
+                        diagnostics.push(
                             error(format!("entry module `{entry}` does not export `main`"))
                                 .with_fix(|| {
                                     (
@@ -174,7 +179,7 @@ impl Loader<'_> {
                             .collect::<Vec<_>>()
                             .join(" → ")
                     );
-                    self.diagnostics.push(
+                    diagnostics.push(
                         Diagnostic::error(codes::E009, message, at).with_fix(|| (
                             "call what needs `Server` from a server entry, and reach it from the client over HTTP or RPC",
                             Vec::new(),
@@ -189,22 +194,26 @@ impl Loader<'_> {
                     && main.scheme.is_some()
                 {
                     let module = main.entity.module.clone();
-                    self.check_runner(&module, at, (runner, *runner_at), interfaces);
+                    diagnostics.extend(self.check_runner(
+                        &module,
+                        at,
+                        (runner, *runner_at),
+                        interfaces,
+                    ));
                     return;
                 }
                 let problem = main.scheme.as_ref().and_then(|t| main_kind(t).err());
                 if let Some(message) = problem {
-                    self.diagnostics
-                        .push(Diagnostic::error(codes::P026, message, at));
+                    diagnostics.push(Diagnostic::error(codes::P026, message, at));
                 }
             }
-            Some(_) => self.diagnostics.push(error(format!(
+            Some(_) => diagnostics.push(error(format!(
                 "entry module `{entry}` is not in the source root: expected `{}`",
                 shown.display()
             ))),
             // exists, but not among the modules this check covers
             None if self.host.read(&expected).is_ok() => {}
-            None => self.diagnostics.push(error(format!(
+            None => diagnostics.push(error(format!(
                 "entry module `{entry}` not found: expected `{}`",
                 shown.display()
             ))),
@@ -213,16 +222,18 @@ impl Loader<'_> {
 
     /// How `main` of `module` reaches `Server`, value by value, from the
     /// paths the interfaces record; `None` when it does not.
-    fn server_path(&self, module: &str, interfaces: &[Option<Interface>]) -> Option<Vec<String>> {
-        let interface_of = |m: &str| {
-            let own = self.by_name.get(m).and_then(|&i| interfaces[i].as_ref());
-            own.or_else(|| self.from_packages.get(m))
-                .or_else(|| self.builtins().iter().find(|i| i.module == m))
-        };
+    fn server_path(
+        &self,
+        module: &str,
+        interfaces: &dyn Fn(&str) -> Option<Shared>,
+    ) -> Option<Vec<String>> {
+        let interface_of = |m: &str| interfaces(m).or_else(|| self.built_in(m));
         let (mut module, mut name) = (module.to_owned(), "main".to_owned());
         let mut path = vec![format!("{module}.{name}")];
         // a value whose own type needs `Server` lists no path: it ends there
-        while let Some(hops) = interface_of(&module).and_then(|i| i.tagged(iface::SERVER, &name)) {
+        while let Some(interface) = interface_of(&module)
+            && let Some(hops) = interface.tagged(iface::SERVER, &name)
+        {
             for hop in hops {
                 match hop.rsplit_once('.') {
                     Some((m, n)) => (module, name) = (m.to_owned(), n.to_owned()),

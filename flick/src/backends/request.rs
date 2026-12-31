@@ -65,6 +65,8 @@ mod suspension_e2e_tests;
 mod target;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod units_tests;
 
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;

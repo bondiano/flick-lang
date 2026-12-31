@@ -2,7 +2,7 @@
 //!
 //! Keeps decoded plugin results (avoiding JSON round-trips between runs),
 //! nested plugin blocks discovered inside block holes, and built module
-//! [`Expansion`] values keyed by the unchanged [`Parse`] and block inputs.
+//! [`Expansion`] values keyed by the unchanged [`Tree`] and block inputs.
 
 #[cfg(feature = "native-project")]
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,8 @@ use flick_plugin::Hole;
 #[cfg(feature = "native-project")]
 use flick_plugin::{Arena, Place, Published, Span as PluginSpan};
 
+#[cfg(feature = "native-project")]
+use super::super::Tree;
 use super::super::{Loaded, ModuleCache};
 use crate::diagnostics::Diagnostic;
 use crate::plugin::blocks_under;
@@ -23,8 +25,6 @@ use crate::plugin::reach::Used;
 use crate::plugin::source::BlockSource;
 #[cfg(feature = "native-project")]
 use crate::source::FileId;
-#[cfg(feature = "native-project")]
-use crate::syntax::Parse;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -63,7 +63,7 @@ struct ExpansionBlockKey {
 #[cfg(feature = "native-project")]
 struct CachedExpansion {
     file: FileId,
-    parse: Arc<Parse>,
+    parse: Arc<Tree>,
     blocks: Vec<ExpansionBlockKey>,
     expansion: Option<Arc<Expansion>>,
     diagnostics: Vec<Diagnostic>,
@@ -72,7 +72,7 @@ struct CachedExpansion {
 #[cfg(feature = "native-project")]
 struct CachedHoleBlocks {
     file: FileId,
-    parse: Arc<Parse>,
+    parse: Arc<Tree>,
     blocks: Vec<Node>,
 }
 
@@ -101,7 +101,7 @@ impl PluginCache {
         &mut self,
         path: &Path,
         file: FileId,
-        parse: &Arc<Parse>,
+        parse: &Arc<Tree>,
         source: &BlockSource,
         holes: &[(u32, Hole)],
     ) -> Vec<Node> {
@@ -138,7 +138,7 @@ impl PluginCache {
         &mut self,
         path: &Path,
         file: FileId,
-        parse: &Arc<Parse>,
+        parse: &Arc<Tree>,
         text: &str,
         blocks: Vec<Expanded>,
     ) -> (Option<Arc<Expansion>>, Vec<Diagnostic>) {

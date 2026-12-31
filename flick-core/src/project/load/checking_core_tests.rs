@@ -19,10 +19,10 @@ fn loaded(source: &str, broken: bool) -> Loaded {
         path: PathBuf::from("A/Parent.fl"),
         file,
         root: Root::Other(None),
-        parse: Arc::new(Parse {
+        parse: Arc::new(Tree::from(Parse {
             tree: parse.tree,
             diagnostics,
-        }),
+        })),
         syntax: Arc::new(syntax),
         name: "A.Parent".into(),
         expansion: None,

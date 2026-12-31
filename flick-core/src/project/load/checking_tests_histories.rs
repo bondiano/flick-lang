@@ -200,9 +200,29 @@ fn observe(
     }
 }
 
+/// What a run with a cache says otherwise than one without.
+fn difference(warm: &Observation, cold: &Observation) -> Option<&'static str> {
+    [
+        (
+            warm.diagnostics == cold.diagnostics,
+            "diagnostics, spans or fixes",
+        ),
+        (warm.evidence == cold.evidence, "selected dictionaries"),
+        (warm.modules == cold.modules, "lowered IR"),
+        (warm.interfaces == cold.interfaces, "published interfaces"),
+        (warm.wire_ir == cold.wire_ir, "portable IR artifact"),
+    ]
+    .into_iter()
+    .find_map(|(same, what)| (!same).then_some(what))
+}
+
+/// The first of `edits` after which a run that keeps its cache in memory, or
+/// one that starts from what earlier processes saved, differs from a run
+/// without a cache.
 fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)> {
     let mut current = Revision::default();
     let mut previous = Vec::new();
+    let mut saved = Saved::default();
     let mut caches = [ModuleCache::default(), ModuleCache::default()];
     for cache in &mut caches {
         cache.stale = stale;
@@ -215,6 +235,7 @@ fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)
             current.apply(edit, &mut previous);
             if edit == Edit::ClearCache {
                 caches = [ModuleCache::default(), ModuleCache::default()];
+                saved = Saved::default();
             }
         }
         let host = current.sources();
@@ -230,19 +251,17 @@ fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)
                 }
             }
             let warm = observe(&current, &host, mode, Some(cache));
-            for (same, what) in [
-                (
-                    warm.diagnostics == cold.diagnostics,
-                    "diagnostics, spans or fixes",
-                ),
-                (warm.evidence == cold.evidence, "selected dictionaries"),
-                (warm.modules == cold.modules, "lowered IR"),
-                (warm.interfaces == cold.interfaces, "published interfaces"),
-                (warm.wire_ir == cold.wire_ir, "portable IR artifact"),
-            ] {
-                if !same {
-                    return Some((step, what));
-                }
+            if let Some(what) = difference(&warm, &cold) {
+                return Some((step, what));
+            }
+        }
+        // a check and then a build of it, each a process of its own
+        for mode in [Mode::Check, Mode::Compile] {
+            let mut process = ModuleCache::of_process("one", &saved);
+            let warm = observe(&current, &host, mode, Some(&mut process));
+            let cold = observe(&current, &host, mode, None);
+            if let Some(what) = difference(&warm, &cold) {
+                return Some((step, what));
             }
         }
     }
@@ -273,7 +292,7 @@ fn history(mut seed: u64) -> Vec<Edit> {
 
 #[test]
 fn seeded_edits_match_independent_analysis_and_build_after_every_step() {
-    for seed in [42, 1502] {
+    for seed in [42, 1451, 1502] {
         let edits = history(seed);
         assert_eq!(
             first_difference(&edits, false),

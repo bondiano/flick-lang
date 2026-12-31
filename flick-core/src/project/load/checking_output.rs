@@ -4,7 +4,7 @@ struct Checking<'a> {
     modules: &'a [Loaded],
     sources: &'a SourceMap,
     by_name: &'a BTreeMap<String, usize>,
-    from_packages: &'a BTreeMap<String, Interface>,
+    from_packages: &'a BTreeMap<String, Shared>,
     project: Option<&'a Project>,
     stages_by_class: bool,
     env_ctx: &'a super::environment::EnvironmentContext,
@@ -12,9 +12,10 @@ struct Checking<'a> {
     package_when: &'a BTreeMap<String, String>,
     #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
+    /// The run lowers its modules, after an error too with `lower_failed`.
     lower: bool,
-    /// The IR of the modules checked before this level, which proofs read.
-    lowered: &'a [Option<Lowered>],
+    lower_failed: bool,
+    whole: Whole,
     #[cfg(all(feature = "ide", not(slim)))]
     observe_proofs: bool,
     /// The run has proofs or selected contracts: its modules keep their IR for them.
@@ -29,13 +30,9 @@ struct Checking<'a> {
     /// Whether a contract that is not verified is left to its verdict, and
     /// is no error of the module.
     keeps_verdicts: bool,
-    /// The contracts checked per module earlier in this run.
-    checked_contracts: &'a [Vec<ir::CheckedContract>],
     cached_ir: CachedIr,
     lower_packages_only: bool,
-    /// The files whose loading found an error, as an import of a module
-    /// that is not there: names of theirs have no meaning.
-    unloaded: &'a HashSet<FileId>,
+    known: &'a Known,
     precompiled: &'a Precompiled,
     cache: Option<&'a ModuleCache>,
     /// The plugins that watch names of every module.
@@ -46,8 +43,8 @@ struct Checking<'a> {
     projecting: &'a [Projecting],
     /// Active validated plugin-declared custom `@attributes`.
     plugin_attributes: &'a Arc<[types::PluginAttribute]>,
-    /// What each test companion sees of its module, by the module's name.
-    privates: &'a BTreeMap<String, Interface>,
+    /// All that modules outside the run declare, for a REPL inside them.
+    privates: &'a BTreeMap<String, Arc<Interface>>,
     /// Per-REPL-module private-view grants (`repl_module -> focused_module`).
     repl_private_access: &'a BTreeMap<String, String>,
 }
@@ -67,28 +64,18 @@ impl Checking<'_> {
     }
 
     fn lowers(&self, loaded: &Loaded) -> bool {
-        self.lower && (!self.lower_packages_only || matches!(loaded.root, Root::Package(_)))
-    }
-
-    fn raw_interface<'i>(
-        &'i self,
-        interfaces: &'i [Option<Interface>],
-        name: &str,
-    ) -> Option<&'i Interface> {
-        match self.by_name.get(name) {
-            Some(&i) => interfaces[i].as_ref(),
-            None => self.from_packages.get(name),
-        }
+        self.lowering() && (!self.lower_packages_only || matches!(loaded.root, Root::Package(_)))
     }
 
     /// [`Checking::check`], logging how long it took.
     fn timed(
         &self,
         loaded: &Loaded,
+        look: &dyn Look,
         lookup: &dyn Fn(&str) -> Option<Interface>,
         contracts: &dyn Fn(&str) -> Option<Interface>,
     ) -> Output {
-        let (output, elapsed) = timed(|| self.check(loaded, lookup, contracts));
+        let (output, elapsed) = timed(|| self.check(loaded, look, lookup, contracts));
         debug!(module = %loaded.name, ?elapsed, micros = micros(elapsed), "module checked");
         output
     }
@@ -116,24 +103,26 @@ impl Checking<'_> {
         // gone. Mark what importers see incomplete exactly when parsing failed,
         // as `check` does on the ordinary path, so they trust names the parser
         // may have lost. Do not fabricate exports or a parameterized signature.
-        let interface = Interface {
+        let interface = Arc::new(Interface {
             module: loaded.name.clone(),
             ..Interface::default()
-        };
+        });
         Output {
-            proof_reads: None,
             diagnostics: loaded.parse.diagnostics.clone(),
+            refused: Vec::new(),
+            lowering: false,
             #[cfg(feature = "ide")]
             typing: Arc::new(types::Typing::default()),
             #[cfg(feature = "ide")]
             inline_ide: Vec::new(),
-            exported: Interface {
+            exported: Arc::new(Interface {
                 incomplete: !loaded.parse.diagnostics.is_empty(),
-                ..interface.clone()
-            },
-            interface: interface.clone(),
+                ..(*interface).clone()
+            }),
+            interface: Arc::clone(&interface),
             ir: None,
-            declarations: Arc::new(interface),
+            kept: Arc::default(),
+            declarations: interface,
             proofs: Vec::new(),
             contracts: Vec::new(),
             projections: Vec::new(),
@@ -328,19 +317,23 @@ fn validate_projected_facts(
     }
 }
 /// What checking one module produces.
-#[derive(Clone)]
 struct Output {
-    proof_reads: Option<Arc<ProofReads>>,
     diagnostics: Vec<Diagnostic>,
+    /// Why it was not lowered.
+    refused: Vec<Diagnostic>,
+    /// The run asked to lower it.
+    lowering: bool,
     #[cfg(feature = "ide")]
     typing: Arc<types::Typing>,
     #[cfg(feature = "ide")]
     inline_ide: Vec<Analyzed>,
     /// The checked interface, which editors see.
-    interface: Interface,
+    interface: Arc<Interface>,
     /// What importers see: without types when the module has errors.
-    exported: Interface,
+    exported: Arc<Interface>,
+    /// The IR while the check still works on it, and once it is done.
     ir: Option<Arc<ir::Module>>,
+    kept: Arc<Kept>,
     /// Every top-level entity with its type, for the reference model.
     declarations: Arc<Interface>,
     /// The proofs it declares, which a proof of an importer replays.
@@ -351,17 +344,21 @@ struct Output {
     projections: Vec<flick_plugin::ProjectionFact>,
 }
 
-/// What importers see of a module: all of a clean one; of one with errors,
-/// the exports and instances checking finished, typed, and the others by
-/// name alone. One error then costs its importers what it broke, not every
-/// type of the module.
-fn exported(interface: &Interface, clean: bool) -> Interface {
+impl Output {
+    /// All it reports in a run that asked for all of it.
+    fn reported(&self) -> Vec<Diagnostic> {
+        self.diagnostics.iter().chain(&self.refused).cloned().collect()
+    }
+}
+
+/// What importers see of a module with errors, which show all of a clean
+/// one: the exports and instances checking finished, typed, and the others
+/// by name alone. One error then costs its importers what it broke, not
+/// every type of the module.
+fn exported(interface: &Interface) -> Interface {
     // a type left open holds variables of the module's own store, which no
     // interface writes and no importer may read with its own
     let mut out = interface.clone();
-    if clean {
-        return out;
-    }
     for export in &mut out.exports {
         if !closed::export_is_closed(export) {
             (export.scheme, export.definition) = (None, None);
@@ -371,14 +368,19 @@ fn exported(interface: &Interface, clean: bool) -> Interface {
     out
 }
 
-/// `interface` as a cache key compares it: without where its names are
-/// declared and their docs, which checking does not read.
+/// `interface` as a cache key compares it: without where its names and those
+/// of the modules in it are declared and their docs, which checking does not
+/// read.
 fn comparable_copy(interface: &Interface) -> Arc<Interface> {
-    let mut copy = interface.clone();
-    for export in &mut copy.exports {
-        export.at = None;
+    fn clear(interface: &mut Interface) {
+        for export in &mut interface.exports {
+            export.at = None;
+        }
+        interface.docs.clear();
+        interface.modules.values_mut().for_each(clear);
     }
-    copy.docs.clear();
+    let mut copy = interface.clone();
+    clear(&mut copy);
     Arc::new(copy)
 }
 

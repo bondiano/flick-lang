@@ -4,6 +4,7 @@
 
 mod dead;
 mod defs;
+mod head;
 mod ids;
 mod scope;
 pub(crate) mod specializations;
@@ -13,9 +14,9 @@ mod unused;
 mod uses;
 
 pub(crate) use defs::{alias_names, cycles, shortest_cycle};
+pub use head::{Header, Ids, Import, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax};
 pub use syntax::{
-    Header, Ids, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
-    TESTS, import_edit, import_entries, import_line_edit, module_syntax,
+    ImportEntry, TESTS, import_edit, import_entries, import_line_edit, module_syntax,
 };
 #[cfg(feature = "ide")]
 pub(crate) use unused::item_removal;
