@@ -267,15 +267,6 @@ impl Machine<'_, '_> {
                 let reg = this.registers.get(frame.base + slot);
                 reg.filter(|reg| reg.is_occupied()).copied()
             };
-            if run.wants_return(site.fiber) {
-                match returned {
-                    Some(Some(slot)) => {
-                        run.set_returned(register(slot).map(|reg| value_preview(this.heap, reg)));
-                    }
-                    Some(None) => run.set_returned(Some("()".to_owned())),
-                    None => {}
-                }
-            }
             let read = |value| {
                 let reg = match value {
                     FrameValue::Capture(index) => {
@@ -289,11 +280,21 @@ impl Machine<'_, '_> {
             };
             let image = this.image;
             let frames = &this.frames;
-            run.before(
+            let stops = run.before(
                 &site,
                 |depth| image.functions[frames[depth].code].debug.helper,
                 read,
-            )
+            );
+            if run.wants_return() {
+                match returned {
+                    Some(Some(slot)) => {
+                        run.set_returned(register(slot).map(|reg| value_preview(this.heap, reg)));
+                    }
+                    Some(None) => run.set_returned(Some("()".to_owned())),
+                    None => {}
+                }
+            }
+            stops
         })
     }
 

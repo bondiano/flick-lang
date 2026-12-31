@@ -22,11 +22,12 @@ pub(super) struct FrameMark {
     code: CodeId,
 }
 
-/// A fiber and the number of its counted frames.
+/// A fiber, the number of its counted frames and of all of them.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Position {
     pub fiber: usize,
     pub depth: usize,
+    pub frames: usize,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +45,7 @@ impl Marks {
         self.frames.last().map(|top| Position {
             fiber: self.fiber,
             depth: top.counted,
+            frames: self.frames.len(),
         })
     }
 

@@ -131,11 +131,6 @@ impl Machine<'_, '_> {
                 depth: this.frames.len(),
                 operation,
             };
-            if run.wants_return(site.fiber)
-                && let Some(value) = returned
-            {
-                run.set_returned(render_value(this.heap, value).ok());
-            }
             let read = |value| {
                 let parameter = |at: usize| {
                     let params = &program.functions.get(&frame.block.code)?.params;
@@ -149,11 +144,17 @@ impl Machine<'_, '_> {
                 view_value(this.heap, value).ok()
             };
             let frames = &this.frames;
-            run.before(
+            let stops = run.before(
                 &site,
                 |depth| program.debug.is_helper(frames[depth].block.code),
                 read,
-            )
+            );
+            if run.wants_return()
+                && let Some(value) = returned
+            {
+                run.set_returned(render_value(this.heap, value).ok());
+            }
+            stops
         })
     }
 

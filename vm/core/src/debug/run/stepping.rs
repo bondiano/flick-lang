@@ -2,6 +2,7 @@
 //! may stop in, and past the package that asked a machine for a decision.
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::sync::Arc;
 
 use flick_core::ir::memory::CodeId;
@@ -21,6 +22,10 @@ pub(super) struct Stepping {
     decided: bool,
     /// The depth of the frame of the machine package that it passes.
     passing: Option<usize>,
+    /// The fiber of `origin` failed, and no frame of it ran since.
+    failed: bool,
+    /// Its frame is gone without a return.
+    lost: bool,
     /// The code of that package, also when no breakpoint needs it any more.
     pub library: Arc<BTreeSet<CodeId>>,
 }
@@ -50,6 +55,8 @@ impl Stepping {
         self.origin = origin;
         self.decided = decided == Some(true);
         self.passing = None;
+        self.failed = false;
+        self.lost = false;
     }
 
     pub fn fiber_ended(&mut self, fiber: usize) {
@@ -60,9 +67,32 @@ impl Stepping {
         }
     }
 
-    /// Whether `fiber` is the one a `StepMode::Out` leaves a frame of.
-    pub fn leaves_frame_of(&self, fiber: usize) -> bool {
-        self.mode == StepMode::Out && self.origin.is_some_and(|origin| origin.fiber == fiber)
+    /// A failure of `fiber` unwinds its frames.
+    pub fn failed(&mut self, fiber: usize) {
+        self.failed |= self.origin.is_some_and(|origin| origin.fiber == fiber);
+    }
+
+    /// Whether `site`, which runs next, returns from the frame that a
+    /// `StepMode::Out` leaves.
+    // shortcut: the arm of an `abort` may run where the frame that it discards
+    // was, and then counts as that frame; tell them apart by the class of the
+    // operation when a site carries that.
+    pub fn leaves(&mut self, site: &Site<'_>, depth: usize) -> bool {
+        let Some(origin) = self.origin.filter(|origin| origin.fiber == site.fiber) else {
+            return false;
+        };
+        // What handles a failure runs in the frame that caught it or in a new
+        // one above that, where the frame of `origin` may have been.
+        if mem::take(&mut self.failed) {
+            self.lost |= site.depth < origin.frames + usize::from(site.entry);
+        }
+        self.mode == StepMode::Out && !self.lost && site.returning && depth == origin.depth
+    }
+
+    /// Whether `fiber`, `depth` counted frames deep, still runs the frame that
+    /// the step leaves.
+    pub fn stays(&self, fiber: usize, depth: usize) -> bool {
+        (self.origin).is_some_and(|origin| origin.fiber == fiber && depth >= origin.depth)
     }
 
     /// Whether the step ends before `site`, `depth` counted frames deep.

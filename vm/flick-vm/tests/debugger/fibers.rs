@@ -121,3 +121,49 @@ let run () = deep 3
         }
     }
 }
+
+#[test]
+fn a_step_out_tells_only_what_its_own_function_returned() {
+    let run = "failing : Int ->{; Big} Int
+let failing n = if spin n > 0 then Fail.fail Big else n
+
+caught_inside : Int -> Int
+let caught_inside n =
+  let got = try failing n with
+    | Big -> spin 100
+  got + 40
+
+double : Int -> Int
+let double n = spin 3 + n * 2 - 1
+
+taken : Int -> Int
+let taken n =
+  let got = try failing n with
+    | Big -> spin 100
+  got + 104
+
+run : Unit ->{Async} Int
+let run () =
+  let got = Effect.race_all [task { slow 1 }, task { pause 5.0; 3 }]
+  let other = taken got
+  let twice = double got + caught_inside got
+  other + twice
+";
+    let compiled = compile(&format!("{COMMON}\n{run}"));
+    let returned = |function, tier| {
+        let mut session = session(&compiled, tier);
+        let entry = BreakpointSpec::Function(Name::new("Main", function));
+        let id = session.add_breakpoint(entry).expect("a function").id;
+        let task = start(&mut session, "run", tier);
+        stop(&mut session, task, StepMode::Continue);
+        assert!(session.remove_breakpoint(id));
+        stop(&mut session, task, StepMode::Out).1.returned
+    };
+    for tier in TIERS {
+        let of =
+            ["slow", "failing", "double", "caught_inside"].map(|function| returned(function, tier));
+        let of = of.each_ref().map(Option::as_deref);
+        let expected = [None, None, Some("6"), Some("41")];
+        assert_eq!(of, expected, "{tier:?}");
+    }
+}

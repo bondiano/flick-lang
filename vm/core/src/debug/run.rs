@@ -84,7 +84,10 @@ pub struct DebugRun {
     /// can put a failure back unelected, and it stops once.
     failure_seen: Option<ObjectId>,
     stop: Option<StopReason>,
-    /// What the frame a `StepMode::Out` leaves returned.
+    /// The instruction it runs next returns from the frame that a
+    /// `StepMode::Out` leaves.
+    leaves: bool,
+    /// What that frame returned.
     returned: Option<String>,
 }
 
@@ -143,11 +146,10 @@ impl DebugRun {
         mem::take(&mut self.resume)
     }
 
-    /// Whether a return in `fiber` should be recorded: stepping out reports
-    /// the value the frame it leaves returns, the last return of its fiber
-    /// before the stop.
-    pub fn wants_return(&self, fiber: usize) -> bool {
-        self.stepping.leaves_frame_of(fiber)
+    /// Whether the return that [`Self::before`] was asked of last is of the
+    /// frame that the step leaves, whose value it reports.
+    pub const fn wants_return(&self) -> bool {
+        self.leaves
     }
 
     pub fn set_returned(&mut self, text: Option<String>) {
@@ -194,13 +196,17 @@ impl DebugRun {
             (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != prologue);
         let line = span.map(|span| line_of(&self.lines, span));
         let enters = line.map(|line| top.line.replace(line) != Some(line));
+        let depth = self.marks.position().map_or(0, |at| at.depth);
+        self.leaves = self.stepping.leaves(site, depth);
+        if self.stepping.stays(site.fiber, depth) {
+            self.returned = None;
+        }
         if let Some(stop) = self.steps.before(&self.breakpoints, site, span, read) {
             return self.halt(stop);
         }
         if let Some(id) = self.breakpoint_at(site, span, enters == Some(true)) {
             return self.halt(StopReason::Breakpoint(id));
         }
-        let depth = self.marks.position().map_or(0, |at| at.depth);
         self.stepping.ends(site, depth, enters) && self.halt(StopReason::Step)
     }
 
@@ -253,6 +259,7 @@ impl DebugRun {
     pub fn saw_failure(&mut self, cause: ObjectId, fiber: usize) {
         self.failure_seen = Some(cause);
         self.steps.unwound(fiber);
+        self.stepping.failed(fiber);
     }
 
     /// `fiber` returned, failed or was interrupted, and runs no more.
