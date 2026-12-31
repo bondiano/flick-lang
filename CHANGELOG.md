@@ -117,28 +117,20 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [state machines](docs/src/content/docs/reference/machine.md): a block gives
   types and a pure `step` to the next state and its commands. States may stand
   inside states, with work on entry and exit and with events that the machine
-  tells itself. `flick spec`
-  [checks one](docs/src/content/docs/reference/machine-spec.md) by scenarios
-  and invariants, and `Machine.Inspect` tells why an event was decided so.
-  The playground and VS Code draw
-  [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
-  where a picked rule is picked in the source as well, and
-  [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
-  without carrying out a command. They open
-  [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
-  too, show where the machine does something else, and
+  tells itself. `Machine.Inspect` tells why an event was decided so. The
+  playground and VS Code draw [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
+  run it by hand without carrying out a command, open a counterexample or a
+  recorded run, and
   [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
-  that tells its lines with `Machine.Live` while it runs. A check reads code
-  that [calls a service](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service)
-  or fails where a `try` in it answers, writes the state of its own `mut` block,
-  and the library's functions of lists. `Machine.Service` makes
+  that tells its lines with `Machine.Live` while it runs.
+- `flick spec` [checks a machine](docs/src/content/docs/reference/machine-spec.md) by
+  scenarios, invariants and `temporal` conditions, and reads the code of a client
+  that calls services, fails or writes local state. `Machine.Service` makes
   [a model of a service](docs/src/content/docs/reference/machine-spec.md#a-model-of-a-service)
-  a value: late, lost and repeated answers are choices that a check tries in
-  every order. `model Wire = Channel.bounded { … }` in a `spec` gives the system
-  [a channel](docs/src/content/docs/reference/machine-spec.md#a-channel) for a
-  service that its client calls, and `fairness weak Wire.deliver` is of the
-  choices of that model.
-  `.iface` is version 61.
+  a value, whose choices a check tries in every order. `Machine.Channel` models
+  a network. `.iface` is version 61.
+- The TypeScript of `[(1, "a")] ++ rest`, a list of tuples written before `++`,
+  type-checks. It was `TS2322`.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.

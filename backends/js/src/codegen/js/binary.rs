@@ -206,11 +206,24 @@ impl<'d> Gen<'_, 'd> {
                 }
             }
             BinOp::ListConcat => {
+                // the receiver of a method has no expected type, so TypeScript
+                // reads a tuple in a list as an array: `(string | number)[]`
+                let typed = matches!(
+                    lhs.kind,
+                    ExprKind::Local(..)
+                        | ExprKind::Global { .. }
+                        | ExprKind::Binary(BinOp::ListConcat, ..)
+                );
+                let close = if self.options.typescript() && !typed {
+                    " as any).concat"
+                } else {
+                    ").concat"
+                };
                 let doc = docvec![
                     a,
                     "(",
                     l.at(a, Before::Delimiter, After::Delimiter),
-                    ").concat",
+                    close,
                     items(a, "(", &[r], ")")
                 ];
                 Js::code(doc, l.after_paren(), &[l, r]).call()
