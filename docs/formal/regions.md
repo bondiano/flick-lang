@@ -1462,6 +1462,11 @@ value passes the export test exactly when it has no path to a handle in
 the closing region. The same condition applies to a value written into
 storage that outlives that region. The proof assumes that closure
 environments and polymorphic payloads expose their captures to the check.
+So a closure shows the region of every handle it names, also of one that a
+parameter gave it, and also when it only reads a field that nothing writes.
+A read of a slot may bring back whatever was stored, so its value shows the
+block's region where its type can hide one. A slot whose type is bounded by
+`^{}` is the exception: each store was held to that bound.
 
 The reference interpreter allocates a fresh heap cell for each private
 record. A load projects the named slot. Assignment evaluates its receiver
