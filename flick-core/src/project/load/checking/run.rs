@@ -383,6 +383,11 @@ impl Checking<'_> {
             .then(|| ask.get::<queries::Lowering>(&path))
             .transpose()?;
         diagnostics.extend(body.iter().flat_map(|body| body.refused.iter().cloned()));
+        // a build takes every interface in the end, and here several threads
+        // read them from the store
+        if body.is_some() && self.stores() {
+            ask.peek::<queries::Exported>(&loaded.name)?;
+        }
         let private = (self.known.viewed.contains(&loaded.name))
             .then(|| ask.get::<queries::Private>(&loaded.name))
             .transpose()?
