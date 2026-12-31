@@ -120,7 +120,9 @@ impl RunStats {
 
     /// Updates the high-water marks of the heap's live bytes and storage.
     pub fn refresh_peaks(&mut self, heap: &Heap) {
-        self.peak_live_bytes = self.peak_live_bytes.max(usize_to_u64(heap.peak_live_bytes()));
+        self.peak_live_bytes = self
+            .peak_live_bytes
+            .max(usize_to_u64(heap.peak_live_bytes()));
         self.storage = heap.storage();
     }
 

@@ -35,7 +35,12 @@ impl Machine<'_, '_> {
     /// Notes the buffers of the fiber that runs beside those of the ones that
     /// wait, `waiting` in number.
     pub(super) fn note_storage(&mut self, waiting: usize) {
-        let mut now = buffers(&self.frames, &self.registers, &self.arguments, &self.scratch);
+        let mut now = buffers(
+            &self.frames,
+            &self.registers,
+            &self.arguments,
+            &self.scratch,
+        );
         now.fibers = *self.heap.waiting_mut() + waiting * size_of::<FiberContext>();
         self.heap.note_machine(now);
     }
