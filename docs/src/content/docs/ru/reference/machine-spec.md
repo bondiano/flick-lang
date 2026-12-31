@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "4efe76f7f717ebf5"
+source_hash: "90d947e965cadd88"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -762,6 +762,167 @@ spec TimedRules for Upload {
 
 При проверке ничего не спит и не читает часы компьютера. Моменты записаны в
 действиях, поэтому `flick spec replay` проходит те же самые.
+
+### Журнал
+
+Если программа завершится между шагом и его командами, команды пропадут. Журнал
+сначала сохраняет ход: вход, состояние после него и его команды. Записывается либо
+всё, либо ничего. `Machine.Journal` — модель такого хранилища. Сервиса для него в
+библиотеке нет, поэтому клиент объявляет свой с нужными операциями:
+
+```flick
+module App.Keeper exposing (Failure(..), Seen(..), Turn, Way, kept, look, save)
+
+import App.Upload as Upload
+import Machine.Journal as Journal exposing (
+  Intent,
+  Journal,
+  Kept,
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type alias Turn = Journal.Turn Upload.Event Upload.State Upload.Command
+
+service Store =
+  load : Unit -> Journal.Loaded Upload.State
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Upload.Command)
+  sent : (Int, Int) -> Unit
+
+type Seen =
+  | StoredAt Int
+  /// Другой ход успел раньше. Программа снова читает состояние.
+  | Reload
+
+/// Программа сохраняет ход и до этого не выполняет ни одной его команды.
+save : Turn ->{Store; Unwritten, Unacknowledged} Seen
+let save turn =
+  match Store.commit turn with
+  | Stored -> StoredAt (turn.revision + 1)
+  | Conflict -> Reload
+
+/// Ответ не пришёл. Программа ищет ход, а не выполняет его заново.
+look : Turn ->{Store} Option Int
+let look turn = Store.find turn.id
+
+type alias Way = Journal Upload.Event Upload.State Upload.Command String
+
+type alias Disk = Kept Upload.Event Upload.State Upload.Command
+
+type Failure = NotStored | NoAnswer
+
+/// Шаг программы, на вызовы которого отвечает журнал.
+kept :
+  Way ->
+  Session Disk ->
+  (Unit ->{Store; Unwritten, Unacknowledged} a) ->
+  Ran Disk String (Result Failure a)
+let kept (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+    }
+    try provide Store store { Ok (program ()) } with
+    | Unwritten -> Err NotStored
+    | Unacknowledged -> Err NoAnswer
+  )
+```
+
+Имена `received`, `stored` и `unsent` берутся из вида, который отдаёт этот клиент.
+Команду узнают по её ходу и по месту в нём:
+
+```flick
+module App.KeptRules exposing (KeptRules)
+
+import App.KeptSender as Sender exposing (Note(..))
+import App.Upload as Upload exposing (Command(..))
+import List
+import Machine.Journal as Journal exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec KeptRules for Upload {
+  adapter Sender.durable
+  model Store = Journal.atomic { turns = 2; crashes = 1; rivals = 1; failures = true }
+
+  scenario "клиент завершился до отправки" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Crash
+    send Load
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+  }
+
+  invariant "до записи ничего не отправлено" on state =
+    List.all (fun (turn, _) -> List.any (== turn) state.stored) state.received
+
+  invariant "ни одна команда не потеряна" on state =
+    not (List.any (== 1) state.stored)
+      || List.all
+        (fun name -> List.any (== name) (state.unsent ++ state.received))
+        [(1, 0), (1, 1)]
+}
+```
+
+| Настройка | Что она задаёт |
+| - | - |
+| `turns` | сколько всего ходов клиента сохраняется; затем `commit` завершается ошибкой `Unwritten` |
+| `crashes` | сколько раз клиент может завершиться |
+| `rivals` | сколько может прийти чужих ходов; они меняют ревизию, но не состояние |
+| `failures` | может ли хранилище не записать ход, например если его нельзя закодировать |
+
+| Выбор | Что происходит |
+| - | - |
+| `Decide place` | хранилище принимает ход целиком или сообщает, что другой успел раньше; `First` — ход, переданный первым |
+| `Refuse place` | хранилище не может записать ход: `commit` завершается ошибкой `Unwritten`, а сохранённое не меняется |
+| `Answer` | клиент получает ответ |
+| `Lose` | ответа не будет: `commit` завершается ошибкой `Unacknowledged` |
+| `Crash` | клиент завершается; система забывает всё, что было у него в памяти, и вызывает `Service.restarted` |
+| `Overtake` | раньше сохранён чужой ход |
+
+- `commit` передаёт ход и ждёт. С момента `Decide` ход переживёт что угодно, а
+  `Answer` приходит позже. Клиент может завершиться до первого, между ними и после
+  обоих.
+- Состояние, ревизия, `id` каждого сохранённого хода и команды переживают клиента.
+  Переданные ходы тоже: хранилище может принять такой ход позже, в том числе после
+  `Unacknowledged` и после завершения клиента. Пропадает только ожидание ответа.
+- После `Unacknowledged` исход неизвестен. `find` вернёт ревизию, если ход уже
+  сохранён, а `None` не означает, что он не сохранится никогда. Ход с тем же `id`
+  второй раз не записывается: хранилище отвечает `Stored`.
+- При `Conflict` и `Unwritten` состояние, ревизия и команды остаются прежними.
+  Клиент продолжает с состояния до своего шага.
+- `pending` возвращает неподтверждённые команды, `sent` отмечает команду, а
+  `confirmed` убирает её. Однократная запись хода не означает, что его команды дойдут
+  один раз: клиент, который завершился между `Send` и `sent`, отправит команду снова,
+  и получатель узнает её по имени.
+- Одна модель — журнал одного автомата. Кодирования и диска в проверке нет.
+
+Что даёт один и тот же вход в памяти и с журналом:
+
+| Действие | В памяти | С журналом |
+| - | - | - |
+| `Publish` | `Publishing`; выполняются `Audit` и `Commit` | `Sealed`; ход передан хранилищу |
+| `Store (Decide First)` | | сохранены ход и обе команды |
+| `Store Answer` | | `Publishing` |
+| `Send`, дважды | | выполняется `Audit`, затем `Commit` |
+
+Оба клиента совпадают там, где сохранённых и ещё не отправленных команд нет: либо
+ничего не сохранено и ничего не выполнено, либо обе команды выполнены по порядку. В
+промежутке журнал показывает то, что скрывает единый шаг в памяти: клиент уже в
+`Publishing`, а его команды не выполнены. Сбой в этот момент возможен на самом деле,
+поэтому `verified` для клиента в памяти не относится к клиенту с журналом. Ему нужен
+свой `spec`.
 
 ## Что должно случиться в конце концов
 

@@ -5,6 +5,7 @@ Machine.System
 Machine.Service
 Machine.Channel
 Machine.Clock
+Machine.Journal
 Machine.Spec
 Machine.Trace
 Machine.Inspect

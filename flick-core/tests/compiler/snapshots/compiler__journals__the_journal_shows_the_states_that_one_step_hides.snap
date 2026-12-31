@@ -1,0 +1,12 @@
+---
+source: flick-core/tests/compiler/journals.rs
+expression: "found(\"durable\", limits, clauses)"
+---
+with nothing left to send it is as in memory: VerifiedFinite
+both commands run in the step: does not hold
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+no deadlock: VerifiedFinite
+17 inputs, 1092 states, 4286 steps, 23 deep, Finished

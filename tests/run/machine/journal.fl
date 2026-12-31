@@ -1,0 +1,163 @@
+/// `Machine.Journal`: a program stores the turns of a counter. The store takes
+/// a turn, refuses it, loses its answer or has the turn of another first, and
+/// the program ends and begins anew, as the choices say. The same choices print
+/// the same lines on every target, and nothing here writes to a disk.
+module Main exposing (main, shown)
+
+import Console
+import Host
+import List
+import Machine.Journal as Journal exposing (
+  Choice(..),
+  Intent,
+  Journal,
+  Kept,
+  Limits,
+  Place(..),
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Option
+
+/// The input is the new count, and there is a command for each of its halves.
+type alias Turn = Journal.Turn Int Int Int
+
+type alias Way = Journal Int Int Int Unit
+
+service Store =
+  load : Unit -> Journal.Loaded Int
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Int)
+  sent : (Int, Int) -> Unit
+  confirmed : (Int, Int) -> Unit
+
+/// What the program prints of a step.
+type alias Lines = List (String, Int)
+
+/// What the program does, and what happens to the store.
+type Step =
+  | Load
+  /// The turn with this `id` at this revision makes this count.
+  | Keep (Int, Int) Int
+  | Find Int
+  | Pending
+  | Sent (Int, Int)
+  | Confirmed (Int, Int)
+  | Way Choice
+
+does : Step ->{Store; Unwritten, Unacknowledged} Lines
+let does step =
+  match step with
+  | Load ->
+    match (Store.load ()).state with
+    | Some count -> [("  the count is", count)]
+    | None -> [("  nothing is stored", 0)]
+  | Keep (id, revision) count ->
+    let commands = [count / 2, count - count / 2]
+    let kept = Store.commit { id; revision; input = count; next = count; commands }
+    [(if kept == Stored then "  stored" else "  another was first", 0)]
+  | Find id ->
+    match Store.find id with
+    | Some revision -> [("  found at", revision)]
+    | None -> [("  not found", 0)]
+  | Sent name ->
+    Store.sent name
+    []
+  | Confirmed name ->
+    Store.confirmed name
+    []
+  | Pending | Way _ ->
+    let left = Store.pending ()
+    [("  commands left", List.length left)]
+      ++ List.map
+        (fun intent -> (if intent.sent then "    sent" else "    to send", intent.body))
+        left
+
+run : Way -> Session (Kept Int Int Int) -> Step -> Ran (Kept Int Int Int) Unit Lines
+let run (Model { operations }) session step =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+      confirmed = Service.ask calls operations.confirmed
+    }
+    try provide Store store { does step } with
+    | Unwritten -> [("  not stored", 0)]
+    | Unacknowledged -> [("  no answer", 0)]
+  )
+
+after : Way -> List Step -> Lines
+let after way steps =
+  let (Model { observe }) = way
+  let rec go session left =
+    match left with
+    | [] -> [("  the revision is", (observe session.now).revision)]
+    | [Way choice, ...rest] ->
+      match Service.happen way session choice with
+      | None -> [("  cannot happen", 0)] ++ go session rest
+      | Some (next, _) -> go (if choice == Crash then Service.restarted next else next) rest
+    | [step, ...rest] ->
+      let ran = run way session step
+      Option.with_default [("  waits", 0)] ran.result ++ go ran.session rest
+  go (Service.start way) steps
+
+limits : Limits
+let limits = { turns = 2; crashes = 1; rivals = 1; failures = true }
+
+shown : Lines
+let shown =
+  let way = Journal.atomic limits
+  let took = [Keep (1, 0) 5, Way (Decide First), Way Answer, Keep (1, 0) 5]
+  [("a turn is stored whole", 0)]
+    ++ after way ([Load] ++ took ++ [Load, Pending, Find 1, Find 2])
+    ++ [("its commands are sent and confirmed", 0)]
+    ++ after way (took ++ [Sent (1, 0), Pending, Confirmed (1, 0), Pending])
+    ++ [("a turn has no encoding", 0)]
+    ++ after
+      way
+      ([Keep (1, 0) 5, Way (Refuse First), Way Answer, Keep (1, 0) 5, Load, Pending] ++ took)
+    ++ [("another is first", 0)]
+    ++ after way [
+      Keep (1, 0) 5,
+      Way Overtake,
+      Way (Decide First),
+      Way Answer,
+      Keep (1, 0) 5,
+      Load,
+      Way Overtake,
+    ]
+    ++ [("no answer comes, and the store has the turn", 0)]
+    ++ after way [Keep (1, 0) 5, Way (Decide First), Way Lose, Keep (1, 0) 5, Find 1]
+    ++ [("no answer comes, and the store takes the turn later", 0)]
+    ++ after way [
+      Keep (1, 0) 5,
+      Way Lose,
+      Keep (1, 0) 5,
+      Find 1,
+      Way (Decide First),
+      Find 1,
+      Keep (1, 0) 5,
+      Way (Decide First),
+      Way Answer,
+      Keep (1, 0) 5,
+      Pending,
+    ]
+    ++ [("the program ends before it sends", 0)]
+    ++ after way [Keep (1, 0) 5, Way (Decide First), Way Crash, Load, Pending, Way Crash]
+    ++ [("the program ends before the store looks", 0)]
+    ++ after way [Keep (1, 0) 5, Way Crash, Load, Way (Decide First), Way Answer, Load]
+    ++ [("the journal is full", 0)]
+    ++ after
+      way
+      (took
+        ++ [Keep (2, 1) 6, Way (Decide First), Way Answer, Keep (2, 1) 6]
+        ++ [Keep (3, 2) 7, Way (Decide First), Way Answer, Keep (3, 2) 7, Load])
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

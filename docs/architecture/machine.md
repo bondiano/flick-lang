@@ -137,6 +137,11 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Which moments a clock has | Those that the spec lists and those at which a timer is due. A clock that goes on by one millisecond has too many states and shows nothing between two deadlines. A client that decides by the time it reads needs its moments in the list, which the docs say. | #2462 |
 | Timers in a clock | Operations of the model without a service in the library: a program sleeps in a fiber, which a pure step has not. A client declares the service that it needs, and the same model answers it and `Host.Clock`. | #2462 |
 | A timer that is late | The clock waits for a timer that is due unless `late` says otherwise. A timer that may always be late would hide in each result what the program does when it is not. | #2462 |
+| A call that hands something over | The change of a call that waits is kept (`Service.leaves`), and the same call finds it when the step begins anew. So the store may decide while the client waits, and also when the client is gone. | #2463 |
+| The moment of a commit | One choice, `Decide`, after which the turn outlasts everything. The answer is a second one. A loss, an end of the client and the turn of another come before, between and after them, so each side of the moment is searched with no name of its own. | #2463 |
+| A turn that arrives late | It stays with the store after `Unacknowledged` and after the client ended, since a real request does. `find` with `None` therefore says nothing final, and the store takes one `id` once. | #2463 |
+| What outlasts the client | All of the store, by its type `Kept`, save who waits for an answer. The system drops its memory itself: only it knows what that is. | #2463 |
+| One step and a journal | The run in memory goes to `Publishing` with both commands at once. The run with a journal is the same only where no stored command is left to send. A crash is possible in between, so a proof about the first run is none about the second. | #2463, #2429 |
 
 ## Expressions
 

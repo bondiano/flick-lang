@@ -16,7 +16,9 @@ module Machine.Service exposing (
   choice_at,
   fails,
   happen,
+  leaves,
   operation_at,
+  restarted,
   returns,
   run,
   start,
@@ -66,6 +68,11 @@ let fails state failure = ({ state; notes = [] }, Failed failure)
 waits : state -> (Change state note, Reply failure value)
 let waits state = ({ state; notes = [] }, Waiting)
 
+/// The call waits and leaves a request behind, as one that a service works on.
+/// When the step starts anew, the same call comes again: it finds the request.
+leaves : state -> (Change state note, Reply failure value)
+let leaves state = ({ state; notes = [] }, Waiting)
+
 /// Where a larger state keeps the state of one of its services.
 type alias Part whole part = { get : whole -> part; put : part -> whole -> whole }
 
@@ -111,6 +118,11 @@ happen :
 let happen (Model model) session choice =
   model.happen session.now choice
   |> Option.map (fun change -> ({ ...session; now = change.state }, change.notes))
+
+/// The service of a client that ended in the middle of a step: the next one
+/// begins without the answers of that step.
+restarted : Session state -> Session state
+let restarted session = { ...session; before = [] }
 
 /// The code called an operation that has no answer yet.
 effect Wait =
@@ -165,13 +177,10 @@ let ask calls operation argument =
     answer reply
   | [] ->
     let (change, reply) = operation calls.now argument
-    match reply with
-    | Waiting -> Wait.wait ()
-    | _ ->
-      calls.before = calls.before ++ [calls.now]
-      calls.now = change.state
-      calls.notes = calls.notes ++ change.notes
-      answer reply
+    if reply != Waiting then calls.before = calls.before ++ [calls.now]
+    calls.now = change.state
+    calls.notes = calls.notes ++ change.notes
+    answer reply
 
 answer : Reply (Errors e) value ->{Wait; e} value
 let answer reply =

@@ -1,0 +1,300 @@
+/// An upload client whose turns are stored before their commands run. It ends at
+/// any moment and begins anew from the journal, and a worker sends what the
+/// journal has, each command with a name by which the recipient knows it again.
+module App.Client exposing (Action(..), Name, Note(..), durable, eager, forgetful, swapped)
+
+import App.Upload as Upload exposing (Phase(..))
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Journal as Journal exposing (
+  Journal,
+  Intent,
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Machine.System as System exposing (System)
+import Option
+
+type Input = Event Upload.Event | Result Upload.Completion
+
+type alias Turn = Journal.Turn Input Upload.State Upload.Command
+
+type alias Kept = Journal.Kept Input Upload.State Upload.Command
+
+type alias Way = Journal Input Upload.State Upload.Command Note
+
+service Store =
+  load : Unit -> Journal.Loaded Upload.State
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Upload.Command)
+  sent : (Int, Int) -> Unit
+
+/// A command by its turn and by its place in it.
+type alias Name = (Int, Int)
+
+type Note =
+  | Ran Upload.Command
+  /// The recipient had this command before.
+  | Again Name
+  | Reloaded
+  | NothingStored
+  | InDoubt
+
+/// What the client has in memory. All of it is lost when it ends.
+type alias Memory = {
+  revision : Int
+  state : Upload.State
+  /// The turn whose answer it waits for.
+  saving : Option Turn
+  /// The turn that it stored last.
+  last : Option Turn
+  /// The command that it sent and did not note yet.
+  sending : Option Name
+}
+
+type alias World = {
+  memory : Option Memory
+  store : Session Kept
+  /// What the recipient got, by name.
+  received : List Name
+}
+
+type Action =
+  /// The client reads the journal, at first and after its end.
+  | Load
+  | Publish
+  /// The recipient says that the commit was done.
+  | Confirm
+  | Store Journal.Choice
+  /// The worker hands the first command that is not marked to the recipient.
+  | Send
+  /// It marks that command.
+  | Mark
+
+/// What tells one client from another.
+type alias Habits = {
+  /// Sends the commands of a turn that is not stored yet.
+  eager : Bool
+  /// Runs the commands from memory, and never looks into the outbox.
+  forgetful : Bool
+  /// Stores the commands in the other order.
+  swapped : Bool
+}
+
+type alias View = {
+  /// Of the state in memory, or in the journal while the client is away.
+  phase : Phase
+  running : Bool
+  stored : List Int
+  unsent : List Name
+  sent : List Name
+  received : List Name
+  revision : Int
+}
+
+type Saving = Done Int | Reload | Doubt
+
+type Failure = Before | Unknown
+
+/// The program stores a turn.
+save : Turn ->{Store; Unwritten, Unacknowledged} Saving
+let save turn =
+  match Store.commit turn with
+  | Stored -> Done (turn.revision + 1)
+  | Conflict -> Reload
+
+/// Nobody knows whether the turn was stored. So the program looks for it, and
+/// does not run it anew.
+look : Turn ->{Store} Saving
+let look turn =
+  match Store.find turn.id with
+  | Some revision -> Done revision
+  | None -> Doubt
+
+/// Runs a step of the program. The errors of the store come out of `provide`.
+ran :
+  Way ->
+  Session Kept ->
+  (Unit ->{Store; Unwritten, Unacknowledged} a) ->
+  Ran Kept Note (Result Failure a)
+let ran (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+    }
+    try provide Store store { Ok (program ()) } with
+    | Unwritten -> Err Before
+    | Unacknowledged -> Err Unknown
+  )
+
+phase_of : World -> Phase
+let phase_of world =
+  let state =
+    match world.memory with
+    | Some { state } -> state
+    | None -> Option.with_default sealed world.store.now.state
+  (Upload.observe state).phase
+
+load : Way -> World -> Decision World Note Unit
+let load way world =
+  let { session; result } = ran way world.store (fun () -> Store.load ())
+  match result with
+  | Some (Ok { revision; state }) ->
+    let state = Option.with_default sealed state
+    let memory = { revision; state; saving = None; last = None; sending = None }
+    Accepted { ...world; store = session; memory = Some memory } []
+  | _ -> Rejected Unhandled
+
+/// Decides an input and hands the turn over.
+begin : Habits -> Way -> World -> Input -> Decision World Note Unit
+let begin habits way world input =
+  match world.memory with
+  | Some memory when memory.saving == None && memory.sending == None ->
+    let (id, decided) =
+      match input with
+      | Event event -> (1, Upload.step memory.state event)
+      | Result result -> (2, Upload.complete memory.state result)
+    match decided with
+    | Rejected _ -> Rejected Unhandled
+    | Accepted next commands ->
+      let commands = if habits.swapped then List.reverse commands else commands
+      let turn = { id; revision = memory.revision; input; next; commands }
+      saved way { ...world; memory = Some { ...memory; saving = Some turn } }
+  | _ -> Rejected Unhandled
+
+/// Goes on with the turn that is being stored, when there is one.
+saved : Way -> World -> Decision World Note Unit
+let saved way world =
+  match world.memory with
+  | Some ({ saving = Some turn } as memory) ->
+    let first = ran way world.store (fun () -> save turn)
+    let { session; result } =
+      if first.result == Some (Err Unknown) then
+        ran way first.session (fun () -> look turn)
+      else
+        first
+    let free = { ...memory; saving = None }
+    let stored revision = Some { ...free; state = turn.next; revision; last = Some turn }
+    let (after, notes) =
+      match result with
+      | None -> (world.memory, [])
+      | Some (Err _) -> (Some free, [NothingStored])
+      | Some (Ok (Done revision)) -> (stored revision, [])
+      | Some (Ok Reload) -> (None, [Reloaded])
+      | Some (Ok Doubt) -> (None, [InDoubt])
+    Accepted { ...world; store = session; memory = after } notes
+  | _ -> Accepted world []
+
+/// The first command to send, with its name.
+waiting : Habits -> Way -> World -> Memory -> Option (Name, Upload.Command)
+let waiting habits way world memory =
+  let of_turn turn = List.map_indexed (fun command body -> ((turn.id, command), body)) turn.commands
+  let own =
+    match (memory.saving, memory.last) with
+    | (Some turn, _) when habits.eager -> of_turn turn
+    | (_, Some turn) when habits.forgetful -> of_turn turn
+    | _ -> []
+  let { result } = ran way world.store (fun () -> Store.pending ())
+  let stored =
+    List.filter
+      (not _.sent)
+      (
+        match result with
+        | Some (Ok stored) -> stored
+        | _ -> []
+      )
+  let named { turn; command; body } = ((turn, command), body)
+  let left = List.filter (fun (name, _) -> not (List.any (== name) world.received)) own
+  List.at 0 (if habits.forgetful then left else left ++ List.map named stored)
+
+send : Habits -> Way -> World -> Decision World Note Unit
+let send habits way world =
+  match world.memory with
+  | Some ({ sending = None } as memory) ->
+    match waiting habits way world memory with
+    | Some (name, body) ->
+      let known = List.any (== name) world.received
+      let received = if known then world.received else world.received ++ [name]
+      let note = if known then Again name else Ran body
+      Accepted { ...world; received; memory = Some { ...memory; sending = Some name } } [note]
+    | None -> Rejected Unhandled
+  | _ -> Rejected Unhandled
+
+mark : Way -> World -> Decision World Note Unit
+let mark way world =
+  match world.memory with
+  | Some ({ sending = Some name } as memory) ->
+    let { session } = ran way world.store (fun () -> Store.sent name)
+    Accepted { ...world; store = session; memory = Some { ...memory; sending = None } } []
+  | _ -> Rejected Unhandled
+
+stepped : Way -> World -> Journal.Choice -> Decision World Note Unit
+let stepped way world choice =
+  match Service.happen way world.store choice with
+  | None -> Rejected Unhandled
+  | Some (store, _) when choice == Journal.Crash ->
+    Accepted { ...world; store = Service.restarted store; memory = None } []
+  | Some (store, _) -> saved way { ...world; store }
+
+step : Habits -> Way -> World -> Action -> Decision World Note Unit
+let step habits way world action =
+  match action with
+  | Load when world.memory == None -> load way world
+  | Publish -> begin habits way world (Event Upload.Publish)
+  | Confirm when List.any (== (1, 1)) world.received ->
+    begin habits way world (Result Upload.CommitConfirmed)
+  | Send -> send habits way world
+  | Mark -> mark way world
+  | Store choice -> stepped way world choice
+  | Load | Confirm -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+system : Habits -> { store : Way } -> System World Action Note Unit View
+let system habits { store } =
+  let (Model { observe }) = store
+  System.make {
+    initial = { memory = None; store = Service.start store; received = [] }
+    step = step habits store
+    observe = fun world ->
+      let { stored; unsent; sent; revision } = observe world.store.now
+      {
+        phase = phase_of world
+        running = world.memory != None
+        stored
+        unsent
+        sent
+        received = world.received
+        revision
+      }
+    done = fun world -> phase_of world == Published
+  }
+
+careful : Habits
+let careful = { eager = false; forgetful = false; swapped = false }
+
+durable : { store : Way } -> System World Action Note Unit View
+let durable = system careful
+
+eager : { store : Way } -> System World Action Note Unit View
+let eager = system { ...careful; eager = true }
+
+forgetful : { store : Way } -> System World Action Note Unit View
+let forgetful = system { ...careful; forgetful = true }
+
+swapped : { store : Way } -> System World Action Note Unit View
+let swapped = system { ...careful; swapped = true }

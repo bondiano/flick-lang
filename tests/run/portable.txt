@@ -458,6 +458,7 @@ machine/editor
 machine/inspect
 machine/inspect_fault
 machine/inspect_flat
+machine/journal
 machine/live
 machine/nested_upload
 machine/order

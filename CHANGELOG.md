@@ -127,11 +127,9 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   scenarios, invariants and `temporal` conditions, and reads the code of a client
   that calls services, fails or writes local state. `Machine.Service` makes
   [a model of a service](docs/src/content/docs/reference/machine-spec.md#a-model-of-a-service)
-  a value: late, lost and repeated answers are choices that a check tries in
-  every order. `model Wire = Channel.bounded { … }` in a `spec` gives the system
-  [a channel](docs/src/content/docs/reference/machine-spec.md#a-channel), and
-  `Machine.Clock` is such a model [of time](docs/src/content/docs/reference/machine-spec.md#time)
-  and deadlines. `.iface` is version 61.
+  a value, whose choices a check tries in every order. `Machine.Channel`,
+  `Machine.Clock` and `Machine.Journal` model a network, time and a store that
+  takes a turn with its commands. `.iface` is version 61.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.

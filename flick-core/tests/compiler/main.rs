@@ -14,6 +14,7 @@ pub mod builtin_provenance;
 pub mod channels;
 #[cfg(feature = "native-project")]
 pub mod charts;
+#[cfg(feature = "native-project")]
 pub mod clocks;
 pub mod consteval_node;
 pub mod counted_bigint_conversion;
@@ -23,6 +24,8 @@ pub mod counted_scalar_adapters;
 pub mod handled;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;
+#[cfg(feature = "native-project")]
+pub mod journals;
 #[cfg(all(feature = "native-project", feature = "ide"))]
 pub mod machine_editor;
 #[cfg(feature = "native-project")]

@@ -1,0 +1,73 @@
+a turn is stored whole 0
+  nothing is stored 0
+  waits 0
+  stored 0
+  the count is 5
+  commands left 2
+    to send 2
+    to send 3
+  found at 1
+  not found 0
+  the revision is 1
+its commands are sent and confirmed 0
+  waits 0
+  stored 0
+  commands left 2
+    sent 2
+    to send 3
+  commands left 1
+    to send 3
+  the revision is 1
+a turn has no encoding 0
+  waits 0
+  not stored 0
+  nothing is stored 0
+  commands left 0
+  waits 0
+  stored 0
+  the revision is 1
+another is first 0
+  waits 0
+  another was first 0
+  nothing is stored 0
+  cannot happen 0
+  the revision is 1
+no answer comes, and the store has the turn 0
+  waits 0
+  no answer 0
+  found at 1
+  the revision is 1
+no answer comes, and the store takes the turn later 0
+  waits 0
+  no answer 0
+  not found 0
+  found at 1
+  waits 0
+  stored 0
+  commands left 2
+    to send 2
+    to send 3
+  the revision is 1
+the program ends before it sends 0
+  waits 0
+  the count is 5
+  commands left 2
+    to send 2
+    to send 3
+  cannot happen 0
+  the revision is 1
+the program ends before the store looks 0
+  waits 0
+  nothing is stored 0
+  cannot happen 0
+  the count is 5
+  the revision is 1
+the journal is full 0
+  waits 0
+  stored 0
+  waits 0
+  stored 0
+  waits 0
+  not stored 0
+  the count is 6
+  the revision is 2

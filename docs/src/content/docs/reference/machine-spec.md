@@ -760,6 +760,167 @@ spec TimedRules for Upload {
 Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
 are in the actions, so `flick spec replay` goes through the same ones.
 
+### A journal
+
+A program that ends between a step and its commands loses the commands. A journal
+stores the turn first: the input, the state after it and its commands, all of it or
+nothing. `Machine.Journal` is the model of such a store. The library has no service
+for it, so the client declares one with the operations that it needs:
+
+```flick
+module App.Keeper exposing (Failure(..), Seen(..), Turn, Way, kept, look, save)
+
+import App.Upload as Upload
+import Machine.Journal as Journal exposing (
+  Intent,
+  Journal,
+  Kept,
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type alias Turn = Journal.Turn Upload.Event Upload.State Upload.Command
+
+service Store =
+  load : Unit -> Journal.Loaded Upload.State
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Upload.Command)
+  sent : (Int, Int) -> Unit
+
+type Seen =
+  | StoredAt Int
+  /// Another turn was first. The program loads the state again.
+  | Reload
+
+/// The program stores a turn, and runs none of its commands before that.
+save : Turn ->{Store; Unwritten, Unacknowledged} Seen
+let save turn =
+  match Store.commit turn with
+  | Stored -> StoredAt (turn.revision + 1)
+  | Conflict -> Reload
+
+/// No answer came. The program looks for the turn, and does not run it anew.
+look : Turn ->{Store} Option Int
+let look turn = Store.find turn.id
+
+type alias Way = Journal Upload.Event Upload.State Upload.Command String
+
+type alias Disk = Kept Upload.Event Upload.State Upload.Command
+
+type Failure = NotStored | NoAnswer
+
+/// A step of the program, whose calls the journal answers.
+kept :
+  Way ->
+  Session Disk ->
+  (Unit ->{Store; Unwritten, Unacknowledged} a) ->
+  Ran Disk String (Result Failure a)
+let kept (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+    }
+    try provide Store store { Ok (program ()) } with
+    | Unwritten -> Err NotStored
+    | Unacknowledged -> Err NoAnswer
+  )
+```
+
+The names in `received`, `stored` and `unsent` are those of the view that this
+client gives. A command is known by its turn and by its place in it:
+
+```flick
+module App.KeptRules exposing (KeptRules)
+
+import App.KeptSender as Sender exposing (Note(..))
+import App.Upload as Upload exposing (Command(..))
+import List
+import Machine.Journal as Journal exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec KeptRules for Upload {
+  adapter Sender.durable
+  model Store = Journal.atomic { turns = 2; crashes = 1; rivals = 1; failures = true }
+
+  scenario "the client ends before it sends" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Crash
+    send Load
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+  }
+
+  invariant "nothing is sent before it is stored" on state =
+    List.all (fun (turn, _) -> List.any (== turn) state.stored) state.received
+
+  invariant "no command is lost" on state =
+    not (List.any (== 1) state.stored)
+      || List.all
+        (fun name -> List.any (== name) (state.unsent ++ state.received))
+        [(1, 0), (1, 1)]
+}
+```
+
+| Setting | What it says |
+| - | - |
+| `turns` | so many turns of the client are stored in all; then `commit` fails with `Unwritten` |
+| `crashes` | so often the client ends at most |
+| `rivals` | so many turns of others come at most; they change the revision and not the state |
+| `failures` | whether the store may be unable to write a turn, as when it has no encoding |
+
+| Choice | What happens |
+| - | - |
+| `Decide place` | the store takes the whole turn, or says that another was first; `First` is the turn that was handed over first |
+| `Refuse place` | the store cannot write the turn: `commit` fails with `Unwritten`, and what was stored is as it was |
+| `Answer` | the client gets the answer |
+| `Lose` | no answer comes: `commit` fails with `Unacknowledged` |
+| `Crash` | the client ends; the system drops what it had in memory and calls `Service.restarted` |
+| `Overtake` | a turn of another is stored first |
+
+- `commit` hands the turn over and waits. `Decide` is the moment from which the turn
+  outlasts everything, and `Answer` comes later. The client may end before the one,
+  between them and after both.
+- The state, the revision, the `id` of each stored turn and the commands outlast the
+  client. So do the turns that were handed over: the store may take one later, also
+  after `Unacknowledged` and after the end of the client. What waited for an answer
+  is gone.
+- After `Unacknowledged` nobody knows. `find` gives the revision when the turn is
+  stored already, and `None` does not say that it never will be. A turn with the same
+  `id` is not stored twice: the store answers `Stored`.
+- `Conflict` and `Unwritten` leave the state, the revision and the commands as they
+  were. The client goes on from the state before its step.
+- `pending` gives the commands that nobody confirmed, `sent` marks one, and
+  `confirmed` drops one. That a turn is stored once does not say that its commands
+  arrive once: a client that ends between `Send` and `sent` sends the command again,
+  and the recipient knows it by its name.
+- One model is the journal of one machine. No encoding and no disk is part of a check.
+
+What the same input does in memory and with the journal:
+
+| Action | In memory | With the journal |
+| - | - | - |
+| `Publish` | `Publishing`; `Audit` and `Commit` run | `Sealed`; the turn is handed over |
+| `Store (Decide First)` | | the turn and both commands are stored |
+| `Store Answer` | | `Publishing` |
+| `Send`, twice | | `Audit` runs, then `Commit` |
+
+The two are the same wherever no stored command is left to send: either nothing was
+stored and nothing ran, or both commands ran in their order. Between them the journal
+shows what the one step in memory hides, a client in `Publishing` whose commands did
+not run. A crash there is a real one, so what was `verified` for the client in memory
+does not hold for the client with a journal. It needs its own `spec`.
+
 ## What must happen in the end
 
 An invariant says that nothing bad happens. That something good happens at last
