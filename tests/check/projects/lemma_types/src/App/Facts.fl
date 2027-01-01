@@ -1,0 +1,9 @@
+module App.Facts exposing (..)
+
+type One = One
+
+proof one (o : One) where equal o One =
+  match o with
+  | One -> refl
+
+proof same (x : a) (y : a) (h : equal x y) where equal x y = h
