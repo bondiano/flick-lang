@@ -20,6 +20,9 @@ pub(super) struct FrameMark {
     pub prologue: Option<MemorySpan>,
     /// The code it runs.
     code: CodeId,
+    /// The run began in the middle of this frame and has not seen a line of
+    /// it: the first one is not entered, and its values may be used up.
+    pub midway: bool,
 }
 
 /// A fiber, the number of its counted frames and of all of them.
@@ -63,6 +66,7 @@ impl Marks {
         self.switch(site.fiber);
         let depth = site.depth;
         let seen = self.frames.len();
+        let midway = seen == 0 && !site.entry;
         self.frames.truncate(depth);
         while self.frames.len() + 1 < depth {
             let counted = self.counted() + usize::from(!helper(self.frames.len()));
@@ -71,6 +75,7 @@ impl Marks {
                 counted,
                 prologue: None,
                 code: site.code,
+                midway: false,
             });
         }
         // A frame seen at this depth before was replaced by a tail call;
@@ -84,6 +89,7 @@ impl Marks {
                 counted: self.counted() + usize::from(!site.helper),
                 prologue: site.prologue,
                 code: site.code,
+                midway,
             };
             let caller = self.frames.last().copied();
             let mark = match (site.entry && site.helper, replaced, caller) {

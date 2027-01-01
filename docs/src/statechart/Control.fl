@@ -19,6 +19,7 @@ module Control exposing (
   left,
   log_length,
   meets,
+  pausing,
   place_at,
   reach,
   read,
@@ -73,6 +74,8 @@ type alias Reply = {
   output : String
   /// The program was compiled from the text that the view shows.
   same : Bool
+  /// The machine is in the file of that text, and not in one that it imports.
+  in_file : Bool
 } deriving Schema
 
 type Phase =
@@ -116,6 +119,7 @@ type alias Control = {
   machine : String
   text : String
   same : Bool
+  in_file : Bool
   step : Option Step
   why : String
   output : String
@@ -136,6 +140,7 @@ let first here = {
   machine = ""
   text = ""
   same = true
+  in_file = true
   step = None
   why = ""
   output = ""
@@ -170,6 +175,10 @@ let began machine text c =
 going : Goal -> Control -> Control
 let going goal c = { ...c; phase = Going; goal; asked = c.asked + 1; step = None; why = "" }
 
+/// The program is to stop wherever it is, and no stop on the way is passed.
+pausing : Control -> Control
+let pausing c = { ...c; goal = Next }
+
 /// The reader gave the control back. An answer that is on its way is late.
 left : Control -> Control
 let left c = {
@@ -200,6 +209,7 @@ let told reply rule c =
     why = reply.why
     output = "\{c.output}\{reply.output}"
     same = reply.same
+    in_file = reply.in_file
   }
   match reply.step |> Option.bind (fun step -> Option.map (step, _) step.decision) with
   | Some (step, decision) ->
@@ -275,6 +285,7 @@ let reply_json =
     why = field "why" String.json |> on_missing nothing
     output = field "output" String.json |> on_missing nothing
     same = field "same" Codec.bool |> on_missing yes
+    in_file = field "in_file" Codec.bool |> on_missing yes
   }
   |> ignore_extra_fields
 

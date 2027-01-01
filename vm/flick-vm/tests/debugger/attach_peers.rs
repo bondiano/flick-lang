@@ -203,16 +203,17 @@ fn a_pause_shows_its_values_and_may_finish_the_function() {
                 let paused = loop {
                     client.command(&json!("Pause")).expect("a pause");
                     let report = client.stopped().expect("a stop");
-                    if report.starts_with("stopped in Main.work") {
+                    if report.starts_with("stopped in Main.work") && !report.contains("fl:4") {
                         break report;
                     }
-                    assert!(report.starts_with("stopped in Main.rounds"), "{report}");
+                    // at a call of it, between two calls, or before the first
+                    assert!(report.starts_with("stopped in Main."), "{report}");
                     (client.command(&json!({ "Resume": "Continue" }))).expect("goes on");
                 };
                 assert!(paused.contains("src/Main.fl:"), "{tier:?}: {paused}");
                 let locals = client.command(&json!("Locals")).expect("the values");
                 let locals = locals["output"].as_str().expect("values").to_owned();
-                assert!(locals.contains("total = "), "{tier:?}: {locals}");
+                assert!(locals.contains("total = "), "{tier:?}: {locals}\n{paused}");
                 (client.command(&json!({ "Resume": "Finish" }))).expect("goes on");
                 let finished = client.stopped().expect("a stop");
                 assert!(

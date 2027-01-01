@@ -15,8 +15,8 @@ use flick_vm::attach::{
     AttachAddress, AttachClaimResult, AttachDebugReply, AttachDebugRequest, AttachDescribeResult,
     AttachEvalRequest, AttachEvalResponse, AttachHotSwapRequest, AttachHotSwapResponse,
     AttachListGlobalsParams, AttachListGlobalsResult, AttachSaveImageRequest,
-    AttachSaveImageResponse, AttachShowValueRequest, AttachShowValueResponse, PROTOCOL_VERSION,
-    default_attach_runtime_dir, hash_to_hex,
+    AttachSaveImageResponse, AttachShowValueRequest, AttachShowValueResponse, ERR_PROGRAM_ENDED,
+    PROTOCOL_VERSION, default_attach_runtime_dir, hash_to_hex,
 };
 use flick_vm::image::{compiler_hash, memory_ir_hash};
 use serde::Serialize;
@@ -28,7 +28,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why a request has no result.
 pub(super) enum CallError {
-    /// The server is gone.
+    /// The server is gone, or about to go.
     Closed(String),
     Refused {
         code: Option<i64>,
@@ -48,10 +48,14 @@ impl CallError {
 
     fn refused(error: &Value, otherwise: &str) -> Self {
         let message = (error.get("message").and_then(Value::as_str)).unwrap_or(otherwise);
-        Self::Refused {
-            code: error.get("code").and_then(Value::as_i64),
-            message: message.to_owned(),
+        let (code, message) = (
+            error.get("code").and_then(Value::as_i64),
+            message.to_owned(),
+        );
+        if code == Some(ERR_PROGRAM_ENDED) {
+            return Self::Closed(message);
         }
+        Self::Refused { code, message }
     }
 }
 

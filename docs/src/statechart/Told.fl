@@ -1,14 +1,24 @@
 /// What came of an input, in words and as a table.
-module Told exposing (coded, head, held, line, short, told)
+module Told exposing (code, coded, head, held, line, short, told)
 
 import Run exposing (Answer, Moment)
 import Ui exposing (Ui(..))
 import Words exposing (tr)
 
+/// Stands for a backtick of a value: no program prints this character.
+backtick : String
+let backtick = "\u{F0060}"
+
+/// A value of the program in a text for `coded`.
+code : String -> String
+let code text = "`\{String.replace_all "`" backtick text}`"
+
 /// The text with what stands between backticks as code.
 coded : String -> List Ui
 let coded text =
-  let part i one = if i % 2 == 1 then Ui.tag "code" [] [Ui.text one] else Ui.text one
+  let part i one =
+    let one = String.replace_all backtick "`" one
+    if i % 2 == 1 then Ui.tag "code" [] [Ui.text one] else Ui.text one
   List.map_indexed part (String.split "`" text)
 
 line : String -> Ui

@@ -379,7 +379,7 @@ impl VmSession {
                     }
                 }
                 MainPoll::Finished(report) => {
-                    control.release(self, "the program ended");
+                    control.program_ended(self);
                     let _ = self.serve_pending(server, entry_module, Some(&mut control));
                     return AttachMainOutcome { report };
                 }

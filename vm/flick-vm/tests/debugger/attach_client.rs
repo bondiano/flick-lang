@@ -3,7 +3,7 @@
 use std::io::BufReader;
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use std::{fs, thread};
@@ -244,7 +244,11 @@ pub(super) fn run<T: Send>(
     let interrupt = Arc::clone(&handles.interrupt);
     let (ready, begin) = mpsc::channel();
     thread::scope(|scope| {
-        let client = scope.spawn(move || client(Client::connect(&at), ready, handles));
+        let ends = EndsWithClient(Arc::clone(&interrupt));
+        let client = scope.spawn(move || {
+            let _ends = ends;
+            client(Client::connect(&at), ready, handles)
+        });
         begin.recv().expect("the client is ready");
         let mut session: VmSession = session(compiled, tier);
         let main = Name::new("Main", "main");
@@ -268,6 +272,17 @@ pub(super) fn run<T: Send>(
         };
         (ran, told)
     })
+}
+
+/// Ends a program without an end of its own when its client fails.
+struct EndsWithClient(Arc<AtomicBool>);
+
+impl Drop for EndsWithClient {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// What the host of the program holds.

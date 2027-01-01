@@ -28,6 +28,8 @@ use crate::session::VmSession;
 
 /// The error of a request that needs control the client does not have.
 pub const ERR_NO_CONTROL: i64 = -32011;
+/// The program has ended while the client controlled it.
+pub const ERR_PROGRAM_ENDED: i64 = -32012;
 
 /// A stop of `main`.
 struct Pause {
@@ -52,7 +54,7 @@ pub(super) struct Control<'a> {
     /// What `main` stops on differs from what its task was given.
     unarmed: bool,
     /// Why the client lost control, until it asks.
-    lost: Option<String>,
+    lost: Option<(i64, String)>,
 }
 
 impl<'a> Control<'a> {
@@ -94,9 +96,9 @@ impl<'a> Control<'a> {
             }
         }
         if method == "debug/state"
-            && let Some(why) = self.lost.take()
+            && let Some(lost) = self.lost.take()
         {
-            return Err((ERR_NO_CONTROL, why));
+            return Err(lost);
         }
         self.reply(None)
     }
@@ -157,8 +159,8 @@ impl<'a> Control<'a> {
         let refused = |why: String| (ERR_EXECUTION, why);
         let paused = self.pause.is_some();
         let Some(debugger) = &mut self.debugger else {
-            let why = (self.lost.take()).unwrap_or_else(|| "claim control first".to_owned());
-            return Err((ERR_NO_CONTROL, why));
+            let never = || (ERR_NO_CONTROL, "claim control first".to_owned());
+            return Err(self.lost.take().unwrap_or_else(never));
         };
         let changed = match command {
             DebugCommand::Pause => {
@@ -231,10 +233,19 @@ impl<'a> Control<'a> {
         self.pausing = false;
         self.mode = StepMode::Continue;
         self.unarmed = true;
-        self.lost = Some(format!("the control of the program ended: {why}"));
+        let told = format!("the control of the program ended: {why}");
+        self.lost = Some((ERR_NO_CONTROL, told));
         self.report(&AttachDiagnosticEvent::ControlEnded {
             reason: why.to_owned(),
         });
+    }
+
+    /// Ends the control with `main`.
+    pub(super) fn program_ended(&mut self, session: &mut VmSession) {
+        self.release(session, "the program ended");
+        if let Some((code, _)) = &mut self.lost {
+            *code = ERR_PROGRAM_ENDED;
+        }
     }
 
     /// The client has left; the next one starts without its messages.

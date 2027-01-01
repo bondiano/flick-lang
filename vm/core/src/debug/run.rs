@@ -195,7 +195,10 @@ impl DebugRun {
         let span =
             (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != prologue);
         let line = span.map(|span| line_of(&self.lines, span));
-        let enters = line.map(|line| top.line.replace(line) != Some(line));
+        let enters = line.map(|line| {
+            let midway = mem::take(&mut top.midway);
+            top.line.replace(line) != Some(line) && !midway
+        });
         let depth = self.marks.position().map_or(0, |at| at.depth);
         self.leaves = self.stepping.leaves(site, depth);
         if self.stepping.stays(site.fiber, depth) {
@@ -301,6 +304,22 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_begins_within_a_line_ends_at_the_next_one() {
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, false, 20, 1), |_| false, |_| None));
+        // another turn of a loop on one line enters it
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, true, 10, 1), |_| false, |_| None));
+    }
+
+    #[test]
     fn a_line_breakpoint_stops_once_per_frame_that_enters_the_line() {
         let mut run = DebugRun::default();
         let line = Armed::Line {
@@ -368,7 +387,7 @@ mod tests {
             run.before(&site, |_| false, |_| None)
         };
         run.resume(StepMode::Into);
-        assert!(stops(&mut run, 1, 1));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         assert!(run.take_resume());
         assert!(!stops(&mut run, 2, 1), "another fiber");
@@ -392,7 +411,7 @@ mod tests {
             run.before(&site, |_| false, |_| None)
         };
         run.resume(StepMode::Into);
-        assert!(stops(&mut run, 1, 1));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Continue);
         assert!(run.take_resume());
         assert!(!stops(&mut run, 2, 1));
@@ -406,7 +425,7 @@ mod tests {
         let mut run = DebugRun::default();
         run.arm(vec![], false, lines());
         run.resume(StepMode::Into);
-        assert!(run.before(&site(1, false, 1, 1), |_| false, |_| None));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         let perform = Site {
             operation: Some(("Ask", "ask")),

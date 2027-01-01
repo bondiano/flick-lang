@@ -6,6 +6,8 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { ReplConnection, parseTcpAddr } = require("./repl-protocol.js");
 
 const STOP_POLL_MS = 20;
+// the program ended while it was controlled: its connection closes after that
+const PROGRAM_ENDED = -32012;
 
 /** Reads the address as the program prints it, whole or only its URI. */
 function endpointOf(address, tokenFile) {
@@ -41,6 +43,7 @@ function createAttachControl() {
     const machine = machines.find((one) => one.module === module);
     if (!machine) throw new Error(`the program has no machine of ${module} to stop at`);
     own.same = machine.source?.digest === crypto.createHash("sha256").update(source, "utf8").digest("hex");
+    own.in_file = own.same || /^module\s+([\w.]+)/m.exec(source)?.[1] === module;
     await command(own, { Break: { Machine: { module, refused: false } } });
     own.claimed = true;
   }
@@ -50,7 +53,7 @@ function createAttachControl() {
       const { state } = await own.connection.request("debug/state");
       const { Paused: paused } = state;
       if (paused) {
-        return { at: "stopped", step: paused.step ?? undefined, why: paused.step ? "" : paused.report, same: own.same };
+        return { at: "stopped", step: paused.step ?? undefined, why: paused.step ? "" : paused.report, same: own.same, in_file: own.in_file };
       }
       await sleep(STOP_POLL_MS);
     }
@@ -60,7 +63,7 @@ function createAttachControl() {
     if (asked.what === "leave") return leave();
     if (asked.what === "start") {
       leave();
-      session = { connection: new ReplConnection(), same: false, claimed: false };
+      session = { connection: new ReplConnection(), same: false, in_file: true, claimed: false };
     }
     const own = session;
     if (own === undefined) throw new Error("the program is not controlled any more");
@@ -72,8 +75,7 @@ function createAttachControl() {
       await (asked.what === "start" ? claim(own, asked) : command(own, { Resume: "Continue" }));
       return await stop(own);
     } catch (error) {
-      // the program ends the connection when it ends itself
-      const ended = own.claimed && own.connection.closed;
+      const ended = own.claimed && (error.code === PROGRAM_ENDED || own.connection.closed);
       leave(own);
       if (ended) return { at: "ended" };
       throw error;

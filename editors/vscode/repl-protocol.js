@@ -259,7 +259,12 @@ class ReplConnection {
   /** Connects to `endpoint` and to nothing else. */
   async open(endpoint, token) {
     this.closed = false;
-    this._attachSocket(await tryConnectStream(endpoint), endpoint.path ? "unix" : "tcp");
+    const socket = await tryConnectStream(endpoint);
+    if (this.closed) {
+      socket.destroy();
+      throw new Error("the connection was closed before it opened");
+    }
+    this._attachSocket(socket, endpoint.path ? "unix" : "tcp");
     if (token) await this.request("auth", { token });
   }
 

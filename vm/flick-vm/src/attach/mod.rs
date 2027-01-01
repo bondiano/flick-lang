@@ -35,7 +35,7 @@ pub use config::{
     AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink, AttachSource,
     DEFAULT_ATTACH_FUEL, DEFAULT_PAUSE_LIMIT, StderrDiagnosticSink,
 };
-pub use control::ERR_NO_CONTROL;
+pub use control::{ERR_NO_CONTROL, ERR_PROGRAM_ENDED};
 pub(crate) use runner::ActiveMainTask;
 pub use runner::{AttachBridge, AttachMainOutcome};
 pub use server::{AttachServer, BoundAttachEndpoint};

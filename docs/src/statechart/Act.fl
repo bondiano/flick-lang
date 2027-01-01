@@ -114,6 +114,9 @@ foreign from "./host.ts" {
   /// Moves the focus to the element with this id.
   focus : Host -> String ->{IO} Unit "focus"
     arity 2
+  /// The same when the element that had the focus is gone.
+  refocus : Host -> String ->{IO} Unit "refocus"
+    arity 2
 }
 
 /// The id of the element of a state or a rule.
@@ -246,6 +249,14 @@ let send handle what =
   let { machine; text; address; key; asked } = (Site.snapshot handle.port).control
   drive handle.host { what; number = asked; module_name = machine; source = text; address; key }
 
+/// The id of the button that starts a program, and of the one that lets it go
+/// on: each takes the place of the other.
+start_id : String
+let start_id = "fc-c-start"
+
+next_id : String
+let next_id = "fc-c-next"
+
 /// Starts the program of the editor, or connects to the one of the form.
 start : Handle -> Action
 let start handle =
@@ -255,6 +266,7 @@ let start handle =
     | Some { module_name } ->
       update handle (Model.control (Control.began module_name m.text))
       send handle "start"
+      refocus handle.host next_id
     | None -> ()
   )
 
@@ -268,7 +280,11 @@ go_on : Handle -> Goal -> Action
 let go_on handle goal = act (fun () -> go handle goal)
 
 pause : Handle -> Action
-let pause handle = act (fun () -> send handle "pause")
+let pause handle =
+  act (fun () ->
+    update handle (Model.control Control.pausing)
+    send handle "pause"
+  )
 
 /// Gives the control back, which ends a program of the page.
 leave : Handle -> Action
@@ -276,6 +292,7 @@ let leave handle =
   act (fun () ->
     update handle (Model.control Control.left)
     send handle "leave"
+    refocus handle.host start_id
   )
 
 /// Gives the machine one more input.
@@ -449,9 +466,18 @@ let halted handle one =
     match if one.about == "halted" then Control.read one.reply else Err one.reply with
     | Err why -> update handle (Model.control (Control.failed why))
     | Ok reply ->
-      let rule = reply.step |> Option.bind (Model.step_rule m reply.same)
+      let now = Model.control (Control.told reply None) m
+      let rule = reply.step |> Option.bind (Model.step_rule now)
       update handle (Model.control (Control.told reply rule))
-      if reply.at == "stopped" && not (Control.meets reply rule c.goal) then go handle c.goal
+      // no stop is known to be at a rule of another text
+      let blind =
+        match c.goal with
+        | Rule _ -> not (Model.knows_rules now)
+        | _ -> false
+      if reply.at == "stopped" && not blind && not (Control.meets reply rule c.goal) then
+        go handle c.goal
+    let { phase } = (Site.snapshot handle.port).control
+    if phase != Going && phase != Stopped then refocus handle.host start_id
 
 /// Takes in what the page tells for as long as the view is there.
 serve : Handle ->{IO, Async} Unit

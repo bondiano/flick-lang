@@ -662,10 +662,8 @@ onmessage = (event: MessageEvent<VmWorkerRequest>): void => {
   void dispatch(req).then(
     (result) => post({ id: req.id, ok: true, result }),
     (error: unknown) => {
-      const message = error instanceof PhrasePaused
-        ? error.message
-        : error instanceof Error ? (error.stack ?? error.message) : String(error);
-      post({ id: req.id, ok: false, error: message });
+      if (!(error instanceof PhrasePaused)) console.error(error);
+      post({ id: req.id, ok: false, error: error instanceof Error ? error.message : String(error) });
     },
   );
 };

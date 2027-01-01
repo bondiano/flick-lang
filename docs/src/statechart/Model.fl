@@ -20,6 +20,8 @@ module Model exposing (
   goes_on,
   grown,
   halted,
+  is_controlled,
+  knows_rules,
   item_box,
   key,
   lead,
@@ -376,13 +378,23 @@ let at_cursor text place m =
     | Nobody -> seen
     | picked -> if picked == m.picked then seen else pick picked seen
 
+/// Whether the picture is of the machine that the program stops at.
+is_controlled : Model -> Bool
+let is_controlled m = drawing m |> Option.exists (_.module_name == m.control.machine)
+
+/// Whether the rules of the picture are those of the program.
+knows_rules : Model -> Bool
+let knows_rules m =
+  let c = m.control
+  is_controlled m && c.same && not (stale m) && m.text == c.text
+
 /// The rule of the picture that a step is at. The picture of another text than
 /// that of the program has none for it. A rule for several states has an id
 /// for each, and the step is in one of them.
-step_rule : Model -> Bool -> Control.Step -> Option String
-let step_rule m same step =
+step_rule : Model -> Control.Step -> Option String
+let step_rule m step =
   match (step.rule, reading m) with
-  | (Some span, Some seen) when same && not (stale m) && m.text == m.control.text ->
+  | (Some span, Some seen) when knows_rules m ->
     let place = Control.place_at m.text span.start
     let (rules, _) = places m
     let has (_, range) = before range.start place && before place range.end
@@ -398,15 +410,15 @@ let step_rule m same step =
 halted : Model -> (List String, List String)
 let halted m =
   match m.control.step with
-  | None -> ([], [])
-  | Some step ->
+  | Some step when is_controlled m ->
     let phase = Option.or_else step.state (Option.bind .state step.decision) |> Option.map .path
     (
       phase
         |> Option.map (fun name -> List.append (Chart.around name) [name])
         |> Option.with_default [],
-      step_rule m m.control.same step |> Option.map ([_]) |> Option.with_default [],
+      step_rule m step |> Option.map ([_]) |> Option.with_default [],
     )
+  | _ -> ([], [])
 
 /// Where the picked state or rule is in the text of the editor.
 place_of : Model -> Picked -> Option Range

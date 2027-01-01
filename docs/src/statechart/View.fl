@@ -3,9 +3,9 @@
 module View exposing (view)
 
 import Act exposing (Handle)
-import Bits exposing (box, button, say, select, toggle)
+import Bits exposing (box, button, given, say, select, toggle)
 import Chart exposing (Chart, Reading, outcomes, rules_of)
-import Debugger exposing (debugger)
+import Debugger exposing (controls, debugger)
 import Graph exposing (Drawing, Rule, State)
 import Model exposing (Model, Picked(..), Status(..))
 import Panel exposing (panel)
@@ -249,12 +249,16 @@ let view handle m =
         "fc-side"
         (
           if m.control.on then
-            [debugger handle m reading]
+            [debugger handle m]
           else if m.sim.on then
             [panel handle m reading]
           else
             [details handle m reading, outline handle m reading]
         ),
     ]
-    | _ -> [box "fc-stage" []]
+    | _ -> [
+      box "fc-stage" [],
+      // a program that waits is not left alone for want of a picture
+      given (m.control.on && controls m) (box "fc-side" [debugger handle m]),
+    ]
   box base [toolbar handle m, notice m, box "fc-body" stage]

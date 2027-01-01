@@ -50,9 +50,10 @@ test("a program stops at each kind of step, and does what it does without a stop
   await expect(step(page)).toContainText("After a step");
   await expect(step(page)).toContainText("raised: Log");
   await expect(rule(page, "Active+Report")).toHaveAttribute("aria-current", "true");
-  await press(page, "Next stop");
+  await panel(page).getByRole("button", { name: "Next stop" }).press("Enter");
   await expect(step(page)).toContainText("Before a step");
   await expect(step(page)).toContainText("internal event Log");
+  await expect(panel(page).getByRole("button", { name: "Next stop" })).toBeFocused();
   await press(page, "Next stop");
   await expect(step(page)).toContainText("commands: Logged 2");
   await expect(rule(page, "Active+Log")).toHaveAttribute("aria-current", "true");
@@ -94,8 +95,11 @@ test("an edit leaves the program that runs as it is, and a program may be ended 
   await open(page, source);
   await press(page, "Start the program");
   await expect(step(page)).toContainText("Before a step", { timeout: 60_000 });
+  await rule(page, "Active+Report").click();
+  await expect(panel(page).getByRole("button", { name: "picked rule" })).toBeEnabled();
   await replaceSource(page, source.replace("count = 2 }", "count = 7 }").replace("reject Pending", "stay"));
   await expect(panel(page)).toContainText("built from another text of this file");
+  await expect(panel(page).getByRole("button", { name: "picked rule" })).toBeDisabled();
   await press(page, "refusal");
   await expect(step(page)).toContainText("refused: Denied Pending");
   await expect(page.locator('#fp-machines [id^="fc-r-"][aria-current="true"]')).toHaveCount(0);
@@ -119,6 +123,17 @@ test("a program that fails says why, and one that does not check cannot be start
   await expect(status(page)).toHaveText("The program has ended: Main:76: no room");
   await replaceSource(page, source.replace("(Append { count = 3 })", '(Append { count = "3" })'));
   await expect(panel(page).getByRole("button", { name: "Start again" })).toBeDisabled({ timeout: 60_000 });
+});
+
+test("a program of another name shows both of its streams", async ({ page }) => {
+  const named = source.replace("module Main", "module Desk").replace("let main () =\n", 'let main () =\n  Platform.stderr_line "opening"\n');
+  await open(page, named);
+  await press(page, "Start the program");
+  await expect(step(page)).toContainText("Before a step", { timeout: 60_000 });
+  await expect(output(page)).toHaveText("opening\n");
+  await press(page, "end");
+  await expect(status(page)).toHaveText("The program has ended.");
+  await expect(output(page)).toHaveText(`opening\n${printed}`);
 });
 
 test("the panel of VS Code controls a program through the extension", async ({ page }) => {

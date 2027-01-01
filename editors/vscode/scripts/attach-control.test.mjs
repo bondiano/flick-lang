@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -32,6 +33,57 @@ test("an address is read as the program prints it, and no other file is sent as 
   assert.throws(() => endpointOf(" ", ""), /flick run --attach/);
   assert.throws(() => endpointOf("127.0.0.1:9000", ""), /token file/);
   assert.throws(() => endpointOf("127.0.0.1:9000", other), /holds no token/);
+});
+
+/** A server of the protocol that answers a request with what `answers` has for its method. */
+const scripted = async (t, answers) => {
+  const connections = new Set();
+  const server = net.createServer((socket) => {
+    connections.add(socket);
+    socket.on("close", () => connections.delete(socket)).on("error", () => undefined);
+    let held = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      held = Buffer.concat([held, chunk]);
+      for (;;) {
+        const head = held.indexOf("\r\n\r\n");
+        if (head < 0) return;
+        const end = head + 4 + Number(/Content-Length: (\d+)/i.exec(held.subarray(0, head).toString())[1]);
+        if (held.length < end) return;
+        const { id, method } = JSON.parse(held.subarray(head + 4, end).toString());
+        held = held.subarray(end);
+        const body = JSON.stringify({ jsonrpc: "2.0", id, ...answers[method]?.() ?? { result: {} } });
+        socket.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      }
+    });
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { for (const one of connections) one.destroy(); server.close(); });
+  return { connections, address: `127.0.0.1:${server.address().port}` };
+};
+
+test("a program that ends is told from one that took the control back", async (t) => {
+  const token = path.join(temporary(t), "a.token");
+  fs.writeFileSync(token, "0a".repeat(32));
+  for (const [code, wanted] of [[-32012, { at: "ended" }], [-32011, /the control of the program ended/]]) {
+    const { address } = await scripted(t, {
+      "debug/claim": () => ({ result: { machines: [{ module: "Shop.Upload" }] } }),
+      "debug/state": () => ({ error: { code, message: "the control of the program ended" } }),
+    });
+    const drive = createAttachControl().drive({ what: "start", module: "Shop.Upload", source: "module Main", address, key: token });
+    await (wanted instanceof RegExp ? assert.rejects(drive, wanted) : drive.then((reply) => assert.deepEqual(reply, wanted)));
+  }
+});
+
+test("a panel that is closed while it connects leaves no connection", async (t) => {
+  const token = path.join(temporary(t), "a.token");
+  fs.writeFileSync(token, "0a".repeat(32));
+  const { connections, address } = await scripted(t, {});
+  const control = createAttachControl();
+  const drive = control.drive({ what: "start", module: "Main", source: "", address, key: token });
+  control.leave();
+  await assert.rejects(drive, /closed before it opened/);
+  for (let turn = 0; connections.size > 0 && turn < 100; turn++) await sleep(20);
+  assert.equal(connections.size, 0);
 });
 
 /** The program of the browser tests, which takes the same steps again and again. */
@@ -140,7 +192,8 @@ test("the panel stops a service at each kind of step, and the service does each 
   await seen("more rounds", () => out.lines.length > held.length + 500);
   const next = createAttachControl();
   t.after(() => next.leave());
-  assert.equal((await next.drive({ what: "start", ...asked, source: `${source}\n// edited` })).same, false);
+  const edited = await next.drive({ what: "start", ...asked, source: `${source}\n// edited` });
+  assert.deepEqual([edited.same, edited.in_file], [false, true]);
   await assert.rejects(createAttachControl().drive({ what: "start", ...asked, module: "Other" }), /already active/);
   next.leave();
 

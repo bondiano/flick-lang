@@ -284,6 +284,12 @@ export class Host {
     found?.focus({ preventScroll: true });
   }
 
+  /** The same when the element that had the focus is gone. */
+  refocus(id: string): void {
+    const { activeElement, body } = this.#root.ownerDocument;
+    if (activeElement === null || activeElement === body) this.focus(id);
+  }
+
   /** The last word of each kind that the view has not taken in is enough. */
   #tell(update: Update): void {
     const same = this.#queue.findIndex((one) => one.about === update.about);
@@ -360,3 +366,4 @@ export const pane = (host: Host): { width: number; height: number } => host.pane
 export const viewport = (host: Host): Viewport => host.view;
 export const look = (host: Host, view: Viewport): void => host.look(view);
 export const focus = (host: Host, id: string): void => host.focus(id);
+export const refocus = (host: Host, id: string): void => host.refocus(id);

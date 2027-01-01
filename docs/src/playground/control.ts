@@ -8,6 +8,13 @@ import { surroundings } from "./compiler.ts";
 /** One program at a time, in a worker that ends with it. */
 let worker: WorkerClient<VmWorkerOperation, VmWorkerEvent> | undefined;
 
+/** What the program has printed since the last answer. */
+let printed = "";
+
+// A program that waits for its reader takes no time of its own, so only its
+// work has a limit: that of the Run button.
+const LIMITS = { fuel: 100_000_000, heapBytes: 32 * 1024 * 1024, wallTimeMs: Number.MAX_SAFE_INTEGER, maxStackDepth: 512 };
+
 const spawn = (): Worker => new Worker(new URL("../repl/vm.worker.ts", import.meta.url), { type: "module" });
 
 const running = (): NonNullable<typeof worker> => {
@@ -18,6 +25,7 @@ const running = (): NonNullable<typeof worker> => {
 const leave = (): void => {
   worker?.terminate();
   worker = undefined;
+  printed = "";
 };
 
 const submit = (input: string): Promise<SubmitResult> => running().request<SubmitResult>({ action: "submit", input });
@@ -57,7 +65,8 @@ const reason = (outcome: SubmitResult["outcome"]): string => {
 
 /** Where the program is, as the view reads it. */
 const told = ({ outcome, machineStep }: SubmitResult): string => {
-  const output = "stdout" in outcome ? outcome.stdout : "";
+  const output = printed;
+  printed = "";
   const stopped = outcome.kind === "debugger";
   if (!stopped) leave();
   return JSON.stringify({
@@ -72,18 +81,20 @@ const start = async (module: string, source: string): Promise<string> => {
   leave();
   const { packages, alone } = surroundings();
   if (!alone) throw new Error("only a program of one file can be stopped in a page");
-  worker = new WorkerClient(spawn);
-  await worker.request({ action: "init" });
+  const main = /^module\s+([\w.]+)/m.exec(source)?.[1] ?? "Main";
+  const print = (text: string): void => { printed += text; };
+  worker = new WorkerClient(spawn, print, print);
+  await worker.request({ action: "init", config: LIMITS });
   const seen = await running().request<{ readonly packages: ReadonlyArray<string> }>({ action: "select_packages", packages });
   const missing = packages.filter((name) => !seen.packages.includes(name));
   if (missing.length > 0) throw new Error(`the VM of a page cannot run a program with ${missing.join(", ")}`);
   const saved = await running().request<SaveSourceResult>({ action: "save_program", text: source });
   if (!saved.ok) throw new Error(saved.diagnostics.find((one) => one.severity === "error")?.message ?? "the program does not check");
   // the VM has the code of the machine once a phrase has named `main`
-  const loaded = await submit("Main.main");
+  const loaded = await submit(`${main}.main`);
   if (loaded.outcome.kind !== "value") return told(loaded);
   await debug(`:break machine ${module}`);
-  return told(await submit("Main.main ()"));
+  return told(await submit(`${main}.main ()`));
 };
 
 export const controlled: Debugger = {
