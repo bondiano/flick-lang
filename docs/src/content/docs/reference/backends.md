@@ -185,7 +185,7 @@ world backend {
 
 ### Key contract guarantees
 
-- **Sandboxed pure guest:** `inputs.read` is the only import. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
+- **Sandboxed pure guest:** `inputs.read` is the only import that gives data. With `spans` a guest can say what it works on, for `--timings`; it gets no time back. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
 - **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`). The preflight gates generation: the host may run `generate` beside it, and a refusal discards whatever `generate` returned.
 - **Host tool grants (`[tools]`):** a backend never spawns processes directly. Instead, `BuildResult.steps` declares a DAG of `toolchain-step` records referencing pinned host tools (`node`, `go`, `pnpm`). The project must explicitly grant every tool in `[tools]`:
 
@@ -215,7 +215,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | `flick/go@0.5.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
 | `flick/wasm@0.5.0` | WebAssembly generator | Component in the CLI Wasmtime host | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
-| Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
+| Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` and `spans`, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
 | `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Executes verified `.fvm` images on the Engine, with native code as browser WebAssembly regions | Browser & Node.js hosts with JS callbacks |
 

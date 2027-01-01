@@ -2,8 +2,8 @@
 //
 // Verifies the component's SHA-256 against its pin before instantiation, extracts
 // the core WebAssembly module (section id 1) from the Wasm Component binary,
-// enforces an allowlist of imports (only `flick:backend/inputs@0.1.0#read`, zero
-// WASI/filesystem/network/DOM authority), and runs every `describe`, `check-target`,
+// enforces an allowlist of imports (`inputs`, and `spans` that nobody listens to here;
+// zero WASI/filesystem/network/DOM authority), and runs every `describe`, `check-target`,
 // and `generate` call in a fresh WebAssembly instance.
 
 export * from "./component-types.ts";
@@ -49,6 +49,12 @@ interface CoreExports {
   readonly [CABI_POST_SESSION_EMIT_PHRASE]?: (ptr: number) => void;
 }
 
+const INPUTS = "flick:backend/inputs@0.1.0";
+const SPANS = "flick:backend/spans@0.1.0";
+/** Where a component says what it works on: nobody listens in a browser. */
+const UNHEARD = { begin: () => 0, enter() {}, leave() {}, count() {} };
+const ALLOWED_IMPORTS = new Set([`${INPUTS}#read`, ...Object.keys(UNHEARD).map((name) => `${SPANS}#${name}`)]);
+
 const INPUT_ERROR_UNDECLARED = 0;
 const INPUT_ERROR_UNAVAILABLE = 1;
 const INPUT_ERROR_DIGEST_MISMATCH = 2;
@@ -75,7 +81,7 @@ export class BackendComponent {
   }
 
   /**
-   * Verifies `bytes` against `pin.sha256`, enforces the `inputs.read`-only import
+   * Verifies `bytes` against `pin.sha256`, enforces the import
    * allowlist, compiles the core module, and verifies `describe().identity === pin.identity`.
    * Refuses mismatches explicitly with no fallback.
    */
@@ -94,7 +100,7 @@ export class BackendComponent {
     coreCopy.set(coreBytes);
     const module = await WebAssembly.compile(coreCopy);
     for (const imp of WebAssembly.Module.imports(module)) {
-      if (imp.module !== "flick:backend/inputs@0.1.0" || imp.name !== "read" || imp.kind !== "function") {
+      if (!ALLOWED_IMPORTS.has(`${imp.module}#${imp.name}`) || imp.kind !== "function") {
         throw new Error(`Backend component requests forbidden import ${imp.module}#${imp.name} (${imp.kind})`);
       }
     }
@@ -135,7 +141,8 @@ export class BackendComponent {
     let calls = 0;
     let transferred = 0;
     const imports: WebAssembly.Imports = {
-      "flick:backend/inputs@0.1.0": {
+      [SPANS]: UNHEARD,
+      [INPUTS]: {
         read(idPtr: number, idLen: number, retPtr: number): void {
           if (mem === undefined) throw new Error("Guest called inputs.read before initialization");
           if (++calls > MAX_INPUT_CALLS) {

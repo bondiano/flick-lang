@@ -150,7 +150,12 @@ mod tests {
 
     #[test]
     fn what_passed_and_what_the_threads_ran_are_two_numbers() {
-        insta::assert_snapshot!(parallel(Some(ms(90))).human(), @"");
+        insta::assert_snapshot!(parallel(Some(ms(90))).human(), @r"
+        Generation 0123456789abcdef-7000: 110.0 ms, 180.0 ms of a processor in 2 calls
+              70.0 ms      64 KiB       2 x  print
+              30.0 ms      64 KiB       0 x  outside the phases
+                 4     calls inlined
+        ");
         let report = parallel(Some(ms(90))).json();
         assert_eq!(report["micros"], 110_000);
         assert_eq!(report["cpu-micros"], 180_000);

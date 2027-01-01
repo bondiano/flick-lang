@@ -115,6 +115,24 @@ of the declared quality sooner, or finds better verified code with the same
 logical work, on the class `ScalarDecision-v1`. The time of the checker and of
 the searches that found nothing counts.
 
+### Where the time goes
+
+`flick build --timings` shows a generation of the component with the phases of
+the optimizer, what each of them did and why it stopped. Use it to choose what to
+change, not to prove a speed: the numbers of one run move with the load of the
+machine. The report has a price of its own, and a new phase has to keep it small.
+Instructions are counted the same on every run, so the least `--backend-fuel`
+that a build needs shows it exactly:
+
+| Project, `--profile release` | Without phases in the component | With them, nobody listens | With them, `--timings` |
+| - | - | - | - |
+| `examples/mtl` | 406.1 M | 406.6 M, +0.12% | 406.6 M, +0.12% |
+| `tools/load/ssr` | 510.7 M | 510.5 M, −0.06% | 510.5 M, −0.05% |
+
+What the host does for a listener is not in these numbers. In 25 pairs of calls
+on the same request the listened one took 1.002 times the processor time of the
+other, in both projects.
+
 The goal, the thresholds, the protected measures, the corpus with its split and
 the number of runs are written down and committed before the first measurement.
 A result is then one of four:

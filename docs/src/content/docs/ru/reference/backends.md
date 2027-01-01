@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: "cc69080ef491dd36"
+source_hash: "73d87389bdddecfd"
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -186,7 +186,7 @@ world backend {
 
 ### Основные гарантии контракта
 
-- **Изолированный чистый гость:** единственный импорт — `inputs.read`. Операции WASI для файловой системы, часов, случайных чисел, сети и процессов запрещены и завершаются ловушкой при вызове. Каждый байт, который читает гость, поступает из контентно-адресуемого манифеста запроса.
+- **Изолированный чистый гость:** данные даёт единственный импорт — `inputs.read`. Через `spans` гость может сообщить, чем он занят, для `--timings`; время он в ответ не получает. Операции WASI для файловой системы, часов, случайных чисел, сети и процессов запрещены и завершаются ловушкой при вызове. Каждый байт, который читает гость, поступает из контентно-адресуемого манифеста запроса.
 - **Явное рукопожатие и предварительная проверка:** `describe` объявляет точные полуоткрытые диапазоны `[minimum, maximum_exclusive)` для `backend-api`, `ir`, `language` и `runtime-abis`, поддерживаемые окружения, профили, режимы, опции, `launch-runtimes`, `host-tools`, метаданные FFI и необязательный `value-abi`. Неподдерживаемые конструкции IR отклоняются с позициями в исходнике в `check-target` (`FLICK-P012`). Предварительная проверка решает судьбу генерации: хост может вызывать `generate` одновременно с ней, и при отказе всё, что вернул `generate`, отбрасывается.
 - **Разрешения на инструменты хоста (`[tools]`):** бэкенд никогда не запускает процессы сам. Вместо этого `BuildResult.steps` описывает DAG записей `toolchain-step`, ссылающихся на закреплённые инструменты хоста (`node`, `go`, `pnpm`). Проект должен явно разрешить каждый такой инструмент в `[tools]`:
 
@@ -216,7 +216,7 @@ world backend {
 | `flick/go@0.5.0` | Официальный Go-компонент | Wasmtime-хост CLI (по умолчанию для `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
 | `flick/wasm@0.5.0` | Генератор WebAssembly | Компонент в Wasmtime CLI | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | Внешний Lua-компонент ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Явное закрепление `[build.backend]` или `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, собственный `[host]` |
-| Сторонний компонент (`[build.backend]`) | Внешний бэкенд | Wasmtime-хост CLI (только `inputs.read`, закреплённый SHA-256) | `per-module` и/или `whole-program` по `describe` | Любая пара `<backend>/<host>` из `describe` |
+| Сторонний компонент (`[build.backend]`) | Внешний бэкенд | Wasmtime-хост CLI (`inputs.read` и `spans`, закреплённый SHA-256) | `per-module` и/или `whole-program` по `describe` | Любая пара `<backend>/<host>` из `describe` |
 | Нативный Rust `flick_backend::Backend` | Адаптер разработки и parity | Только внутрипроцессные тесты Rust (никогда не используется как скрытый откат в релизе) | Совпадает с контрактом компонента | Наборы разработки и проверки эквивалентности |
 | `flick-vm-wasm` | Среда выполнения ВМ для браузеров и Node.js | `wasm-bindgen` (`wasm32-unknown-unknown`) поверх `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Исполняет проверенные образы `.fvm` на Движке, с нативным кодом в браузерных WebAssembly-регионах | Хосты браузера и Node.js с JS-колбэками |
 

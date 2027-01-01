@@ -21,13 +21,14 @@ impl Listener {
         }
     }
 
-    /// The guest starts now: what came before is no part of its call.
-    pub(super) fn start(&mut self) {
-        self.since = Instant::now();
+    /// The guest starts: what came before is no part of its call.
+    pub(super) fn start(&mut self, called: Instant) {
+        self.since = called;
     }
 
-    pub(super) fn end(self) -> SpanReport {
-        self.log.end(self.since.elapsed())
+    /// It returned after `guest`, which the phases then add up to.
+    pub(super) fn end(self, guest: Duration) -> SpanReport {
+        self.log.end(guest)
     }
 }
 

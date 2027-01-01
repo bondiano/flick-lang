@@ -1404,10 +1404,11 @@ WebAssembly component (`backends/js/package/component.wasm`, pinned by
 `backends/js/package/backend.json`) over the `flick:backend@0.1.0` WIT world:
 
 - **Minimal import surface:** the official JS component imports only
-  `flick:backend/inputs@0.1.0#read` (no WASI, filesystem, clock, network, or
-  process imports). External hosts — native Wasmtime embedders or browser Web
+  `flick:backend/inputs@0.1.0#read` and `flick:backend/spans@0.1.0`, which says
+  what it works on (no WASI, filesystem, clock, network, or process imports).
+  External hosts — native Wasmtime embedders or browser Web
   Workers — verify the component's SHA-256 against its pin before compiling,
-  reject any import outside `inputs.read`, and instantiate a fresh guest
+  reject any other import, and instantiate a fresh guest
   instance per call so mutable linear memory never persists across calls.
 - **Browser host architecture:** the playground frontend (`flick-wasm`) builds
   and type-checks in memory without statically linking `flick-backend-js`. On
