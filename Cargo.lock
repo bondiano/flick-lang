@@ -1281,6 +1281,7 @@ dependencies = [
  "flick-pretty",
  "serde",
  "serde_json",
+ "typed-arena",
 ]
 
 [[package]]
@@ -1309,6 +1310,7 @@ dependencies = [
  "flick-scalar",
  "fln-literals",
  "proptest",
+ "serde",
  "serde_json",
  "sha2",
 ]

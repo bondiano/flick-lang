@@ -1,13 +1,12 @@
-//! Regression tests for budget accounting, bounded preloading, and
+//! Regression tests for budget accounting, lookups of definitions, and
 //! charge-before-allocation invariants in the bounded IR evaluator (#803).
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use flick_ir::{BinOp, Dict, ExprKind, Item, ItemKind, LangItem, Lit, Namespace, Pat, Stmt};
+use flick_ir::{BinOp, Dict, ExprKind, ItemKind, LangItem, Lit, Namespace, Pat, Stmt};
 
-use super::super::defs::MAX_EXTERNAL_PROBES;
 use super::super::materialize::{MaterializeContext, MaterializeLimits, materialize};
 use super::super::{
     DefTable, DictEnv, Env, EvalBudget, EvalConfig, EvalCounters, EvalOutcome, NoPrimitives,
@@ -105,69 +104,24 @@ fn failing_let_pattern_match_commits_module_step_budget() {
 }
 
 #[test]
-fn def_table_caps_unavailable_polymorphic_cartesian_probes() {
-    // 400 external instances × 400 polymorphic methods = 160,000 combinations,
-    // none of which exist in `generics`: probes must stop at `MAX_EXTERNAL_PROBES`.
-    let mut items = Vec::with_capacity(800);
-    for m_idx in 0..400_usize {
-        let method_name = format!("m{m_idx:03}");
-        items.push(Item {
-            kind: ItemKind::Value {
-                name: format!("poly_{m_idx:03}"),
-                type_params: Vec::new(),
-                dicts: vec!["d".into()],
-                dict_constraints: Vec::new(),
-                ty: None,
-                inline: None,
-                optimize: None,
-                body: lam(
-                    &["x"],
-                    app(
-                        ex(ExprKind::Method {
-                            dict: Dict::Given("d".into()),
-                            name: method_name,
-                            type_args: Vec::new(),
-                        }),
-                        local("x"),
-                    ),
-                ),
-            },
-            span: sp(0, 1),
-        });
-    }
-    for i_idx in (0..400_usize).rev() {
-        let inst = format!("Inst{i_idx:03}");
-        let call = app(
-            ex(ExprKind::Dicts(
-                Box::new(global("App", "poly_000")),
-                vec![Dict::Instance {
-                    module: "Ext".into(),
-                    name: inst,
-                    args: vec![],
-                }],
-            )),
-            int(0),
-        );
-        items.push(val_item(&format!("use_{i_idx:03}"), call));
-    }
-    let module = empty_module("App", items);
+fn a_definition_is_asked_for_once_it_is_needed_and_only_then() {
+    let call = app(global("Ext", "run"), int(1));
+    let unused = lam(&["x"], app(global("Ext", "unused"), local("x")));
+    let module = empty_module("App", vec![val_item("a", call), val_item("b", unused)]);
     let known = Known::of(&[]);
-    let probes = Cell::new(0_usize);
-    let generics = |owner: &str, _key: &str| -> Option<Generic> {
-        if owner == "Ext" {
-            probes.set(probes.get() + 1);
-        }
+    let asked = RefCell::new(Vec::new());
+    let generics = |owner: &str, name: &str| -> Option<Generic> {
+        asked.borrow_mut().push(format!("{owner}.{name}"));
         None
     };
     let lookup = devirt::Lookup::new(&module, &generics, &known);
-    let _table = DefTable::build(&module, &lookup, &generics, &known);
-    assert!(probes.get() > 0, "expected polymorphic probes to run");
-    assert!(
-        probes.get() <= MAX_EXTERNAL_PROBES,
-        "probes {} exceeded cap {}",
-        probes.get(),
-        MAX_EXTERNAL_PROBES
-    );
+    let table = DefTable::of_module(&module, &lookup, &generics, &generics);
+    assert_eq!(*asked.borrow(), Vec::<String>::new());
+    for _ in 0..2 {
+        assert!(table.value("Ext", "run").is_none());
+        assert!(table.value("App", "missing").is_none());
+    }
+    assert_eq!(*asked.borrow(), ["Ext.run"]);
 }
 
 #[test]

@@ -22,14 +22,17 @@ fn only_a_build_that_may_be_cached_replays_its_generation() {
         "build_replay",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
     );
-    let stored = timed(&dir, &["build", "--profile", "release"]);
+    // TypeScript takes the whole program
+    let stored = timed(&dir, &["build", "--typescript"]);
     assert!(
         stored.contains(FIRST) && stored.contains(REPLAY),
         "{stored}"
     );
-    // a debug build does so for each of its units
-    let units = timed(&dir, &["build"]);
-    assert!(units.contains(UNITS) && !units.contains(FIRST), "{units}");
+    // the others do so for each of their units
+    for profile in ["debug", "release"] {
+        let units = timed(&dir, &["build", "--profile", profile]);
+        assert!(units.contains(UNITS) && !units.contains(FIRST), "{units}");
+    }
     for args in [
         &["build", "--emit-ir"][..],
         &["inspect", "App.Main", "--emit", "output"],

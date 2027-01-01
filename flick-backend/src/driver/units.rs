@@ -2,10 +2,11 @@
 //! call was given, and only the calls no earlier build made run.
 
 mod answers;
+mod offers;
 mod pool;
 mod split;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 use std::{panic, thread};
 
@@ -15,14 +16,20 @@ use super::{Failure, Generated, preflight_handshake, snapshot};
 use crate::call_stack::spawn_with_call_stack;
 use crate::request::{invalid_ir, program_files, validate_around, validate_source_spans_view};
 use crate::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, Remainder, UNITS_CAPABILITY, UnitReport,
+    BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleSummary, Remainder,
+    UNITS_CAPABILITY, UnitReport,
 };
 use crate::{
     BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Policy, Profile, cache_key,
     sha256, validate_result,
 };
-use answers::Answer;
+use answers::{Answer, Traced};
+pub(crate) use offers::Reader;
+use offers::{Offers, Outline};
 use split::{Split, Unit};
+
+/// More plans than this for one build are those of a backend that never ends.
+const PLANS: usize = 100;
 
 /// Where a host keeps the answers of earlier builds. `module` only groups
 /// them; `key` is complete.
@@ -46,7 +53,7 @@ pub struct UnitCounts {
     pub units: usize,
     /// Those emitted anew.
     pub emitted: usize,
-    /// Whether the plan's closing call ran.
+    /// Whether a closing call ran.
     pub concluded: bool,
 }
 
@@ -138,32 +145,51 @@ struct Answered<T> {
     ran: bool,
 }
 
+/// The units of a build by the place of their module in the program, each
+/// with its module.
+type Emitted = BTreeMap<usize, (String, Answered<EmittedUnit>)>;
+
 impl Units<'_> {
     fn build(&self) -> Result<(BuildResult, UnitCounts), Stop> {
         let units = self.units()?;
-        let summaries = self.summaries(&units)?;
-        let summarized = summaries.iter().filter(|s| s.ran).count();
-        let plan = self.plan(&units, summaries)?;
-        let emitted = self.emissions(&units, &plan.value)?;
-        let rest = match plan.value.rest {
-            Remainder::Known(value) => Answered { value, ran: false },
-            Remainder::Closing(facts) => self.conclude(&facts, &emitted)?,
-        };
-        let counts = UnitCounts {
+        let outlines = self.outlines(&units)?;
+        let mut counts = UnitCounts {
             modules: units.len(),
-            summarized,
-            planned: plan.ran,
-            units: emitted.len(),
-            emitted: emitted.iter().filter(|(_, unit)| unit.ran).count(),
-            concluded: rest.ran,
+            summarized: outlines.iter().filter(|o| o.ran).count(),
+            ..UnitCounts::default()
         };
-        let mut result = rest.value;
-        let rest = result.artifacts;
-        result.artifacts = (emitted.into_iter())
-            .flat_map(|(_, unit)| unit.value.artifacts)
-            .chain(rest)
-            .collect();
-        Ok((result, counts))
+        let first = self.plan(&units, &outlines)?;
+        counts.planned = first.ran;
+        let outlines = outlines.into_iter().map(|outline| outline.value);
+        let names = units.iter().map(|unit| unit.name.clone());
+        let offers = Offers::new(names.zip(outlines));
+        let mut plan = first.value;
+        let mut emitted = Emitted::new();
+        for _ in 0..PLANS {
+            self.emissions(&units, &plan, &offers, &mut emitted)?;
+            let mut result = match plan.rest {
+                Remainder::Known(result) => result,
+                Remainder::Closing(facts) => {
+                    let closed = self.conclude(&facts, &emitted)?;
+                    counts.concluded |= closed.ran;
+                    match closed.value {
+                        Conclusion::Finished(result) => result,
+                        Conclusion::More(more) => {
+                            plan = more;
+                            continue;
+                        }
+                    }
+                }
+            };
+            counts.units = emitted.len();
+            counts.emitted = emitted.values().filter(|(_, unit)| unit.ran).count();
+            result.artifacts = (emitted.into_values())
+                .flat_map(|(_, unit)| unit.value.artifacts)
+                .chain(result.artifacts)
+                .collect();
+            return Ok((result, counts));
+        }
+        Err(protocol("the backend planned units without an end"))
     }
 
     /// The units in the order of the request's modules.
@@ -182,7 +208,7 @@ impl Units<'_> {
         units.into_iter().collect()
     }
 
-    fn summaries(&self, units: &[Unit]) -> Result<Vec<Answered<Vec<u8>>>, Stop> {
+    fn outlines(&self, units: &[Unit]) -> Result<Vec<Answered<Outline>>, Stop> {
         let files = program_files(self.program).map_err(protocol)?;
         // the declarations of the whole program, once a module needs them
         let checker = OnceLock::new();
@@ -194,70 +220,85 @@ impl Units<'_> {
             }
             validate_source_spans_view(&unit.program(self.program), &unit.texts(inputs)?)
         };
-        let summaries = pool::all(units.len(), |at| {
+        let outlines = pool::all(units.len(), |at| {
             let unit = &units[at];
-            self.answer(&unit.name, &key(&["summary", &unit.key]), || {
-                let inputs = self.split.inputs(unit).map_err(protocol)?;
-                check(unit, &inputs).map_err(protocol)?;
-                self.call(|backend| backend.summarize(&unit.request, &mut inputs.clone()))
-            })
+            let key = key(&["summary", &unit.key]);
+            self.answer(
+                &unit.name,
+                &key,
+                |_| true,
+                || {
+                    let inputs = self.split.inputs(unit).map_err(protocol)?;
+                    check(unit, &inputs).map_err(protocol)?;
+                    self.call(|backend| backend.summarize(&unit.request, &mut inputs.clone()))
+                        .map(|outline| Outline::new(&outline))
+                },
+            )
         });
-        summaries.into_iter().collect()
+        outlines.into_iter().collect()
     }
 
     fn plan(
         &self,
         units: &[Unit],
-        summaries: Vec<Answered<Vec<u8>>>,
+        outlines: &[Answered<Outline>],
     ) -> Result<Answered<EmissionPlan>, Stop> {
         let request = self.split.plan();
         let mut parts = vec!["plan".to_owned(), cache_key(&request)];
-        parts.extend(summaries.iter().map(|s| sha256(&s.value)));
-        self.answer("", &key(&parts), || {
-            let summaries: Vec<_> = (units.iter().zip(summaries))
-                .map(|(unit, summary)| ModuleSummary {
-                    module: unit.name.clone(),
-                    summary: summary.value,
-                })
-                .collect();
-            let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
-            self.call_beside(|backend| backend.plan(&request, &summaries, &mut inputs.clone()))
-        })
+        parts.extend(outlines.iter().map(|o| sha256(o.value.summary())));
+        self.answer(
+            "",
+            &key(&parts),
+            |_| true,
+            || {
+                let summaries: Vec<_> = (units.iter().zip(outlines))
+                    .map(|(unit, outline)| ModuleSummary {
+                        module: unit.name.clone(),
+                        summary: outline.value.summary().to_vec(),
+                    })
+                    .collect();
+                let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
+                self.call_beside(|backend| backend.plan(&request, &summaries, &mut inputs.clone()))
+            },
+        )
     }
 
-    /// The remainder a plan leaves to a closing call with `facts`.
-    fn conclude(
-        &self,
-        facts: &[u8],
-        emitted: &[(String, Answered<EmittedUnit>)],
-    ) -> Result<Answered<BuildResult>, Stop> {
+    /// What a plan leaves to a closing call with `facts`.
+    fn conclude(&self, facts: &[u8], emitted: &Emitted) -> Result<Answered<Conclusion>, Stop> {
         let request = self.split.plan();
         let mut parts = vec!["conclude".to_owned(), cache_key(&request), sha256(facts)];
-        for (module, unit) in emitted {
+        for (module, unit) in emitted.values() {
             parts.push(sha256(module.as_bytes()));
             parts.push(sha256(&unit.value.report));
         }
-        self.answer("", &key(&parts), || {
-            let reports: Vec<_> = (emitted.iter())
-                .map(|(module, unit)| UnitReport {
-                    module: module.clone(),
-                    report: unit.value.report.clone(),
+        self.answer(
+            "",
+            &key(&parts),
+            |_| true,
+            || {
+                let reports: Vec<_> = (emitted.values())
+                    .map(|(module, unit)| UnitReport {
+                        module: module.clone(),
+                        report: unit.value.report.clone(),
+                    })
+                    .collect();
+                let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
+                self.call_beside(|backend| {
+                    backend.conclude(&request, facts, &reports, &mut inputs.clone())
                 })
-                .collect();
-            let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
-            self.call_beside(|backend| {
-                backend.conclude(&request, facts, &reports, &mut inputs.clone())
-            })
-        })
+            },
+        )
     }
 
-    /// The units the roots of `plan` lead to with their modules, in the order
-    /// of the program.
+    /// Puts the units the roots of `plan` lead to in the place of those
+    /// `emitted` has of the modules it names.
     fn emissions(
         &self,
         units: &[Unit],
         plan: &EmissionPlan,
-    ) -> Result<Vec<(String, Answered<EmittedUnit>)>, Stop> {
+        offers: &Offers,
+        emitted: &mut Emitted,
+    ) -> Result<(), Stop> {
         let units: HashMap<&str, &Unit> = units.iter().map(|u| (u.name.as_str(), u)).collect();
         let planned: HashMap<&str, usize> = (plan.units.iter().enumerate())
             .map(|(at, unit)| (unit.module.as_str(), at))
@@ -271,38 +312,63 @@ impl Units<'_> {
             .map(|root| planned.get(root.as_str()).copied())
             .collect::<Option<_>>()
             .ok_or_else(|| protocol("the backend named a root it did not plan"))?;
-        let emitted = pool::reached(planned.len(), roots, |at| {
+        let reached = pool::reached(planned.len(), roots, |at| {
             let given = &plan.units[at];
-            let unit = units[given.module.as_str()];
-            let key = key(&["emission", &unit.key, &sha256(&given.facts)]);
-            let answered: Result<Answered<EmittedUnit>, _> = self.answer(&unit.name, &key, || {
-                let inputs = self.split.inputs(unit).map_err(protocol)?;
-                self.call(|backend| backend.emit(&unit.request, &given.facts, &mut inputs.clone()))
-            });
+            let answered = self.emission(units[given.module.as_str()], &given.facts, offers);
             let needs = (answered.iter())
                 .flat_map(|unit| &unit.value.needs)
                 .filter_map(|module| planned.get(module.as_str()).copied())
                 .collect();
             (answered, needs)
         });
-        let mut emitted: Vec<_> = (plan.units.iter().zip(emitted))
-            .filter_map(|(given, unit)| Some((units[given.module.as_str()], unit?)))
-            .collect();
-        emitted.sort_by_key(|(unit, _)| unit.module);
-        (emitted.into_iter())
-            .map(|(unit, answered)| Ok((unit.name.clone(), answered?)))
-            .collect()
+        for (given, answered) in plan.units.iter().zip(reached) {
+            let unit = units[given.module.as_str()];
+            let earlier = emitted.remove(&unit.module);
+            if let Some(mut answered) = answered.transpose()? {
+                answered.ran |= earlier.is_some_and(|(_, unit)| unit.ran);
+                emitted.insert(unit.module, (unit.name.clone(), answered));
+            }
+        }
+        Ok(())
     }
 
-    /// The answer kept under `key`, or the one `call` gives.
+    /// The code of `unit`, whose answer is kept until an offer it read is
+    /// another.
+    fn emission(
+        &self,
+        unit: &Unit,
+        facts: &[u8],
+        offers: &Offers,
+    ) -> Result<Answered<EmittedUnit>, Stop> {
+        let key = key(&["emission", &unit.key, &sha256(facts)]);
+        let holds = |kept: &Traced| kept.reads.hold(offers);
+        let Answered { value, ran } = self.answer(&unit.name, &key, holds, || {
+            let reader = Reader::new(offers);
+            let inputs = (self.split.inputs(unit).map_err(protocol)?).offering(reader.clone());
+            let emit = |backend: &dyn BackendUnits| {
+                backend.emit(&unit.request, facts, &mut inputs.clone())
+            };
+            let unit = self.call(emit)?;
+            let reads = reader.reads();
+            Ok(Traced { reads, unit })
+        })?;
+        Ok(Answered {
+            value: value.unit,
+            ran,
+        })
+    }
+
+    /// The answer kept under `key` if it still `holds`, or the one `call` gives.
     fn answer<T: Answer>(
         &self,
         module: &str,
         key: &str,
+        holds: impl FnOnce(&T) -> bool,
         call: impl FnOnce() -> Result<T, Stop>,
     ) -> Result<Answered<T>, Stop> {
         if let Some(bytes) = self.store.load(module, key)
-            && let Some(value) = T::decode(&bytes)
+            && let Some(value) = T::decode(bytes.clone())
+            && holds(&value)
         {
             self.store.keep(module, key, bytes);
             return Ok(Answered { value, ran: false });

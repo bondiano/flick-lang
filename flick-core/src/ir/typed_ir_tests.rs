@@ -387,7 +387,12 @@ fn typed_ir_carries_decl_fields_binders_and_type_args() {
 
     // 5. Type-preserving optimization preserves valid types
     let mut optimized = module;
-    optimize(&mut optimized, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(
+        &mut optimized,
+        &|_| true,
+        &|_: &str, _: &str| None,
+        &|_, _| None,
+    );
     let opt_problems = validate_module(&optimized);
     assert!(
         opt_problems.is_empty(),
@@ -617,7 +622,9 @@ let overwrite b =
     let mut module = lower_text("App", source).expect("well-typed buffer writers");
     for release in [false, true] {
         if release {
-            optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+            optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+                None
+            });
         }
         let errors = validate_module(&module);
         assert!(errors.is_empty(), "{errors:?}");

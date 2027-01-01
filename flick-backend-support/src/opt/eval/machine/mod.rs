@@ -17,8 +17,6 @@ mod structural;
 
 pub(super) use block::{bind_poly_fun, bind_rec_group};
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
 use flick_ir::{Expr, ExprKind, Param, Stage, Stmt};
@@ -33,10 +31,8 @@ use crate::Known;
 use frame::{BlockKind, Control, Frame, FrameKind, RecordTarget, UnaryOp};
 use ops::fields_bytes;
 
-type BodyLabelMap = HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>;
-
 pub(super) struct Machine<'a, 'b> {
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     lang: &'a Known<'a>,
     primitives: &'b dyn PrimitiveEval,
     budget: &'b mut EvalBudget,
@@ -44,27 +40,25 @@ pub(super) struct Machine<'a, 'b> {
     active_globals: Vec<&'a Expr>,
     copying: Copying,
     peak_depth: u32,
-    body_labels: Option<&'b BodyLabelMap>,
     telemetry: Option<&'b mut EvalTelemetry>,
     body_stack: Vec<(usize, BodyKey)>,
 }
 
 impl<'a, 'b> Machine<'a, 'b> {
     pub(super) fn new(
-        defs: &'a DefTable,
+        defs: &'a DefTable<'a>,
         lang: &'a Known<'a>,
         primitives: &'b dyn PrimitiveEval,
         budget: &'b mut EvalBudget,
     ) -> Self {
-        Self::new_with_telemetry(defs, lang, primitives, budget, None, None)
+        Self::new_with_telemetry(defs, lang, primitives, budget, None)
     }
 
     pub(super) fn new_with_telemetry(
-        defs: &'a DefTable,
+        defs: &'a DefTable<'a>,
         lang: &'a Known<'a>,
         primitives: &'b dyn PrimitiveEval,
         budget: &'b mut EvalBudget,
-        body_labels: Option<&'b BodyLabelMap>,
         telemetry: Option<&'b mut EvalTelemetry>,
     ) -> Self {
         Machine {
@@ -76,7 +70,6 @@ impl<'a, 'b> Machine<'a, 'b> {
             active_globals: Vec::new(),
             copying: Copying::Anywhere,
             peak_depth: 0,
-            body_labels,
             telemetry,
             body_stack: Vec::new(),
         }
@@ -105,14 +98,11 @@ impl<'a, 'b> Machine<'a, 'b> {
         let Some(telemetry) = self.telemetry.as_deref_mut() else {
             return;
         };
-        let key = self
-            .body_labels
-            .and_then(|labels| labels.get(&(&raw const *body)).cloned())
-            .unwrap_or_else(|| BodyKey::Closure {
-                file: body.span.file.index(),
-                start: body.span.start,
-                end: body.span.end,
-            });
+        let key = self.defs.label(body).unwrap_or_else(|| BodyKey::Closure {
+            file: body.span.file.index(),
+            start: body.span.start,
+            end: body.span.end,
+        });
         telemetry.record_body_call(key.clone());
         let depth = self.frames.len();
         while self.body_stack.last().is_some_and(|(d, _)| *d >= depth) {
