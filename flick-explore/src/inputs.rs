@@ -78,6 +78,16 @@ pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
 }
 
 impl Inputs {
+    /// The inputs that are not among them.
+    pub fn untried(&self) -> Vec<String> {
+        [&self.missing[..], &self.crowded].concat()
+    }
+
+    /// Whether there are others than these.
+    pub fn is_part(&self) -> bool {
+        self.given.iter().any(|given| !given.complete) || !self.untried().is_empty()
+    }
+
     /// Whether every input with this constructor is among them.
     pub fn has_all(&self, con: &str) -> bool {
         let part = self.given.iter().filter(|given| !given.complete);

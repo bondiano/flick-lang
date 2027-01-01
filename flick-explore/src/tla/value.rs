@@ -11,43 +11,153 @@ use serde_json::{Value, json};
 /// The expression for a term. `state` stands for what a condition is given.
 /// An error names what TLA+ cannot say, or TLC cannot compute.
 pub fn expression(reader: &Reader<'_>, term: &Term, state: &str) -> Result<String, String> {
-    let of = |term: &Term| expression(reader, term, state);
-    let all = |terms: &[Term]| terms.iter().map(of).collect::<Result<Vec<_>, _>>();
-    Ok(match term {
-        Term::Given(Given::State) => state.to_owned(),
-        Term::Lit(lit) => literal(lit)?,
-        Term::Con(con, fields) => {
-            let mut parts = vec![text(&tag(reader, con))?];
-            parts.extend(all(fields)?);
-            format!("<<{}>>", parts.join(", "))
+    let (stops, first) = (None, None);
+    Words {
+        reader,
+        state,
+        stops,
+        first,
+    }
+    .of(term)
+}
+
+/// The expression for what a program computes, which ends the run of TLC where
+/// it comes to something without one. Gives the reasons for that too. `first`
+/// is one of the states.
+pub fn computed(
+    reader: &Reader<'_>,
+    term: &Term,
+    state: &str,
+    first: &Term,
+) -> (String, Vec<String>) {
+    let (stops, first) = (Some(Vec::new()), Some(first));
+    let mut words = Words {
+        reader,
+        state,
+        stops,
+        first,
+    };
+    let text = words.of(term).unwrap_or_else(|why| stop(&why));
+    (text, words.stops.unwrap_or_default())
+}
+
+/// An expression whose value TLC asks for in vain: it tells why, and ends.
+fn stop(why: &str) -> String {
+    let plain = |c: char| if c.is_ascii_graphic() { c } else { ' ' };
+    let why: String = why.chars().map(plain).collect();
+    let why = why.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("Assert(FALSE, \"{why}\")")
+}
+
+struct Words<'s, 'a> {
+    reader: &'s Reader<'a>,
+    /// What the state is called.
+    state: &'s str,
+    /// What had no expression. None where nothing may be without one.
+    stops: Option<Vec<String>>,
+    /// A state that shows what is a text.
+    first: Option<&'s Term>,
+}
+
+impl Words<'_, '_> {
+    /// shortcut: a text that this state does not have is not seen, and TLC ends
+    /// there without a reason of ours. Terms with their types would tell.
+    fn is_text(&self, term: &Term) -> bool {
+        let value = |first| term.clone().given(Given::State, first);
+        (self.first).is_some_and(|first| matches!(value(first), Term::Lit(Lit::String(_))))
+    }
+
+    fn of(&mut self, term: &Term) -> Result<String, String> {
+        match (self.say(term), &mut self.stops) {
+            (Err(why), Some(stops)) => {
+                let text = stop(&why);
+                if !stops.contains(&why) {
+                    stops.push(why);
+                }
+                Ok(text)
+            }
+            (text, _) => text,
         }
-        Term::Tuple(items) | Term::List(items) => format!("<<{}>>", all(items)?.join(", ")),
-        Term::Record(fields) if fields.is_empty() => "<<>>".to_owned(),
-        Term::Record(fields) => {
-            let fields = fields.iter().map(|(label, value)| {
-                Ok::<_, String>(format!("{} |-> {}", named(label)?, of(value)?))
+    }
+
+    fn all(&mut self, terms: &[Term]) -> Result<Vec<String>, String> {
+        terms.iter().map(|term| self.of(term)).collect()
+    }
+
+    fn say(&mut self, term: &Term) -> Result<String, String> {
+        if let Some((list, most)) = term.most() {
+            let list = self.of(list)?;
+            return Ok(match most {
+                0 => format!("({list} = <<>>)"),
+                most => format!("(Len({list}) <= {most})"),
             });
-            let fields: Vec<String> = fields.collect::<Result<_, _>>()?;
-            format!("[{}]", fields.join(", "))
         }
-        Term::Field(value, label) => format!("{}.{}", of(value)?, named(label)?),
-        Term::Item(value, index) => format!("{}[{}]", of(value)?, index + 1),
-        Term::Part(value, _, index) => format!("{}[{}]", of(value)?, index + 2),
-        Term::Is(value, con) => format!("({}[1] = {})", of(value)?, text(&tag(reader, con))?),
-        Term::Not(value) => format!("~{}", of(value)?),
-        Term::Neg(Num::BigInt, value) => format!("(-{})", of(value)?),
-        Term::If(test, yes, no) => {
-            format!("(IF {} THEN {} ELSE {})", of(test)?, of(yes)?, of(no)?)
-        }
-        Term::Binary(op, left, right) => {
-            let op = operator(*op).ok_or_else(|| format!("`{}`", op.symbol()))?;
-            format!("({} {op} {})", of(left)?, of(right)?)
-        }
-        Term::Unsupported(why) => return Err(why.what.clone()),
-        Term::Given(Given::Input) | Term::Neg(..) | Term::Function(_) => {
-            return Err(format!("`{term}`"));
-        }
-    })
+        Ok(match term {
+            Term::Given(Given::State) => self.state.to_owned(),
+            Term::Lit(lit) => literal(lit)?,
+            Term::Con(con, fields) => {
+                let mut parts = vec![text(&tag(self.reader, con))?];
+                parts.extend(self.all(fields)?);
+                format!("<<{}>>", parts.join(", "))
+            }
+            Term::Tuple(items) | Term::List(items) => {
+                format!("<<{}>>", self.all(items)?.join(", "))
+            }
+            Term::Record(fields) if fields.is_empty() => "<<>>".to_owned(),
+            Term::Record(fields) => {
+                let fields = fields.iter().map(|(label, value)| {
+                    Ok::<_, String>(format!("{} |-> {}", named(label)?, self.of(value)?))
+                });
+                let fields: Vec<String> = fields.collect::<Result<_, _>>()?;
+                format!("[{}]", fields.join(", "))
+            }
+            Term::Field(value, label) => format!("{}.{}", self.of(value)?, named(label)?),
+            Term::Item(value, index) => format!("{}[{}]", self.of(value)?, index + 1),
+            Term::Rest(value, n) => {
+                let list = self.of(value)?;
+                format!("SubSeq({list}, {}, Len({list}))", n + 1)
+            }
+            Term::Length(_, value) => format!("Len({})", self.of(value)?),
+            Term::Part(value, _, index) => format!("{}[{}]", self.of(value)?, index + 2),
+            Term::Is(value, con) => format!(
+                "({}[1] = {})",
+                self.of(value)?,
+                text(&tag(self.reader, con))?
+            ),
+            Term::Not(value) => format!("~{}", self.of(value)?),
+            Term::Neg(Num::BigInt, value) => format!("(-{})", self.of(value)?),
+            Term::Neg(Num::Int, value) if self.stops.is_some() => {
+                format!("Minus(0, {})", self.of(value)?)
+            }
+            Term::If(test, yes, no) => {
+                let [test, yes, no] = [self.of(test)?, self.of(yes)?, self.of(no)?];
+                format!("(IF {test} THEN {yes} ELSE {no})")
+            }
+            Term::Binary(BinOp::Arith(op @ (Arith::Add | Arith::Sub), Num::Int), left, right)
+                if self.stops.is_some() =>
+            {
+                let op = if *op == Arith::Add { "Plus" } else { "Minus" };
+                format!("{op}({}, {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, left, right)
+                if self.is_text(left) || self.is_text(right) =>
+            {
+                return Err("an order of texts, which TLC does not compute".to_owned());
+            }
+            Term::Binary(op, left, right) => {
+                let op = match op {
+                    // TLC stops at a product beyond 32 bits
+                    BinOp::Arith(Arith::Mul, Num::Int) if self.stops.is_some() => "*",
+                    op => operator(*op).ok_or_else(|| format!("`{}`", op.symbol()))?,
+                };
+                format!("({} {op} {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Unsupported(why) => return Err(why.what.clone()),
+            Term::Given(Given::Input) | Term::Neg(..) | Term::Function(_) => {
+                return Err(format!("`{term}`"));
+            }
+        })
+    }
 }
 
 /// The name of a constructor in a module.

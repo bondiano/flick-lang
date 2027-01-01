@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use flick_explore::tla::{Exported, export};
-use flick_explore::{Explored, Fairness, Given, Statement, Subject, digest, inputs};
+use flick_explore::tla::{Exported, export, export_rules};
+use flick_explore::{Explored, Fairness, Given, Search, Spec, Statement, Subject, digest, inputs};
 use flick_ir::{ItemKind, TypeDecl, TypeRef};
 use flick_spec::{Channel, Place, Reader, SEMANTICS, Term, Unsupported, declared};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,16 @@ use crate::source::{FileId, SourceMap};
 
 pub const FORMAT: &str = "flick-system";
 pub const VERSION: u32 = 1;
+
+/// What writes a module: the model, its spec by name, the digest of the
+/// description and the names of the inputs.
+type Write<T> = fn(
+    Explored<'_>,
+    &mut Reader<'_>,
+    (&str, &Spec),
+    &str,
+    &dyn Fn(&Term) -> String,
+) -> Result<T, Unsupported>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,19 +234,38 @@ impl KnownSpec<'_> {
         })
     }
 
-    /// The spec as a module of TLA+, with its description. An error says what
-    /// keeps it from being one.
+    /// The spec as a module of TLA+, with its description and the search that
+    /// has its states. An error says what keeps it from being one.
     pub fn exported(
         &self,
         reader: &mut Reader<'_>,
         sources: &SourceMap,
+    ) -> Result<(SystemDescription, Exported, Search), Unsupported> {
+        self.module(reader, sources, export)
+            .map(|(described, (exported, found))| (described, exported, found))
+    }
+
+    /// The same with the rules in place of the states, which nobody searches.
+    pub fn exported_rules(
+        &self,
+        reader: &mut Reader<'_>,
+        sources: &SourceMap,
     ) -> Result<(SystemDescription, Exported), Unsupported> {
+        self.module(reader, sources, export_rules)
+    }
+
+    fn module<T>(
+        &self,
+        reader: &mut Reader<'_>,
+        sources: &SourceMap,
+        write: Write<T>,
+    ) -> Result<(SystemDescription, T), Unsupported> {
         let described = self.described(reader, sources)?;
         let model = Explored::of(self.machine, &self.spec);
         let of = (self.of.value.named(), &self.spec);
         let names = |input: &Term| name(&described.system.models, input).0;
-        let exported = export(model, reader, of, &described.digest, &names)?;
-        Ok((described, exported))
+        let written = write(model, reader, of, &described.digest, &names)?;
+        Ok((described, written))
     }
 
     /// The models that the spec gives the system, read from the value that
