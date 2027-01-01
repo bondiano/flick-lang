@@ -79,6 +79,15 @@ let counted light =
 local_call : (Light -> Light) -> Light -> Light
 let local_call f light = back (f light)
 
+first : (Light, Light) -> Light
+let first both = match both with | (light, _) -> light
+
+last : (Light, Light) -> Light
+let last both = match both with | (_, light) -> light
+
+copied : (Light, Light) -> (Light, Light)
+let copied both = (first both, last both)
+
 effect Ask =
   ask : Unit -> Light
 
@@ -457,6 +466,38 @@ fn a_region_may_be_the_whole_function() {
     let whole = taken.region();
     assert_eq!(whole.ty.to_string(), "Light -> Light");
     assert_eq!((whole.locals.len(), whole.facts.len()), (0, 0));
+}
+
+/// A program may give `local_call` a function that never ends. The kernel
+/// speaks only of those that do, so it finds a body that calls `f` and drops
+/// what it gives equal to one that does not.
+#[test]
+fn a_region_that_takes_a_function_is_left_as_it_is() {
+    let built = build(LIGHTS);
+    let source = built.source();
+    let admit = |function| {
+        let taken = source.take("Lights", function, &[]).expect("a region");
+        source.admit(&taken, plan(&[])).err()
+    };
+    let ty = "(Light -> Light) -> Light -> Light".to_owned();
+    assert_eq!(admit("local_call"), Some(Refusal::Takes { ty }));
+    assert_eq!(admit("choose"), None);
+}
+
+/// `copied` gives a new pair, and a caller that holds the only one may write to
+/// it. `both` has the same value and is the pair of the caller.
+#[test]
+fn what_a_function_says_of_its_owners_stays_true() {
+    let built = build(LIGHTS);
+    let source = built.source();
+    let put = |function, candidate| {
+        let taken = source.take("Lights", function, &[0]).expect("a region");
+        let candidate = local(&taken, candidate);
+        let checked = source.candidate(&taken, &candidate).expect("an address");
+        source.put(&taken, &checked, &candidate).err()
+    };
+    assert_eq!(put("copied", "both"), Some(Stale::Ownership));
+    assert_eq!(put("turn", "light"), None);
 }
 
 /// The proposer names what it likes: the place decides what there is.

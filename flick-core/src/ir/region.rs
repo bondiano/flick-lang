@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
     Expr, ExprKind, InstanceInfo, Item, ItemKind, Lit, Module, Pat, Stmt, TypeDecl, TypeRef,
 };
@@ -77,6 +78,9 @@ pub enum Stale {
     Region,
     /// The expression is not the one with this address.
     Candidate,
+    /// What the module says about who owns a value would not hold any more: a
+    /// caller may write to a pair that was new and is now an argument.
+    Ownership,
 }
 
 /// What a proposer hands over. None of it is believed.
@@ -311,6 +315,7 @@ impl<'a> Source<'a> {
         if self.candidate(taken, candidate).as_ref() != Some(checked) {
             return Err(Stale::Candidate);
         }
+        let before = ModuleOwnershipPlan::for_module(module, &|_, _| None);
         let mut module = module.clone();
         let body = (module.items.iter_mut()).find_map(|item| match &mut item.kind {
             ItemKind::Value { name, body, .. } if name == taken.function => Some(body),
@@ -323,7 +328,15 @@ impl<'a> Source<'a> {
         });
         let place = place.ok_or(Stale::Region)?;
         *place = taken.typed(candidate);
-        Ok(module)
+        let after = ModuleOwnershipPlan::for_module(&module, &|_, _| None);
+        let mut summaries = before.summaries.iter();
+        if summaries.all(|(name, summary)| after.summaries.get(name) == Some(summary))
+            && (before.evidence.iter()).all(|claim| after.evidence.contains(claim))
+        {
+            Ok(module)
+        } else {
+            Err(Stale::Ownership)
+        }
     }
 }
 

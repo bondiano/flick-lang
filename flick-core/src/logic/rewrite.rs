@@ -105,6 +105,8 @@ pub enum Refusal {
     Unbound { local: String },
     /// The local may hold a function of the program, which may not end.
     Unknown { local: String },
+    /// The program may give a value of this type a function, which may not end.
+    Takes { ty: String },
     /// The place does not establish this fact.
     Assumption { name: String },
 }
@@ -124,6 +126,10 @@ impl fmt::Display for Refusal {
             Self::Unknown { local } => write!(
                 f,
                 "`{local}` may hold a function, and nothing shows that it ends"
+            ),
+            Self::Takes { ty } => write!(
+                f,
+                "the program may give a value of `{ty}` a function, and nothing shows that it ends"
             ),
             Self::Assumption { name } => {
                 write!(f, "nothing around this region establishes `{name}`")
@@ -165,6 +171,11 @@ pub fn admit(
     {
         return Err(Refusal::Runs {
             law: law.lemma.statement.name.clone(),
+        });
+    }
+    if may_take_function(&region.ty, data, &mut Vec::new()) {
+        return Err(Refusal::Takes {
+            ty: region.ty.to_string(),
         });
     }
     let facts = plan
@@ -290,7 +301,7 @@ impl Admission {
                     local: local.to_string(),
                 });
             };
-            if may_hold_function(ty, &self.data) {
+            if may_hold_function(ty, &self.data, &mut Vec::new()) {
                 return Err(Refusal::Unknown {
                     local: local.to_string(),
                 });
@@ -308,29 +319,62 @@ impl Admission {
     }
 }
 
+/// The data types that a walk has been in.
+type Seen = Vec<(String, String)>;
+
 /// Whether a value of `ty` may hold a function. The domain gives every function
 /// it names an end. A function that the program passes around has no such proof.
-fn may_hold_function(ty: &Ty, data: &Data) -> bool {
+fn may_hold_function(ty: &Ty, data: &Data, seen: &mut Seen) -> bool {
     match ty {
         Ty::Fun(..) | Ty::Refused(_) => true,
         // its value is only passed on: nothing of the domain calls it
         Ty::Rigid(_) | Ty::Bool | Ty::Int => false,
-        Ty::Data { module, name, args } => {
-            if args.iter().any(|arg| may_hold_function(arg, data)) {
-                return true;
-            }
-            if module == TUPLES {
-                return false;
-            }
-            let Some(decl) = data.get(&(module.clone(), name.clone())) else {
-                return true;
-            };
-            // the fields of a recursive type do not end either
-            decl.recursive
-                || (decl.constructors.iter().flat_map(|(_, fields)| fields))
-                    .any(|field| may_hold_function(field, data))
+        Ty::Data { args, .. } => {
+            args.iter().any(|arg| may_hold_function(arg, data, seen))
+                || any_field(ty, data, seen, may_hold_function)
         }
     }
+}
+
+/// Whether the program may give a function to a value of `ty`.
+fn may_take_function(ty: &Ty, data: &Data, seen: &mut Seen) -> bool {
+    match ty {
+        Ty::Refused(_) => true,
+        Ty::Rigid(_) | Ty::Bool | Ty::Int => false,
+        Ty::Fun(a, b) => {
+            may_hold_function(a, data, &mut Vec::new()) || may_take_function(b, data, seen)
+        }
+        Ty::Data { module, args, .. } if module == TUPLES => {
+            args.iter().any(|arg| may_take_function(arg, data, seen))
+        }
+        // a field may be a function that takes what an argument stands for
+        Ty::Data { args, .. } => {
+            (args.iter()).any(|arg| may_hold_function(arg, data, &mut Vec::new()))
+                || any_field(ty, data, seen, may_take_function)
+        }
+    }
+}
+
+/// Whether `found` holds of a field of the data type `ty`, as it is declared. A
+/// type inside itself adds nothing.
+fn any_field(
+    ty: &Ty,
+    data: &Data,
+    seen: &mut Seen,
+    found: impl Fn(&Ty, &Data, &mut Seen) -> bool,
+) -> bool {
+    let Ty::Data { module, name, .. } = ty else {
+        return false;
+    };
+    let key = (module.clone(), name.clone());
+    if module == TUPLES || seen.contains(&key) {
+        return false;
+    }
+    let Some(decl) = data.get(&key) else {
+        return true;
+    };
+    seen.push(key);
+    (decl.constructors.iter().flat_map(|(_, fields)| fields)).any(|field| found(field, data, seen))
 }
 
 /// The locals `t` reads that `bound` and its own binders do not give.
