@@ -25,7 +25,6 @@ mod known;
 mod lazy;
 #[cfg(feature = "native-project")]
 mod legacy_bare;
-mod limits;
 mod project;
 mod resort;
 mod round;
@@ -402,6 +401,9 @@ fn bodies(item: &mut Item) -> Vec<&mut Expr> {
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => Vec::new(),
     }
 }
+
+// Here, since a line above would move the places that the components name.
+mod limits;
 
 #[cfg(test)]
 mod context_tests;
