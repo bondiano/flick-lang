@@ -71,8 +71,18 @@ typedef struct flick_par_arena {
     int64_t requests;
 } flick_par_arena_t;
 
-void *flick_par_arena_make_detached(void);
-/* Registers after every finalizer of the user, so they still see the storage. */
-void flick_par_scope_add_post_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr);
+/* An arena with a block of `bytes`, none when that is 0, which closes with its
+   scope unless `detached`. NULL without memory for it: then nothing stays. */
+flick_par_arena_t *flick_par_arena_open(void *scope_ptr, bool detached, int32_t bytes);
+
+/* What a scope closes with after every finalizer of the user, so they still see
+   the storage: a record, NULL without memory, and then its registration. */
+void *flick_par_scope_fin(flick_par_close_fn fn, void *closure_ptr);
+void flick_par_scope_add_post_close(void *scope_ptr, void *fin);
+
+/* The leases of `pool` that one scope returns. `flick_par_scope_reclaim` finds
+   the one a scope closes with, or NULL. */
+typedef struct flick_par_reclaim { flick_header_t header; void *pool; } flick_par_reclaim_t;
+flick_par_reclaim_t *flick_par_scope_reclaim(void *scope_ptr, flick_par_close_fn fn, const void *pool);
 
 #endif

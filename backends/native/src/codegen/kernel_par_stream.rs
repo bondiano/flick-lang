@@ -1,4 +1,4 @@
-//! Native POSIX parallel stream, scope, exit, and `from_result` kernel foreigns (`#2540`).
+//! Native POSIX parallel stream, scope, and `from_result` kernel foreigns (`#2540`).
 
 use flick_backend_support::specialize::{SpecExpr, ValueRep};
 use flick_ir::{IrType, TypeRef};
@@ -14,10 +14,10 @@ use super::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed,
 use super::unboxed::{emit_extract_unboxed_field, emit_test_unboxed_tag};
 
 impl FnLower<'_> {
-    /// Lowers POSIX parallel stream, scope, exit, and `from_result` kernel foreigns.
+    /// Lowers POSIX parallel stream, scope, and `from_result` kernel foreigns.
     #[expect(
         clippy::too_many_lines,
-        reason = "dispatches Exit, Scope, Effect, fromResult, and Stream foreign kernels"
+        reason = "dispatches Scope, Effect, fromResult, and Stream foreign kernels"
     )]
     pub(super) fn try_lower_par_foreign(
         &mut self,
@@ -30,38 +30,6 @@ impl FnLower<'_> {
         let ret_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         match (fmod, fname) {
-            ("flick:Exit", "flickIsSuccess") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
-                let out = self.fw.fresh_reg("ex.ok");
-                self.fw.emit(&format!(
-                    "{out} = call i1 @flick_par_exit_is_success(ptr {})",
-                    evaled[0].repr
-                ));
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                Ok(Some(LlvmVal::new(LlvmType::I1, out)))
-            }
-            ("flick:Exit", "flickIsFailure") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
-                let ok = self.fw.fresh_reg("ex.ok");
-                let neg = self.fw.fresh_reg("ex.fail");
-                self.fw.emit(&format!(
-                    "{ok} = call i1 @flick_par_exit_is_success(ptr {})",
-                    evaled[0].repr
-                ));
-                self.fw.emit(&format!("{neg} = xor i1 {ok}, true"));
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                Ok(Some(LlvmVal::new(LlvmType::I1, neg)))
-            }
-            ("flick:Exit", "flickHasInterrupts") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
-                let out = self.fw.fresh_reg("ex.int");
-                self.fw.emit(&format!(
-                    "{out} = call i1 @flick_par_exit_has_interrupts(ptr {})",
-                    evaled[0].repr
-                ));
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                Ok(Some(LlvmVal::new(LlvmType::I1, out)))
-            }
             ("flick:rt", "awaitEff") | ("flick:Effect", "uninterruptible") if evaled.len() == 1 => {
                 let thunk_ret_ty = match &whole.rep {
                     ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
@@ -108,7 +76,7 @@ impl FnLower<'_> {
                 Ok(Some(LlvmVal::new(ret_ty, res)))
             }
             ("flick:Scope", "flickAddClose") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
+                self.require_scope_runtime();
                 let (_, cb_ret) =
                     self.resolve_cb_param_ret(raw_args[0], LlvmType::Ptr, LlvmType::I32);
                 let tramp = self.emit_close_tramp(cb_ret);

@@ -55,22 +55,37 @@ static void drop_arena_val(flick_header_t *hdr) {
     FLICK_RECORD_GIVEN(sizeof(flick_par_arena_val_t));
 }
 
-void *flick_par_arena_make_detached(void) {
+flick_par_arena_t *flick_par_arena_open(void *scope_ptr, bool detached, int32_t bytes) {
     flick_rc_enable_mt();
     flick_par_arena_t *a = (flick_par_arena_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_par_arena_t), (uint16_t)FLICK_TAG_FOREIGN, drop_par_arena);
-    if (a == NULL) abort();
+    if (a == NULL) return NULL;
     FLICK_RECORD_TAKEN(sizeof(flick_par_arena_t));
     pthread_mutex_init(&a->mu, NULL);
     a->slots = NULL; a->len = 0u; a->cap = 0u; a->closed = 0;
-    a->block = NULL; a->budget = 0; a->offset = 0; a->requests = 0;
+    a->block = NULL; a->budget = (int64_t)bytes; a->offset = 0; a->requests = 0;
+
+    /* The block comes last: it is what most likely does not fit. */
+    void *fin = detached ? NULL : flick_par_scope_fin(arena_scope_close, a);
+    if ((detached || fin != NULL) && bytes > 0) {
+        a->block = (uint8_t *)calloc(1u, (size_t)bytes);
+        if (a->block != NULL) FLICK_PAYLOAD_TAKEN(bytes);
+    }
+    if ((!detached && fin == NULL) || (bytes > 0 && a->block == NULL)) {
+        free(fin);
+        flick_rc_release(&a->header);
+        return NULL;
+    }
+    if (!detached) {
+        (void)flick_rc_retain(&a->header);
+        flick_par_scope_add_post_close(scope_ptr, fin);
+    }
     return a;
 }
 
 void *flick_par_arena_make(void *scope_ptr) {
-    flick_par_arena_t *a = (flick_par_arena_t *)flick_par_arena_make_detached();
-    (void)flick_rc_retain(&a->header);
-    flick_par_scope_add_post_close(scope_ptr, arena_scope_close, a);
+    flick_par_arena_t *a = flick_par_arena_open(scope_ptr, false, 0);
+    if (a == NULL) abort();
     return a;
 }
 

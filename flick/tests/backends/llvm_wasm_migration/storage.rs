@@ -5,7 +5,7 @@ use std::fs::read_to_string;
 use std::path::PathBuf;
 
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
 
 use super::super::common::{flick_in, project};
 use super::{NATIVE_TOOLS, require_llvm_tools};
@@ -13,7 +13,7 @@ use super::{NATIVE_TOOLS, require_llvm_tools};
 const PAGE: usize = 65536;
 
 /// What each export answers. The VM answers the same.
-const ANSWERS: [(&str, i32, i32); 29] = [
+const ANSWERS: [(&str, i32, i32); 32] = [
     // exact fit, one byte short, no room for a slot, no budget
     ("Slots.fits", 40, 70023),
     ("Slots.fits", 39, 21020),
@@ -42,6 +42,10 @@ const ANSWERS: [(&str, i32, i32); 29] = [
     ("Ranges.caught", 0, 1),
     ("Ranges.caught", 7, 71),
     ("Ranges.rounds", 200, 598),
+    // finalizers see every slot on loan, then how the scope ended: 8 well, 9 with an error
+    ("Scopes.closes", 0, 3833),
+    ("Scopes.closes", 1, 1913),
+    ("Scopes.turns", 20, 40),
     // far more turns than a stack has room for
     ("Loops.typed", 160_000, 10_000),
     ("Loops.generic", 160_000, 10_000),
@@ -61,16 +65,21 @@ fn storage_project(name: &str, environment: &str, target: &str, extra: &[&str]) 
          [build]\nenvironment = \"native/{environment}\"\n\
          [target.native]\n{target}\n{NATIVE_TOOLS}"
     );
-    let files: Vec<(String, String)> = ["src/Slots.fl", "src/Ranges.fl", "src/Loops.fl"]
-        .iter()
-        .chain(extra)
-        .map(|path| {
-            let from = format!("{dir}/{}", path.trim_start_matches("src/"));
-            let text = read_to_string(&from).unwrap_or_else(|e| panic!("{from}: {e}"));
-            ((*path).to_owned(), text)
-        })
-        .chain([("flick.toml".to_owned(), manifest)])
-        .collect();
+    let files: Vec<(String, String)> = [
+        "src/Slots.fl",
+        "src/Ranges.fl",
+        "src/Loops.fl",
+        "src/Scopes.fl",
+    ]
+    .iter()
+    .chain(extra)
+    .map(|path| {
+        let from = format!("{dir}/{}", path.trim_start_matches("src/"));
+        let text = read_to_string(&from).unwrap_or_else(|e| panic!("{from}: {e}"));
+        ((*path).to_owned(), text)
+    })
+    .chain([("flick.toml".to_owned(), manifest)])
+    .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
     project(name, &files)
 }
@@ -154,6 +163,19 @@ fn storage_in_linear_memory_keeps_to_its_bounds_and_gives_everything_back() -> w
         refuses_what_does_not_fit(&mut guest, profile)?;
         areas_belong_to_their_instance(&engine, &module, profile)?;
         repeats_without_growth(&engine, &module, profile)?;
+        refuses_an_arena_whose_record_does_not_fit(&engine, &module, profile)?;
+        stops_a_deep_stack_above_nothing(&engine, &module, profile)?;
+    }
+    // the optimized build of the last turn, as this writes 4 GiB
+    let module = Module::from_file(&engine, root.join("dist/module.wasm"))?;
+    uses_the_largest_block_again(&engine, &module)
+}
+
+/// Twice a block of 2 GiB is more than an address can say.
+fn uses_the_largest_block_again(engine: &Engine, module: &Module) -> wasmtime::Result<()> {
+    let mut guest = Guest::new(engine, module, 3 << 30)?;
+    for _ in 0..2 {
+        assert_eq!(guest.call("Loops.linear", i32::MAX)?, i32::MAX);
     }
     Ok(())
 }
@@ -233,6 +255,66 @@ fn repeats_without_growth(engine: &Engine, module: &Module, profile: &str) -> wa
     guest.call("Ranges.rounds", 200)?;
     let many = guest.counter("flick_storage_record_peak_bytes");
     assert_eq!((few, many), (records, records), "{profile}");
+    // and so do two scopes that take turns
+    guest.call("Scopes.turns", 20)?;
+    let few = guest.counter("flick_storage_record_peak_bytes");
+    guest.call("Scopes.turns", 200)?;
+    let many = guest.counter("flick_storage_record_peak_bytes");
+    assert_eq!(few, many, "{profile}");
+    Ok(())
+}
+
+/// Around the largest block there is room for, its record or its finalizer may
+/// be what does not fit. That is a refusal too.
+fn refuses_an_arena_whose_record_does_not_fit(
+    engine: &Engine,
+    module: &Module,
+    profile: &str,
+) -> wasmtime::Result<()> {
+    let guest = || Guest::new(engine, module, 4 * PAGE);
+    let (mut fits, mut refused) = (1, 300_000);
+    while refused - fits > 1 {
+        let bytes = i32::midpoint(fits, refused);
+        match guest()?.call("Loops.linear", bytes) {
+            Ok(got) if got == bytes => fits = bytes,
+            _ => refused = bytes,
+        }
+    }
+    for bytes in (fits - 64..fits + 512).step_by(8) {
+        let mut guest = guest()?;
+        let got = guest.call("Loops.linear", bytes)?;
+        assert_eq!(got, if bytes <= fits { bytes } else { -1 }, "{profile}");
+        assert_eq!(guest.live(), [0; 4], "{profile} {bytes}");
+    }
+    Ok(())
+}
+
+/// A recursion too deep for the stack stops the instance before it reaches data.
+fn stops_a_deep_stack_above_nothing(
+    engine: &Engine,
+    module: &Module,
+    profile: &str,
+) -> wasmtime::Result<()> {
+    let mut guest = Guest::new(engine, module, 4 * PAGE)?;
+    assert_eq!(guest.call("Scopes.deep", 10)?, 10, "{profile}");
+    assert_eq!(guest.call("Scopes.literal", 2)?, 50, "{profile}");
+    let literal: Vec<u8> = "a text no frame may reach"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let memory = (guest.instance).get_memory(&mut guest.store, "memory");
+    let memory = memory.expect("a memory");
+    let found = |guest: &Guest| {
+        let data = memory.data(&guest.store);
+        data.windows(literal.len())
+            .position(|bytes| bytes == literal)
+    };
+    let at = found(&guest);
+    assert!(at.is_some(), "{profile}: the text is in the module");
+    let trap = guest.call("Scopes.deep", 100_000).expect_err("a trap");
+    let trap = trap.downcast_ref::<Trap>();
+    assert_eq!(trap, Some(&Trap::MemoryOutOfBounds), "{profile}");
+    assert_eq!(found(&guest), at, "{profile}");
     Ok(())
 }
 
