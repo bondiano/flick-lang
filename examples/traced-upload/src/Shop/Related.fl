@@ -8,6 +8,7 @@ module Shop.Related exposing (
   any_answer,
   early_answer,
   hasty_command,
+  late_command,
   late_rename,
   project,
   right,
@@ -129,6 +130,7 @@ follow : Model.Did -> Ideal -> Result Why Ideal
 let follow did ideal =
   match did.deed with
   | Asked action taken -> decided action taken did.commands ideal
+  | _ when did.commands != [] -> Err OtherDecision
   | Hidden -> Ok ideal
   | Heard { origin; named; renamed } ->
     let completion = if renamed then Confirmed else Failed
@@ -194,6 +196,9 @@ let wrong_name = system WrongName Fencing
 
 hasty_command : System World Action Unit Unit View
 let hasty_command = system HastyCommand Fencing
+
+late_command : System World Action Unit Unit View
+let late_command = system LateCommand Fencing
 
 two_ends : System World Action Unit Unit View
 let two_ends = system TwoEnds Fencing

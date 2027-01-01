@@ -8,7 +8,7 @@ use crate::common::{example, flick_in};
 
 /// The conditions of each spec that do not hold, and why where a step has no
 /// match.
-const FAULTS: [(&str, &[&str]); 9] = [
+const FAULTS: [(&str, &[&str]); 10] = [
     ("UploadRules", &[]),
     ("UploaderFollows", &[]),
     ("LateRename", &["every step has a match", "LateStore"]),
@@ -16,6 +16,7 @@ const FAULTS: [(&str, &[&str]); 9] = [
     ("AnyAnswer", &["every step has a match", "OtherDecision"]),
     ("WrongName", &["every step has a match", "OtherAttempt"]),
     ("HastyCommand", &["every step has a match", "OtherDecision"]),
+    ("LateCommand", &["every step has a match", "OtherDecision"]),
     ("TwoEnds", &["every step has a match", "SecondEnd"]),
     // every step has a match, and nothing comes of it
     (

@@ -1542,7 +1542,7 @@ is a promise of the program only where hidden steps come to an end, and with
 `fairness` of the program itself.
 
 `Shop.Model`, `Shop.Related` and `Shop.Rules` of the same example do this, with
-seven wrong programs and disks beside the right one. The model was written by
+eight wrong programs and disks beside the right one. The model was written by
 hand from the program, so a check of it is no check of the program.
 [Adapter simulation](https://github.com/bondiano/flick-lang/blob/main/docs/formal/adapter-simulation.md)
 lists what was proved, what was only tried and what is assumed of the disk.

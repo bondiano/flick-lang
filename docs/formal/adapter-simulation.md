@@ -112,6 +112,7 @@ relation at all would help, because what is seen is not a run of the machine
 | an answer is taken for one to another rename | refused | refused: no such attempt was sent |
 | a late success counts for the next rename | refused | refused: it has its outcome already |
 | a command on a refusal | refused | refused: the turn asked for no such command |
+| commands when nobody asked | refused; in Lean such a step has no place for them | cannot be written: only a turn has commands |
 | the directory is removed twice | refused | **not seen**: a record has no line for it |
 | a rename is tried again in silence, for ever | every step matches; the hidden ones do not end, so no promise holds | **not seen** |
 | a disk that says "done" before it is | refused | **not seen**: a record has what the disk said |

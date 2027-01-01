@@ -5,6 +5,7 @@ module Shop.Rules exposing (
   AnyAnswer,
   EarlyAnswer,
   HastyCommand,
+  LateCommand,
   LateRename,
   SilentRetry,
   TwoEnds,
@@ -72,6 +73,12 @@ spec WrongName for Upload {
 
 spec HastyCommand for Upload {
   adapter Related.hasty_command
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec LateCommand for Upload {
+  adapter Related.late_command
 
   invariant "every step has a match" on state = state.why == Matched
 }

@@ -80,6 +80,8 @@ type Code =
   | WrongName
   /// It asks for a rename that it refuses.
   | HastyCommand
+  /// It asks for a rename when it gives up on one, and the program did not.
+  | LateCommand
   /// It removes the directory twice.
   | TwoEnds
   /// A rename that takes too long is started again, and nobody is told.
@@ -231,7 +233,9 @@ let timeout code world =
   | Waiting attempt when code == SilentRetry ->
     let again = place attempt world == Hanging
     quiet (if again then put attempt Intended world else world)
-  | Waiting attempt -> seen (GaveUp attempt) { ...world; stage = Lost attempt }
+  | Waiting attempt ->
+    let commands = if code == LateCommand then asks world else []
+    Some { world = { ...world; stage = Lost attempt }; deed = GaveUp attempt; commands }
   | _ -> None
 
 /// It looks for the file. A disk that fences does no rename after that.
