@@ -145,14 +145,31 @@ impl Loader<'_> {
         said: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Option<Found>>> {
         let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
+        // values that a store holds are decoded by all threads at once, not by
+        // those of one level after another
+        let stores = checking.stores() && (self.lowered.is_some() || checking.wants_whole());
+        let lowering = checking.lowering();
+        let mut ahead: Vec<Option<Found>> = match engine.filter(|_| stores) {
+            Some(engine) => {
+                let all: Vec<usize> = (0..self.modules.len()).collect();
+                parallel(&all, |i| checking.standing(engine, i))
+            }
+            None => Vec::new(),
+        };
         for level in levels {
             if said.iter().any(|d| d.severity == Severity::Error) {
                 checking.known.failed.store(true, Ordering::Relaxed);
             }
+            if checking.lowering() != lowering {
+                ahead.clear();
+            }
             // most answers stand after an edit, and a look at them costs less
             // than the threads for it
             let standing: Vec<Option<Found>> = (level.iter())
-                .map(|&i| checking.standing(engine?, i))
+                .map(|&i| match ahead.get_mut(i) {
+                    Some(answer) => answer.take(),
+                    None => checking.standing(engine.filter(|_| !stores)?, i),
+                })
                 .collect();
             let rest: Vec<usize> = (level.iter().zip(&standing))
                 .filter(|(_, standing)| standing.is_none())
@@ -395,14 +412,9 @@ impl Checking<'_> {
     }
 
     /// What the run needs of module `i` when an earlier one found all of it
-    /// and it still stands. Not of values that a store holds, whose decoding
-    /// is work for several threads.
+    /// and it still stands.
     fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
-        let loaded = &self.modules[i];
-        if self.stores() && (self.lowers(loaded) || self.wants_whole()) {
-            return None;
-        }
-        self.asked(&engine.ask(self, self.stop).standing(), loaded)
+        self.asked(&engine.ask(self, self.stop).standing(), &self.modules[i])
             .ok()
     }
 
