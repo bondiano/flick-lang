@@ -9,6 +9,20 @@ use crate::runtime_assets_files::{ALL_HEADERS, NATIVE_UNITS, PAR_STREAM_FILES, W
 
 const ARCHIVE_KIND: &str = "native-runtime-archive-v1";
 
+/// Headers that a slice adds together with its own units.
+const SLICE_HEADERS: [&str; 10] = [
+    "/flick_http_internal.h",
+    "/flick_native_http.h",
+    "/flick_native_posix.h",
+    "/flick_native_seq.h",
+    "/flick_native_test.h",
+    "/flick_par_async.h",
+    "/flick_par_internal.h",
+    "/flick_par_pool.h",
+    "/flick_test_internal.h",
+    "/flick_wasm_cabi.h",
+];
+
 /// Computes the deterministic archive digest matching host `RuntimeArchiveSpec::guest_key`.
 #[must_use]
 pub fn archive_guest_key(
@@ -65,6 +79,7 @@ impl RuntimeUsage {
     const SEQ: u32 = 1 << 17;
     const TEST: u32 = 1 << 18;
     const DURATION: u32 = 1 << 19;
+    const STORAGE: u32 = 1 << 20;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -165,6 +180,18 @@ impl RuntimeUsage {
 
     pub fn mark_duration(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::BIGINT | Self::DURATION;
+    }
+
+    /// Scopes, arenas and pools of a freestanding module; a POSIX host links
+    /// them with its fibers.
+    pub fn mark_storage(&mut self) {
+        self.mark_wasm_cabi();
+        self.0 |= Self::ARRAY | Self::STORAGE;
+    }
+
+    #[must_use]
+    pub const fn has_storage(self) -> bool {
+        (self.0 & Self::STORAGE) != 0
     }
 
     #[must_use]
@@ -289,76 +316,11 @@ impl RuntimeUsage {
         if self.is_empty() {
             return Vec::new();
         }
-        let mut files = vec![
-            (
-                "runtime/include/flick_native.h",
-                include_str!("../runtime/include/flick_native.h"),
-            ),
-            (
-                "runtime/include/flick_native_ext.h",
-                include_str!("../runtime/include/flick_native_ext.h"),
-            ),
-            (
-                "runtime/include/flick_native_bigint.h",
-                include_str!("../runtime/include/flick_native_bigint.h"),
-            ),
-            (
-                "runtime/include/flick_native_duration.h",
-                include_str!("../runtime/include/flick_native_duration.h"),
-            ),
-            (
-                "runtime/include/bigint_internal.h",
-                include_str!("../runtime/include/bigint_internal.h"),
-            ),
-            (
-                "runtime/include/flick_native_dict.h",
-                include_str!("../runtime/include/flick_native_dict.h"),
-            ),
-            (
-                "runtime/include/flick_native_json.h",
-                include_str!("../runtime/include/flick_native_json.h"),
-            ),
-            (
-                "runtime/include/flick_native_schema.h",
-                include_str!("../runtime/include/flick_native_schema.h"),
-            ),
-            (
-                "runtime/include/flick_native_arena.h",
-                include_str!("../runtime/include/flick_native_arena.h"),
-            ),
-            (
-                "runtime/include/flick_native_cps.h",
-                include_str!("../runtime/include/flick_native_cps.h"),
-            ),
-            (
-                "runtime/include/flick_native_boundary.h",
-                include_str!("../runtime/include/flick_native_boundary.h"),
-            ),
-            (
-                "runtime/include/flick_native_collections.h",
-                include_str!("../runtime/include/flick_native_collections.h"),
-            ),
-            (
-                "runtime/include/collections_hamt_internal.h",
-                include_str!("../runtime/include/collections_hamt_internal.h"),
-            ),
-            (
-                "runtime/include/collections_trie_internal.h",
-                include_str!("../runtime/include/collections_trie_internal.h"),
-            ),
-            (
-                "runtime/include/collections_hashring_internal.h",
-                include_str!("../runtime/include/collections_hashring_internal.h"),
-            ),
-            (
-                "runtime/include/flick_native_par.h",
-                include_str!("../runtime/include/flick_native_par.h"),
-            ),
-            (
-                "runtime/include/flick_native_effect.h",
-                include_str!("../runtime/include/flick_native_effect.h"),
-            ),
-        ];
+        let mut files: Vec<_> = ALL_HEADERS
+            .iter()
+            .filter(|(path, _)| !SLICE_HEADERS.iter().any(|name| path.ends_with(name)))
+            .copied()
+            .collect();
         if self.has_boundary() {
             files.push((
                 "runtime/src/boundary.c",
@@ -374,6 +336,22 @@ impl RuntimeUsage {
                 "runtime/src/wasm_cabi.c",
                 include_str!("../runtime/src/wasm_cabi.c"),
             ));
+        }
+        if self.has_storage() {
+            files.extend([
+                (
+                    "runtime/src/storage_slots.c",
+                    include_str!("../runtime/src/storage_slots.c"),
+                ),
+                (
+                    "runtime/src/storage_arena.c",
+                    include_str!("../runtime/src/storage_arena.c"),
+                ),
+                (
+                    "runtime/src/wasm_scope.c",
+                    include_str!("../runtime/src/wasm_scope.c"),
+                ),
+            ]);
         }
         if self.has_posix() {
             files.push((

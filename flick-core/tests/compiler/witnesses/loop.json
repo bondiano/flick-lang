@@ -1,0 +1,23 @@
+{
+  "vars": ["at", "state", "shown", "turn", "last"],
+  "counterexample": {
+    "state": [
+      [1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}],
+      [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}],
+      [3, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 1}],
+      [4, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 1}],
+      [5, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 1}],
+      [6, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 0}],
+      [7, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 0}]
+    ],
+    "action": [
+      [[1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 5}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}]],
+      [[2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}], {"name": "Do_Report", "location": {"beginLine": 48, "beginColumn": 17, "endLine": 48, "endColumn": 33, "module": "Rules"}, "context": {"i": 3}, "parameters": ["i"]}, [3, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 1}]],
+      [[3, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 1}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 4}, "parameters": ["i"]}, [4, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 1}]],
+      [[4, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 1}], {"name": "Do_Left", "location": {"beginLine": 46, "beginColumn": 15, "endLine": 46, "endColumn": 31, "module": "Rules"}, "context": {"i": 1}, "parameters": ["i"]}, [5, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 1}]],
+      [[5, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 1}], {"name": "Do_Report", "location": {"beginLine": 48, "beginColumn": 17, "endLine": 48, "endColumn": 33, "module": "Rules"}, "context": {"i": 3}, "parameters": ["i"]}, [6, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 0}]],
+      [[6, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [2, 3], "turn": 0}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 4}, "parameters": ["i"]}, [7, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 0}]],
+      [[7, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [2, 4], "turn": 0}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 5}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}]]
+    ]
+  }
+}

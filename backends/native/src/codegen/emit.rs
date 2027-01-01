@@ -178,7 +178,14 @@ pub(super) fn emit_definition(
         TailMode::Normal | TailMode::TrampolineScc { .. } => {
             let wasm_may_fail = lower.rt.profile.kind == super::target::TargetKind::Wasm32
                 && wasm_fail_plan.fn_may_fail(sym);
-            let memoize = lower.rt.profile.kind != super::target::TargetKind::Wasm32
+            // A wasm32 module keeps no constants between calls, but a static
+            // area is one reservation of its instance.
+            let kept = lower.rt.profile.kind != super::target::TargetKind::Wasm32
+                || def
+                    .ty
+                    .as_ref()
+                    .is_some_and(|t| t.is_named("Static", "Area"));
+            let memoize = kept
                 && is_memoizable_top_level_const(
                     def,
                     sig,

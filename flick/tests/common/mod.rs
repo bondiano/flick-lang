@@ -373,6 +373,12 @@ pub fn build_seed_dir(
 /// graphs of projects, or the values of their answers.
 #[allow(dead_code, reason = "not every test file uses it")]
 pub fn module_cache_files(cache: &path::Path, part: &str) -> Vec<path::PathBuf> {
+    files_under(&cache.join("flick").join(part))
+}
+
+/// Every file below `dir`, sorted; none without the directory.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn files_under(dir: &path::Path) -> Vec<path::PathBuf> {
     fn files(dir: &path::Path, out: &mut Vec<path::PathBuf>) {
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -384,7 +390,7 @@ pub fn module_cache_files(cache: &path::Path, part: &str) -> Vec<path::PathBuf> 
         }
     }
     let mut out = Vec::new();
-    files(&cache.join("flick").join(part), &mut out);
+    files(dir, &mut out);
     out.sort();
     out
 }
