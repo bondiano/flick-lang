@@ -13,6 +13,8 @@ use flick_vm::quickbin::{has_quickbin_trailer, quickbin_parts};
 use super::{Basis, Figure, Quantity, Stage};
 use crate::artifact::{Artifact, MANIFEST};
 
+#[cfg(feature = "wasm-backends")]
+mod boundary;
 mod go;
 mod wasm;
 
@@ -58,14 +60,19 @@ pub(super) fn toolchain(bytes: &[u8], stage: Stage) -> Option<String> {
 }
 
 /// The parts of `file`, and the memory uses its size decides in `known`.
-pub(super) fn figures(file: &Artifact, stage: Stage, known: &mut Known) -> Vec<Figure> {
+pub(super) fn figures(
+    target: &str,
+    file: &Artifact,
+    stage: Stage,
+    known: &mut Known,
+) -> Vec<Figure> {
     known.insert(Use::Image, file.contents.len() as u64);
     match stage {
         #[cfg(feature = "vm")]
         Stage::VmImage => image(&file.contents, known),
         #[cfg(feature = "vm")]
         Stage::PackedImage => packed(&file.contents, known),
-        Stage::WebAssembly => wasm::figures(&file.contents),
+        Stage::WebAssembly => module(target, &file.contents),
         // the sections of an executable are the business of the platform's own tools
         Stage::LinkedBinary => vec![Figure::unknown(
             "sections",
@@ -74,6 +81,20 @@ pub(super) fn figures(file: &Artifact, stage: Stage, known: &mut Known) -> Vec<F
         )],
         _ => Vec::new(),
     }
+}
+
+fn module(target: &str, bytes: &[u8]) -> Vec<Figure> {
+    let mut figures = wasm::figures(bytes);
+    #[cfg(feature = "wasm-backends")]
+    figures.extend(boundary::figures(bytes, target == "native"));
+    #[cfg(not(feature = "wasm-backends"))]
+    let _ = target;
+    figures.push(Figure::unknown(
+        "call stack",
+        Quantity::TargetMemory,
+        "the engine keeps it outside the memory of the module",
+    ));
+    figures
 }
 
 /// The files of a build that writes source, together: an entry shares its

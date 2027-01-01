@@ -8,12 +8,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use flick_backend::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
-    UNITS_CAPABILITY, UnitReport,
+    BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, ModuleSummary, Offer,
+    PlannedUnit, Remainder, UNITS_CAPABILITY, UnitReport, offer_input,
 };
 use flick_backend::{
     Artifact, ArtifactKind, Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, Failure,
-    Input, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Source,
+    Input, InputError, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Source,
     TargetSupport, UnitCounts, UnitStore, emits_units, generate_units, sha256,
 };
 use flick_ir::{FileId, ItemKind, Program};
@@ -30,6 +30,10 @@ struct ByModule {
     closes: bool,
     /// What is wrong with its plan.
     misplans: Option<Misplan>,
+    /// The offer of `Other` that `App` reads: its code follows that of `App`.
+    reads: Option<&'static str>,
+    /// How many times the closing call plans `Unused` before it ends.
+    plans_more: usize,
     calls: AtomicU32,
 }
 
@@ -75,11 +79,12 @@ impl Backend for ByModule {
 }
 
 impl BackendUnits for ByModule {
+    /// Offers the two halves of its source.
     fn summarize(
         &self,
         request: &BuildRequest,
-        _: &mut dyn Inputs,
-    ) -> Result<Vec<u8>, Vec<Diagnostic>> {
+        inputs: &mut dyn Inputs,
+    ) -> Result<ModuleOutline, Vec<Diagnostic>> {
         let program = Program::from_cbor(&request.program).expect("IR");
         assert_eq!((program.modules.len(), request.sources.len()), (1, 1));
         let names = program.modules[0]
@@ -89,7 +94,16 @@ impl BackendUnits for ByModule {
                 ItemKind::Value { name, .. } => name.as_str(),
                 _ => "",
             });
-        Ok(names.collect::<Vec<_>>().join(",").into_bytes())
+        let mut first = inputs.read(&request.sources[0].input).expect("the source");
+        let second = first.split_off(first.len() / 2);
+        let offer = |name: &str, value| Offer {
+            name: name.into(),
+            value,
+        };
+        Ok(ModuleOutline {
+            summary: names.collect::<Vec<_>>().join(",").into_bytes(),
+            offers: vec![offer("first", first), offer("second", second)],
+        })
     }
 
     fn plan(
@@ -133,6 +147,15 @@ impl BackendUnits for ByModule {
         assert!(inputs.read(SHARED).is_ok());
         let mut bytes = [facts, b"\n"].concat();
         bytes.extend(inputs.read(&request.sources[0].input).expect("the source"));
+        if let Some(offer) = self.reads.filter(|_| name == "App") {
+            bytes.extend(
+                inputs
+                    .read(&offer_input("Other", offer))
+                    .unwrap_or_default(),
+            );
+            let missing = inputs.read(&offer_input("Other", "third"));
+            assert_eq!(missing, Err(InputError::Unavailable));
+        }
         if self.unstable {
             bytes.extend(self.calls.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         }
@@ -164,15 +187,26 @@ impl BackendUnits for ByModule {
         facts: &[u8],
         reports: &[UnitReport],
         inputs: &mut dyn Inputs,
-    ) -> Result<BuildResult, Vec<Diagnostic>> {
+    ) -> Result<Conclusion, Vec<Diagnostic>> {
         only_shared(request, inputs);
+        let rounds = facts.split(|&b| b == b'+').count() - 1;
+        if rounds < self.plans_more {
+            return Ok(Conclusion::More(EmissionPlan {
+                units: vec![PlannedUnit {
+                    module: "Unused".into(),
+                    facts: facts.to_vec(),
+                }],
+                roots: vec!["Unused".into()],
+                rest: Remainder::Closing([facts, b"+"].concat()),
+            }));
+        }
         let mut result = common::result();
         let mut bytes = facts.to_vec();
         for given in reports {
             bytes.extend([b" ", given.module.as_bytes(), b":", &given.report].concat());
         }
         result.artifacts[0].bytes = bytes;
-        Ok(result)
+        Ok(Conclusion::Finished(result))
     }
 }
 
@@ -326,6 +360,61 @@ fn the_closing_call_runs_again_when_a_report_changes() {
     let longer = [TEXTS[0], "let main () = [()]\n", TEXTS[2]];
     let longer = last(build(&backend, longer, &kept, |_| ()));
     assert_eq!(longer, ("closed over App:17 Other:19".into(), true));
+}
+
+#[test]
+fn a_unit_is_kept_until_an_offer_it_read_changes() {
+    let reading = |offer| ByModule {
+        reads: Some(offer),
+        ..ByModule::default()
+    };
+    // the edit is in the second half of the source
+    let edited = [TEXTS[0], "let main () = []\n", TEXTS[2]];
+    for (offer, emitted) in [("first", 1), ("second", 2)] {
+        let (backend, kept) = (reading(offer), Kept::default());
+        build(&backend, TEXTS, &kept, |_| ()).expect("no failure");
+        assert_eq!(ran(build(&backend, TEXTS, &kept, |_| ())), (0, false, 0));
+        let (warm, counts) =
+            (build(&backend, edited, &kept, |_| ()).expect("no failure")).expect("units");
+        assert_eq!(
+            (counts.summarized, counts.planned, counts.emitted),
+            (1, false, emitted),
+            "{offer}"
+        );
+        let clean = build(&backend, edited, &Kept::default(), |_| ()).expect("no failure");
+        assert_eq!(warm, clean.expect("units").0);
+    }
+}
+
+#[test]
+fn a_closing_call_may_plan_more_units() {
+    let backend = |plans_more| ByModule {
+        closes: true,
+        plans_more,
+        ..ByModule::default()
+    };
+    let kept = Kept::default();
+    let (result, counts) =
+        (build(&backend(2), TEXTS, &kept, |_| ()).expect("no failure")).expect("units");
+    let paths: Vec<_> = result.artifacts.iter().map(|a| a.path.as_str()).collect();
+    assert_eq!(paths, ["App.js", "Other.js", "Unused.js", "obj/app.o"]);
+    // the later plan of a module is the one that counts
+    assert!(result.artifacts[2].bytes.starts_with(b"closed over+\n"));
+    let closed = b"closed over++ App:17 Other:17 Unused:17";
+    assert_eq!(result.artifacts[3].bytes, closed);
+    assert_eq!(
+        (counts.units, counts.emitted, counts.concluded),
+        (3, 3, true)
+    );
+    let (again, counts) =
+        (build(&backend(2), TEXTS, &kept, |_| ()).expect("no failure")).expect("units");
+    assert_eq!(
+        (again, counts.emitted, counts.concluded),
+        (result, 0, false)
+    );
+
+    let endless = build(&backend(usize::MAX), TEXTS, &Kept::default(), |_| ());
+    assert!(matches!(&endless, Err(Failure::Protocol(told)) if told.contains("without an end")));
 }
 
 #[test]
