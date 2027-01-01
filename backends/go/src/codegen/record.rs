@@ -5,6 +5,7 @@ use std::fmt::Write;
 use flick_backend_support::Known;
 use flick_ir::{Expr, IrType, Lang};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtShape, align_up, native_size_align};
 use super::arith::Native;
@@ -14,7 +15,7 @@ use super::once::canonical_key_cmp;
 use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
 
 /// The Go storage slot of one field in a closed record shape.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum RecordSlot {
     Value,
     Scalar(Native),
@@ -122,7 +123,7 @@ impl RecordSlot {
 }
 
 /// Structural layout of a closed record shape in canonical label order.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct RecordShape {
     pub(super) fields: Vec<(String, RecordSlot)>,
 }
