@@ -156,6 +156,10 @@ let in_app = model |> Machine.map_command Lit |> Machine.map_view .phase
 
 `map_command` makes the commands of a part cases of the program's own.
 `map_view` shows less of a state; the decisions still read all of it.
+A release build takes such a model apart where it is known: `Machine.step
+in_app state event` is a call of the `step` of the block, whose commands are
+then changed, and with a known event only the rules of that event are left. The
+block has to export its `step` for that.
 `Machine.make` builds a model from functions written by hand. A tool that
 checks machines reads the rules of a block, so it knows nothing of such a
 model.

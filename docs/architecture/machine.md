@@ -369,6 +369,32 @@ same upload without a feed takes 5 to 65 ns:
 
 A line becomes text only when a reader asks for it.
 
+A step of the upload of `examples/verified-upload` in a release build, asked through
+its `model` with `Machine.map_command` and `Machine.map_view`, on 2027-01-01 (x86-64
+Linux on a busy machine, best of 5; five steps of one walk, both builds in turn).
+"Before" calls the functions of the model:
+
+| | Before | Now | The block's own `step` |
+| - | - | - | - |
+| JS, any event | 36.9 ns, 689 B | 18.5 ns, 259 B | 11 to 13 ns, 170 B |
+| JS, `Publish` known | 37.1 ns, 661 B | 9.0 ns, 120 B | |
+| JS, `observe` of the view | 19.0 ns, 263 B | 2.6 ns, 0 B | |
+| Go, any event | 1,151 ns, 20 allocations | 21 ns, 1 allocation | 7 to 11 ns, none |
+
+No rule of the optimizer knows a machine. `Machine.map_command` and `Machine.map_view`
+give a record of functions, which the evaluator takes apart at compile time; a large
+`step` is written back as its name; and a call that names an event is expanded as any
+call that names the case of a parameter ([known cases](../src/content/docs/reference/codegen.md#release-profile)).
+What stays a call, and why:
+
+| Site | Reason |
+| - | - |
+| A model that is a parameter, a field or a choice | Nothing is known of it. |
+| A block whose module does not export `step` | Another module may not name it. |
+| A known event that leaves more than 32 nodes | The limit on growth of one call, which keeps a big decision from being copied to every caller. |
+| The VM | It gets the program as it is written, without the release optimizer. |
+| `List.map` over the commands of an unknown event | How many there are is known only when it runs. |
+
 ## Reference model and Lean
 
 Unaffected. A block expands to data types, functions and `match` before type

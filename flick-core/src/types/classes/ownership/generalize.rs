@@ -3,7 +3,7 @@
 use super::super::args_of;
 use super::super::matching::{Match, Subst, match_type};
 use super::super::solve::{Givens, Outcome};
-use super::{Dict, MAX_DEPTH, kind_supports_ownership};
+use super::{Dict, MAX_DEPTH, Walk, kind_supports_ownership};
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
@@ -57,13 +57,13 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+        walk: &mut Walk,
         depth: usize,
     ) -> Outcome {
         let Some(Form::ModuleContract { requirements }) =
             self.env.type_def(module, contract).map(|d| d.form.clone())
         else {
-            return self.solved_ownership(ty, class);
+            return self.solved_ownership(ty, class, walk);
         };
         let mut local_givens = givens.to_vec();
         for req in &requirements {
@@ -86,7 +86,7 @@ impl Checker<'_> {
         let mut stuck = false;
         for req in &requirements {
             if let ModuleRequirement::Value { ty: val_ty, .. } = req {
-                match self.check_ownership(val_ty, &local_givens, class, seen, depth + 1) {
+                match self.check_part_ownership(val_ty, &local_givens, class, walk, depth + 1) {
                     Outcome::Solved(_) => {}
                     Outcome::Stuck => stuck = true,
                     other => return other,
@@ -96,7 +96,7 @@ impl Checker<'_> {
         if stuck {
             Outcome::Stuck
         } else {
-            self.solved_ownership(ty, class)
+            self.solved_ownership(ty, class, walk)
         }
     }
 
@@ -293,16 +293,16 @@ impl Checker<'_> {
         let self_ty = Type::apps(Type::con(&module, name), param_vars);
         let self_key = (ConName::new(&module), ConName::new(name));
         let mut check_class = |class: Lang| {
-            let mut seen = vec![self_key];
+            let mut walk = Walk::within(self_key);
             if let Some(rep) = rep {
-                self.check_ownership(rep, &givens, class, &mut seen, 0)
+                self.check_ownership_in(rep, &givens, class, &mut walk, 0)
             } else {
                 self.check_adt_ownership(
                     (&module, constructors),
                     &self_ty,
                     &givens,
                     class,
-                    &mut seen,
+                    &mut walk,
                     0,
                 )
             }
@@ -454,7 +454,7 @@ impl Checker<'_> {
                 let shown = self.show_exact(g);
                 local_givens.push((g.clone(), Dict::Given(shown)));
             }
-            match self.check_ownership(arg, &local_givens, class, &mut Vec::new(), 0) {
+            match self.check_ownership(arg, &local_givens, class) {
                 Outcome::Solved(_) => remove.push(w.order),
                 Outcome::Stuck => enrich.push(w.order),
                 _ => {}
@@ -478,12 +478,12 @@ impl Checker<'_> {
             let zonked = self.zonk(&c);
             let entailed = if let Some([arg]) = args_of(&zonked, Lang::Dup).as_deref() {
                 matches!(
-                    self.check_ownership(arg, &gen_givens, Lang::Dup, &mut Vec::new(), 0),
+                    self.check_ownership(arg, &gen_givens, Lang::Dup),
                     Outcome::Solved(_)
                 )
             } else if let Some([arg]) = args_of(&zonked, Lang::Discard).as_deref() {
                 matches!(
-                    self.check_ownership(arg, &gen_givens, Lang::Discard, &mut Vec::new(), 0),
+                    self.check_ownership(arg, &gen_givens, Lang::Discard),
                     Outcome::Solved(_)
                 )
             } else {
