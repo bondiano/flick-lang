@@ -1,0 +1,12 @@
+{
+  "vars": ["at", "state", "shown", "turn", "last"],
+  "counterexample": {
+    "state": [
+      [1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}],
+      [2, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [1, 3], "turn": 1}]
+    ],
+    "action": [
+      [[1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}], {"name": "Do_Report", "location": {"beginLine": 48, "beginColumn": 17, "endLine": 48, "endColumn": 33, "module": "Rules"}, "context": {"i": 3}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [1, 3], "turn": 1}]]
+    ]
+  }
+}

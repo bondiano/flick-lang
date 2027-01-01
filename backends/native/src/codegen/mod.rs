@@ -554,9 +554,6 @@ pub fn emit_with_wit_world(
         options.max_specialize_instances,
         options.optimize_ir,
     )?;
-    if profile.kind == target::TargetKind::Wasm32 {
-        storage_wasm::reject_wasm_arenas(program, &specialized)?;
-    }
     let promoted_hamt =
         hamt_promote::promote_canonical_hashmaps(program, profile, &mut specialized);
     let promoted_trie = hamt_promote::promote_tries(&mut specialized);

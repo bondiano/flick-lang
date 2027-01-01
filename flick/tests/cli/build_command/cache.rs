@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use super::{APP, MAIN, flick_in, project};
-use crate::common::seal;
+use crate::common::{files_under, seal};
 
 #[test]
 fn absent_and_empty_plugin_inputs_have_different_build_keys() {
@@ -26,6 +26,18 @@ fn absent_and_empty_plugin_inputs_have_different_build_keys() {
         let output = command.output().expect("build");
         let log = String::from_utf8(output.stderr).expect("timing log");
         assert!(output.status.success(), "{log}");
+        for secret in value.into_iter().filter(|value| !value.is_empty()) {
+            // a miss names the variable, and nothing keeps its value
+            assert!(log.contains("`env FLICK_TEST_OPTIONAL_VALUE`"), "{log}");
+            assert!(!log.contains(secret), "{log}");
+            let kept = files_under(&dir.join(".flick"));
+            assert!(kept.iter().any(|path| path.ends_with("cache-inputs.json")));
+            for path in kept {
+                let bytes = fs::read(&path).expect("a kept file");
+                let found = (bytes.windows(secret.len())).any(|w| w == secret.as_bytes());
+                assert!(!found, "{}", path.display());
+            }
+        }
         log.contains(" ms  Compiling Flick modules\n")
     };
     assert!(build(None));
@@ -34,6 +46,7 @@ fn absent_and_empty_plugin_inputs_have_different_build_keys() {
     assert!(build(None), "absent file became empty");
     assert!(build(Some("")), "absent variable became empty");
     assert!(!build(Some("")), "same present inputs");
+    assert!(build(Some("value-of-a-secret")), "a value");
     fs::remove_file(dir.join("settings.txt")).expect("remove declared resource");
     assert!(!build(None), "both inputs returned to their original state");
 }
