@@ -47,6 +47,8 @@ mod package;
 mod program;
 #[cfg(feature = "machines")]
 mod provenance;
+#[cfg(feature = "native-project")]
+mod rewrite;
 #[cfg(feature = "machines")]
 mod sidecar;
 mod store;
@@ -123,6 +125,12 @@ pub use program::{
 pub use provenance::{
     ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
     interface_def_ids, interface_type_ids,
+};
+#[cfg(feature = "native-project")]
+pub use rewrite::{
+    Obligation, REWRITE_CLAIM_DOMAIN, REWRITE_INTERFACES_DOMAIN, REWRITE_LIMITS, REWRITE_SCHEMA,
+    REWRITE_TASK_DOMAIN, RewriteClaim, RewriteMode, RewritePlace, RewritePolicy, RewriteScope,
+    RewriteTarget, RewriteTask, RewriteTerm, interfaces_hash,
 };
 #[cfg(feature = "machines")]
 pub use sidecar::{
@@ -258,3 +266,6 @@ mod action_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod program_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod rewrite_tests;
