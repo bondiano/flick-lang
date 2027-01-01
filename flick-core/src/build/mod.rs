@@ -30,8 +30,8 @@ mod shadowed_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod target_preflight;
 
-pub use crate::codegen::abi::interface;
 pub use crate::effects;
+pub use crate::project::abi::interface;
 pub use bridge_select::select as javascript_effect_bridge;
 #[cfg(not(feature = "native-project"))]
 pub use interfaces::published_interfaces;

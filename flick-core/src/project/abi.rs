@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[cfg(not(slim))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 
-use super::{instance_export, qualified_id, tag};
+use crate::codegen::{instance_export, qualified_id, tag};
 #[cfg(not(slim))]
 use crate::iface::fingerprint;
 use crate::iface::{Abi, ConstructorAbi, Data, Dictionary, Interface, Namespace, Summary, Target};

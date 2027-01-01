@@ -2,6 +2,7 @@
 //! source and test roots, the module ↔ path mapping and installed packages.
 //! File access goes through [`Host`], so the core stays free of I/O.
 
+pub(crate) mod abi;
 pub(crate) mod builtins;
 #[cfg(feature = "native-project")]
 pub mod cache;
