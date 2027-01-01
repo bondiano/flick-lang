@@ -67,15 +67,6 @@ impl Checking<'_> {
         false
     }
 
-    /// The package of a module, which names the tags of its constructors: its
-    /// source package, else the project's.
-    fn package_of<'l>(&'l self, loaded: &'l Loaded) -> Option<&'l str> {
-        match &loaded.root {
-            Root::Package(name) => Some(name),
-            _ => self.own_package,
-        }
-    }
-
     fn lowers(&self, loaded: &Loaded) -> bool {
         #[cfg(feature = "native-project")]
         let saved = self.precompiled.saves(&loaded.root);
