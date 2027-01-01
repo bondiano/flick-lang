@@ -228,7 +228,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
             package: None,
             exports: flick_ir::Exports::default(),
         };
-        super::specialize::specialize(&mut module, &|_, _| None, &known);
+        super::specialize::specialize(&mut module, &|_: &str, _: &str| None, &known);
 
         let spec = module
             .items

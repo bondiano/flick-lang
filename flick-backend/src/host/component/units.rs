@@ -12,10 +12,10 @@ use super::super::units::bindings::UnitEmission;
 use super::super::units::bindings::exports::flick::backend::units as wire;
 use super::{State, WasmBackend, bindings, convert};
 use crate::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
-    UNITS_CAPABILITY, UnitReport,
+    BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, ModuleSummary, Offer,
+    PlannedUnit, Remainder, UNITS_CAPABILITY, UnitReport,
 };
-use crate::{Artifact, BuildRequest, BuildResult, Descriptor, Diagnostic, Inputs, VERSION};
+use crate::{Artifact, BuildRequest, Descriptor, Diagnostic, Inputs, VERSION};
 
 type Answer<T> = Result<T, Vec<bindings::flick::backend::types::Diagnostic>>;
 
@@ -113,10 +113,16 @@ impl BackendUnits for WasmBackend {
         &self,
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
-    ) -> Result<Vec<u8>, Vec<Diagnostic>> {
+    ) -> Result<ModuleOutline, Vec<Diagnostic>> {
         let wire = convert::request(request);
-        self.unit_call(request, inputs, |i, store| {
+        let outline = self.unit_call(request, inputs, |i, store| {
             i.flick_backend_units().call_summarize(store, &wire)
+        })?;
+        Ok(ModuleOutline {
+            summary: outline.summary,
+            offers: (outline.offers.into_iter())
+                .map(|wire::Offer { name, value }| Offer { name, value })
+                .collect(),
         })
     }
 
@@ -133,22 +139,10 @@ impl BackendUnits for WasmBackend {
                 summary: s.summary.clone(),
             })
             .collect();
-        let plan = self.unit_call(request, inputs, |i, store| {
+        self.unit_call(request, inputs, |i, store| {
             i.flick_backend_units().call_plan(store, &wire, &summaries)
-        })?;
-        Ok(EmissionPlan {
-            units: (plan.units.into_iter())
-                .map(|unit| PlannedUnit {
-                    module: unit.module,
-                    facts: unit.facts,
-                })
-                .collect(),
-            roots: plan.roots,
-            rest: match plan.rest {
-                wire::Remainder::Known(result) => Remainder::Known(convert::result(result)),
-                wire::Remainder::Closing(facts) => Remainder::Closing(facts),
-            },
         })
+        .map(plan)
     }
 
     fn emit(
@@ -175,7 +169,7 @@ impl BackendUnits for WasmBackend {
         facts: &[u8],
         reports: &[UnitReport],
         inputs: &mut dyn Inputs,
-    ) -> Result<BuildResult, Vec<Diagnostic>> {
+    ) -> Result<Conclusion, Vec<Diagnostic>> {
         let wire = convert::request(request);
         let reports: Vec<_> = (reports.iter())
             .map(|r| wire::UnitReport {
@@ -183,11 +177,30 @@ impl BackendUnits for WasmBackend {
                 report: r.report.clone(),
             })
             .collect();
-        let result = self.unit_call(request, inputs, |i, store| {
+        let concluded = self.unit_call(request, inputs, |i, store| {
             i.flick_backend_units()
                 .call_conclude(store, &wire, facts, &reports)
         })?;
-        Ok(convert::result(result))
+        Ok(match concluded {
+            wire::Conclusion::Finished(result) => Conclusion::Finished(convert::result(result)),
+            wire::Conclusion::More(more) => Conclusion::More(plan(more)),
+        })
+    }
+}
+
+fn plan(plan: wire::EmissionPlan) -> EmissionPlan {
+    EmissionPlan {
+        units: (plan.units.into_iter())
+            .map(|unit| PlannedUnit {
+                module: unit.module,
+                facts: unit.facts,
+            })
+            .collect(),
+        roots: plan.roots,
+        rest: match plan.rest {
+            wire::Remainder::Known(result) => Remainder::Known(convert::result(result)),
+            wire::Remainder::Closing(facts) => Remainder::Closing(facts),
+        },
     }
 }
 

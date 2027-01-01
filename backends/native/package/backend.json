@@ -3,7 +3,7 @@
     "id": "flick/native",
     "version": "0.5.0"
   },
-  "sha256": "6d3e38086e4fd38458bcf9acd6ca645489e487250b0a996b5f7cfea250a763ab",
+  "sha256": "8b0b5e43a37d89cd248a9e6196d74c79baea4bad64ba8c756c21258606abb6d4",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
