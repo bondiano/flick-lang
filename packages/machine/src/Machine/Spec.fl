@@ -16,6 +16,7 @@ module Machine.Spec exposing (
   Search(..),
   Step(..),
   Where(..),
+  actions_of,
   domain,
   model_of,
   of_model,
@@ -25,6 +26,7 @@ module Machine.Spec exposing (
 )
 
 import Machine
+import Machine.Service exposing (Model(..))
 import Machine.System exposing (System(..))
 
 /// What a step takes in: a request of a caller, or what became of a command.
@@ -141,6 +143,10 @@ let of_system (_, System system) scenarios (properties, fairness) search =
 /// The model that the spec of a machine in a system is checked on.
 model_of : System state action command reason view -> Machine.Model state action command reason view
 let model_of (System system) = system.model
+
+/// The kinds of choice of a service that a spec has a model of.
+actions_of : Model state operations choice note view actions -> actions
+let actions_of (Model model) = model.actions
 
 /// A condition on what `model` shows. The model says which fields that has.
 of_state : Machine.Model state event command reason view -> (view -> Bool) -> view -> Bool

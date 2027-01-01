@@ -1,0 +1,196 @@
+/// `Machine.Channel`: a shop reserves goods at a depot. The answers come late,
+/// twice, in another order or from a stranger, as the choices say, and the same
+/// choices print the same lines on every target. No call leaves the program.
+module Main exposing (main, shown)
+
+import Console
+import Host
+import List
+import Machine.Channel as Channel exposing (Channel, Choice(..), Envelope, Exhausted(..), Place(..))
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type Party = Shop | Store | Stranger
+
+type Work = Reserve | Release
+
+type Answer = Held | Gone
+
+service Depot =
+  send : Envelope Party Work Int ->{; Exhausted} Unit
+  receive : Unit -> Envelope Party Work Answer
+
+type Seen = Sent | NoNumber Int | Took Answer | Stale Int | Forged
+
+/// The shop asks for three pieces.
+ask : Work -> Int ->{Depot; Exhausted} Seen
+let ask operation attempt =
+  Depot.send {
+    sender = Shop
+    recipient = Store
+    operation
+    attempt
+    command = 0
+    body = 3
+  }
+  Sent
+
+/// The shop reads an answer and looks whether it is the one that it waits for.
+look : Int ->{Depot} Seen
+let look attempt =
+  let { sender; operation; attempt = of; body } = Depot.receive ()
+  if sender != Store then
+    Forged
+  else if operation != Reserve || of != attempt then
+    Stale of
+  else
+    Took body
+
+/// What the shop does, and what happens on the way. `Again` is the request
+/// that it sent, and `Free` another one with the same number.
+type Step = Ask | Again | Free | Look | Forge | Way (Choice Answer)
+
+type alias Way note = Channel Party Work Int Answer note
+
+type alias Traffic = Channel.Traffic Party Work Int Answer
+
+run : Way Int -> Session Traffic -> (Unit ->{Depot; Exhausted} Seen) -> Ran Traffic Int Seen
+let run (Model { operations }) session client =
+  Service.run session (fun calls ->
+    let depot = {
+      send = Service.ask calls operations.send
+      receive = Service.ask calls operations.receive
+    }
+    try provide Depot depot { client () } with
+    | Exhausted attempt -> NoNumber attempt
+  )
+
+forged : Int -> Envelope Party Work Answer
+let forged attempt = {
+  sender = Stranger
+  recipient = Shop
+  operation = Reserve
+  attempt
+  command = 0
+  body = Held
+}
+
+said : Option Seen -> String
+let said seen =
+  match seen with
+  | None -> "waits"
+  | Some Sent -> "sent"
+  | Some (NoNumber _) -> "no number left"
+  | Some (Took Held) -> "held"
+  | Some (Took Gone) -> "gone"
+  | Some (Stale _) -> "stale"
+  | Some Forged -> "forged"
+
+/// 12 for the attempts 1 and 2.
+digits : List Int -> Int
+let digits = List.fold_left (fun all attempt -> all * 10 + attempt) 0
+
+/// What the shop saw, with the requests that are open, and where the answers
+/// are.
+line : Way Int -> Ran Traffic Int Seen -> List (String, Int)
+let line (Model { observe }) ran =
+  let { pending; coming; here; again } = observe ran.session.now
+  let answers = [("  coming", coming), ("  here", here), ("  may come again", again)]
+  let places = List.filter (fun (_, attempts) -> attempts != []) answers
+  [(said ran.result, digits pending)]
+    ++ List.map (fun (place, attempts) -> (place, digits attempts)) places
+
+after : Way Int -> List Step -> List (String, Int)
+let after way steps =
+  let rec go attempt session left =
+    match left with
+    | [] -> []
+    | [Ask, ...rest] ->
+      let ran = run way session (fun () -> ask Reserve (attempt + 1))
+      line way ran ++ go (attempt + 1) ran.session rest
+    | [Again, ...rest] ->
+      let ran = run way session (fun () -> ask Reserve attempt)
+      line way ran ++ go attempt ran.session rest
+    | [Free, ...rest] ->
+      let ran = run way session (fun () -> ask Release attempt)
+      line way ran ++ go attempt ran.session rest
+    | [Look, ...rest] ->
+      let ran = run way session (fun () -> look attempt)
+      line way ran ++ go attempt ran.session rest
+    | [Forge, ...rest] ->
+      let now = { ...session.now; here = session.now.here ++ [forged attempt] }
+      go attempt { ...session; now } rest
+    | [Way choice, ...rest] ->
+      match Service.happen way session choice with
+      | None -> [("cannot happen", attempt)] ++ go attempt session rest
+      | Some (next, _) -> go attempt next rest
+  go 0 (Service.start way) steps
+
+two : Way Int
+let two = Channel.bounded { capacity = 2; attempts = 3; duplicates = true }
+
+shown : List (String, Int)
+let shown =
+  [("a refusal comes twice", 0)]
+    ++ after two [
+      Ask,
+      Way (Create First Gone),
+      Way (Deliver First),
+      Look,
+      Ask,
+      Way (Repeat First),
+      Way (Deliver First),
+      Look,
+      Look,
+    ]
+    ++ [("an answer passes another", 0)]
+    ++ after two [
+      Ask,
+      Ask,
+      Way (Create First Held),
+      Way (Create First Gone),
+      Way (Deliver Second),
+      Look,
+      Way (Deliver First),
+      Look,
+    ]
+    ++ [("no room for a third answer", 0)]
+    ++ after two [
+      Ask,
+      Ask,
+      Ask,
+      Way (Create Third Held),
+      Way (Create First Gone),
+      Way (Create First Gone),
+      Way (Deliver First),
+      Way (Create First Gone),
+      Look,
+      Way (Create First Gone),
+      Ask,
+    ]
+    ++ [("two requests of one number", 0)]
+    ++ after two [Ask, Again, Free, Way (Create Second Held), Way (Deliver First), Look, Look]
+    ++ [("from a stranger", 0)]
+    ++ after two [Ask, Forge, Look, Look]
+    ++ [("in order, and one is lost", 0)]
+    ++ after
+      (Channel.make {
+        capacity = 2
+        attempts = 2
+        duplicates = false
+        in_order = true
+        losses = true
+      })
+      [
+        Ask,
+        Ask,
+        Way (Create First Held),
+        Way (Create First Gone),
+        Way (Deliver Second),
+        Way (Repeat First),
+        Way (Lose First),
+        Way (Deliver First),
+        Look,
+      ]
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

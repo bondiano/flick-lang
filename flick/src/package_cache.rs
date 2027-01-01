@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
-use flick_core::implicit_packages::STD;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::project::{
     self, CachedModule, Compilation, Fresh, Host, ModuleCache, PackageCache, Project,
     TargetOverride, store,
@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
-use crate::{builtins, fetch, saved, timings, toolchain};
+use crate::{builtins, fetch, saved, stdlib, timings, toolchain};
 pub(crate) use graphs::Objects;
 
 use graphs::Graphs;
@@ -204,7 +204,9 @@ impl Saved {
         f(&PackageCache {
             salt: &self.salt,
             identity: &|name, dir, checksum| {
-                let pinned = store.as_ref().is_some_and(|store| dir.starts_with(store));
+                // `FLICK_STD_PATH` may name a directory in the store too
+                let pinned = (store.as_ref()).is_some_and(|store| dir.starts_with(store))
+                    && !(is_official_package(name) && stdlib::overridden());
                 identity(name, dir, checksum.filter(|_| pinned), &read)
             },
             saved: &saved,
@@ -231,9 +233,10 @@ impl Saved {
 }
 
 /// A fetched package by the checksum `flick.lock` pins, which names its
-/// directory in the package store, where it never changes; `std`, which any of
-/// them may use, by the names and texts of the modules under its source
-/// directory `dir`. The modules of another package may change one by one.
+/// directory in the package store, where it never changes; an official one,
+/// which any of them may use, by the names and texts of the modules under its
+/// source directory `dir`. The modules of another package may change one by
+/// one.
 fn identity(
     name: &str,
     dir: &Path,
@@ -243,7 +246,7 @@ fn identity(
     if let Some(checksum) = checksum {
         return Some(checksum.to_owned());
     }
-    if name != STD {
+    if !is_official_package(name) {
         return None;
     }
     let mut files = Vec::new();

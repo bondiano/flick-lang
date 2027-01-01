@@ -3,7 +3,7 @@
 
 use flick_plugin::{Block, HoleKind, Piece, Span};
 
-use super::temporal::{Formula, Side, Way};
+use super::temporal::{Action, Formula, Side, Way};
 use super::{Clause, Limit, Phase, Reason, Refused, Spec, Step, Value};
 use crate::layout::Layout;
 
@@ -24,6 +24,12 @@ pub fn pieces(block: &Block, spec: &Spec) -> Vec<Piece> {
             Clause::Adapter(named) => {
                 layout.text("adapter ");
                 layout.text(block.text_of(*named));
+            }
+            Clause::Model { service, value } => {
+                layout.text("model ");
+                layout.text(block.text_of(*service));
+                layout.text(" =");
+                layout.after(*value, |layout| layout.bare(HoleKind::Expr, *value));
             }
             Clause::Scenario { name, steps } => {
                 layout.text("scenario");
@@ -66,12 +72,17 @@ pub fn pieces(block: &Block, spec: &Spec) -> Vec<Piece> {
                 } else {
                     "fairness weak "
                 });
-                match action.con {
-                    Some(con) => layout.text(block.text_of(con.span)),
-                    None => layout.bare(HoleKind::Pat, action.whole),
-                }
-                for argument in &action.arguments {
-                    layout.hole(HoleKind::Pat, *argument);
+                match action {
+                    Action::Of { whole, .. } => layout.text(block.text_of(*whole)),
+                    Action::Such(action) => {
+                        match action.con {
+                            Some(con) => layout.text(block.text_of(con.span)),
+                            None => layout.bare(HoleKind::Pat, action.whole),
+                        }
+                        for argument in &action.arguments {
+                            layout.hole(HoleKind::Pat, *argument);
+                        }
+                    }
                 }
             }
             Clause::Explore(limits) => {

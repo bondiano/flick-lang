@@ -67,7 +67,7 @@ impl Lower<'_> {
         let ExprKind::Global { module, name, .. } = &inner.kind else {
             return Ok(None);
         };
-        let Some(ItemKind::Foreign(value)) = self
+        let Some(ItemKind::Foreign(value)) = self.cx
             .sources
             .get(&Name::new(module, name))
             .map(|item| &item.kind)
@@ -164,7 +164,7 @@ impl Lower<'_> {
                 Ok((l0, this.expr(arg1, env, block)?))
             }
         };
-        let Some(item_kind) = self.sources.get(&Name::new(module, name)).map(|i| &i.kind) else {
+        let Some(item_kind) = self.cx.sources.get(&Name::new(module, name)).map(|i| &i.kind) else {
             return Ok(None);
         };
         // Canonical `Bytes.get` lowers directly to `BytesIntrinsic::At`

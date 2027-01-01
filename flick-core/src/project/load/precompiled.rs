@@ -30,6 +30,8 @@ use super::{Loaded, PackageCache, Root, Shared, Tree, Virtual, module_path};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "native-project")]
 use crate::iface::IFACE_VERSION;
+#[cfg(feature = "native-project")]
+use crate::implicit_packages::OFFICIAL_SOURCE_PACKAGES;
 use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key;
@@ -127,10 +129,15 @@ impl Precompiled {
         let plugins = plugin_parts(host, packages, project);
         let mut keys: HashMap<String, Option<String>> = HashMap::new();
         let mut out = Precompiled::default();
-        for &name in libraries.keys() {
-            if let Some(key) = key_of(name, &libraries, &config, &plugins, cache, &mut keys) {
-                let dir = libraries[name].0.to_path_buf();
-                out.packages.insert(name.to_owned(), (key, dir));
+        for (&name, (dir, library)) in &libraries {
+            // the modules of an official package in a directory of the user are
+            // kept one by one; its key is for the packages that depend on it
+            let edited = OFFICIAL_SOURCE_PACKAGES.contains(&name) && library.checksum.is_none();
+            if let Some(key) = key_of(name, &libraries, &config, &plugins, cache, &mut keys)
+                && !edited
+            {
+                out.packages
+                    .insert(name.to_owned(), (key, dir.to_path_buf()));
             }
         }
         for (package, (key, _)) in &out.packages {

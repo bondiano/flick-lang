@@ -86,6 +86,8 @@ pub(super) fn placed(term: Term, name: Option<&str>, at: Span) -> Term {
 
 pub(super) fn noun(kind: &ExprKind) -> &'static str {
     match kind {
+        // it takes the place in the source as a class does its functions
+        ExprKind::Dicts(function, _) if is_todo(&function.kind) => "a `todo`",
         ExprKind::Method { .. } | ExprKind::Dicts(..) | ExprKind::Abstract(..) => {
             "a function of a class"
         }
@@ -95,7 +97,10 @@ pub(super) fn noun(kind: &ExprKind) -> &'static str {
         }
         ExprKind::Var(_) => "a variable that changes",
         ExprKind::Unwrap(_) => "a `?` that leaves the function",
-        ExprKind::Storage(_) => "an operation on memory",
         _ => "a call with an effect",
     }
+}
+
+fn is_todo(kind: &ExprKind) -> bool {
+    matches!(kind, ExprKind::Global { module, name, .. } if module == "Flick.Debug" && name == "todo_at")
 }

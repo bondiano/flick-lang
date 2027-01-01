@@ -11,6 +11,8 @@ mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod extensions;
 #[cfg(feature = "vm")]
+mod file_numbers;
+#[cfg(feature = "vm")]
 mod gc;
 #[cfg(feature = "vm")]
 mod literal;

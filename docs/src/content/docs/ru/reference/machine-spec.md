@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "f2724005ac840384"
+source_hash: "8c42c15f8c98d9dc"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -195,7 +195,7 @@ Rules in App.Rules
 следующим, — действия, а `step` говорит, как действие меняет каждую часть:
 
 ```flick
-module App.Line exposing (Action(..), Note(..), line)
+module App.Line exposing (Action(..), Note(..), line, sealed)
 
 import App.Upload as Upload exposing (Completion(..), Phase(..))
 import Machine exposing (Decision(..), Refusal(..))
@@ -341,6 +341,600 @@ let taken issued packet =
 обработчика. Ошибка попадает в ветку, которая её принимает, как в программе.
 Проверка пишет `cannot check` на вызове операции `control` и там, где ошибка
 возникает только в одной ветви условия, а его значение неизвестно.
+
+### Модель сервиса
+
+Там ответ приносит само действие. Модель описывает, что сервис делает сам: что
+получает вызов, что после него остаётся и что может случиться позже. Это значение
+из `Machine.Service`, поэтому пакет может дать модель своего сервиса:
+
+```flick
+module App.Answers exposing (Answers, Choice(..), Kept, answers)
+
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply)
+
+/// The answers on their way to the client, and those that it can read.
+type alias Kept packet = { coming : List packet; here : List packet; copies : Int }
+
+/// What may happen by itself: the next answer arrives, or a copy of it does.
+type Choice = Arrive | Repeat
+
+type alias Answers packet note =
+  Model
+    (Kept packet)
+    {
+      receive : Kept packet -> Unit -> (Change (Kept packet) note, Reply (Errors none) packet)
+    }
+    Choice
+    note
+    { unread : Int }
+    {}
+
+/// So many copies come in all.
+answers : { copies : Int } -> Answers packet note
+let answers { copies } =
+  Model {
+    initial = { coming = []; here = []; copies }
+    operations = {
+      receive = fun kept () ->
+        match kept.here with
+        | [first, ...rest] -> Service.returns { ...kept; here = rest } first
+        | [] -> Service.waits kept
+    }
+    happen = fun kept choice ->
+      match (choice, kept.coming) with
+      | (Arrive, [first, ...rest]) ->
+        Some { state = { ...kept; coming = rest; here = kept.here ++ [first] }; notes = [] }
+      | (Repeat, [first, ..._]) when kept.copies > 0 ->
+        let state = { ...kept; here = kept.here ++ [first]; copies = kept.copies - 1 }
+        Some { state; notes = [] }
+      | _ -> None
+    observe = ({ unread = List.length _.here })
+    actions = {}
+  }
+```
+
+Вызов возвращает значение, завершается ошибкой операции или ждёт. Выбор, который
+сейчас невозможен, даёт `None`. Задайте каждому выбору предел, который хранится в
+состоянии, как `copies` здесь: без предела всегда найдётся следующее состояние, и
+перебор [закончится на своём ограничении](#инварианты).
+
+`Service.run` выполняет шаг клиента, а `Service.ask` отвечает на его вызовы
+операциями модели:
+
+```flick
+module App.Reading exposing (Note(..), read)
+
+import App.Answers exposing (Answers, Kept)
+import App.Client as Client exposing (Packet, Taken, Wire)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type Note = Sent Int | Stale Int
+
+/// One step of the client: it waits for an answer and looks whose it is.
+read : Answers Packet Note -> Int -> Session (Kept Packet) -> Ran (Kept Packet) Note Taken
+let read (Model { operations }) issued session =
+  Service.run session (fun calls ->
+    provide Wire ({ receive = Service.ask calls operations.receive }) { Client.admit issued }
+  )
+```
+
+Мир системы хранит сеанс, в начале это `Service.start model`:
+
+| Действие системы | Что делает `step` |
+| - | - |
+| `Read` | `read model world.issued world.wire`. Поле `session` ответа — следующий сеанс. `result` равен `None`, если клиент ждёт |
+| `Wire Choice` | `Service.happen model world.wire choice` или отказ, если там `None` |
+
+Значения `Choice` перебор находит сам и пробует их в каждом состоянии.
+В сценарии один из них выбирает `send Wire Answers.Repeat`.
+
+- Клиент может ждать посреди шага, когда на часть вызовов ответ уже получен.
+  Сеанс помнит состояние при каждом из них. Потом шаг начинается заново,
+  получает до этого места те же ответы, и ничто не происходит дважды. Два сеанса,
+  которые показывают в `observe` одно и то же, остаются двумя состояниями, если
+  дальше ведут себя по-разному.
+- Эти ответы принадлежат одному клиенту. Если к тому же сервису обращается второй,
+  пока первый ждёт, храните для каждого свой `before` при общем `now`:
+  `{ now = service.now; before = mine }`.
+- Для двух сервисов в одном шаге держите состояния обоих в одной записи.
+  `Service.operation_at` и `Service.choice_at` относят операцию и выбор одного
+  из них к его полю. У сервисов одного вида поля свои, поэтому один не отвечает
+  за другой.
+- Ошибка операции попадает в `try` вокруг `provide`. В отличие от
+  [слоя](../services/#слои-и-provide), `try` внутри клиента её не видит.
+- Один и тот же выбор даёт один и тот же результат на каждой цели, и в тесте, и
+  в проверке, а сам сервис не вызывается.
+- Вывод зависит от кода модели так же, как от кода системы, даже если модель из
+  пакета. С настоящим сервисом её ничто не сравнивает: за то, что он ведёт себя
+  так же, ручается автор модели.
+
+Вызов, на который никто не отвечает, даёт `cannot check`, как и условия, которым
+он нужен. Программа работает по-прежнему.
+
+### Канал
+
+`Machine.Channel` — модель, которая подходит большинству клиентов: запросы уходят,
+другая сторона отвечает, когда захочет, ответы обгоняют друг друга, а копия может
+прийти много позже. Каждое сообщение несёт в `Envelope`, от кого оно и о чём.
+Ответ сохраняет `operation`, `attempt` и `command` своего запроса, копия — тоже.
+
+```flick
+module App.Sender exposing (Action(..), Answer(..), Note(..), volatile)
+
+import App.Line exposing (sealed)
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Channel as Channel exposing (Channel, Choice, Envelope, Exhausted(..))
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Machine.System as System exposing (System)
+
+type Party = Client | Store
+
+type Work = Save
+
+type Answer = Refused | Stored
+
+service Wire =
+  send : Envelope Party Work Unit ->{; Exhausted} Unit
+  receive : Unit -> Envelope Party Work Answer
+
+type Did = Sent | NoNumber | Took Answer | Old Int
+
+/// The program sends an attempt.
+save : Int ->{Wire; Exhausted} Did
+let save attempt =
+  Wire.send {
+    sender = Client
+    recipient = Store
+    operation = Save
+    attempt
+    command = 0
+    body = ()
+  }
+  Sent
+
+/// The program waits for an answer and looks whose it is.
+admit : Int ->{Wire} Did
+let admit issued =
+  let answer = Wire.receive ()
+  if answer.attempt == issued then Took answer.body else Old answer.attempt
+
+type Action = Publish | Wire (Choice Answer)
+
+type Note = Stale Int
+
+type alias Way = Channel Party Work Unit Answer Note
+
+type alias Traffic = Channel.Traffic Party Work Unit Answer
+
+type alias World = { client : Upload.State; issued : Int; wire : Session Traffic }
+
+type alias View = { phase : Phase; issued : Int; recipient : { pending_count : Int } }
+
+/// A step of the program, whose calls the channel answers.
+ran : Way -> Session Traffic -> (Unit ->{Wire; Exhausted} Did) -> Ran Traffic Note Did
+let ran (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let wire = {
+      send = Service.ask calls operations.send
+      receive = Service.ask calls operations.receive
+    }
+    try provide Wire wire { program () } with
+    | Exhausted _ -> NoNumber
+  )
+
+/// What arrived goes to the client at once.
+arrived : Way -> World -> Decision World Note Unit
+let arrived way world =
+  let { session; result } = ran way world.wire (fun () -> admit world.issued)
+  let next = { ...world; wire = session }
+  match result with
+  | Some (Old attempt) -> Accepted next [Stale attempt]
+  | Some (Took answer) ->
+    let completion = if answer == Stored then CommitConfirmed else CommitRejected
+    match Upload.complete world.client completion with
+    | Accepted client _ -> Accepted { ...next; client } []
+    | Rejected _ -> Accepted next []
+  | _ -> Accepted world []
+
+step : Way -> World -> Action -> Decision World Note Unit
+let step way world action =
+  match action with
+  | Wire choice ->
+    match Service.happen way world.wire choice with
+    | Some (wire, _) -> arrived way { ...world; wire }
+    | None -> Rejected Unhandled
+  | Publish ->
+    let issued = world.issued + 1
+    let { session; result } = ran way world.wire (fun () -> save issued)
+    match (Upload.step world.client Upload.Publish, result) with
+    | (Accepted client _, Some Sent) -> Accepted { client; issued; wire = session } []
+    | _ -> Rejected Unhandled
+
+seen : Way -> World -> View
+let seen (Model { observe }) world = {
+  phase = (Upload.observe world.client).phase
+  issued = world.issued
+  recipient = { pending_count = List.length (observe world.wire.now).pending }
+}
+
+/// The system takes its models in one record, by the names of the services.
+volatile : { wire : Way } -> System World Action Note Unit View
+let volatile models =
+  System.make {
+    initial = { client = sealed; issued = 0; wire = Service.start models.wire }
+    step = step models.wire
+    observe = seen models.wire
+    done = fun world ->
+      match (Upload.observe world.client).phase with
+      | Published -> true
+      | Sealed -> world.issued == 3
+      | _ -> false
+  }
+```
+
+Система, которой нужны модели, — функция от одной записи. Её поля задают
+предложения `model` после `adapter`: `wire` для `Wire`:
+
+```flick
+module App.SenderRules exposing (SenderRules)
+
+import App.Sender as Sender exposing (Answer(..))
+import App.Upload as Upload
+import Machine.Channel as Channel exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec SenderRules for Upload {
+  adapter Sender.volatile
+  model Wire = Channel.bounded { capacity = 2; attempts = 3; duplicates = true }
+
+  scenario "a copy of the first refusal" {
+    start
+    send Publish
+    send Wire (Create First Refused)
+    send Wire (Deliver First)
+    send Publish
+    send Wire (Repeat First)
+    send Wire (Deliver First)
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+
+  temporal "an attempt ends" =
+    phase Publishing leads_to (phase Sealed or phase Published)
+
+  fairness weak Wire.create
+  fairness weak Wire.deliver
+}
+```
+
+| Выбор | Что происходит |
+| - | - |
+| `Create place reply` | другая сторона отвечает на один из открытых запросов |
+| `Deliver place` | ответ приходит, и его возвращает `receive` |
+| `Repeat place` | в путь уходит копия ответа |
+| `Lose place` | ответ теряется в пути |
+
+Место, от `First` до `Fourth`, считается от самого старого. Поэтому ответ обгоняет
+не больше трёх других. `Channel.bounded` ничего не теряет и доставляет в любом
+порядке. `Channel.make` принимает ещё `in_order` и `losses`.
+
+- `capacity` считает ответы, которые клиент ещё не прочитал. Пока места нет, другая
+  сторона держит запрос у себя и копии не приходят.
+- `send` завершается ошибкой `Exhausted`, если номер попытки больше `attempts`.
+  Номера не повторяются, когда новые кончились.
+- Ответ всегда приходит от того, кого спросили. Сообщений от посторонних в этой модели
+  нет.
+- Канал отдаёт старые ответы и копии как есть. Нужен ли ответ, решает клиент, и
+  именно это проверяет спецификация.
+- Что открыто у другой стороны, не зависит от мнения клиента. `observe` модели
+  показывает это в `pending`.
+- `fairness weak Wire.deliver` — обещание о выборах, которые модель так называет,
+  здесь это все `Deliver`. Модель перечисляет их в `actions`. Действие системы с
+  этими выборами носит имя сервиса: `Wire (Choice Answer)`. Доставка не означает,
+  что кто-то ответил: `Wire.create` — отдельное обещание.
+
+Пока модели нет, пишите `model Wire = todo`: проект работает, спецификация говорит
+`cannot check`, а программа запускается.
+
+Модель говорит, что может случиться, а не что делает настоящая сеть. Здесь
+`Publish` сразу передаёт запрос другой стороне: опоздавший или потерянный запрос —
+это ответ, который опоздал или не появился.
+
+### Время
+
+`Machine.Clock` — модель часов и таймеров, которые ставит клиент. Чтение времени
+то же, что у `Host.Clock`. Сервиса для таймеров в библиотеке нет, поэтому клиент
+объявляет свой, с нужными ему операциями:
+
+```flick
+module App.Timed exposing (Seen, Way, limit, timed, wake)
+
+import Host
+import Machine.Clock exposing (Clock, NoTimer(..), Time)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+/// A timer with the time at which it was read.
+type alias Seen = { number : Int; at : BigInt }
+
+/// The program waits a tenth of a second for an answer.
+limit : Unit ->{Host.Clock, Timer; NoTimer} Seen
+let limit () = { number = Timer.set 100; at = Host.Clock.monotonic_time_nanos () }
+
+/// The program looks which timer went off, and when that is.
+wake : Unit ->{Host.Clock, Timer} Seen
+let wake () = { number = Timer.fired (); at = Host.Clock.monotonic_time_nanos () }
+
+type alias Way = Clock String
+
+/// A step of the program, whose calls the clock answers.
+timed : Way -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} a) -> Ran Time String (Option a)
+let timed (Model { operations }) session program =
+  Service.run
+    session
+    (fun calls ->
+      let clock = {
+        current_time_millis = Service.ask calls operations.current_time_millis
+        current_time_nanos = Service.ask calls operations.current_time_nanos
+        monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+      }
+      let timer = {
+        set = Service.ask calls operations.set
+        cancel = Service.ask calls operations.cancel
+        fired = Service.ask calls operations.fired
+      }
+      try provide Host.Clock clock, Timer timer { Some (program ()) } with
+      | NoTimer -> None)
+```
+
+Система получает часы так же, как канал, и поле называется `clock`. Срабатывание
+таймера и то, что клиент это заметил, — два действия, здесь `Clock (Fire First)` и
+`Wake`: между ними может прийти ответ.
+
+```flick
+module App.TimedRules exposing (TimedRules)
+
+import App.TimedSender as Sender
+import App.Upload as Upload
+import Machine.Channel as Channel
+import Machine.Clock as Clock exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec TimedRules for Upload {
+  adapter Sender.timed
+  model Wire = Channel.bounded { capacity = 2; attempts = 2; duplicates = false }
+  model Host.Clock = Clock.virtual {
+    epoch = 0
+    moments = []
+    horizon = 1000
+    timers = 2
+    late = false
+  }
+
+  scenario "nobody answers" {
+    start
+    send Publish
+    send Clock Advance
+    send Clock (Fire First)
+    send Wake
+    expect phase Uncertain
+  }
+
+  temporal "it does not wait for ever" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+
+  fairness weak Host.Clock.advance
+  fairness weak Host.Clock.fire
+  fairness weak Wake
+}
+```
+
+| Настройка | Что она говорит |
+| - | - |
+| `epoch` | когда часы начинают идти, в секундах с 1970-01-01 UTC |
+| `moments` | где часы могут остановиться, в миллисекундах от начала; ещё они останавливаются, когда подошёл срок таймера |
+| `horizon` | дальше этого часы не идут |
+| `timers` | сколько таймеров можно поставить всего; потом `set` завершается ошибкой `NoTimer` |
+| `late` | могут ли часы идти дальше, когда срок таймера подошёл |
+
+- Пока клиент работает, время стоит. Чтение его не двигает, а `Advance` переводит
+  часы на следующий момент.
+- `Fire place` запускает таймер, срок которого подошёл; `First` — тот, чей срок
+  раньше. Из двух с одним сроком первым срабатывает любой. Так же с ответом и
+  сроком в один момент: проверка пробует оба порядка.
+- Номер таймера не повторяется. `cancel` даёт `false`, если таймер уже сработал, а
+  `fired` всё равно вернёт его номер. Клиент, который примет его за таймер следующей
+  попытки, сразу от неё откажется.
+- Истёкший срок не означает, что ничего не сохранено. Ответ ещё может прийти.
+- Время измеряется целыми миллисекундами, и каждое чтение точное. Другие
+  преобразования чисел, например `Float.to_string`, проверка не читает.
+- Обещаний три, и условия тоже три: время идёт, таймер с подошедшим сроком
+  срабатывает, клиент это замечает. Без любого из них клиент может ждать вечно.
+- Таймер со сроком после `horizon` не сработает никогда, а клиент, который читает
+  время, видит только моменты из `moments` и сроки таймеров. Вывод `verified` верен
+  только для таких прогонов.
+- Всё остальное тоже происходит только в эти моменты. Ответ, который приходит между
+  двумя сроками и ставит или отменяет таймер, проверяется, только если в `moments`
+  есть время между ними.
+
+При проверке ничего не спит и не читает часы компьютера. Моменты записаны в
+действиях, поэтому `flick spec replay` проходит те же самые.
+
+### Журнал
+
+Если программа завершится между шагом и его командами, команды пропадут. Журнал
+сначала сохраняет ход: вход, состояние после него и его команды. Записывается либо
+всё, либо ничего. `Machine.Journal` — модель такого хранилища. Сервиса для него в
+библиотеке нет, поэтому клиент объявляет свой с нужными операциями:
+
+```flick
+module App.Keeper exposing (Failure(..), Seen(..), Turn, Way, kept, look, save)
+
+import App.Upload as Upload
+import Machine.Journal as Journal exposing (
+  Intent,
+  Journal,
+  Kept,
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type alias Turn = Journal.Turn Upload.Event Upload.State Upload.Command
+
+service Store =
+  load : Unit -> Journal.Loaded Upload.State
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Upload.Command)
+  sent : (Int, Int) -> Unit
+
+type Seen =
+  | StoredAt Int
+  /// Другой ход успел раньше. Программа снова читает состояние.
+  | Reload
+
+/// Программа сохраняет ход и до этого не выполняет ни одной его команды.
+save : Turn ->{Store; Unwritten, Unacknowledged} Seen
+let save turn =
+  match Store.commit turn with
+  | Stored -> StoredAt (turn.revision + 1)
+  | Conflict -> Reload
+
+/// Ответ не пришёл. Программа ищет ход, а не выполняет его заново.
+look : Turn ->{Store} Option Int
+let look turn = Store.find turn.id
+
+type alias Way = Journal Upload.Event Upload.State Upload.Command String
+
+type alias Disk = Kept Upload.Event Upload.State Upload.Command
+
+type Failure = NotStored | NoAnswer
+
+/// Шаг программы, на вызовы которого отвечает журнал.
+kept :
+  Way ->
+  Session Disk ->
+  (Unit ->{Store; Unwritten, Unacknowledged} a) ->
+  Ran Disk String (Result Failure a)
+let kept (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+    }
+    try provide Store store { Ok (program ()) } with
+    | Unwritten -> Err NotStored
+    | Unacknowledged -> Err NoAnswer
+  )
+```
+
+Имена `received`, `stored` и `unsent` берутся из вида, который отдаёт этот клиент.
+Команду узнают по её ходу и по месту в нём:
+
+```flick
+module App.KeptRules exposing (KeptRules)
+
+import App.KeptSender as Sender exposing (Note(..))
+import App.Upload as Upload exposing (Command(..))
+import List
+import Machine.Journal as Journal exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec KeptRules for Upload {
+  adapter Sender.durable
+  model Store = Journal.atomic { turns = 2; crashes = 1; rivals = 1; failures = true }
+
+  scenario "клиент завершился до отправки" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Crash
+    send Load
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+  }
+
+  invariant "до записи ничего не отправлено" on state =
+    List.all (fun (turn, _) -> List.any (== turn) state.stored) state.received
+
+  invariant "ни одна команда не потеряна" on state =
+    not (List.any (== 1) state.stored)
+      || List.all
+        (fun name -> List.any (== name) (state.unsent ++ state.received))
+        [(1, 0), (1, 1)]
+}
+```
+
+| Настройка | Что она задаёт |
+| - | - |
+| `turns` | сколько всего ходов клиента сохраняется; затем `commit` завершается ошибкой `Unwritten` |
+| `crashes` | сколько раз клиент может завершиться |
+| `rivals` | сколько может прийти чужих ходов; они меняют ревизию, но никогда не меняют состояние, поэтому проверка не найдёт, что клиент сделает с неожиданным для него состоянием |
+| `failures` | может ли хранилище не записать ход, например если его нельзя закодировать |
+
+| Выбор | Что происходит |
+| - | - |
+| `Decide place` | хранилище принимает ход целиком или сообщает, что другой успел раньше; `First` — ход, переданный первым |
+| `Refuse place` | хранилище не может записать ход: `commit` завершается ошибкой `Unwritten`, а сохранённое не меняется |
+| `Answer` | клиент получает ответ |
+| `Lose` | ответа не будет: `commit` завершается ошибкой `Unacknowledged` |
+| `Crash` | клиент завершается; система забывает всё, что было у него в памяти, и вызывает `Service.restarted` |
+| `Overtake` | раньше сохранён чужой ход |
+
+- `commit` передаёт ход и ждёт. С момента `Decide` ход переживёт что угодно, а
+  `Answer` приходит позже. Клиент может завершиться до первого, между ними и после
+  обоих.
+- Состояние, ревизия, `id` каждого сохранённого хода и команды переживают клиента.
+  Переданные ходы тоже: хранилище может принять такой ход позже, в том числе после
+  `Unacknowledged` и после завершения клиента. Пропадает только ожидание ответа.
+- Ход считается другим, если в нём отличается хоть что-то. Если клиент даст новому ходу
+  `id` уже переданного, хранилище может принять старый, и клиент получит `Stored` за
+  ход, который не сохранён.
+- После `Unacknowledged` исход неизвестен. `find` вернёт ревизию, если ход уже
+  сохранён, а `None` не означает, что он не сохранится никогда. Ход с тем же `id`
+  второй раз не записывается: хранилище отвечает `Stored`.
+- При `Conflict` и `Unwritten` состояние, ревизия и команды остаются прежними.
+  Клиент продолжает с состояния до своего шага. Сохранённый ход отклонён не будет, а
+  переданный дважды — может: на второй раз придёт `Unwritten`, а первый сохранится
+  позже.
+- `pending` возвращает неподтверждённые команды, `sent` отмечает команду, а
+  `confirmed` убирает её. Однократная запись хода не означает, что его команды дойдут
+  один раз: клиент, который завершился между `Send` и `sent`, отправит команду снова,
+  и получатель узнает её по имени.
+- Одна модель — журнал одного автомата. Кодирования и диска в проверке нет.
+
+Что даёт один и тот же вход в памяти и с журналом:
+
+| Действие | В памяти | С журналом |
+| - | - | - |
+| `Publish` | `Publishing`; выполняются `Audit` и `Commit` | `Sealed`; ход передан хранилищу |
+| `Store (Decide First)` | | сохранены ход и обе команды |
+| `Store Answer` | | `Publishing` |
+| `Send`, дважды | | выполняется `Audit`, затем `Commit` |
+
+Оба клиента совпадают там, где сохранённых и ещё не отправленных команд нет: либо
+ничего не сохранено и ничего не выполнено, либо обе команды выполнены по порядку. В
+промежутке журнал показывает то, что скрывает единый шаг в памяти: клиент уже в
+`Publishing`, а его команды не выполнены. Сбой в этот момент возможен на самом деле,
+поэтому `verified` для клиента в памяти не относится к клиенту с журналом. Ему нужен
+свой `spec`.
 
 ## Что должно случиться в конце концов
 

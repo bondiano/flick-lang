@@ -28,6 +28,12 @@ const CLAUSES: &[Word] = &[
         "The system that the machine is checked in, a `Machine.System`: the machine, those it talks to and what is between them.",
     ),
     (
+        "model",
+        "model Service = value",
+        "model ${1:Wire} = ${0:Channel.bounded}",
+        "What answers the calls of a service while the spec is checked, a `Machine.Service.Model`. The system in `adapter` takes a record with it, by the name of the service: `{ wire = … }`.",
+    ),
+    (
         "scenario",
         "scenario \"name\" { start … }",
         "scenario \"${1:name}\" {\n  start\n  $0\n}",
@@ -49,7 +55,7 @@ const CLAUSES: &[Word] = &[
         "fairness",
         "fairness weak Action",
         "fairness weak ${0:Action}",
-        "An action that no run puts off for ever. `Send _` is any `Send`, and `Send 1` is this one.",
+        "An action that no run puts off for ever. `Send _` is any `Send`, `Send 1` is this one, and `Wire.deliver` is what the model of `Wire` calls so.",
     ),
     (
         "explore",

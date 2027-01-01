@@ -18,6 +18,8 @@ use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus::{self, LowerError};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::parallel::parallel;
 use crate::project::{Compilation, Compiled};
 use crate::sort::filled;
 use crate::types::{self, NativeOverrideEnv};
@@ -78,16 +80,7 @@ pub fn lower_compilation(
     release: bool,
 ) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
-    let explicit_ir: Vec<Module> = modules
-        .iter()
-        .map(|module| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if release {
-                return build::optimized(modules, module, false);
-            }
-            (*module.ir).clone()
-        })
-        .collect();
+    let explicit_ir = explicit_modules(modules, release);
     let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
     let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
@@ -148,16 +141,7 @@ pub fn lower_compilation_for_vm_run(
     include_all_module_globals: bool,
 ) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
-    let explicit_ir: Vec<Module> = modules
-        .iter()
-        .map(|module| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if release {
-                return build::optimized(modules, module, false);
-            }
-            (*module.ir).clone()
-        })
-        .collect();
+    let explicit_ir = explicit_modules(modules, release);
     let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
     let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
@@ -257,7 +241,7 @@ fn specialized<'a>(ir: Vec<Cow<'a, Module>>, roots: &[&MemoryName]) -> Vec<Cow<'
 }
 
 fn collect_extra_globals(
-    explicit_ir: &[Module],
+    explicit_ir: &[Cow<Module>],
     entries: &[MemoryName],
     root: Option<&MemoryName>,
 ) -> Vec<MemoryName> {
@@ -290,7 +274,7 @@ pub fn lower_compilation_against_externals(
     allow_stdlib_bridge: bool,
 ) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
-    let explicit_ir: Vec<Module> = modules.iter().map(|m| (*m.ir).clone()).collect();
+    let explicit_ir = explicit_modules(modules, false);
     let extra_seeds: Vec<&str> = external_globals.iter().map(|g| g.module.as_str()).collect();
     let reachable = reachable_builtins(&explicit_ir, modules, extra_declarations, &extra_seeds);
     let mut resolved = declarations_from(modules, &reachable)?;
@@ -431,6 +415,19 @@ fn vm_native_env() -> NativeOverrideEnv {
     env
 }
 
+/// The code of `modules`, which a release build optimizes first.
+fn explicit_modules(modules: &[Compiled], release: bool) -> Vec<Cow<'_, Module>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if release {
+        let all: Vec<usize> = (0..modules.len()).collect();
+        return parallel(&all, |i| {
+            Cow::Owned(build::optimized(modules, &modules[i], false))
+        });
+    }
+    let _ = release;
+    modules.iter().map(|m| Cow::Borrowed(&*m.ir)).collect()
+}
+
 /// The directory each module's file is in, by module name.
 fn module_dirs(modules: &[Compiled]) -> BTreeMap<String, String> {
     filled(modules.iter().filter_map(|m| {
@@ -440,7 +437,7 @@ fn module_dirs(modules: &[Compiled]) -> BTreeMap<String, String> {
 }
 
 fn combined_modules_from<'a>(
-    explicit: &'a [Module],
+    explicit: &'a [Cow<'a, Module>],
     reachable: &[&'static LoweredBuiltin],
     env: Option<&NativeOverrideEnv>,
 ) -> Vec<Cow<'a, Module>> {
@@ -454,7 +451,9 @@ fn combined_modules_from<'a>(
             .iter()
             .any(|i| matches!(i.kind, ItemKind::Instance { .. }))
     });
-    let mut resolved: Vec<Cow<'a, Module>> = explicit.iter().map(Cow::Borrowed).collect();
+    let mut resolved: Vec<Cow<'a, Module>> = (explicit.iter())
+        .map(|module| Cow::Borrowed(&**module))
+        .collect();
     for builtin in reachable {
         let selected = if env.is_some() && !builtin.alternatives.is_empty() {
             Cow::Owned(builtin.module_for(env))
@@ -472,11 +471,7 @@ fn combined_modules_from<'a>(
 
 #[cfg(test)]
 pub(crate) fn reachable_builtin_names_for_compilation(compilation: &Compilation) -> Vec<String> {
-    let explicit_ir: Vec<Module> = compilation
-        .modules
-        .iter()
-        .map(|m| (*m.ir).clone())
-        .collect();
+    let explicit_ir = explicit_modules(&compilation.modules, false);
     reachable_builtins(&explicit_ir, &compilation.modules, &[], &[])
         .into_iter()
         .map(|b| b.module.name.clone())

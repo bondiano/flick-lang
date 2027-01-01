@@ -1,0 +1,17 @@
+module App.Client exposing (Packet(..), Taken(..), Wire, admit)
+
+import App.Upload as Upload exposing (Completion(..))
+
+/// An answer with the attempt that it is of.
+type Packet = Packet Int Completion
+
+type Taken = Old Int | Fresh Completion
+
+service Wire =
+  receive : Unit -> Packet
+
+/// The client of the program: it waits for an answer and looks whose it is.
+admit : Int ->{Wire} Taken
+let admit issued =
+  let (Packet attempt completion) = Wire.receive ()
+  if attempt == issued then Fresh completion else Old attempt
