@@ -1,6 +1,6 @@
-//! Checking the loaded modules: each after the modules it imports, those
-//! of one level of the import graph in parallel, reusing what a
-//! [`ModuleCache`] kept of earlier runs.
+//! Checking the loaded modules: each once those it imports are done, as many
+//! at once as there are cores, reusing what a [`ModuleCache`] kept of earlier
+//! runs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -22,9 +22,8 @@ use crate::query::{Engine, Reads, Stopped};
 use crate::resolve::Interface;
 
 impl Loader<'_> {
-    /// Checks every module after the modules it imports, those of one level
-    /// of the import graph in parallel; an import that closes a cycle sees
-    /// no interface. With a cache, only the modules whose reads are others
+    /// Checks every module after the modules it imports; an import that closes
+    /// a cycle sees no interface. With a cache, only the modules whose reads are others
     /// than in an earlier run.
     pub(in crate::project::load) fn resolve_all(
         &mut self,
