@@ -455,3 +455,37 @@ fn fixed_width_literals_validate_without_explicit_lang_table() {
         );
     }
 }
+
+/// A backend writes the name of a local and the digits of an integer as they are.
+#[test]
+fn what_a_backend_prints_has_no_code_in_it() {
+    let files = BTreeSet::from([FileId::new(0)]);
+    let problems = |body| validate(&program(body), &|_| false, &files);
+    let unit = || at(ExprKind::Lit(Lit::Unit));
+    let block = |pat, value| {
+        let stmts = vec![Stmt::let_bind(pat, value)];
+        at(ExprKind::Block(stmts, Box::new(unit())))
+    };
+    let digits = |text: &str| Lit::BigInt(text.into());
+    assert!(problems(block(Pat::Bind("seen$1".into()), unit())).is_empty());
+    assert!(problems(at(ExprKind::Lit(digits("-0x10")))).is_empty());
+
+    let code = "x = (console.log(1), 1), y";
+    assert_eq!(
+        problems(block(Pat::Bind(code.into()), unit())),
+        [format!("`App.Main` binds `{code}`, which is no name")]
+    );
+    let number = ["`App.Main` has the integer `1n, 2`, which is no number"];
+    let integer = digits("1n, 2");
+    assert_eq!(problems(at(ExprKind::Lit(integer.clone()))), number);
+    let value = at(ExprKind::Lit(digits("1")));
+    assert_eq!(problems(block(Pat::Lit(integer), value)), number);
+    let constant = at(ExprKind::Lambda {
+        params: Vec::new(),
+        body: Box::new(unit()),
+    });
+    assert_eq!(
+        problems(constant),
+        ["`App.Main` has a function that takes no argument"]
+    );
+}
