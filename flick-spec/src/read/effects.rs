@@ -129,6 +129,7 @@ impl<'a> Reader<'a> {
                 Ok(test) => self.guarded(test, arm.guard.as_ref(), &env, at),
                 Err(condition) => condition,
             };
+            let test = self.settled(test);
             match test.as_bool() {
                 Some(true) => return Some(self.expr(&arm.body, &env)),
                 Some(false) => {}

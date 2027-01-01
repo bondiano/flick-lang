@@ -10,45 +10,117 @@ use serde_json::{Value, json};
 /// The expression for a term. `state` stands for what a condition is given.
 /// An error names what TLA+ cannot say, or TLC cannot compute.
 pub fn expression(term: &Term, state: &str) -> Result<String, String> {
-    let all = |terms: &[Term]| -> Result<Vec<String>, String> {
-        terms.iter().map(|term| expression(term, state)).collect()
-    };
-    let of = |term: &Term| expression(term, state);
-    Ok(match term {
-        Term::Given(Given::State) => state.to_owned(),
-        Term::Lit(lit) => literal(lit)?,
-        Term::Con(con, fields) => {
-            let mut parts = vec![text(&con.name)?];
-            parts.extend(all(fields)?);
-            format!("<<{}>>", parts.join(", "))
+    let stops = None;
+    Words { state, stops }.of(term)
+}
+
+/// The expression for what a program computes, which ends the run of TLC where
+/// it comes to something without one. Gives the reasons for that too.
+pub fn computed(term: &Term, state: &str) -> (String, Vec<String>) {
+    let stops = Some(Vec::new());
+    let mut words = Words { state, stops };
+    let text = words.of(term).unwrap_or_else(|why| stop(&why));
+    (text, words.stops.unwrap_or_default())
+}
+
+/// An expression whose value TLC asks for in vain: it tells why, and ends.
+fn stop(why: &str) -> String {
+    let plain = |c: char| if c.is_ascii_graphic() { c } else { ' ' };
+    let why: String = why.chars().map(plain).collect();
+    let why = why.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("Assert(FALSE, \"{why}\")")
+}
+
+struct Words<'s> {
+    /// What the state is called.
+    state: &'s str,
+    /// What had no expression. None where nothing may be without one.
+    stops: Option<Vec<String>>,
+}
+
+impl Words<'_> {
+    fn of(&mut self, term: &Term) -> Result<String, String> {
+        match (self.say(term), &mut self.stops) {
+            (Err(why), Some(stops)) => {
+                let text = stop(&why);
+                if !stops.contains(&why) {
+                    stops.push(why);
+                }
+                Ok(text)
+            }
+            (text, _) => text,
         }
-        Term::Tuple(items) | Term::List(items) => format!("<<{}>>", all(items)?.join(", ")),
-        Term::Record(fields) if fields.is_empty() => "<<>>".to_owned(),
-        Term::Record(fields) => {
-            let fields = fields.iter().map(|(label, value)| {
-                Ok::<_, String>(format!("{} |-> {}", named(label)?, of(value)?))
+    }
+
+    fn all(&mut self, terms: &[Term]) -> Result<Vec<String>, String> {
+        terms.iter().map(|term| self.of(term)).collect()
+    }
+
+    fn say(&mut self, term: &Term) -> Result<String, String> {
+        if let Some((list, most)) = term.most() {
+            let list = self.of(list)?;
+            return Ok(match most {
+                0 => format!("({list} = <<>>)"),
+                most => format!("(Len({list}) <= {most})"),
             });
-            let fields: Vec<String> = fields.collect::<Result<_, _>>()?;
-            format!("[{}]", fields.join(", "))
         }
-        Term::Field(value, label) => format!("{}.{}", of(value)?, named(label)?),
-        Term::Item(value, index) => format!("{}[{}]", of(value)?, index + 1),
-        Term::Part(value, _, index) => format!("{}[{}]", of(value)?, index + 2),
-        Term::Is(value, con) => format!("({}[1] = {})", of(value)?, text(&con.name)?),
-        Term::Not(value) => format!("~{}", of(value)?),
-        Term::Neg(Num::BigInt, value) => format!("(-{})", of(value)?),
-        Term::If(test, yes, no) => {
-            format!("(IF {} THEN {} ELSE {})", of(test)?, of(yes)?, of(no)?)
-        }
-        Term::Binary(op, left, right) => {
-            let op = operator(*op).ok_or_else(|| format!("`{}`", op.symbol()))?;
-            format!("({} {op} {})", of(left)?, of(right)?)
-        }
-        Term::Unsupported(why) => return Err(why.what.clone()),
-        Term::Given(Given::Input) | Term::Neg(..) | Term::Function(_) => {
-            return Err(format!("`{term}`"));
-        }
-    })
+        Ok(match term {
+            Term::Given(Given::State) => self.state.to_owned(),
+            Term::Lit(lit) => literal(lit)?,
+            Term::Con(con, fields) => {
+                let mut parts = vec![text(&con.name)?];
+                parts.extend(self.all(fields)?);
+                format!("<<{}>>", parts.join(", "))
+            }
+            Term::Tuple(items) | Term::List(items) => {
+                format!("<<{}>>", self.all(items)?.join(", "))
+            }
+            Term::Record(fields) if fields.is_empty() => "<<>>".to_owned(),
+            Term::Record(fields) => {
+                let fields = fields.iter().map(|(label, value)| {
+                    Ok::<_, String>(format!("{} |-> {}", named(label)?, self.of(value)?))
+                });
+                let fields: Vec<String> = fields.collect::<Result<_, _>>()?;
+                format!("[{}]", fields.join(", "))
+            }
+            Term::Field(value, label) => format!("{}.{}", self.of(value)?, named(label)?),
+            Term::Item(value, index) => format!("{}[{}]", self.of(value)?, index + 1),
+            Term::Rest(value, n) => {
+                let list = self.of(value)?;
+                format!("SubSeq({list}, {}, Len({list}))", n + 1)
+            }
+            Term::Length(_, value) => format!("Len({})", self.of(value)?),
+            Term::Part(value, _, index) => format!("{}[{}]", self.of(value)?, index + 2),
+            Term::Is(value, con) => format!("({}[1] = {})", self.of(value)?, text(&con.name)?),
+            Term::Not(value) => format!("~{}", self.of(value)?),
+            Term::Neg(Num::BigInt, value) => format!("(-{})", self.of(value)?),
+            Term::Neg(Num::Int, value) if self.stops.is_some() => {
+                format!("Minus(0, {})", self.of(value)?)
+            }
+            Term::If(test, yes, no) => {
+                let [test, yes, no] = [self.of(test)?, self.of(yes)?, self.of(no)?];
+                format!("(IF {test} THEN {yes} ELSE {no})")
+            }
+            Term::Binary(BinOp::Arith(op @ (Arith::Add | Arith::Sub), Num::Int), left, right)
+                if self.stops.is_some() =>
+            {
+                let op = if *op == Arith::Add { "Plus" } else { "Minus" };
+                format!("{op}({}, {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Binary(op, left, right) => {
+                let op = match op {
+                    // TLC stops at a product beyond 32 bits
+                    BinOp::Arith(Arith::Mul, Num::Int) if self.stops.is_some() => "*",
+                    op => operator(*op).ok_or_else(|| format!("`{}`", op.symbol()))?,
+                };
+                format!("({} {op} {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Unsupported(why) => return Err(why.what.clone()),
+            Term::Given(Given::Input) | Term::Neg(..) | Term::Function(_) => {
+                return Err(format!("`{term}`"));
+            }
+        })
+    }
 }
 
 /// A value as TLC writes it in JSON. None for one that a module cannot have.

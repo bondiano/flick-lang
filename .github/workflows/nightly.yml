@@ -139,7 +139,9 @@ jobs:
       - run: |
           curl -fsSLo "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           sha256sum "$RUNNER_TEMP/tla2tools.jar" | tee -a "$GITHUB_STEP_SUMMARY"
-          FLICK_TLC="$RUNNER_TEMP/tla2tools.jar" cargo test -p flick --test cli spec_tlc -- --ignored
+          export FLICK_TLC="$RUNNER_TEMP/tla2tools.jar"
+          cargo test -p flick --test cli spec_tlc -- --ignored
+          cargo test -p flick-core --test compiler ruled -- --ignored
 
   # What the run found, in one place: the summary says which of the jobs
   # failed, so the nightly is readable without opening each one, and a failed

@@ -75,19 +75,26 @@ impl Report<'_> {
         (self.specs.iter()).try_for_each(|spec| clear(out, &module_name(spec.value.named())))
     }
 
-    /// Writes the files into `out`. Whether every spec has its module; an error
-    /// is of the files.
-    pub fn export(&self, out: &Path) -> Result<bool, String> {
+    /// Writes the files into `out`, with the rules in place of the states when
+    /// the module is a `symbolic` one. Whether every spec has its module; an
+    /// error is of the files.
+    pub fn export(&self, out: &Path, symbolic: bool) -> Result<bool, String> {
         self.ready(out)?;
         let mut reader = self.code.reader();
         let mut good = true;
         for of in &self.specs {
             println!("{}", title(of));
             let exported = self.read(&mut reader, of).and_then(|known| {
-                let (system, exported) = known.exported(&mut reader, self.sources)?;
-                Ok((known.spec, system, exported))
+                let (system, exported, found) = if symbolic {
+                    let (system, exported) = known.exported_rules(&mut reader, self.sources)?;
+                    (system, exported, None)
+                } else {
+                    let (system, exported, found) = known.exported(&mut reader, self.sources)?;
+                    (system, exported, Some(found))
+                };
+                Ok((known.spec, system, exported, found))
             });
-            let (spec, system, exported) = match exported {
+            let (spec, system, exported, found) = match exported {
                 Ok(exported) => exported,
                 Err(why) => {
                     println!("  no module: {}", self.say(&why, &Place::default()));
@@ -98,12 +105,21 @@ impl Report<'_> {
             let map = &exported.map;
             write(out, &system, &exported)?;
             println!("  {}", out.join(format!("{}.tla", map.module)).display());
-            extent(&exported.found, &spec);
+            if let Some(found) = found {
+                extent(&found, &spec);
+            }
             for input in &map.untried {
                 println!("  `{input}` was never given");
             }
             for left in &map.left {
                 println!("  `{}` is not in it: {}", left.property, left.why);
+            }
+            for stops in &map.stops {
+                let of = match stops.input {
+                    Some(n) => format!("`{}`", map.inputs[n - 1].1),
+                    None => "what a state shows".to_owned(),
+                };
+                println!("  TLC may end at {of}: {}", stops.whys.join(", "));
             }
         }
         Ok(good)

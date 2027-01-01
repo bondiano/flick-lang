@@ -87,6 +87,23 @@ impl<'m> Explored<'m> {
         }
     }
 
+    /// What the model makes of an input in a state that is not known: an
+    /// `Accepted` with the next state and the commands, or a `Rejected`.
+    pub fn rule_for(self, reader: &mut Reader<'_>, channel: Channel, input: &Term) -> Term {
+        match self {
+            Explored::Machine(machine) => machine.rule_for(channel, input),
+            Explored::System(system) => opened(reader, |reader| system.rule_for(reader, input)),
+        }
+    }
+
+    /// What is shown of a state that is not known.
+    pub fn shown(self, reader: &mut Reader<'_>) -> Term {
+        match self {
+            Explored::Machine(machine) => machine.observe.clone(),
+            Explored::System(system) => opened(reader, |reader| system.shown(reader)),
+        }
+    }
+
     /// The name of the rule that decides an input: `Writing+Append` of a
     /// machine, and of a system the action.
     pub fn transition(self, channel: Channel, shown: &Term, input: &Term) -> Option<String> {
@@ -99,4 +116,39 @@ impl<'m> Explored<'m> {
             (Explored::System(_), _) => None,
         }
     }
+}
+
+/// How many items a list may have that the code of a model takes apart, when
+/// its length is not known: the first number for which the code is not too
+/// much. What is made of a longer list is unknown code.
+const LONGEST: [usize; 3] = [8, 4, 3];
+
+/// What `read` gives of values that are not known, their lists among them: the
+/// shortest way to say it, and a longer one only where that misses something.
+pub fn opened(reader: &mut Reader<'_>, mut read: impl FnMut(&mut Reader<'_>) -> Term) -> Term {
+    let mut ways = [false, true]
+        .into_iter()
+        .flat_map(|parts| LONGEST.map(|longest| (longest, parts)))
+        .map(|(longest, parts)| {
+            (reader.longest, reader.parts) = (Some(longest), parts);
+            read(reader)
+        });
+    let first = ways.next().expect("a way");
+    let found = if misses(&first) {
+        ways.find(|term| !misses(term)).unwrap_or(first)
+    } else {
+        first
+    };
+    (reader.longest, reader.parts) = (None, false);
+    found
+}
+
+/// Whether the term has unknown code for a reason other than a long list.
+fn misses(term: &Term) -> bool {
+    let mut misses = false;
+    let _ = term.clone().rebuilt(&mut |term| {
+        misses |= matches!(term, Term::Unsupported(why) if !why.is_length());
+        None
+    });
+    misses
 }

@@ -41,7 +41,7 @@ fn found(rules: &str, runs: &[(&str, usize)]) -> Vec<Result<Finding, String>> {
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
     let known = KnownSpec::new(&machines, &mut reader, &specs[0]).expect("a spec");
-    let (_, exported) = known.exported(&mut reader, &sources).expect("a module");
+    let (_, exported, _) = known.exported(&mut reader, &sources).expect("a module");
     let (map, spec) = (&exported.map, &known.spec);
     let model = Explored::of(known.machine, spec);
     let judge = |&(run, property): &(&str, usize)| {

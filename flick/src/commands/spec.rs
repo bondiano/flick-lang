@@ -74,7 +74,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
                 report.verify(policy, tlc.as_ref())
             })
         }),
-        SpecCommand::Export(options) => report.export(&options.out),
+        SpecCommand::Export(options) => report.export(&options.out, options.symbolic),
         SpecCommand::Trace(options) => report.trace(&options.file, options.json),
         SpecCommand::Replay { file, needs } => {
             Policy::read(needs).and_then(|policy| Ok(report.replay(&evidence::read(file)?, policy)))

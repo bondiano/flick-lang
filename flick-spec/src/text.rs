@@ -31,6 +31,8 @@ impl fmt::Display for Term {
             }
             Term::Field(value, label) => write!(f, "{}.{label}", Atom(value)),
             Term::Item(value, index) => write!(f, "{}.{index}", Atom(value)),
+            Term::Rest(value, n) => write!(f, "{}[{n}..]", Atom(value)),
+            Term::Length(_, value) => write!(f, "{}.length", Atom(value)),
             // a value and the record it holds read the same
             Term::Part(value, con, index) if con.name.contains('$') => match index {
                 0 => write!(f, "{}.phase", Atom(value)),

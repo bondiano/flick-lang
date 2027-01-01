@@ -7,7 +7,7 @@ use flick_ir::{Span, TypeDecl, TypeRef};
 use crate::decide::{Decision, known};
 use crate::machine::reached;
 use crate::read::Reader;
-use crate::term::{Place, Term, Unsupported};
+use crate::term::{Given, Place, Term, Unsupported};
 
 pub struct System {
     pub state: TypeRef,
@@ -54,6 +54,12 @@ impl System {
         })
     }
 
+    /// What the system makes of an action in a state that is not known.
+    pub fn rule_for(&self, reader: &mut Reader<'_>, action: &Term) -> Term {
+        let given = vec![Term::Given(Given::State), action.clone()];
+        reader.value(&self.step, given, self.at)
+    }
+
     /// What the system shows of a state.
     pub fn show(&self, reader: &mut Reader<'_>, state: &Term) -> Result<Term, Unsupported> {
         known(
@@ -90,6 +96,11 @@ impl System {
             what: "a step that is no decision".into(),
             at: Place(Some(self.at)),
         })
+    }
+
+    /// What the system shows of a state that is not known.
+    pub fn shown(&self, reader: &mut Reader<'_>) -> Term {
+        reader.value(&self.observe, vec![Term::Given(Given::State)], self.at)
     }
 
     /// Whether nothing more has to happen in a state, as a term.

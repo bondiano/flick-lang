@@ -1029,7 +1029,7 @@ the machine has added past the largest `Int`.
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
 | `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so and is enough to pass |
-| `flick spec export [names] --out <dir>` | writes each spec as [a module of TLA+](#checking-a-spec-with-tlc) |
+| `flick spec export [names] --out <dir>` | writes each spec as [a module of TLA+](#checking-a-spec-with-tlc), with `--symbolic` one of [rules](#rules-in-place-of-states) |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -1205,6 +1205,43 @@ spec of a module, or its name and what is `unsupported`. The digest changes with
 machine, the client, the models and the conditions, and stays when the source is
 only laid out anew. JSON Schemas describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
 [the description](https://flick-lang.dev/schemas/system-v1.json).
+
+### Rules in place of states
+
+With `--symbolic` a module has the rules of the program instead of its states, and
+TLC finds the states itself. Flick searches nothing for it:
+
+```sh
+flick spec export UploadSafety --symbolic --out tla
+```
+
+| | The states, by default | The rules, `--symbolic` |
+| - | - | - |
+| Who finds the states | Flick | TLC |
+| A mistake that TLC finds | in how the conditions and `fairness` are checked | also in how Flick takes one step after another |
+| The size depends on | how many states and steps there are | the code of the machine, the models and the number of inputs |
+| Ends at | `max_states` and 100,000 steps | the memory and the time that TLC gets |
+| Code without a formula | Flick computes it | TLC stops there, and `stops` in the map says why |
+| A condition without a formula | its states are listed | is under `left` |
+
+The code of the machine is read once for both, so neither module shows a mistake
+in that. Use the states when the graph is small, or when `stops` or `left` name
+what you need. Use the rules when the graph is too large for a module, or to have
+the search itself checked.
+
+- `Decide_3(s)` is what the machine makes of the input 3 in the state `s`:
+  `Accepted` with the next state and the commands, or `Rejected` with the reason.
+- An `Int` wraps around beyond 32 bits, as in the program. At a product beyond
+  them TLC stops with an error.
+- There is no formula for division and remainder, the sized types such as `UInt8`, a
+  `Float`, joined texts and their order, a letter outside ASCII, and a list of more
+  than 8 items, or of 4 or 3 where the code takes a list apart in many ways. The
+  command prints each place. When TLC comes to one, it ends with an error and not
+  with "no error".
+- With `max_depth` run TLC with `-workers 1`. Several workers may give a state a
+  larger depth than it has and leave out runs.
+- TLC does not say that a condition is `vacuous`, as nothing was searched. Ask
+  `flick spec verify` for that.
 
 ### Asking TLC in one command
 

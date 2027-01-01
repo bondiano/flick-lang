@@ -57,11 +57,17 @@ fn exported(machine: &str, rules: &str) -> Result<Exported, String> {
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
     let known = KnownSpec::new(&machines, &mut reader, &specs[0]).map_err(|why| why.what)?;
-    let (described, exported) = known
+    let (described, exported, _) = known
         .exported(&mut reader, &sources)
         .map_err(|why| why.what)?;
     assert_eq!(exported.map.system, described.digest);
     Ok(exported)
+}
+
+/// The states and the steps in a module.
+fn size(map: &Map) -> (usize, usize) {
+    let table = map.table.as_ref().expect("a table");
+    (table.states, table.steps)
 }
 
 #[test]
@@ -69,7 +75,7 @@ fn a_module_keeps_what_a_state_does_not_show() {
     let first = exported(BELL, RULES).expect("a module");
     insta::assert_snapshot!(format!("{}\n{}", first.module, first.config));
     let map = &first.map;
-    assert_eq!((map.states, map.steps, map.max_depth), (4, 20, None));
+    assert_eq!((size(map), map.max_depth), ((4, 20), None));
     assert!(map.sampled.is_empty() && map.left.is_empty());
 
     let text = serde_json::to_string(map).expect("JSON");
@@ -84,8 +90,8 @@ fn another_order_of_the_commands_is_another_module() {
     let first = exported(BELL, RULES).expect("a module").map;
     let turned = changed(BELL, "[Told 1, Told 1, Rang]", "[Told 1, Rang, Told 1]");
     let turned = exported(&turned, RULES).expect("a module").map;
-    assert_eq!((turned.states, turned.steps), (first.states, first.steps));
-    assert_ne!(turned.graph, first.graph);
+    assert_eq!(size(&turned), size(&first));
+    assert_ne!(turned.table, first.table);
     assert_ne!(turned.text, first.text);
 }
 
@@ -130,7 +136,7 @@ fn a_part_of_the_graph_says_so_or_is_refused() {
 }
 
 /// A machine whose number and text a condition can ask of.
-const COUNT: &str = "module App.Upload exposing (..)
+pub const COUNT: &str = "module App.Upload exposing (..)
 
 import Machine exposing (Decision(..))
 
@@ -149,7 +155,7 @@ let model = Machine.make { initial = Make Only 1 \"a\"; step; observe = fun (Mak
 let machine = Machine.checked { model; publish = true }
 ";
 
-fn count(clauses: &str) -> String {
+pub fn count(clauses: &str) -> String {
     format!(
         "module App.Rules exposing (..)
 
@@ -216,7 +222,7 @@ fn a_module_without_a_step_is_one() {
     );
     let rules = "  invariant \"small\" on state = state.n < 2";
     let of = exported(&machine, &count(rules)).expect("a module");
-    assert_eq!((of.map.states, of.map.steps), (1, 0));
+    assert_eq!(size(&of.map), (1, 0));
     let next = "Next == FALSE /\\ UNCHANGED <<at, state, shown>>\n";
     assert!(of.module.contains(next), "{}", of.module);
 }

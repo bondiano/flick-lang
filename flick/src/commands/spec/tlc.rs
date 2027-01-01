@@ -289,7 +289,7 @@ impl Report<'_> {
         reader: &mut Reader<'_>,
     ) -> Result<Search, String> {
         let exported = known.exported(reader, self.sources);
-        let (system, exported) = exported.map_err(|why| {
+        let (system, exported, found) = exported.map_err(|why| {
             let why = self.say(&why, &Place::default());
             format!("TLC cannot be asked: {why}")
         })?;
@@ -299,9 +299,7 @@ impl Report<'_> {
         let (map, spec) = (&exported.map, &known.spec);
         let model = Explored::of(known.machine, spec);
         let mut findings = Vec::new();
-        for ((i, property), own) in
-            (spec.properties.iter().enumerate()).zip(&exported.found.findings)
-        {
+        for ((i, property), own) in (spec.properties.iter().enumerate()).zip(&found.findings) {
             let name = format!("Asked_{}", i + 1);
             let Some(exposed) = map.properties.iter().find(|one| one.name == name) else {
                 let left = map.left.iter().find(|left| left.property == property.name);
@@ -335,9 +333,6 @@ impl Report<'_> {
         }
         tlc.keep(&dir)?;
         fs::remove_dir_all(&dir).map_err(|why| failed(&dir, &why))?;
-        Ok(Search {
-            findings,
-            ..exported.found
-        })
+        Ok(Search { findings, ..found })
     }
 }

@@ -118,6 +118,8 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | The module of TLA+ | The graph of a whole search as tables, and the conditions as formulas over what is shown. TLC checks the conditions, `fairness` and how Flick judges both; it cannot check the search. A condition without a formula is a list of states or steps, and the map says so. | #2465 |
 | A step in that module | `[Next]_changes`, where `changes` has every variable but `last`. `turn` alternates at a step that leaves the state and has commands, so two reports in a row are two steps and rest is none. `last` is there only for a condition on a step and for one with `fairness`, as it makes one state several. Two inputs that join the same states are one step without it, and TLC names only one of them. | #2465 |
 | A part of a graph in it | `max_depth` and sampled values go into the map. A condition that needs the rest is left out with a reason, and so is one that Flick cannot decide or finds `vacuous`, since TLC would say no error of it. The head of the module and the command name what was not tried. A search that met `max_states` makes no module. | #2465 |
+| A module of rules | `--symbolic`. `Init` and a `Decide_N(s)` for each input are terms of the same reader with the state unknown, so no state is made before TLC. An `Int` wraps around through `Plus` and `Minus`. Code without a formula is an `Assert` that fails when TLC comes to it, named under `stops`: a rule is never left out in silence. A condition is a formula or is under `left`, as there are no states to list. `verify --backend tlc` stays with the states: its evidence counts them, and a run of either module is made again the same way. | #2466 |
+| A list of unknown length in it | The code is read once for each way that its conditions on the length go, up to 8 items, then 4, then 3, and the answers are one term again. A longer list is an `Assert`. | #2466 |
 | Who runs TLC | Nobody but `--backend tlc`: a check needs no Java, and Flick loads nothing down. One run of TLC for each condition, so that an answer is of that one, with one worker and one hash function, so that it is the same each time. It runs in a new directory that nobody else writes to, and `--out` gets a copy. The jar is named by the user; its version and SHA-256 go into `checker` of the evidence, as upstream builds the file of 1.8.0 anew. | #2467 |
 | An answer of TLC | Trusted only where Flick has nothing against it. "No error" with a run of Flick's own that breaks the condition is an `error`; no answer in time is `inconclusive`. `internal events settle` stays as Flick finds it, since TLC cannot be asked. | #2467 |
 | A run in JSON | Read without Java, by the numbers of the states and not by their order. It gives the inputs and nothing else: the machine makes the states and commands, and the first one that differs is an `error`. The last edge `n → n` is rest, `n → k` is a step that leads back, and `fairness` is asked over what repeats. | #2468, #2469 |
@@ -251,7 +253,12 @@ only in it would be one to a search.
 - `flick/tests/cli/spec_tlc.rs`: `--backend tlc` with a script in the place of
   Java that is late, cut off or wrong; every night the five configurations of
   #2429 with the real TLC, and the graph of a module written by hand against the
-  exported one, step by step.
+  exported ones, step by step.
+- `flick-core/tests/compiler/ruled.rs`: each rule of a module against the program
+  in every state that Flick found, for the client, its channels, a chart and small
+  generated machines. Every night the real TLC makes the same graph and answers of
+  the rules as of the states, and a guard, a sum, a queue, a step to the same state
+  and a promise that were changed by hand do not stay unseen.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
   specs of what is not the machine of a block.
 - `flick/tests/cli/spec_system.rs`: the command on that example.
