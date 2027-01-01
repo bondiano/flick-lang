@@ -18,7 +18,7 @@ use super::loops::LOOP;
 use super::{Context, Lower, LowerError};
 
 /// Fewer definitions than these take less time than starting threads.
-const FEW: usize = 64;
+pub(super) const FEW: usize = 64;
 
 /// A definition lowered on its own, and why that failed: the error counts
 /// when it is linked.

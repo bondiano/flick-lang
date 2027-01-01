@@ -21,6 +21,8 @@ use crate::native::{BailoutHook, RegionBailoutHook};
 /// `native` is supplied), seeding any pre-initialized globals, cells, and
 /// lazies restored from a warm [`crate::image::VmImage`] and releasing every
 /// restored root cleanly on shutdown.
+///
+/// The caller has verified `image`; this runs it as it is.
 #[expect(
     clippy::too_many_arguments,
     reason = "standalone warm-image execution inputs"
