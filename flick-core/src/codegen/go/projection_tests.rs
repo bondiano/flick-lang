@@ -17,7 +17,7 @@ fn release(text: &str, exported: &[&str]) -> String {
     opt::optimize(
         &mut ir,
         &|name: &str| exported.contains(&name),
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
     );
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
