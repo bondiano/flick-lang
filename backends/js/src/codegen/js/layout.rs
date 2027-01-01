@@ -19,34 +19,71 @@ pub(super) const LAYOUT: &str = "$layout";
 /// Which type parameter of a function is that of the arrays it makes.
 type Layouts = HashMap<String, usize>;
 
+/// What can tell which type parameter of a function that is.
+#[cfg_attr(feature = "component", derive(serde::Serialize, serde::Deserialize))]
+pub enum Made {
+    /// The function makes an array of this one.
+    Here(usize),
+    /// It calls a function with these of its own as the type arguments.
+    By(String, String, Vec<Option<usize>>),
+}
+
+/// A function by its name, with what can tell.
+pub type Maker = (String, Vec<Made>);
+
+/// The functions of `items` with type parameters that may make arrays of one,
+/// each with what tells it, the first that does counts.
+pub fn makers(items: &[Item]) -> Vec<Maker> {
+    let maker = |item: &Item| {
+        let ItemKind::Value {
+            name,
+            type_params,
+            body,
+            ..
+        } = &item.kind
+        else {
+            return None;
+        };
+        if type_params.is_empty() || !matches!(body.kind, ExprKind::Lambda { .. }) {
+            return None;
+        }
+        let mut made = Vec::new();
+        made_by(body, type_params, &mut |maker| {
+            let here = matches!(maker, Made::Here(_));
+            made.push(maker);
+            here
+        });
+        (!made.is_empty()).then(|| (name.clone(), made))
+    };
+    items.iter().filter_map(maker).collect()
+}
+
 /// The functions of a module that make arrays of elements of one of their
 /// type parameters, themselves or through a function of `imported`.
 fn layouts(
     module: &str,
-    items: &[Item],
+    makers: &[Maker],
     imported: &dyn Fn(&str, &str) -> Option<usize>,
 ) -> Layouts {
     let mut found = Layouts::new();
     loop {
         let before = found.len();
-        for item in items {
-            if let ItemKind::Value {
-                name,
-                type_params,
-                body,
-                ..
-            } = &item.kind
-                && !type_params.is_empty()
-                && !found.contains_key(name)
-                && matches!(body.kind, ExprKind::Lambda { .. })
-                && let Some(param) = made(body, type_params, &|m, n| {
-                    if m == module {
+        for (name, made) in makers {
+            if found.contains_key(name) {
+                continue;
+            }
+            let param = made.iter().find_map(|made| match made {
+                Made::Here(param) => Some(*param),
+                Made::By(m, n, args) => {
+                    let taken = if m == module {
                         found.get(n).copied()
                     } else {
                         imported(m, n)
-                    }
-                })
-            {
+                    };
+                    *args.get(taken?)?
+                }
+            });
+            if let Some(param) = param {
                 found.insert(name.clone(), param);
             }
         }
@@ -60,7 +97,7 @@ fn layouts(
 /// callers go by that, also where the module is optimized since.
 pub(super) fn of_module(module: &Module, options: &Options<'_>) -> Layouts {
     let layout = |module: &str, name: &str| options.worker(module, name)?.layout;
-    let mut found = layouts(&module.name, &module.items, &layout);
+    let mut found = layouts(&module.name, &makers(&module.items), &layout);
     for item in &module.items {
         if let ItemKind::Value { name, .. } = &item.kind
             && let Some(param) = layout(&module.name, name)
@@ -73,14 +110,24 @@ pub(super) fn of_module(module: &Module, options: &Options<'_>) -> Layouts {
 
 /// [`layouts`] of the functions of all `modules`, by module and name.
 pub fn program_layouts(modules: &[&Module]) -> HashMap<(String, String), usize> {
+    let makers: Vec<_> = (modules.iter())
+        .map(|m| (m.name.as_str(), makers(&m.items)))
+        .collect();
+    let makers: Vec<_> = makers.iter().map(|(name, m)| (*name, &m[..])).collect();
+    layouts_of(&makers)
+}
+
+/// [`program_layouts`] of modules with these [`makers`].
+pub fn layouts_of(modules: &[(&str, &[Maker])]) -> HashMap<(String, String), usize> {
     let mut found: HashMap<(String, String), usize> = HashMap::new();
     loop {
         let before = found.len();
-        for m in modules {
-            let of_module = layouts(&m.name, &m.items, &|module, name| {
+        for (module, makers) in modules {
+            let of_module = layouts(module, makers, &|module, name| {
                 found.get(&(module.to_owned(), name.to_owned())).copied()
             });
-            found.extend((of_module.into_iter()).map(|(name, i)| ((m.name.clone(), name), i)));
+            found
+                .extend((of_module.into_iter()).map(|(name, i)| (((*module).to_owned(), name), i)));
         }
         if found.len() == before {
             return found;
@@ -88,31 +135,35 @@ pub fn program_layouts(modules: &[&Module]) -> HashMap<(String, String), usize> 
     }
 }
 
-/// The first of `type_params` whose values `body` puts in an array it makes.
-fn made(
-    body: &Expr,
-    type_params: &[String],
-    callee: &dyn Fn(&str, &str) -> Option<usize>,
-) -> Option<usize> {
+/// Gives `each` what in `body` can tell the first of `type_params` whose values
+/// it puts in an array it makes, until `each` has enough.
+fn made_by(body: &Expr, type_params: &[String], each: &mut dyn FnMut(Made) -> bool) {
+    let param = |t: &TypeRef| match &**t {
+        IrType::Var(var) => type_params.iter().position(|p| p == var),
+        _ => None,
+    };
     let mut stack = vec![body];
     while let Some(e) = stack.pop() {
-        let elem = match &e.kind {
-            ExprKind::Storage(storage) => made_elem(&storage.op, e.ty.as_deref()),
+        let made = match &e.kind {
+            ExprKind::Storage(storage) => made_elem(&storage.op, e.ty.as_deref())
+                .and_then(param)
+                .map(Made::Here),
             ExprKind::Global {
                 module,
                 name,
                 type_args,
-            } if !type_args.is_empty() => callee(module, name).and_then(|i| type_args.get(i)),
+            } => {
+                let args: Vec<_> = type_args.iter().map(param).collect();
+                (args.iter().any(Option::is_some))
+                    .then(|| Made::By(module.clone(), name.clone(), args))
+            }
             _ => None,
         };
-        if let Some(IrType::Var(var)) = elem.map(|t| &**t)
-            && let Some(param) = type_params.iter().position(|p| p == var)
-        {
-            return Some(param);
+        if made.is_some_and(&mut *each) {
+            return;
         }
         e.each_child(&mut |c| stack.push(c));
     }
-    None
 }
 
 /// The element type of the array of type `ty` that `op` makes.
@@ -197,7 +248,16 @@ impl<'d> Gen<'_, 'd> {
     pub(super) fn reads_layout(&self, body: &Expr) -> bool {
         self.layout.as_ref().is_some_and(|var| {
             let var = slice::from_ref(var);
-            made(body, var, &|m, n| self.layout_param(m, n)).is_some()
+            let mut reads = false;
+            made_by(body, var, &mut |made| {
+                reads = match made {
+                    Made::Here(_) => true,
+                    Made::By(module, name, args) => (self.layout_param(&module, &name))
+                        .is_some_and(|i| matches!(args.get(i), Some(Some(_)))),
+                };
+                reads
+            });
+            reads
         })
     }
 

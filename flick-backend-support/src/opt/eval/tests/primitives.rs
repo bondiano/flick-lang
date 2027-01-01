@@ -464,7 +464,7 @@ fn string_slice_and_rejoin_fold_in_module_optimizer_while_lone_slice_stays_resid
     let counters = optimize_with_eval(
         &mut module,
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|m| matches!(m, "Prelude" | "Int" | "String" | "Instances"),

@@ -164,8 +164,8 @@ fn run_with(
     let eval_config = EvalConfig::default();
     let ctx = OptimizeContext {
         exported,
-        generics: &|_, _| None,
-        definitions: &|_, _| None,
+        generics: &|_: &str, _: &str| None,
+        definitions: &|_: &str, _: &str| None,
         arity: &|_, _| None,
         lang: &known,
         builtin: &|_| false,
