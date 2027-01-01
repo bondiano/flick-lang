@@ -108,14 +108,15 @@ impl Witness {
     /// What the run shows of `property`, when the machine makes the same one
     /// and the property does not hold of it. An error says where they part.
     /// `exported` is the module of the program as it is now; the run was read
-    /// with the map of the one that TLC checked.
+    /// with the map of the one that TLC checked. `reached` is what a module of
+    /// states has of them.
     pub fn finding(
         &self,
         model: Explored<'_>,
         reader: &mut Reader<'_>,
         spec: &Spec,
         property: &Property,
-        exported: &Exported,
+        (exported, reached): (&Exported, Option<&Reached>),
     ) -> Result<Finding, String> {
         if self.map.system != exported.map.system {
             return Err("it is of another system than the spec is checked on now".into());
@@ -126,7 +127,9 @@ impl Witness {
         let inputs = &exported.map.inputs;
         let given = self.inputs.iter().map(|&input| tried(&inputs[input]));
         let Walk { steps, states } = self.walked(model, reader, &given.collect::<Vec<_>>())?;
-        self.numbered(&exported.found.reached)?;
+        if let Some(reached) = reached {
+            self.numbered(reached)?;
+        }
         let way: Vec<Occurrence> = steps.iter().map(Step::given).collect();
         let last = states.last().expect("the first state");
         let shown = model.show(reader, last).map_err(|why| why.what)?;

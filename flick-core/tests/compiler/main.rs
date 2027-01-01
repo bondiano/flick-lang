@@ -43,6 +43,8 @@ pub mod records;
 #[cfg(all(feature = "ide", feature = "native-project"))]
 pub mod reviewed;
 #[cfg(feature = "native-project")]
+pub mod ruled;
+#[cfg(feature = "native-project")]
 pub mod saved_machines;
 #[cfg(feature = "native-project")]
 pub mod searches;
