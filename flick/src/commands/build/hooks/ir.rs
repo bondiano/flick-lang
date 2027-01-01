@@ -20,7 +20,7 @@ use flick_ir::{Module, Program, VERSION, validate};
 
 use super::frozen::Frozen;
 use crate::sources::FsHost;
-use crate::{plugins, toolchain};
+use crate::{plugins, timings, toolchain};
 
 /// The program of a build as a plugin gets it.
 pub(super) struct Given<'a> {
@@ -109,10 +109,10 @@ fn transform(
             files: &files,
             compilation,
         };
-        let answer = match replay {
+        let answer = timings::timed("IR of a plugin", || match replay {
             Some(file) => file.replay(&given),
             None => ask(&package, component, &given).map(Some),
-        };
+        });
         let written = match (&answer, &frozen) {
             (Ok(Some(made)), Some(file)) if freeze => file.write(made, &given).err(),
             (Err(_), Some(file)) if freeze => Some(file.unwritten()),

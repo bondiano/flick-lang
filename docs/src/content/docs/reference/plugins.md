@@ -601,8 +601,7 @@ agreement between layout type annotations and the terms they describe
 (constructor operands, binders, calls and results; erased nodes without
 annotations stay valid); anything else is `FLICK-P047`, naming the plugin. A build it rewrote says so with the note
 `FLICK-P048`: what the program does is then the plugin's to answer for,
-outside Flick's checks and its model of the language, and the build is not
-cached. Each version of the IR is a breaking change for such a plugin until
+outside Flick's checks and its model of the language. Each version of the IR is a breaking change for such a plugin until
 the IR is stable.
 
 ### Evidence for a rewrite
@@ -617,6 +616,29 @@ with `FLICK-P047` and goes on with the program it had.
 The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
 computation with numbers, or asks Flick to try every case. The bytes are described in
 [rewrites.md](https://github.com/bondiano/flick-lang/blob/main/docs/formal/rewrites.md#9-what-a-plugin-gives-back).
+
+### A result in a file
+
+A plugin that searches for better code may take long, or ask something that is not
+there on every machine. A project can keep what it found:
+
+```toml
+[plugins.meta]
+frozen = "optimized/meta.run"   # from the project's root
+```
+
+`flick build --freeze` runs the plugin, and writes the file if the evidence holds.
+Commit it. From then on `flick build`, `run` and `test` take the result from the
+file and do not run the plugin. They check all of the evidence again, so nobody has
+to trust the file.
+
+The file is for one program. After any edit of the project's code, or with another
+version of Flick, it is old: the build warns with `FLICK-P047`, does not run the
+plugin, and compiles the program as you wrote it. It does the same when there is no
+file, or when it is damaged. With `frozen-required = true` the build stops instead,
+which suits a release build.
+
+A project's tests are not a part of that program, so `flick test` uses the same file.
 
 ## Rewriting what a build writes
 

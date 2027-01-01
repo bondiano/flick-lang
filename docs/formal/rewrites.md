@@ -354,6 +354,32 @@ claims that were checked. A step without evidence ends the certified part. What 
 later step claims is then about the program that this one left, and not about the
 source. The digest of the chain covers all steps in their order.
 
+### A result that is kept
+
+A `Run`, `"flick:optimizer-run:v1"` (`flick-core/src/ir/region/run.rs`), is the
+record of one search, whether it found something or not:
+
+| Part | What it has |
+| - | - |
+| request | The plugin, the digest of its component and the digest of the program it got |
+| outcome | The program with its evidence, and the claims that were checked; or why there is none |
+| report | Estimates of a model, raw measurements with their environment, the policy that says when a result is good enough, how much of which grammar was searched, and what is left without an answer |
+
+Only the claims are verified, and the record keeps them apart from the report.
+Nobody checks the report, and no build depends on it.
+
+A replay believes nothing in the record. It compares the digest of the program,
+checks the evidence again, and compares the claims it finds with the recorded
+ones. The key of a claim has the closed code that the region reaches, so an edit of a
+private body, of an instance or of the library makes a record old, also when all
+interfaces stayed the same. The rules and the version of the registry are in the
+key too.
+
+Inside one process, a checked program is an `Accepted`. Only the checker makes one.
+It has no copy and no bytes, and it gives its modules out for the program that it
+was checked for. So there is no way to use a result of another process without a
+replay.
+
 ## 10. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).

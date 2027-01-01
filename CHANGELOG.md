@@ -254,6 +254,9 @@ entries there.
   [send evidence](docs/src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
   that the parts it changed give the same values. Flick checks it, takes the
   program only if all of it holds, and otherwise builds the program it had.
+  `flick build --freeze` keeps such a result in
+  [a file of the project](docs/src/content/docs/reference/plugins.md#a-result-in-a-file),
+  and later builds check it there and do not run the plugin.
 - An unknown name in a type is one error: the captures of its values, which
   nothing can know then, are no second one (`FLICK-G001`).
 
