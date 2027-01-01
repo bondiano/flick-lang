@@ -130,7 +130,9 @@ impl SuspendedEngine {
         past: bool,
     ) -> DebugFrame {
         let function = &self.image.functions[frame.code];
-        let ir_code = self.image.ir_codes[frame.code];
+        // A copy that preparation made is told as the function it is of.
+        let source = (self.image.spec_origins.get(&frame.code)).unwrap_or(&frame.code);
+        let ir_code = self.image.ir_codes[*source];
         let (label, helper) = names.function(ir_code).unwrap_or_else(|| {
             let label = owner.unwrap_or_else(|| format!("f{}", frame.code));
             (label, function.debug.helper)

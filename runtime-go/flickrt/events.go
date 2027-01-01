@@ -58,7 +58,8 @@ func EventsListen(fb *Fiber, owner, policy, supervisor, handler Value) Value {
 // close, later events are ignored and `remove` gets the same listener,
 // with the services of where it was attached.
 func EventsAttach(fb *Fiber, l, add, remove Value) Value {
-	Run(fb, Apply(fb, add, l))
+	// uninterruptible, so that nothing is added without its removal
+	masked(fb, fb.state.mask+1, func() Value { return Run(fb, Apply(fb, add, l)) })
 	attached := *fb
 	fb.owner.onClose(fb, func(closer *Fiber) {
 		l.(*listener).closed.Store(true)

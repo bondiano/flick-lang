@@ -184,15 +184,29 @@ pub(super) fn starts_declaration(input: &str, file: FileId) -> bool {
     super::validate::starts_declaration_head(input, first, second)
 }
 
-/// Whether `parsed` should be wrapped as a REPL expression (`it = ...`) rather
-/// than checked as top-level declarations.
-pub(super) fn is_expression_phrase(parsed: &Parse, input: &str, file: FileId) -> bool {
-    if starts_declaration(input, file) {
-        return false;
+impl Scope {
+    /// Whether `parsed` should be wrapped as a REPL expression (`it = ...`) rather
+    /// than checked as top-level declarations.
+    pub(super) fn is_expression_phrase(&self, parsed: &Parse, input: &str, file: FileId) -> bool {
+        if starts_declaration(input, file) || self.starts_named_block(input, file) {
+            return false;
+        }
+        !parsed.diagnostics.is_empty()
+            || (parsed.tree.nodes().next().is_some()
+                && parsed.tree.nodes().all(|n| n.kind == K::PluginDecl))
     }
-    !parsed.diagnostics.is_empty()
-        || (parsed.tree.nodes().next().is_some()
-            && parsed.tree.nodes().all(|n| n.kind == K::PluginDecl))
+
+    /// Whether `input` starts with the head of an imported plugin and a name,
+    /// as `machine Upload { … }` does: a block with a name declares it.
+    fn starts_named_block(&self, input: &str, file: FileId) -> bool {
+        let (tokens, _) = lex(input, file);
+        let mut tokens = tokens.iter().filter(|tok| !tok.kind.is_trivia());
+        let (Some(head), Some(name)) = (tokens.next(), tokens.next()) else {
+            return false;
+        };
+        let head = &input[head.start as usize..head.end as usize];
+        name.kind == K::Con && self.plugins.values().any(|heads| heads.contains(head))
+    }
 }
 
 #[cfg(test)]

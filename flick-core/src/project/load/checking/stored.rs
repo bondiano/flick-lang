@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -34,22 +35,34 @@ pub type Load = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
 
 pub type Save = dyn Fn(&str, &[u8]) + Send + Sync;
 
+/// The start of the names of all graphs of the project at `root`.
+pub fn graphs_of(root: &Path) -> String {
+    format!("{}-", Fingerprint::of(root.as_os_str().as_encoded_bytes()))
+}
+
 impl Checking<'_> {
     /// Names the graph of the commands that share answers: of one project,
     /// compiler and kind of check. `None` for modules without a project.
     pub(super) fn graph_name(&self, store: &ModuleStore) -> Option<String> {
-        let project = self.project?;
+        let root = &self.project?.root;
+        let kind = self.kind_of_check(store, &root.to_string_lossy());
+        Some(graphs_of(root) + &kind)
+    }
+
+    /// Names what `store` keeps `of` something for one compiler and kind of
+    /// check.
+    pub(super) fn kind_of_check(&self, store: &ModuleStore, of: &str) -> String {
         let backend = self.env_ctx.foreign_backend_for(None);
         let parts = [
             store.salt.as_bytes(),
             &IFACE_VERSION.to_le_bytes(),
             flick_ir::VERSION.as_bytes(),
-            project.root.to_string_lossy().as_bytes(),
+            of.as_bytes(),
             &[u8::from(self.stages_by_class)],
             &serde_json::to_vec(&backend).unwrap_or_default(),
         ]
         .map(<[u8]>::to_vec);
-        Some(Fingerprint::of_parts(parts.iter().map(Vec::as_slice)).to_string())
+        Fingerprint::of_parts(parts.iter().map(Vec::as_slice)).to_string()
     }
 }
 

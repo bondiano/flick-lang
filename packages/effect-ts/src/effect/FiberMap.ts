@@ -3,7 +3,7 @@
 import { Effect, FiberMap } from "effect";
 
 import type { FlickFiber } from "../owner.ts";
-import { flickFiber, flickFiberOption, inOwner, owned } from "../stdlib/fibers.ts";
+import { flickFiberOption, owned, runIn } from "../stdlib/fibers.ts";
 
 export * from "effect/FiberMap";
 
@@ -35,4 +35,4 @@ export const flickRun =
   <K>(key: K) =>
   <A, E, R>(task: Effect.Effect<A, E, R>) =>
   (self: FiberMap.FiberMap<K, A, E>) =>
-    Effect.map(FiberMap.run(self, key, inOwner(self, task), options), flickFiber);
+    runIn(self, task, (own) => FiberMap.run(self, key, own, options));

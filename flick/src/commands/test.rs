@@ -369,7 +369,7 @@ fn watch(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
         let before = watcher.settled();
         let prepared = prepare(options, global, Some(&mut modules));
         // each run reports its build, before its tests start
-        timings::report(global);
+        timings::report(global, timings::Status::of(prepared.is_ok()));
         let mut child = prepared
             .ok()
             .and_then(|runner| start(&runner, options, global, true).ok());

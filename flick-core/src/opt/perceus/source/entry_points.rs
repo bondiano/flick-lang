@@ -1,6 +1,8 @@
 //! Auxiliary Perceus lowering entry points (toggleable passes, foreign bridges,
 //! and attach-client lowering).
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -123,8 +125,11 @@ pub fn lower_roots_specialized<'a>(
     declarations: impl IntoIterator<Item = &'a Interface>,
     roots: &[&Name],
 ) -> Result<Program, LowerError> {
-    let materialized =
-        specialize_bridge::materialize_specialized_modules(modules.to_vec(), specialized);
+    let modules: Vec<&Module> = modules.iter().collect();
+    let materialized: Vec<Module> =
+        (specialize_bridge::materialize_specialized_modules(&modules, specialized).into_iter())
+            .map(Cow::into_owned)
+            .collect();
     let policy = AggregatePolicy::from_specialized(&materialized, specialized);
     let decls: Vec<&Interface> = declarations.into_iter().collect();
     lower_roots_with_aggregates(&materialized, decls, roots, policy)
@@ -137,10 +142,10 @@ pub fn lower_roots_specialized<'a>(
 ///
 /// Returns why the program has no such copies, as when they would be too many.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn specialize_for_vm(
-    modules: &[&Module],
+pub fn specialize_for_vm<'a>(
+    modules: &[&'a Module],
     roots: &[&Name],
-) -> Result<Vec<Module>, SpecializeError> {
+) -> Result<Vec<Cow<'a, Module>>, SpecializeError> {
     let keys: Vec<_> = (roots.iter())
         .map(|root| (root.module.clone(), root.name.clone()))
         .collect();
@@ -151,7 +156,6 @@ pub fn specialize_for_vm(
     };
     let table = PrimitiveTable::target_64();
     let specialized = specialize_modules(modules, &lang_items(), &keys, &table, &config)?;
-    let modules = modules.iter().map(|&module| module.clone()).collect();
     Ok(specialize_bridge::materialize_specialized_modules(
         modules,
         &specialized,
