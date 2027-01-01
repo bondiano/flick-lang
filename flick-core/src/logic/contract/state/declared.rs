@@ -59,29 +59,59 @@ pub fn declare(
     program: &dyn Program,
     lang: &LangTypes,
 ) -> Result<(), String> {
-    let key = (module.to_owned(), name.to_owned());
-    if data.get(&key).is_none() {
-        let found = program.data(module, name)?;
-        let mut declaring = Declaring {
-            data,
-            program,
-            lang,
-            reading: Vec::new(),
-        };
-        declaring.add(&key, found);
-    }
-    Ok(())
+    Declaring::new(data, program, lang, false).named_data(module, name)
+}
+
+/// As [`declare`], for `PureTotalV1`: a base type such as `String` is a data
+/// type without constructors there.
+#[cfg(not(slim))]
+pub fn declare_v1(
+    module: &str,
+    name: &str,
+    data: &mut Data,
+    program: &dyn Program,
+    lang: &LangTypes,
+) -> Result<(), String> {
+    Declaring::new(data, program, lang, true).named_data(module, name)
+}
+
+/// `ty` as a type of `PureTotalV1`, with the data types it names added to
+/// `data`.
+#[cfg(not(slim))]
+pub fn declared_type(ty: &TypeRef, data: &mut Data, program: &dyn Program, lang: &LangTypes) -> Ty {
+    Declaring::new(data, program, lang, true).ty(ty)
 }
 
 struct Declaring<'a> {
     data: &'a mut Data,
     program: &'a dyn Program,
     lang: &'a LangTypes,
+    /// Whether a base type is data without constructors.
+    bases: bool,
     /// The types whose fields are being read.
     reading: Vec<Key>,
 }
 
-impl Declaring<'_> {
+impl<'a> Declaring<'a> {
+    fn new(data: &'a mut Data, program: &'a dyn Program, lang: &'a LangTypes, bases: bool) -> Self {
+        Self {
+            data,
+            program,
+            lang,
+            bases,
+            reading: Vec::new(),
+        }
+    }
+
+    fn named_data(&mut self, module: &str, name: &str) -> Result<(), String> {
+        let key = (module.to_owned(), name.to_owned());
+        if self.data.get(&key).is_none() {
+            let found = self.program.data(module, name)?;
+            self.add(&key, found);
+        }
+        Ok(())
+    }
+
     fn add(&mut self, key: &Key, found: &TypeDecl) {
         if let Some(known) = self.data.get_mut(key) {
             known.recursive |= self.reading.contains(key);
@@ -136,7 +166,22 @@ impl Declaring<'_> {
         if is(&self.lang.bool_) {
             return Ty::Bool;
         }
-        let args = if is(&self.lang.unit) {
+        let LangTypes {
+            float,
+            bigint,
+            string,
+            unit,
+            ..
+        } = self.lang;
+        let args = if self.bases && [float, bigint, string, unit].into_iter().any(is) {
+            let none = DataDecl {
+                params: Vec::new(),
+                constructors: Vec::new(),
+                recursive: false,
+            };
+            (self.data).insert((module.to_owned(), name.to_owned()), none);
+            Vec::new()
+        } else if is(&self.lang.unit) {
             Vec::new()
         } else {
             let found = match self.program.data(module, name) {

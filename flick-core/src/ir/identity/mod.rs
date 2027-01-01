@@ -223,7 +223,7 @@ mod body_tests;
 mod cbor_tests;
 
 #[cfg(all(test, feature = "native-project"))]
-mod closed_tests;
+pub(in crate::ir) mod closed_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod evidence_tests;

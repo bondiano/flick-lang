@@ -54,6 +54,11 @@ impl Checker<'_> {
                 );
             }
         };
+        // a base type such as `String` is declared without constructors: none of
+        // its values is covered, and there is nothing to name as missing
+        if cases.is_empty() && arms.is_empty() {
+            return invalid(span, format!("the split of `{v}` has no case of `{ty}`"));
+        }
         let mut covered = vec![false; cases.len()];
         let mut failure = None;
         for arm in arms {

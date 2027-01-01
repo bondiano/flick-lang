@@ -9,9 +9,11 @@ use flick_ir::{
 };
 
 use super::{Law, PURE_VALUE, Plan, Refusal, Region, Runs, admit};
+use crate::logic::contract::tests::lang;
+use crate::logic::term::tuple;
 use crate::logic::{
-    Arg, Cert, Data, DataDecl, Def, Equation, Failure, Goal, Lemma, Literal, Program, Rule,
-    Statement, Term, Ty, prove,
+    Arg, Arm, Cert, Data, DataDecl, Def, Equation, Failure, Goal, Lemma, Literal, Pat, Program,
+    Rule, Statement, Term, Ty, prove,
 };
 use crate::source::{SourceMap, Span};
 
@@ -201,7 +203,7 @@ fn plan<'a>(laws: &'a [Law], assumes: &'a [&'a str]) -> Plan<'a> {
 }
 
 fn refusal(plan: Plan, body: &Expr) -> Option<Refusal> {
-    admit(plan, &region(body), &data(), &module()).err()
+    admit(plan, &region(body), &data(), (&module(), &lang())).err()
 }
 
 fn cert(kind: Rule) -> Cert {
@@ -212,14 +214,21 @@ fn cert(kind: Rule) -> Cert {
 fn an_admitted_region_is_replaced_by_what_the_kernel_proves_equal() {
     let (program, body) = (module(), call(global("same"), local("v")));
     let laws = [law(Runs::Every)];
-    let admitted = admit(plan(&laws, &[]), &region(&body), &data(), &program).expect("admitted");
+    let admitted = admit(
+        plan(&laws, &[]),
+        &region(&body),
+        &data(),
+        (&program, &lang()),
+    )
+    .expect("admitted");
     let by_law = cert(Rule::Lemma(
         "same_is_itself".into(),
         vec![Arg::Value(var("v"))],
     ));
     let check = |candidate: Term, proof: &Cert| {
-        let statement = admitted.statement(candidate, &program).expect("total");
-        prove(&statement, proof, &data(), &program, admitted.lemmas())
+        let found = admitted.statement(candidate, (&program, &lang()));
+        let (statement, data) = found.expect("total");
+        prove(&statement, proof, &data, &program, admitted.lemmas())
     };
     assert_eq!(check(var("v"), &by_law), Ok(()));
     assert_eq!(check(var("v"), &cert(Rule::Refl)), Ok(()));
@@ -228,9 +237,16 @@ fn an_admitted_region_is_replaced_by_what_the_kernel_proves_equal() {
 
     // the law is of `same`, and of no other function with its body
     let body = call(global("twin"), local("v"));
-    let admitted = admit(plan(&laws, &[]), &region(&body), &data(), &program).expect("admitted");
-    let statement = admitted.statement(var("v"), &program).expect("total");
-    let found = prove(&statement, &by_law, &data(), &program, admitted.lemmas());
+    let admitted = admit(
+        plan(&laws, &[]),
+        &region(&body),
+        &data(),
+        (&program, &lang()),
+    )
+    .expect("admitted");
+    let found = admitted.statement(var("v"), (&program, &lang()));
+    let (statement, data) = found.expect("total");
+    let found = prove(&statement, &by_law, &data, &program, admitted.lemmas());
     assert!(found.is_err());
 }
 
@@ -250,9 +266,10 @@ fn an_assumption_is_a_fact_only_where_the_source_establishes_it() {
     let plan = plan(&[], &assumes);
     let by_fact = cert(Rule::Fact("v_is_true".into()));
 
-    let here = admit(plan, &region(&body), &data(), &program).expect("in the branch");
-    let statement = here.statement(truth(), &program).expect("total");
-    assert_eq!(prove(&statement, &by_fact, &data(), &program, &[]), Ok(()));
+    let here = admit(plan, &region(&body), &data(), (&program, &lang())).expect("in the branch");
+    let found = here.statement(truth(), (&program, &lang()));
+    let (statement, types) = found.expect("total");
+    assert_eq!(prove(&statement, &by_fact, &types, &program, &[]), Ok(()));
 
     // the same plan and the same expression, before the branch
     let outside = Region {
@@ -260,16 +277,23 @@ fn an_assumption_is_a_fact_only_where_the_source_establishes_it() {
         ..region(&body)
     };
     assert_eq!(
-        admit(plan, &outside, &data(), &program).err(),
+        admit(plan, &outside, &data(), (&program, &lang())).err(),
         Some(Refusal::Assumption {
             name: "v_is_true".into()
         })
     );
 
     // a certificate that names a fact its plan did not
-    let silent = admit(self::plan(&[], &[]), &region(&body), &data(), &program).expect("admitted");
-    let statement = silent.statement(truth(), &program).expect("total");
-    let found = prove(&statement, &by_fact, &data(), &program, &[]);
+    let silent = admit(
+        self::plan(&[], &[]),
+        &region(&body),
+        &data(),
+        (&program, &lang()),
+    )
+    .expect("admitted");
+    let found = silent.statement(truth(), (&program, &lang()));
+    let (statement, types) = found.expect("total");
+    let found = prove(&statement, &by_fact, &types, &program, &[]);
     assert!(matches!(found, Err(Failure::Invalid { .. })), "{found:?}");
 }
 
@@ -320,8 +344,9 @@ fn a_profile_says_what_is_kept_and_nothing_about_the_region() {
 #[test]
 fn a_candidate_is_held_to_what_its_region_is() {
     let (program, body) = (module(), local("v"));
-    let admitted = admit(plan(&[], &[]), &region(&body), &data(), &program).expect("admitted");
-    let refused = |candidate: Term| admitted.statement(candidate, &program).err();
+    let admitted =
+        admit(plan(&[], &[]), &region(&body), &data(), (&program, &lang())).expect("admitted");
+    let refused = |candidate: Term| admitted.statement(candidate, (&program, &lang())).err();
     assert_eq!(refused(app(def("same"), var("v"))), None);
     assert!(matches!(
         refused(app(def("spin"), var("v"))),
@@ -335,4 +360,141 @@ fn a_candidate_is_held_to_what_its_region_is() {
         refused(var("elsewhere")),
         Some(Refusal::Unbound { .. })
     ));
+}
+
+/// `match scrutinee with | pat -> body …`
+fn choice(scrutinee: Term, arms: Vec<(Pat, Term)>) -> Term {
+    let arms = arms.into_iter().map(|(pat, body)| Arm { pat, body });
+    Term::Match(Rc::new(scrutinee), arms.collect())
+}
+
+fn pair(a: Term, b: Term) -> Term {
+    app(app(Term::Con(tuple(2)), a), b)
+}
+
+fn bool_pat(value: bool) -> Pat {
+    Pat::Lit(Literal(Lit::Bool(value)))
+}
+
+/// The kernel finds each of these equal to `v`, since it never looks at what
+/// they drop.
+#[test]
+fn what_a_candidate_drops_has_to_have_a_value_too() {
+    let (program, body) = (module(), local("v"));
+    let admitted =
+        admit(plan(&[], &[]), &region(&body), &data(), (&program, &lang())).expect("admitted");
+    let why = |dropped: Term| {
+        let candidate = Term::Let("x".into(), Rc::new(dropped), Rc::new(var("v")));
+        match admitted.statement(candidate, (&program, &lang())) {
+            Ok((statement, data)) => {
+                let proof = cert(Rule::Refl);
+                assert_eq!(prove(&statement, &proof, &data, &program, &[]), Ok(()));
+                String::new()
+            }
+            Err(Refusal::Outside(refused)) => refused.why,
+            Err(refused) => panic!("{refused}"),
+        }
+    };
+    let (yes, no) = (|| bool_pat(true), || bool_pat(false));
+    let one = || Term::Lit(Literal(Lit::Int(1)));
+    let text = || Term::Lit(Literal(Lit::String("a".into())));
+    let name = |x: &str| Pat::Bind(x.into());
+    let both = |a, b| Pat::Con(tuple(2), vec![a, b]);
+
+    assert_eq!(
+        why(choice(var("v"), vec![(yes(), one()), (no(), one())])),
+        ""
+    );
+    assert_eq!(
+        why(choice(
+            one(),
+            vec![
+                (Pat::Lit(Literal(Lit::Int(1))), one()),
+                (name("n"), var("n"))
+            ]
+        )),
+        ""
+    );
+    assert_eq!(why(app(def("same"), pair(one(), text()))), "");
+    let all = vec![
+        (both(yes(), name("a")), var("a")),
+        (both(no(), yes()), truth()),
+        (both(Pat::Wild, no()), truth()),
+    ];
+    let part = || vec![all[0].clone(), all[1].clone()];
+    assert_eq!(why(choice(pair(var("v"), var("v")), all.clone())), "");
+
+    let open = "does not cover every value";
+    assert!(why(choice(pair(var("v"), var("v")), part())).contains(open));
+    assert!(why(choice(truth(), vec![(yes(), one())])).contains(open));
+    assert!(
+        why(choice(
+            text(),
+            vec![(Pat::Lit(Literal(Lit::String("a".into()))), one())]
+        ))
+        .contains(open)
+    );
+    assert!(why(choice(truth(), vec![])).contains(open));
+    for wrong in [
+        app(one(), var("v")),
+        app(truth(), var("v")),
+        choice(one(), vec![(yes(), one()), (Pat::Wild, one())]),
+        choice(truth(), vec![(yes(), one()), (no(), text())]),
+        app(def("same"), app(truth(), truth())),
+    ] {
+        assert!(why(wrong.clone()).contains("of type"), "{wrong:?}");
+    }
+    let itself = Term::Lam("f".into(), Rc::new(app(var("f"), var("f"))));
+    assert!(why(itself).contains("infinite"));
+    let twice = choice(
+        pair(var("v"), one()),
+        vec![(both(name("a"), name("a")), var("a"))],
+    );
+    assert!(why(twice).contains("twice"));
+}
+
+#[test]
+fn a_candidate_has_the_type_of_its_region() {
+    let (program, body) = (module(), local("v"));
+    let admitted =
+        admit(plan(&[], &[]), &region(&body), &data(), (&program, &lang())).expect("admitted");
+    let refused = |candidate: Term| admitted.statement(candidate, (&program, &lang())).err();
+    assert_eq!(refused(truth()), None);
+    let number = refused(Term::Lit(Literal(Lit::Int(1))));
+    assert!(matches!(number, Some(Refusal::Outside(_))), "{number:?}");
+}
+
+/// Each choice of the first half of the fields leaves another question about
+/// the second half.
+#[test]
+fn a_match_that_takes_too_long_is_refused() {
+    let (program, body) = (module(), local("v"));
+    let admitted =
+        admit(plan(&[], &[]), &region(&body), &data(), (&program, &lang())).expect("admitted");
+    let why = |half: usize| {
+        let tuple = tuple(2 * half);
+        let scrutinee = (0..2 * half).fold(Term::Con(tuple.clone()), |f, _| app(f, var("v")));
+        let arm = |known: &dyn Fn(usize) -> Option<bool>| {
+            let fields = (0..2 * half).map(|at| known(at).map_or(Pat::Wild, bool_pat));
+            (Pat::Con(tuple.clone(), fields.collect()), truth())
+        };
+        let pair = |at: usize, value: bool| {
+            arm(&move |i| match i {
+                _ if i == at => Some(true),
+                _ if i == at + half => Some(value),
+                _ => None,
+            })
+        };
+        let mut arms: Vec<_> = (0..half)
+            .flat_map(|at| [pair(at, true), pair(at, false)])
+            .collect();
+        arms.push(arm(&|i| (i < half).then_some(false)));
+        match admitted.statement(choice(scrutinee, arms), (&program, &lang())) {
+            Ok(_) => String::new(),
+            Err(Refusal::Outside(refused)) => refused.why,
+            Err(refused) => panic!("{refused}"),
+        }
+    };
+    assert_eq!(why(4), "");
+    assert!(why(20).contains("too long"), "{}", why(20));
 }

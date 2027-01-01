@@ -13,6 +13,8 @@ mod exports;
 pub mod identity;
 mod lower;
 mod print;
+#[cfg(all(feature = "contracts", feature = "native-project", not(slim)))]
+pub mod region;
 #[cfg(any(not(slim), feature = "native-project"))]
 pub(crate) use flick_backend_support::reach;
 

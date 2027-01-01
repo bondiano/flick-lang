@@ -4,12 +4,13 @@
 //! it: what the part is, what its place gives it, and which theorems speak of
 //! every run. Nothing the proposer says is taken for a fact.
 
-use std::fmt;
 use std::rc::Rc;
+use std::{fmt, iter};
 
-use flick_ir::Expr;
+use flick_ir::{Expr, Pat as IrPat};
 
-use super::term::{Pat, Refused, Term, term};
+use super::contract::LangTypes;
+use super::term::{Pat, Refused, Term, pat, term};
 use super::{
     Data, Equation, Goal, Lemma, Program, Statement, TUPLES, Ty, admit as admit_definitions,
 };
@@ -18,6 +19,7 @@ use crate::source::Span;
 pub mod registry;
 #[cfg(test)]
 mod tests;
+mod typed;
 
 /// The runs a theorem speaks of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,7 +147,7 @@ pub fn admit(
     plan: Plan,
     region: &Region,
     data: &Data,
-    program: &dyn Program,
+    (program, lang): (&dyn Program, &LangTypes),
 ) -> Result<Admission, Refusal> {
     let (name, version) = plan.profile;
     let profile = Profile::find(name, version).ok_or_else(|| Refusal::Profile {
@@ -171,7 +173,7 @@ pub fn admit(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let admission = Admission {
+    let mut admission = Admission {
         profile,
         span: region.body.span,
         ty: region.ty.clone(),
@@ -181,12 +183,39 @@ pub fn admit(
         lemmas: plan.laws.iter().map(|law| law.lemma.clone()).collect(),
         data: data.clone(),
     };
-    admission.total(&admission.region, program)?;
-    for (_, fact) in &admission.facts {
-        admission.total(&fact.left, program)?;
-        admission.total(&fact.right, program)?;
+    let facts = (admission.facts.iter()).flat_map(|(_, f)| [(&f.left, &f.ty), (&f.right, &f.ty)]);
+    let mut data = data.clone();
+    for side in iter::once((&admission.region, &admission.ty)).chain(facts) {
+        admission.total(side, &mut data, (program, lang))?;
     }
+    admission.data = data;
     Ok(admission)
+}
+
+/// The one value that `pattern` matches, over the names it binds. `None` when it
+/// leaves a part of the value open.
+pub fn matched(pattern: &IrPat, span: Span) -> Option<Term> {
+    fn value(pattern: &Pat) -> Option<Term> {
+        Some(match pattern {
+            Pat::Wild => return None,
+            Pat::Bind(name) => Term::Var(name.clone()),
+            Pat::Lit(literal) => Term::Lit(literal.clone()),
+            Pat::Con(constructor, fields) => {
+                let constructor = Term::Con(constructor.clone());
+                (fields.iter()).try_fold(constructor, |built, field| {
+                    Some(Term::App(Rc::new(built), Rc::new(value(field)?)))
+                })?
+            }
+        })
+    }
+    value(&pat(pattern, span).ok()?)
+}
+
+/// Whether `t` reads the local `name`.
+pub fn reads(t: &Term, name: &str) -> bool {
+    let mut used = Vec::new();
+    free(t, &mut Vec::new(), &mut used);
+    used.iter().any(|local| &**local == name)
 }
 
 impl Admission {
@@ -199,9 +228,20 @@ impl Admission {
         &self.lemmas
     }
 
-    /// What a certificate has to prove for `candidate` to stand for the region.
-    pub fn statement(&self, candidate: Term, program: &dyn Program) -> Result<Statement, Refusal> {
-        self.total(&candidate, program)?;
+    /// What a certificate has to prove for `candidate` to stand for the region,
+    /// and the data types that it may speak of.
+    ///
+    /// # Errors
+    ///
+    /// When `candidate` is not held to what the region is, has another type or
+    /// may end without a value.
+    pub fn statement(
+        &self,
+        candidate: Term,
+        names: (&dyn Program, &LangTypes),
+    ) -> Result<(Statement, Data), Refusal> {
+        let mut data = self.data.clone();
+        self.total((&candidate, &self.ty), &mut data, names)?;
         let mut used = Vec::new();
         for side in [&self.region, &candidate]
             .into_iter()
@@ -209,7 +249,7 @@ impl Admission {
         {
             free(side, &mut Vec::new(), &mut used);
         }
-        Ok(Statement {
+        let statement = Statement {
             name: format!("{}-v{}", self.profile.name, self.profile.version),
             span: self.span,
             params: (self.locals.iter())
@@ -222,13 +262,21 @@ impl Admission {
                 left: self.region.clone(),
                 right: candidate,
             }),
-        })
+        };
+        Ok((statement, data))
     }
 
-    /// Whether `t` ends with a value in every run: its definitions are of the
-    /// domain, and its locals are bound here and hold nothing that may not end.
-    fn total(&self, t: &Term, program: &dyn Program) -> Result<(), Refusal> {
-        admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
+    /// Whether `t` ends with a value of `ty` in every run: its definitions are
+    /// of the domain, its locals are bound here and hold nothing that may not
+    /// end, it has the type and covers every case of its matches. The data types
+    /// that it names are added to `data`.
+    fn total(
+        &self,
+        (t, ty): (&Term, &Ty),
+        data: &mut Data,
+        (program, lang): (&dyn Program, &LangTypes),
+    ) -> Result<(), Refusal> {
+        let defs = admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
         let mut used = Vec::new();
         free(t, &mut Vec::new(), &mut used);
         for local in used {
@@ -244,7 +292,15 @@ impl Admission {
                 });
             }
         }
-        Ok(())
+        typed::check(
+            (t, ty),
+            &self.locals,
+            &defs,
+            data,
+            (program, lang),
+            self.span,
+        )
+        .map_err(Refusal::Outside)
     }
 }
 
