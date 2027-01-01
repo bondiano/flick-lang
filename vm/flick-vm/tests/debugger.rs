@@ -3,10 +3,13 @@
 //! finalizers, native regions bailing out under a breakpoint, the steps of
 //! `machine` blocks, and the control of a program over the attach protocol.
 
+#[cfg(feature = "native-host")]
 #[path = "debugger/attach_client.rs"]
 mod attach_client;
+#[cfg(feature = "native-host")]
 #[path = "debugger/attach_peers.rs"]
 mod attach_peers;
+#[cfg(feature = "native-host")]
 #[path = "debugger/attached.rs"]
 mod attached;
 mod debugger_support;
