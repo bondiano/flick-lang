@@ -67,11 +67,22 @@ fn without_tlc_or_java_nothing_is_checked() {
     spec(&dir, &["verify", "UploadSafety"], 0);
 }
 
+/// A Java that says nothing ends like a TLC that does.
+#[test]
+fn a_java_that_hangs_does_not_hold_the_command() {
+    let dir = example("verified-upload", "examples/verified-upload-slow-java");
+    java(&dir, HOLDS);
+    write_script(&dir.join("java/bin/java"), "#!/bin/sh\nexec sleep 60\n");
+    let out = ask(&dir, "UploadSafety", &["--timeout", "1"]);
+    assert_eq!(out.status.code(), Some(2));
+    let said = said(&out);
+    assert!(said.contains("does not say its version"), "{said}");
+}
+
 #[test]
 fn an_answer_that_cannot_be_trusted_does_not_pass() {
     let dir = example("verified-upload", "examples/verified-upload-odd-tlc");
     let trace = |i: usize| format!("FaultyClient.Asked_{i}.trace.json");
-    fs::create_dir_all(dir.join("out")).expect("dir");
     let cut = format!("echo '{{\"counterexample\":' > {}", trace(2));
     // what is said of `one outstanding commit` and of `no deadlock`
     for ([first, second], whys) in [
@@ -100,7 +111,9 @@ fn an_answer_that_cannot_be_trusted_does_not_pass() {
     ] {
         let answers = format!("case \"$*\" in\n*Asked_1*) {first};;\n*) {second};;\nesac");
         java(&dir, &answers);
-        fs::write(dir.join("out").join(trace(1)), "{}").expect("write");
+        if dir.join("out/FaultyClient.map.json").exists() {
+            fs::write(dir.join("out").join(trace(1)), "{}").expect("write");
+        }
         let out = ask(&dir, "FaultyClient", &["--out", "out", "--timeout", "1"]);
         assert_eq!(out.status.code(), Some(1), "{answers}");
         let said = said(&out);
@@ -109,6 +122,13 @@ fn an_answer_that_cannot_be_trusted_does_not_pass() {
             assert!(said.contains(why), "{answers}: {said}");
         }
     }
+
+    java(&dir, HOLDS);
+    let script = dir.join("java/bin/java");
+    let silent = fs::read_to_string(&script).expect("read");
+    write_script(&script, &silent.replace("TLC2 Version", "Something"));
+    let said = said(&ask(&dir, "UploadSafety", &[]));
+    assert!(said.contains("TLC: it did not say its version"), "{said}");
 }
 
 /// Files that Flick did not write stay, and nobody runs what is no more.
@@ -125,9 +145,17 @@ fn the_directory_of_the_user_keeps_their_files() {
     assert!(said(&refused).contains("UploadSafety.tla is not of an export"));
     let [_, why] = spec(&dir, &["export", "UploadSafety", "--out", "out"], 2);
     assert!(why.contains("is not of an export"), "{why}");
+    // a map has to be one
+    fs::write(file("map.json"), "{}").expect("write");
+    spec(&dir, &["export", "UploadSafety", "--out", "out"], 2);
     assert_eq!(fs::read(file("tla")).expect("read"), b"mine");
 
-    fs::remove_file(file("tla")).expect("remove");
+    fs::remove_dir_all(&out).expect("remove");
+    fs::create_dir_all(&out).expect("dir");
+    fs::write(file("Asked_1.log"), "mine").expect("write");
+    let refused = ask(&dir, "UploadSafety", &["--out", "out"]);
+    assert!(said(&refused).contains("UploadSafety.Asked_1.log is not of an export"));
+    fs::remove_file(file("Asked_1.log")).expect("remove");
     assert!(
         ask(&dir, "UploadSafety", &["--out", "out"])
             .status
@@ -135,13 +163,44 @@ fn the_directory_of_the_user_keeps_their_files() {
     );
     assert!(file("tla").exists() && file("Asked_1.log").exists());
     fs::write(file("Asked_99.log"), HOLDS).expect("write");
-    fs::write(file("notes"), "mine").expect("write");
+    for name in ["notes", "Asked_why.log", "Asked_1.txt"] {
+        fs::write(file(name), "mine").expect("write");
+    }
     spec(&dir, &["export", "UploadSafety", "--out", "out"], 0);
     assert!(file("tla").exists() && file("notes").exists());
+    assert!(file("Asked_why.log").exists() && file("Asked_1.txt").exists());
     assert!(!file("Asked_1.log").exists() && !file("Asked_99.log").exists());
 
     let [_, why] = spec(&dir, &["verify", "--out", "out"], 2);
     assert!(why.contains("are for `--backend tlc`"), "{why}");
+}
+
+#[cfg(unix)]
+fn kill(arguments: &[&str]) -> bool {
+    let mut kill = Command::new("kill");
+    let status = kill.args(arguments).stderr(Stdio::null()).status();
+    status.expect("kill runs").success()
+}
+
+/// Waits until the process ended whose number the file has.
+#[cfg(unix)]
+fn assert_gone(pid: &Path) {
+    let sleeper = fs::read_to_string(pid).expect("read");
+    let gone = (0..500).any(|_| {
+        thread::sleep(Duration::from_millis(10));
+        !kill(&["-0", sleeper.trim()])
+    });
+    assert!(gone, "what the script started still runs");
+}
+
+/// A script around Java may leave a process behind when it ends by itself.
+#[cfg(unix)]
+#[test]
+fn nothing_of_a_run_stays_after_it() {
+    let dir = example("verified-upload", "examples/verified-upload-left-tlc");
+    java(&dir, &format!("sleep 300 & echo $! > ../../pid\n{HOLDS}"));
+    assert!(ask(&dir, "UploadSafety", &[]).status.success());
+    assert_gone(&dir.join("temp/pid"));
 }
 
 /// A signal ends TLC too, and the files of the run go with it.
@@ -164,19 +223,9 @@ fn a_signal_ends_the_run_of_tlc() {
         assert!(flick.try_wait().expect("a child").is_none(), "it ended");
         thread::sleep(Duration::from_millis(10));
     }
-    let kill = |arguments: &[&str]| {
-        let mut kill = Command::new("kill");
-        let status = kill.args(arguments).stderr(Stdio::null()).status();
-        status.expect("kill runs").success()
-    };
     assert!(kill(&["-s", "TERM", &flick.id().to_string()]));
     assert_eq!(flick.wait().expect("it ends").code(), Some(128 + 15));
-    let sleeper = fs::read_to_string(&pid).expect("read");
-    let gone = (0..500).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        !kill(&["-0", sleeper.trim()])
-    });
-    assert!(gone, "what the script started still runs");
+    assert_gone(&pid);
     fs::remove_file(&pid).expect("remove");
     let temp = fs::read_dir(dir.join("temp")).expect("read dir");
     assert_eq!(temp.count(), 0, "nothing is left");
@@ -204,6 +253,7 @@ fn evidence_names_the_checker_that_was_asked() {
         (&*checker.name, &*checker.version, &*checker.runtime),
         ("TLC", "9 (rev: 1)", "openjdk version \"0\"")
     );
+    assert!(checker.options.iter().any(|one| one == "-Xss64m"));
     let [own, _] = spec(&dir, &["verify", "UploadSafety", "--json"], 0);
     assert_eq!(asked, Report::read(&own).expect("a file"));
 }
@@ -351,7 +401,7 @@ fn exported(state: &str) -> String {
 /// Somebody who does not know how Flick makes a module wrote the same client.
 #[test]
 #[ignore = "needs Java and TLC"]
-fn a_module_has_the_graph_of_one_written_by_hand() {
+fn tlc_makes_the_graph_of_a_module_written_by_hand() {
     let dir = example("verified-upload", "examples/verified-upload-graph");
     let out = dir.join("out");
     spec(

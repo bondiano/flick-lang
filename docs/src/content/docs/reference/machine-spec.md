@@ -1175,6 +1175,9 @@ the states were made: it gets them ready.
 - An action has the name of the event or of the choice of a model, as
   `Do_Publish` or `Do_Wire_Deliver`, and TLC prints it at each step. Its
   parameter is the number of the input in the map.
+- A constructor is a list that begins with its name: `<<"Failed", 3>>`. The name
+  of an error has its module, as in `<<"Shop.Client.Busy", 1>>`, since one type
+  can have errors of several modules.
 - `state` has everything that later steps depend on, `shown` what a condition
   sees, and `at` the number of the state. Two inputs that lead to the same state
   are two steps. A step that leaves the state as it is and gives commands is a
@@ -1225,7 +1228,7 @@ flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
   from its inputs, and each state has to be the one that TLC has. The commands are
   those of the machine, as TLC does not write them down. Then Flick asks the
   condition itself. If anything differs, the answer is an `error` that names the
-  first difference.
+  first difference, with both values where the program shows them.
 - A run may repeat a state for ever: TLC gives the state where nothing happens
   any more, or the step that leads back. Flick checks that `fairness` permits it.
 - No answer in time is `unknown` (`inconclusive` in JSON), and so is a condition

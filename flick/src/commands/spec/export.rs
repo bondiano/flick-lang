@@ -5,55 +5,72 @@ use std::path::Path;
 use std::{fs, io};
 
 use flick_core::project::{FoundSpec, SystemDescription};
-use flick_explore::tla::{Exported, module_name};
+use flick_explore::tla::{Exported, FORMAT, Map, VERSION, module_name};
 use flick_spec::Place;
 use serde::Serialize;
 
 use super::{Report, extent, title};
+use crate::artifact::Artifact;
+use crate::publish::commit_if;
 
 const KINDS: [&str; 4] = ["tla", "cfg", "map.json", "system.json"];
 
-/// Writes the module, its configuration, the map and the description.
-pub fn write(out: &Path, system: &SystemDescription, exported: &Exported) -> Result<(), String> {
+/// What a run of TLC leaves for one condition.
+const ASKED: [&str; 3] = ["cfg", "log", "trace.json"];
+
+/// The module, its configuration, the map and the description.
+pub fn files(system: &SystemDescription, exported: &Exported) -> [Artifact; 4] {
     fn json(value: &impl Serialize) -> String {
         serde_json::to_string_pretty(value).expect("a value has JSON") + "\n"
     }
-    let [map, system] = [json(&exported.map), json(system)];
-    let texts = [&exported.module, &exported.config, &map, &system];
-    for (kind, text) in KINDS.iter().zip(texts) {
-        let path = out.join(format!("{}.{kind}", exported.map.module));
-        fs::write(&path, text).map_err(|why| failed(&path, &why))?;
-    }
-    Ok(())
+    let (module, config) = (exported.module.clone(), exported.config.clone());
+    let texts = [module, config, json(&exported.map), json(system)];
+    let mut kinds = KINDS.iter();
+    texts.map(|text| {
+        let kind = kinds.next().expect("a kind for each text");
+        Artifact::source(format!("{}.{kind}", exported.map.module), text)
+    })
 }
 
-/// Removes the files of an earlier run for the spec with this module, so that
-/// nobody checks one that is no more. A module without a map is of the user.
-fn clear(out: &Path, module: &str) -> Result<(), String> {
-    let path = |kind: &str| out.join(format!("{module}.{kind}"));
-    if !path("map.json").exists() {
-        return match KINDS.map(path).into_iter().find(|path| path.exists()) {
-            Some(path) => Err(format!(
-                "{} is not of an export, and this would write over it",
-                path.display()
-            )),
-            None => Ok(()),
-        };
-    }
-    let asked = format!("{module}.Asked_");
-    let ours = |name: &str| {
-        let kind = name
-            .strip_prefix(module)
-            .and_then(|rest| rest.strip_prefix('.'));
-        name.starts_with(&asked) || kind.is_some_and(|kind| KINDS.contains(&kind))
-    };
+/// Whether this is the name of a file that an export or a run of TLC writes
+/// for the module.
+fn is_of(module: &str, name: &str) -> bool {
+    let kind = name
+        .strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix('.'));
+    kind.is_some_and(|kind| {
+        let asked = (kind.strip_prefix("Asked_")).and_then(|rest| rest.split_once('.'));
+        KINDS.contains(&kind)
+            || asked.is_some_and(|(n, kind)| n.parse::<usize>().is_ok() && ASKED.contains(&kind))
+    })
+}
+
+/// The names of the files that an earlier run wrote for the spec with this
+/// module. Without its map they are of the user.
+fn earlier(out: &Path, module: &str) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
     for entry in fs::read_dir(out).map_err(|why| failed(out, &why))? {
-        let entry = entry.map_err(|why| failed(out, &why))?;
-        if entry.file_name().to_str().is_some_and(ours) {
-            fs::remove_file(entry.path()).map_err(|why| failed(&entry.path(), &why))?;
-        }
+        let name = entry.map_err(|why| failed(out, &why))?.file_name();
+        found.extend(name.into_string().ok().filter(|name| is_of(module, name)));
     }
-    Ok(())
+    let map = fs::read(out.join(format!("{module}.map.json"))).unwrap_or_default();
+    let ours = serde_json::from_slice::<Map>(&map)
+        .is_ok_and(|map| (&*map.format, map.version, &*map.module) == (FORMAT, VERSION, module));
+    match found.first() {
+        Some(name) if !ours => Err(format!(
+            "{} is not of an export, and this would write over it",
+            out.join(name).display()
+        )),
+        _ => Ok(found),
+    }
+}
+
+/// Puts the files of a module in the place of those of an earlier run, so that
+/// nobody checks one that is no more. Another `flick` does it before or after.
+pub fn publish(out: &Path, module: &str, files: &[Artifact]) -> Result<(), String> {
+    let mut old = earlier(out, module)?;
+    old.retain(|name| files.iter().all(|file| file.path != *name));
+    commit_if(out, files, &old, None, &|| Ok(())).map_err(|why| failed(out, &why))
 }
 
 pub fn failed(path: &Path, why: &io::Error) -> String {
@@ -72,7 +89,10 @@ impl Report<'_> {
             ));
         }
         fs::create_dir_all(out).map_err(|why| failed(out, &why))?;
-        (self.specs.iter()).try_for_each(|spec| clear(out, &module_name(spec.value.named())))
+        for spec in &self.specs {
+            publish(out, &module_name(spec.value.named()), &[])?;
+        }
+        Ok(())
     }
 
     /// Writes the files into `out`. Whether every spec has its module; an error
@@ -96,7 +116,7 @@ impl Report<'_> {
                 }
             };
             let map = &exported.map;
-            write(out, &system, &exported)?;
+            publish(out, &map.module, &files(&system, &exported))?;
             println!("  {}", out.join(format!("{}.tla", map.module)).display());
             extent(&exported.found, &spec);
             for input in &map.untried {

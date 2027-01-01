@@ -101,7 +101,14 @@ fn write_module(
         _ => false,
     });
     let about = about(of, &found, &part.untried);
-    let head = head(reached, (&name, &about), &actions, &fairness, last)?;
+    let head = head(
+        writer.reader,
+        reached,
+        (&name, &about),
+        &actions,
+        &fairness,
+        last,
+    )?;
     let module = format!("{head}{}====\n", writer.body);
     let text = |of: &str| format!("{:x}", Sha256::digest(of.as_bytes()));
     Ok(Exported {
@@ -204,6 +211,7 @@ fn actions(inputs: &[(Channel, Term)], names: &dyn Fn(&Term) -> String) -> Vec<A
 /// The graph and what a run of it is. `last`, the step before, is kept only
 /// for a condition that asks of it, as it makes one state several.
 fn head(
+    reader: &Reader<'_>,
     reached: &Reached,
     (name, about): (&str, &str),
     actions: &[Action],
@@ -212,7 +220,7 @@ fn head(
 ) -> Result<String, String> {
     let mut out = vec![Vec::new(); reached.states.len()];
     for step in &reached.steps {
-        let commands = expression(&Term::List(step.commands.clone()), "")?;
+        let commands = expression(reader, &Term::List(step.commands.clone()), "")?;
         out[step.from].push(format!(
             "<<{}, {}, {commands}>>",
             step.input + 1,
@@ -222,7 +230,7 @@ fn head(
     let out = out.iter().map(|steps| format!("<<{}>>", steps.join(", ")));
     let values = |all: &[Term]| -> Result<String, String> {
         let all: Vec<String> = (all.iter())
-            .map(|value| expression(value, ""))
+            .map(|value| expression(reader, value, ""))
             .collect::<Result<_, _>>()?;
         Ok(all.join(",\n  "))
     };

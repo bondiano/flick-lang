@@ -97,14 +97,17 @@ impl Writer<'_, '_, '_> {
     fn like(&mut self, ways: &[Where], listed: &mut Option<String>) -> Result<String, String> {
         let states = &self.found.reached.states;
         let formula = ways.iter().map(|way| match way {
-            Where::Phase(phase) => Ok(format!("(shown.phase = {})", expression(phase, "")?)),
+            Where::Phase(phase) => Ok(format!(
+                "(shown.phase = {})",
+                expression(self.reader, phase, "")?
+            )),
             Where::Such(holds) => {
                 let holds = self.reader.holds(holds, vec![Term::Given(Given::State)]);
                 let parts = measured(&holds);
                 if !states.iter().all(|state| is_computed(&parts, state)) {
                     return Err(BEYOND.to_owned());
                 }
-                expression(&holds, "shown")
+                expression(self.reader, &holds, "shown")
             }
         });
         let why = match formula.collect::<Result<Vec<_>, _>>() {
@@ -140,7 +143,7 @@ impl Writer<'_, '_, '_> {
         let events = reached
             .inputs
             .iter()
-            .map(|input| expression(&event(input), ""));
+            .map(|input| expression(self.reader, &event(input), ""));
         let given = |step: &Move| {
             [
                 reached.states[step.from].clone(),
@@ -155,7 +158,7 @@ impl Writer<'_, '_, '_> {
         let computed = parts.is_empty()
             || (reached.steps.iter()).all(|step| is_computed(&parts, &whole(step)));
         let written = if computed {
-            expression(&formula, "step")
+            expression(self.reader, &formula, "step")
         } else {
             Err(BEYOND.to_owned())
         };
