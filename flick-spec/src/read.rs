@@ -2,6 +2,7 @@
 //! code that no term can say becomes [`Term::Unsupported`] where it stands.
 
 mod block;
+mod cells;
 mod effects;
 mod form;
 mod host;
@@ -14,7 +15,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use flick_ir::{
-    Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Param, Span, StorageOp, TypeDecl,
+    Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Param, Span, TypeDecl,
     operation_arity,
 };
 
@@ -58,6 +59,8 @@ enum Code<'a> {
     /// An operation of an effect, with how many arguments it takes.
     Perform(&'a str, &'a str, usize),
     Host(Host, usize),
+    /// The fields of a record in local state, which code writes in place.
+    Cells(Vec<(String, Term)>),
 }
 
 /// Gives a module by its name.
@@ -75,6 +78,9 @@ pub struct Reader<'a> {
     /// The first unknown code in the body of the handler being read. It may
     /// never come back, so an error after it is not certain.
     unknown: Option<Unsupported>,
+    /// How many functions there were when the branch being read began: local
+    /// state among them is that of the other branch too.
+    shared: usize,
     fuel: usize,
     depth: usize,
     /// Whether whole numbers have no size.
@@ -94,6 +100,7 @@ impl<'a> Reader<'a> {
             handlers: Vec::new(),
             left: None,
             unknown: None,
+            shared: 0,
             fuel: FUEL,
             depth: 0,
             unbounded: false,
@@ -352,25 +359,32 @@ impl<'a> Reader<'a> {
             ExprKind::Handle(handler) => self.handle(handler, env, e.span),
             ExprKind::Ignore(value) => Term::Lit(Lit::Unit).after(&self.expr(value, env)),
             ExprKind::Lift(function, _) => self.expr(function, env),
-            // the body of a handler, which has no effect left
-            ExprKind::Storage(storage)
-                if let (StorageOp::AtOnce, [body]) = (&storage.op, &storage.operands[..]) =>
-            {
-                self.expr(body, env)
-            }
+            ExprKind::Storage(storage) => self.storage(storage, env, e.span),
+            // the scope that owns what a call acquires, and a check acquires nothing
+            ExprKind::ReadOwnerEvidence => Term::Lit(Lit::Unit),
+            ExprKind::WithOwnerEvidence(_, body) => self.expr(body, env),
             kind => Term::unsupported(noun(kind), e.span),
         }
     }
 
     fn local(&mut self, name: &str, env: &Env, at: Span) -> Term {
         match env.get(name) {
-            // a condition may hold what the module computed before
-            Some(term) if self.unbounded => {
-                self.within(term.size(), at, |_| (**term).clone().unbounded())
-            }
-            Some(term) => self.within(term.size(), at, |_| (**term).clone()),
+            Some(term) => self.known(term, at),
             None => Term::unsupported(format!("the local `{name}`"), at),
         }
+    }
+
+    /// A value computed before, written out once more.
+    fn known(&mut self, term: &Term, at: Span) -> Term {
+        self.within(term.size(), at, |reader| {
+            let term = term.clone();
+            // a condition may hold what the module computed before
+            if reader.unbounded {
+                term.unbounded()
+            } else {
+                term
+            }
+        })
     }
 
     /// A function with some of its arguments: unknown code among them has run

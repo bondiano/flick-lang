@@ -95,20 +95,21 @@ fn a_block_is_offered_its_clauses() {
         (
             "SCENARIO",
             "^",
-            "explore fairness invariant scenario temporal",
+            "explore fairness invariant model scenario temporal",
         ),
         (
             "SCENARIO",
             "inv^",
-            "explore fairness invariant scenario temporal",
+            "explore fairness invariant model scenario temporal",
         ),
         // a system is named before anything else
         (
             "for Door {",
             "for Door {\n  ^",
-            "adapter explore fairness invariant scenario temporal",
+            "adapter explore fairness invariant model scenario temporal",
         ),
         ("for Door {", "for Door {\n  adapter ^", ""),
+        ("SCENARIO", "model ^", ""),
         ("SCENARIO", "invariant \"one\" ^", "on"),
         ("SCENARIO", "explore ^", "bounded"),
         ("SCENARIO", "temporal \"one\" ^", ""),

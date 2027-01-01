@@ -1,0 +1,21 @@
+---
+source: flick-core/tests/compiler/clocks.rs
+expression: "found(\"patient\", PUNCTUAL, &clauses)"
+---
+the answer is first: passed
+  Publish: Sealed { fired = 0; issued = 0; now = 0; waiting = 0 } -> Publishing { fired = 0; issued = 1; now = 0; waiting = 1 }
+  Clock Advance: Publishing { fired = 0; issued = 1; now = 0; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Clock Advance: refused as Unhandled in Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Wire (Create First Refused): Publishing { fired = 0; issued = 1; now = 100; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Wire (Deliver First): Publishing { fired = 0; issued = 1; now = 100; waiting = 1 } -> Sealed { fired = 0; issued = 1; now = 100; waiting = 0 }
+  Clock (Fire First): refused as Unhandled in Sealed { fired = 0; issued = 1; now = 100; waiting = 0 }
+the deadline is first: passed
+  Publish: Sealed { fired = 0; issued = 0; now = 0; waiting = 0 } -> Publishing { fired = 0; issued = 1; now = 0; waiting = 1 }
+  Clock Advance: Publishing { fired = 0; issued = 1; now = 0; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Clock Advance: refused as Unhandled in Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Wire (Create First Refused): Publishing { fired = 0; issued = 1; now = 100; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Clock (Fire First): Publishing { fired = 0; issued = 1; now = 100; waiting = 1 } -> Publishing { fired = 1; issued = 1; now = 100; waiting = 0 }
+  Wake: Publishing { fired = 1; issued = 1; now = 100; waiting = 0 } -> Uncertain { fired = 0; issued = 1; now = 100; waiting = 0 }, emits [TimedOut 100000000n]
+  Wire (Deliver First): Uncertain { fired = 0; issued = 1; now = 100; waiting = 0 } -> Sealed { fired = 0; issued = 1; now = 100; waiting = 0 }
+no deadlock: VerifiedFinite
+27 inputs, 68 states, 118 steps, 10 deep, Finished

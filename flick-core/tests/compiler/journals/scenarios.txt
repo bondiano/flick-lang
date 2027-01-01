@@ -1,0 +1,118 @@
+  scenario "a turn is stored and then its commands go" {
+    start
+    send Load
+    send Publish
+    expect commands []
+    expect phase Sealed
+    send Store (Decide First)
+    expect commands []
+    expect state.unsent == [(1, 0), (1, 1)]
+    send Store Answer
+    expect commands []
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+    send Mark
+    send Send
+    expect commands [Ran (Commit 2)]
+    send Mark
+    expect state.unsent == []
+    send Confirm
+    send Store (Decide First)
+    send Store Answer
+    expect phase Published
+  }
+  scenario "a turn has no encoding" {
+    start
+    send Load
+    send Publish
+    send Store (Refuse First)
+    send Store Answer
+    expect commands [NothingStored]
+    expect phase Sealed
+    expect state.revision == 0
+    expect state.unsent == []
+    send Send expect rejected Unhandled
+    send Publish
+    send Store (Decide First)
+    send Store Answer
+    expect commands []
+    expect state.stored == [1]
+  }
+  scenario "another turn was first" {
+    start
+    send Load
+    send Publish
+    send Store Overtake
+    send Store (Decide First)
+    expect state.stored == []
+    send Store Answer
+    expect commands [Reloaded]
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Answer
+    expect commands []
+    expect phase Publishing
+    expect state.revision == 2
+  }
+  scenario "the answer of a stored turn is lost" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Lose
+    expect commands []
+    expect phase Publishing
+    expect state.stored == [1]
+    send Send
+    expect commands [Ran Audit]
+  }
+  scenario "a turn is stored after the client asked for it" {
+    start
+    send Load
+    send Publish
+    send Store Lose
+    expect commands [InDoubt]
+    send Load
+    expect phase Sealed
+    send Store (Decide First)
+    expect state.stored == [1]
+    send Publish
+    send Store (Decide First)
+    send Store Answer
+    expect commands []
+    expect phase Publishing
+    expect state.stored == [1]
+    expect state.unsent == [(1, 0), (1, 1)]
+  }
+  scenario "the client ends before it sends" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Crash
+    expect not state.running
+    send Send expect rejected Unhandled
+    send Load
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+  }
+  scenario "the client ends before it notes what it sent" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Answer
+    send Send
+    expect commands [Ran Audit]
+    send Store Crash
+    send Load
+    send Send
+    expect commands [Again (1, 0)]
+    expect state.received == [(1, 0)]
+    send Mark
+    send Send
+    expect commands [Ran (Commit 2)]
+  }

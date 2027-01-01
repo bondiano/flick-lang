@@ -4,8 +4,8 @@
 //! `constant`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 use std::rc::Rc;
+use std::{mem, slice};
 
 use super::dicts::at_args;
 use super::generalize::own_regions;

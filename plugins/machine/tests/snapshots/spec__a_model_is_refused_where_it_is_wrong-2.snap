@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "after(\"  model\")"
+---
+refused `model`: expected a service and its model, as `model Wire = Channel.bounded { … }`
