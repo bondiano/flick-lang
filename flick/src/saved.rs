@@ -184,12 +184,9 @@ pub fn retire(root: &Path) {
             continue;
         }
         // a shard is as old as the last file put there
-        let written = (entries
-            .iter()
-            .map(|shard| shard.path())
-            .chain([dir.clone()]))
-        .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
-        .max();
+        let written = (entries.iter().map(fs::DirEntry::path).chain([dir.clone()]))
+            .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
+            .max();
         let age = written.and_then(|at| at.elapsed().ok());
         if age.is_some_and(|age| age >= Duration::from_hours(7 * 24)) {
             let _ = fs::remove_dir_all(dir);

@@ -1,3 +1,11 @@
+/// A file of a package is not the text it was checked from.
+fn package_changed(file: &str) -> Diagnostic {
+    let message = format!(
+        "`{file}` changed since its package was checked: `flick install` restores the package store"
+    );
+    Diagnostic::new(codes::P034, Severity::Error, message)
+}
+
 impl Loader<'_> {
     #[cfg(feature = "native-project")]
     fn restore_template(&mut self, name: &str) -> bool {
@@ -14,8 +22,8 @@ impl Loader<'_> {
         if self.host.read(&path).is_ok_and(|bytes| {
             str::from_utf8(&bytes).map_or(true, |text| hash(text) != module.source)
         }) {
-            self.diagnostics.push(Diagnostic::new(codes::P034, Severity::Error,
-                format!("`{}` changed since its package was checked: `flick install` restores the package store", self.host.display(&path))));
+            self.diagnostics
+                .push(package_changed(&self.host.display(&path)));
         }
         let file = self
             .sources

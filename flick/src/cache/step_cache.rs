@@ -428,6 +428,7 @@ mod tests {
             environment: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
+            dependencies: Vec::new(),
         };
         let key = |set: &[(&str, &str)]| {
             let set: Vec<_> = (set.iter())
