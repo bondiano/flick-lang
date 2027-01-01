@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use flick_backend::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, UNITS_CAPABILITY,
+    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder,
+    UNITS_CAPABILITY, UnitReport,
 };
 use flick_backend::{
     Artifact, ArtifactKind, Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, Failure,
@@ -22,11 +23,23 @@ use flick_ir::{FileId, ItemKind, Program};
 struct ByModule {
     refuses: Option<&'static str>,
     unstable: bool,
+    /// Whether the last file is made from what the units reported.
+    closes: bool,
     calls: AtomicU32,
 }
 
 fn module(request: &BuildRequest) -> &str {
     request.module_root.as_deref().expect("one module")
+}
+
+/// The input of the whole program, which no module names.
+const SHARED: &str = "shared";
+
+/// A call for the whole program has what no module names, and no more.
+fn only_shared(request: &BuildRequest, inputs: &mut dyn Inputs) {
+    let ids: Vec<_> = request.inputs.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, [SHARED]);
+    assert!(inputs.read(SHARED).is_ok());
 }
 
 impl Backend for ByModule {
@@ -78,8 +91,9 @@ impl BackendUnits for ByModule {
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>> {
-        assert!(request.inputs.is_empty());
+        only_shared(request, inputs);
         let facts = summaries.iter().map(|s| s.summary.clone());
         let facts = facts.collect::<Vec<_>>().join(&b';');
         let units = summaries.iter().map(|s| PlannedUnit {
@@ -89,7 +103,11 @@ impl BackendUnits for ByModule {
         Ok(EmissionPlan {
             units: units.collect(),
             roots: vec!["App".into()],
-            rest: common::result(),
+            rest: if self.closes {
+                Remainder::Closing(b"closed over".to_vec())
+            } else {
+                Remainder::Known(common::result())
+            },
         })
     }
 
@@ -103,6 +121,7 @@ impl BackendUnits for ByModule {
         if self.refuses == Some(name) {
             return Err(vec![common::diagnostic()]);
         }
+        assert!(inputs.read(SHARED).is_ok());
         let mut bytes = [facts, b"\n"].concat();
         bytes.extend(inputs.read(&request.sources[0].input).expect("the source"));
         if self.unstable {
@@ -121,7 +140,30 @@ impl BackendUnits for ByModule {
             } else {
                 vec![]
             },
+            report: (inputs
+                .read(&request.sources[0].input)
+                .expect("the source")
+                .len())
+            .to_string()
+            .into_bytes(),
         })
+    }
+
+    fn conclude(
+        &self,
+        request: &BuildRequest,
+        facts: &[u8],
+        reports: &[UnitReport],
+        inputs: &mut dyn Inputs,
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        only_shared(request, inputs);
+        let mut result = common::result();
+        let mut bytes = facts.to_vec();
+        for given in reports {
+            bytes.extend([b" ", given.module.as_bytes(), b":", &given.report].concat());
+        }
+        result.artifacts[0].bytes = bytes;
+        Ok(result)
     }
 }
 
@@ -175,6 +217,12 @@ fn request(texts: [&str; 3]) -> BuildRequest {
             size: text.len() as u64,
         });
     }
+    request.inputs.push(Input {
+        id: SHARED.into(),
+        kind: InputKind::Resource,
+        sha256: sha256(SHARED.as_bytes()),
+        size: SHARED.len() as u64,
+    });
     request.program = program.to_cbor();
     request
 }
@@ -195,6 +243,9 @@ fn build(backend: &ByModule, texts: [&str; 3], kept: &Kept, edit: fn(&mut BuildR
         authorize_launch: &common::authorize_launch,
     };
     let read = |id: &str| {
+        if id == SHARED {
+            return Some(SHARED.into());
+        }
         let at: usize = id.strip_prefix("source/")?.parse().ok()?;
         Some(texts[at].as_bytes().to_vec())
     };
@@ -246,10 +297,34 @@ fn an_edit_runs_the_calls_of_its_module() {
 }
 
 #[test]
+fn the_closing_call_runs_again_when_a_report_changes() {
+    let backend = ByModule {
+        closes: true,
+        ..ByModule::default()
+    };
+    let kept = Kept::default();
+    let last = |built: Built| {
+        let (result, counts) = built.expect("no failure").expect("units");
+        let bytes = result.artifacts.last().expect("a file").bytes.clone();
+        (String::from_utf8(bytes).expect("text"), counts.concluded)
+    };
+    let cold = last(build(&backend, TEXTS, &kept, |_| ()));
+    assert_eq!(cold, ("closed over App:17 Other:17".into(), true));
+    assert!(!last(build(&backend, TEXTS, &kept, |_| ())).1);
+    // another body of the same length reports the same
+    let same = [TEXTS[0], "let main () = []\n", TEXTS[2]];
+    assert_eq!(last(build(&backend, same, &kept, |_| ())), (cold.0, false));
+    let longer = [TEXTS[0], "let main () = [()]\n", TEXTS[2]];
+    let longer = last(build(&backend, longer, &kept, |_| ()));
+    assert_eq!(longer, ("closed over App:17 Other:19".into(), true));
+}
+
+#[test]
 fn each_input_of_the_target_and_the_component_misses() {
     let (backend, kept) = (ByModule::default(), Kept::default());
     build(&backend, TEXTS, &kept, |_| ()).expect("no failure");
-    let edits: [fn(&mut BuildRequest); 4] = [
+    let edits: [fn(&mut BuildRequest); 5] = [
+        |r| r.inputs.last_mut().expect("the shared one").kind = InputKind::Lockfile,
         |r| r.backend.sha256 = sha256(b"another component"),
         |r| r.target.profile = Profile::Release,
         |r| r.target.runtime_abis[0].version = "0.5.1".into(),

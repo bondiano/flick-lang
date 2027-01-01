@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use super::RUNTIME_PACKAGE;
 use crate::inline::lex::{self, Kind, Token};
 
@@ -123,80 +125,107 @@ struct ReachabilityTables {
 
 const TABLES: ReachabilityTables = include!(concat!(env!("OUT_DIR"), "/go_runtime_reach.rs"));
 
-/// Returns the sorted subset of [`RUNTIME`] (`flickrt/*.go`) transitively
-/// reachable from the program's emitted Go `code` and optional `packages`.
+/// What Go files name of the runtime.
+#[derive(Default, Serialize, Deserialize)]
+pub struct RuntimeUse {
+    /// A file cannot be lexed or dot-imports `flickrt`: it may use anything.
+    all: bool,
+    /// The files of [`RUNTIME`] with a name one of them uses.
+    files: BTreeSet<usize>,
+    /// The methods they call that a file of the runtime may define apart.
+    selectors: BTreeSet<String>,
+}
+
+impl RuntimeUse {
+    /// What the Go files among `code` use.
+    pub fn of_code(code: &[(String, String)]) -> Self {
+        let mut used = Self::default();
+        for (path, src) in code {
+            let ext = Path::new(path).extension();
+            if ext.is_some_and(|ext| ext.eq_ignore_ascii_case("go")) {
+                used.scan(src);
+            }
+        }
+        used
+    }
+
+    /// Adds what a Go file uses.
+    fn scan(&mut self, src: &str) {
+        if !self.all && !seed_from_go_source(src, &mut self.files, &mut self.selectors) {
+            self.all = true;
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.all |= other.all;
+        self.files.extend(other.files);
+        self.selectors.extend(other.selectors);
+    }
+
+    /// The sorted subset of [`RUNTIME`] (`flickrt/*.go`) transitively
+    /// reachable from the files scanned and the optional `packages`.
+    pub fn files(mut self, packages: &[&Package]) -> Vec<(&'static str, &'static str)> {
+        for (_, src) in packages.iter().flat_map(|p| p.files) {
+            self.scan(src);
+        }
+        if self.all {
+            return RUNTIME.to_vec();
+        }
+        let mut reached = vec![false; RUNTIME.len()];
+        let mut queue = VecDeque::new();
+        let mark = |idx: usize, reached: &mut [bool], queue: &mut VecDeque<usize>| {
+            if !reached[idx] {
+                reached[idx] = true;
+                queue.push_back(idx);
+            }
+        };
+        for idx in (TABLES.always_reached.iter().copied()).chain(self.files) {
+            mark(idx, &mut reached, &mut queue);
+        }
+        let mut selectors = self.selectors;
+        loop {
+            while let Some(idx) = queue.pop_front() {
+                for &dep in TABLES.file_deps[idx] {
+                    mark(dep, &mut reached, &mut queue);
+                }
+                for &sel in TABLES.file_selectors[idx] {
+                    selectors.insert(sel.to_owned());
+                }
+            }
+            let mut added = false;
+            for &(recv_file, method_name, method_file) in TABLES.cross_methods {
+                if reached[recv_file] && !reached[method_file] && selectors.contains(method_name) {
+                    mark(method_file, &mut reached, &mut queue);
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        RUNTIME
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &entry)| reached[idx].then_some(entry))
+            .collect()
+    }
+}
+
+/// The sorted subset of [`RUNTIME`] transitively reachable from the emitted Go
+/// `code` of a program and its optional `packages`.
 pub fn reachable_runtime(
     code: &[(String, String)],
     packages: &[&Package],
 ) -> Vec<(&'static str, &'static str)> {
-    let mut reached = vec![false; RUNTIME.len()];
-    let mut queue = VecDeque::new();
-    let mut selectors: HashSet<String> = HashSet::new();
-    let mark = |idx: usize, reached: &mut [bool], queue: &mut VecDeque<usize>| {
-        if !reached[idx] {
-            reached[idx] = true;
-            queue.push_back(idx);
-        }
-    };
-    for &idx in TABLES.always_reached {
-        mark(idx, &mut reached, &mut queue);
-    }
-    let ext_sources = code
-        .iter()
-        .filter(|(path, _)| {
-            Path::new(path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("go"))
-        })
-        .map(|(_, src)| src.as_str())
-        .chain(
-            packages
-                .iter()
-                .flat_map(|p| p.files.iter().map(|(_, src)| *src)),
-        );
-    for src in ext_sources {
-        if reached.iter().all(|&r| r) {
-            return RUNTIME.to_vec();
-        }
-        if !seed_from_go_source(src, &mut reached, &mut queue, &mut selectors) {
-            return RUNTIME.to_vec();
-        }
-    }
-    loop {
-        while let Some(idx) = queue.pop_front() {
-            for &dep in TABLES.file_deps[idx] {
-                mark(dep, &mut reached, &mut queue);
-            }
-            for &sel in TABLES.file_selectors[idx] {
-                selectors.insert(sel.to_owned());
-            }
-        }
-        let mut added = false;
-        for &(recv_file, method_name, method_file) in TABLES.cross_methods {
-            if reached[recv_file] && !reached[method_file] && selectors.contains(method_name) {
-                mark(method_file, &mut reached, &mut queue);
-                added = true;
-            }
-        }
-        if !added {
-            break;
-        }
-    }
-    RUNTIME
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, &entry)| reached[idx].then_some(entry))
-        .collect()
+    RuntimeUse::of_code(code).files(packages)
 }
 
-/// Scans an emitted or optional-package Go file to seed `flickrt` reachability.
-/// Returns `false` if the file cannot be lexed or dot-imports `flickrt` (falling
-/// back to the full runtime).
+/// Scans a Go file for what it names of the runtime. Returns `false` if the
+/// file cannot be lexed or dot-imports `flickrt`.
 fn seed_from_go_source(
     src: &str,
-    reached: &mut [bool],
-    queue: &mut VecDeque<usize>,
-    selectors: &mut HashSet<String>,
+    files: &mut BTreeSet<usize>,
+    selectors: &mut BTreeSet<String>,
 ) -> bool {
     let Ok(tokens) = lex::lex(src) else {
         return false;
@@ -209,10 +238,7 @@ fn seed_from_go_source(
         return false;
     }
     let mut mark = |idx: usize| {
-        if !reached[idx] {
-            reached[idx] = true;
-            queue.push_back(idx);
-        }
+        files.insert(idx);
     };
     if imports_big {
         mark(TABLES.bigint_file);

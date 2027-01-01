@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use flick_ir::Constructor;
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::adt_ptr::{PtrAdtGroup, attach_group_go_type};
 pub(super) use super::adt_slot::{AdtSlot, align_up, native_size_align, struct_size_align};
@@ -16,7 +17,7 @@ use super::layout::call;
 use super::names;
 
 /// One field of an ADT constructor variant and its slot index in `AdtShape.slots`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct AdtField {
     pub(super) slot: AdtSlot,
     /// Index into `AdtShape.slots`, or `None` for zero-storage `AdtSlot::Unit`.
@@ -24,7 +25,7 @@ pub(super) struct AdtField {
 }
 
 /// One constructor variant of a by-value closed ADT, in declaration order.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct AdtVariant {
     pub(super) name: String,
     pub(super) tag: String,
@@ -32,7 +33,7 @@ pub(super) struct AdtVariant {
 }
 
 /// Storage representation of a closed ADT.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum AdtRepr {
     /// Non-recursive closed ADT carried by value (`A_...` / `AI_...`).
     Value,
@@ -50,7 +51,7 @@ pub(super) enum AdtRepr {
 }
 
 /// Layout and identity of an eligible closed ADT or concrete instantiation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct AdtShape {
     pub(super) module: String,
     pub(super) name: String,
@@ -135,7 +136,7 @@ impl Hash for AdtShape {
 }
 
 /// On-demand helper operations requested for an `AdtShape` in `adt_types.go`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct AdtOps(u8);
 
 impl AdtOps {
