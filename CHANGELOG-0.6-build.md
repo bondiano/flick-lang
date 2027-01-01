@@ -57,3 +57,11 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 - `flick lsp` keeps what it checked when a file is saved. Before, an editor
   that watches the files, as VS Code does, made it check the whole project
   again after each save.
+- `--timings` tells [what a check did](docs/src/content/docs/reference/cli.md#what-a-check-did):
+  how many answers of earlier runs stood, what ran again and because of what,
+  and which values of an interface changed. With `--diagnostics json` a program
+  reads the same, with the `status` of the run.
+- `flick inspect <M> --emit deps` prints
+  [what a module depends on and what depends on it](docs/src/content/docs/reference/cli.md#dependencies-of-a-module),
+  as the last check recorded it.
+- A check without an edit no longer writes what it knows of the project again.

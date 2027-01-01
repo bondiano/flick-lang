@@ -34,13 +34,21 @@ impl<'a> Checking<'a> {
 /// paths it imports stand for, which other files and the manifest decide.
 pub(super) struct Source;
 
+pub(super) struct Told {
+    all: Fingerprint,
+    /// The name of the module, for who reads a saved graph.
+    #[cfg(feature = "native-project")]
+    name: String,
+}
+
 impl<'a> Query<Checking<'a>> for Source {
-    type Value = Fingerprint;
+    type Value = Told;
     const NAME: &'static str = "source";
     const VERSION: u32 = 1;
     const KIND: Kind = Kind::Input;
+    const INLINE: bool = true;
 
-    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Fingerprint, Stopped> {
+    fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Told, Stopped> {
         let checking = reads.context;
         let loaded = checking.at(path);
         let packages = (loaded.syntax.packages.iter().flatten())
@@ -71,7 +79,7 @@ impl<'a> Query<Checking<'a>> for Source {
             u8::from(checking.is_plain(loaded)),
             u8::from(checking.proves_contracts(loaded)),
         ];
-        Ok(Fingerprint::of_parts([
+        let all = Fingerprint::of_parts([
             checking.sources.get(loaded.file).text.as_bytes(),
             loaded.name.as_bytes(),
             root.as_bytes(),
@@ -82,11 +90,21 @@ impl<'a> Query<Checking<'a>> for Source {
             ids.as_bytes(),
             focus.map_or(&[], String::as_bytes),
             &flags,
-        ]))
+        ]);
+        Ok(Told {
+            all,
+            #[cfg(feature = "native-project")]
+            name: loaded.name.clone(),
+        })
     }
 
-    fn fingerprint(value: &Fingerprint) -> Option<Fingerprint> {
-        Some(*value)
+    fn fingerprint(value: &Told) -> Option<Fingerprint> {
+        Some(value.all)
+    }
+
+    #[cfg(feature = "native-project")]
+    fn encode(value: &Told) -> Option<Vec<u8>> {
+        Some(value.name.as_bytes().to_vec())
     }
 }
 
