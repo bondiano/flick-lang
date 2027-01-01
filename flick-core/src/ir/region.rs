@@ -10,21 +10,21 @@ use std::rc::Rc;
 
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
-    Expr, ExprKind, InstanceInfo, Item, ItemKind, Lit, Module, Pat, Stmt, TypeDecl, TypeRef,
+    Expr, ExprKind, InstanceInfo, Item, ItemKind, Lit, Module, OwnershipSummary, ParamRetention,
+    Pat, ResultOwnership, Stmt, TypeDecl, TypeRef,
 };
 
 use super::ProofLookup;
 use super::identity::{
-    ClosedCode, CodeMemberId, FactHash, ModuleIdentity, Obligation, RewriteClaim, RewriteMode,
-    RewritePlace, RewriteScope, RewriteTask, RewriteTerm, SemanticProfile,
+    ClosedCode, CodeMemberId, FactHash, ModuleIdentity, RewritePlace, RewriteScope, RewriteTerm,
 };
 use crate::logic::contract::{LangTypes, declaration, declared_type};
-use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, Plan, Refusal, Region, Rulebook, Undecided, Verdict,
-    Witness, admit, matched, reads,
-};
+use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched, reads};
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
+pub use replace::{Kept, Offer};
+
+mod replace;
 #[cfg(test)]
 #[path = "region_tests.rs"]
 mod tests;
@@ -81,46 +81,6 @@ pub enum Stale {
     /// What the module says about who owns a value would not hold any more: a
     /// caller may write to a pair that was new and is now an argument.
     Ownership,
-}
-
-/// What a proposer hands over. None of it is believed.
-#[derive(Debug, Clone, Copy)]
-pub struct Offer<'a> {
-    pub candidate: &'a Expr,
-    /// The names of the facts of the place that it relies on.
-    pub assumes: &'a [&'a str],
-    pub evidence: Evidence<'a>,
-}
-
-/// Why the region stays as it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kept {
-    /// The task is not about this region: this differs.
-    Task(&'static str),
-    /// Nothing shows that the two are equal.
-    Undecided(Undecided),
-    /// They are not.
-    Different(Witness),
-    Stale(Stale),
-}
-
-/// Whether `task` asks for a region equal to `taken`.
-fn asks(task: &RewriteTask, taken: &Taken) -> Result<(), Kept> {
-    if task.semantics != SemanticProfile::current() {
-        return Err(Kept::Task("the version of the semantics"));
-    }
-    if (&task.place, &task.region) != (&taken.place, &taken.term) {
-        return Err(Kept::Task("the region"));
-    }
-    if task.interfaces != taken.interfaces {
-        return Err(Kept::Task("the declarations"));
-    }
-    match (task.mode, task.obligation) {
-        (RewriteMode::Optimize, Obligation::Equal) => Ok(()),
-        _ => Err(Kept::Undecided(Undecided::Unsupported(
-            "only a region and its equal are compared".into(),
-        ))),
-    }
 }
 
 /// What is known where a region stands.
@@ -242,54 +202,6 @@ impl<'a> Source<'a> {
         admit(plan, &taken.region, &taken.data, (self, self.lang))
     }
 
-    /// The module of `taken` with the candidate in its place, and why it may
-    /// stand there. Everything about the two sides is found out here: `offer`
-    /// says where to look.
-    ///
-    /// # Errors
-    ///
-    /// When nothing shows that they are equal. The program is as it was.
-    pub fn replace<'b>(
-        &self,
-        taken: &Taken,
-        task: &'b RewriteTask,
-        offer: &Offer<'_>,
-        book: Rulebook<'b>,
-    ) -> Result<(Module, Basis), Kept> {
-        asks(task, taken)?;
-        let outside = |refused| Kept::Undecided(Undecided::Refused(refused));
-        let plan = Plan {
-            profile: (&task.profile.0, task.profile.1),
-            laws: &[],
-            assumes: offer.assumes,
-        };
-        let region = self.admit(taken, plan).map_err(outside)?;
-        let side = term(offer.candidate).map_err(|refused| outside(Refusal::Outside(refused)))?;
-        let names = (self as &dyn Program, self.lang);
-        let Some(checked) = self.candidate(taken, offer.candidate) else {
-            // code of the host has no address, and is refused for what it is
-            let why = region.statement(side, names).err();
-            return Err(why.map_or(Kept::Stale(Stale::Candidate), outside));
-        };
-        let claim = task.hash().and_then(|task| {
-            let candidate = checked.clone();
-            RewriteClaim { task, candidate }.key()
-        });
-        let asked = Asked {
-            claim: claim.map_err(|_| Kept::Task("a part of it has no frame"))?,
-            registry: task.registry,
-            rules: &task.rules,
-            book,
-        };
-        let decided = region.decide(side, offer.evidence, &asked, names);
-        let basis = match decided.map_err(Kept::Undecided)? {
-            Verdict::Equal(basis) => basis,
-            Verdict::Different(witness) => return Err(Kept::Different(witness)),
-        };
-        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
-        Ok((module, basis))
-    }
-
     /// The module of `taken` with `candidate` in its place, in this revision of
     /// the program. `checked` is the address that the replacement was checked
     /// under. What this gives back is not validated.
@@ -330,7 +242,8 @@ impl<'a> Source<'a> {
         *place = taken.typed(candidate);
         let after = ModuleOwnershipPlan::for_module(&module, &|_, _| None);
         let mut summaries = before.summaries.iter();
-        if summaries.all(|(name, summary)| after.summaries.get(name) == Some(summary))
+        if summaries
+            .all(|(name, old)| (after.summaries.get(name)).is_some_and(|new| says(new, old)))
             && (before.evidence.iter()).all(|claim| after.evidence.contains(claim))
         {
             Ok(module)
@@ -338,6 +251,21 @@ impl<'a> Source<'a> {
             Err(Stale::Ownership)
         }
     }
+}
+
+/// Whether a caller may still believe `old` of a function that `new` is about.
+/// `ConsumedNoRetain` is no promise to it: the analysis also says that of a
+/// parameter that is kept under another name.
+fn says(new: &OwnershipSummary, old: &OwnershipSummary) -> bool {
+    use ParamRetention::{ExclusiveWrite, ReadLoanOnly};
+    (old.result == ResultOwnership::SharedOrUnknown || old.result == new.result)
+        && old.required_capabilities == new.required_capabilities
+        && old.params.len() == new.params.len()
+        && (old.params.iter().zip(&new.params)).all(|(old, new)| {
+            let promised = matches!(old.retention, ReadLoanOnly | ExclusiveWrite);
+            old.non_duplicable == new.non_duplicable
+                && (!promised || old.retention == new.retention)
+        })
 }
 
 impl Taken<'_> {

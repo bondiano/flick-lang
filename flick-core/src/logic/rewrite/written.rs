@@ -76,7 +76,7 @@ fn head(part: Part<'_>) -> (Part<'_>, bool) {
         Term::App(f, a) => match head(Part(f, names.clone())) {
             (Part(Term::Lam(x, body), inner), true) => {
                 let argument = Stands::Passed(Part(a, names.clone()));
-                let called = Part(&**body, inner.with(x.clone(), argument));
+                let called = Part(body, inner.with(x.clone(), argument));
                 match called.0 {
                     Term::Lam(..) => (called, true),
                     _ => (head(called).0, false),
@@ -89,6 +89,10 @@ fn head(part: Part<'_>) -> (Part<'_>, bool) {
 }
 
 /// `bound` is how many names both sides have bound.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "each form has the same letters on both sides"
+)]
 fn same(a: Part, b: Part, bound: usize) -> bool {
     let (Part(a, left), _) = head(a);
     let Part(b, right) = b;
