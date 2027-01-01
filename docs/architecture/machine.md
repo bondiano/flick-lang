@@ -120,6 +120,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A part of a graph in it | `max_depth` and sampled values go into the map. A condition that needs the rest is left out with a reason, and so is one that Flick cannot decide or finds `vacuous`, since TLC would say no error of it. The head of the module and the command name what was not tried. A search that met `max_states` makes no module. | #2465 |
 | A module of rules | `--symbolic`. `Init` and a `Decide_N(s)` for each input are terms of the same reader with the state unknown, so no state is made before TLC. An `Int` wraps around through `Plus` and `Minus`. Code without a formula is an `Assert` that fails when TLC comes to it, named under `stops`: a rule is never left out in silence. A condition is a formula or is under `left`, as there are no states to list. `verify --backend tlc` stays with the states: its evidence counts them, and a run of either module is made again the same way. | #2466 |
 | A list of unknown length in it | The code is read once for each way that its conditions on the length go, up to 8 items, then 4, then 3, and the answers are one term again. A longer list is an `Assert`. | #2466 |
+| Which of the two to keep | Both, and TLC stays a tool that the user brings. The states are what evidence is of, and they serve code that has no formula. The rules are for a large graph, and the only check of the search by somebody else. No build runs either. The costs are below. | #2429 |
 | Who runs TLC | Nobody but `--backend tlc`: a check needs no Java, and Flick loads nothing down. One run of TLC for each condition, so that an answer is of that one, with one worker and one hash function, so that it is the same each time. It runs in a new directory that nobody else writes to, and `--out` gets a copy. The jar is named by the user; its version and SHA-256 go into `checker` of the evidence, as upstream builds the file of 1.8.0 anew. | #2467 |
 | An answer of TLC | Trusted only where Flick has nothing against it. "No error" with a run of Flick's own that breaks the condition is an `error`; no answer in time is `inconclusive`. `internal events settle` stays as Flick finds it, since TLC cannot be asked. | #2467 |
 | A run in JSON | Read without Java, by the numbers of the states and not by their order. It gives the inputs and nothing else: the machine makes the states and commands, and the first one that differs is an `error`. The last edge `n → n` is rest, `n → k` is a step that leads back, and `fairness` is asked over what repeats. | #2468, #2469 |
@@ -307,6 +308,22 @@ reads the project and searches nothing, so the rest is the search:
 A replay repeats the search, except for a counterexample, whose steps it walks. The
 file grows with the counterexamples and not with the states. The most memory was
 341 MB.
+
+`flick spec export UploadSafety` and TLC 1.8.0 on its module, on 2027-01-01 (x86-64
+Linux on a busy machine, optimized build, best of 3, one worker, `-Xmx2g`). The
+client may try 3, 100, 1,000 or 5,000 times, and the spec has an invariant, a
+`leads_to` and two promises:
+
+| Distinct states of TLC | | Export | Module | TLC | Memory of TLC |
+| - | - | - | - | - | - |
+| 27 | states | 1.0 s | 10 kB | 0.5 s | 167 MB |
+| | rules | 1.1 s | 6.5 kB | 0.5 s | 169 MB |
+| 1,094 | states | 1.3 s | 333 kB | 0.9 s | 468 MB |
+| | rules | 1.0 s | 6.5 kB | 0.6 s | 248 MB |
+| 10,994 | states | 2.7 s | 3.4 MB | 2.8 s | 1,215 MB |
+| | rules | 1.0 s | 6.5 kB | 1.0 s | 429 MB |
+| 54,994 | states | 12.0 s | 17 MB | out of memory after 28 s | 2,298 MB |
+| | rules | 1.8 s | 6.5 kB | 2.6 s | 800 MB |
 
 A line of a running program, from the decision on, on 2026-12-31 (x86-64 Linux on a
 busy machine, best of 5 runs of 200,000 turns; a feed of 1,000 lines). A turn of the

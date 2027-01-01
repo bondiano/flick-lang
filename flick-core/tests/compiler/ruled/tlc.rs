@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::{env, fs, thread};
 
 use flick_explore::tla::{Exported, Map, Witness, export, export_rules};
-use flick_explore::{Explored, Finding};
+use flick_explore::{Explored, Finding, search_whole};
 use flick_spec::Term;
 
 use super::{Case, channel, client, made};
@@ -15,7 +15,7 @@ use crate::exported::{BELL, RULES};
 use crate::specs::{read_with, upload};
 
 /// A new directory for the files of one module.
-fn place(name: &str) -> PathBuf {
+pub fn place(name: &str) -> PathBuf {
     let name = name.replace(|c: char| !c.is_alphanumeric(), "-");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("ruled")
@@ -26,7 +26,7 @@ fn place(name: &str) -> PathBuf {
 }
 
 /// Runs TLC on `module` in `dir`: its exit code and what it says.
-fn tlc(dir: &Path, arguments: &[&str]) -> (Option<i32>, String) {
+pub fn tlc(dir: &Path, arguments: &[&str]) -> (Option<i32>, String) {
     let java = env::var("JAVA_HOME").map_or_else(|_| "java".into(), |home| home + "/bin/java");
     let jar = env::var("FLICK_TLC").expect("`FLICK_TLC` names the jar");
     let out = Command::new(java)
@@ -43,11 +43,11 @@ fn tlc(dir: &Path, arguments: &[&str]) -> (Option<i32>, String) {
 
 /// How often there is each step: from which state, by which action, to which
 /// state.
-type Graph = BTreeMap<[String; 3], usize>;
+pub type Graph = BTreeMap<[String; 3], usize>;
 
 /// The graph that TLC makes of a module, with `state` for the text of each
 /// state.
-fn graph(dir: &Path, name: &str, text: &str, spec: &str, state: fn(&str) -> String) -> Graph {
+pub fn graph(dir: &Path, name: &str, text: &str, spec: &str, state: fn(&str) -> String) -> Graph {
     fs::write(dir.join(format!("{name}.tla")), text).expect("write");
     let config = format!("{spec}CHECK_DEADLOCK FALSE\n");
     fs::write(dir.join(format!("{name}.cfg")), config).expect("write");
@@ -125,7 +125,7 @@ fn ordered(rest: &mut &str) -> String {
     parts.join(", ")
 }
 
-const ALL: &str = "SPECIFICATION Spec\n";
+pub const ALL: &str = "SPECIFICATION Spec\n";
 
 fn graph_of(dir: &Path, of: &Exported) -> Graph {
     graph(dir, &of.map.module, &of.module, ALL, whole)
@@ -139,7 +139,7 @@ fn called(input: &Term) -> String {
 }
 
 /// The module with the states and steps, and that with the rules.
-fn both(case: &Case) -> [Exported; 2] {
+pub fn both(case: &Case) -> [Exported; 2] {
     read_with(&case.modules(), &case.rules, |machine, reader, spec, _| {
         let model = Explored::of(machine, spec);
         let named = ("Rules", spec);
@@ -153,17 +153,29 @@ fn both(case: &Case) -> [Exported; 2] {
 /// What is found of a condition, without the way to it: it may be another one.
 fn kind(finding: &Finding) -> &'static str {
     match finding {
+        Finding::VerifiedFinite | Finding::CheckedWithinBounds => "it holds",
         Finding::Counterexample(_) => "a counterexample",
         Finding::Waits(_) => "it may wait for ever",
         other => panic!("{other:?}"),
     }
 }
 
+/// What Flick itself finds of each condition that says something.
+pub fn found(case: &Case) -> BTreeMap<String, &'static str> {
+    read_with(&case.modules(), &case.rules, |machine, reader, spec, _| {
+        let found = search_whole(Explored::of(machine, spec), reader, spec);
+        let names = spec.properties.iter().map(|one| one.name.clone());
+        let findings = names.zip(&found.findings);
+        let said = findings.filter(|(_, finding)| **finding != Finding::Vacuous);
+        said.map(|(name, finding)| (name, kind(finding))).collect()
+    })
+}
+
 /// What TLC answers to each condition of a module, or why the machine does not
 /// make the run that it found.
-type Answers = BTreeMap<String, Result<&'static str, String>>;
+pub type Answers = BTreeMap<String, Result<&'static str, String>>;
 
-fn answers(dir: &Path, case: &Case, of: &Exported) -> Answers {
+pub fn answers(dir: &Path, case: &Case, of: &Exported) -> Answers {
     let Map { module, .. } = &of.map;
     fs::write(dir.join(format!("{module}.tla")), &of.module).expect("write");
     let mut runs = Vec::new();
@@ -262,10 +274,15 @@ fn tlc_finds_in_the_rules_what_it_finds_in_the_states() {
             answers(&ruled, case, &rules),
         );
         // the table knows that a condition says nothing of these states
-        found.retain(|name, _| !table.map.left.iter().any(|left| left.property == *name));
+        let asks = |name: &str| !table.map.left.iter().any(|left| left.property == name);
+        found.retain(|name, _| asks(name));
         assert_eq!(own, found, "{}", case.name);
-        let found = own.into_values().map(|answer| answer.expect(&case.name));
-        found.collect::<Vec<_>>()
+        let answer = |(name, answer): (_, Result<_, String>)| (name, answer.expect(&case.name));
+        let own: BTreeMap<String, _> = own.into_iter().map(answer).collect();
+        let mut found = self::found(case);
+        found.retain(|name, _| asks(name));
+        assert_eq!(own, found, "{}", case.name);
+        own.into_values().collect::<Vec<_>>()
     };
     let found: Vec<_> = thread::scope(|scope| {
         let cases: Vec<_> = cases.iter().enumerate().collect();

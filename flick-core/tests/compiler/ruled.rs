@@ -7,6 +7,7 @@ use flick_spec::{Decision, Given, Term};
 use crate::specs::{read_with, upload};
 use crate::{charts, systems};
 
+mod hand;
 mod made;
 mod tlc;
 

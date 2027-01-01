@@ -1227,7 +1227,9 @@ flick spec export UploadSafety --symbolic --out tla
 The code of the machine is read once for both, so neither module shows a mistake
 in that. Use the states when the graph is small, or when `stops` or `left` name
 what you need. Use the rules when the graph is too large for a module, or to have
-the search itself checked.
+the search itself checked. For `UploadSafety` with 5,000 attempts in place of three
+there are 49,996 states. Listed they are a module of 17 MB, for which 2 GB of memory
+are not enough for TLC. The rules are 6.5 KB, and TLC checks them in 3 seconds.
 
 - `Decide_3(s)` is what the machine makes of the input 3 in the state `s`:
   `Accepted` with the next state and the commands, or `Rejected` with the reason.
