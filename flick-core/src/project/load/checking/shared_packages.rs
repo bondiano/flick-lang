@@ -10,6 +10,9 @@ use super::{Checking, Root};
 use crate::project::packages::Packages;
 use crate::query::Graph;
 
+/// The start of the names of these graphs.
+pub const PACKAGE_GRAPH: &str = "package-";
+
 /// The packages of a run that no checksum pins.
 pub(super) struct SharedPackages(Vec<Shared>);
 
@@ -49,7 +52,8 @@ impl SharedPackages {
         }
         let shared = packages.libraries().filter_map(|(package, dir, _)| {
             Some(Shared {
-                graph: checking.kind_of_check(store, &format!("package {}", dir.display())),
+                graph: PACKAGE_GRAPH.to_owned()
+                    + &checking.kind_of_check(store, &dir.to_string_lossy()),
                 dir: dir.to_path_buf(),
                 modules: loaded.remove(package)?,
             })

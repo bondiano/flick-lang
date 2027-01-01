@@ -479,8 +479,8 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
     let graphs = common::module_cache_files(&cache, common::GRAPHS);
     assert_eq!(
         graphs.len(),
-        3,
-        "a graph of the project, one of `ui` and the outlines tell of all: {err}"
+        2,
+        "a graph and the outlines tell of all: {err}"
     );
 
     // Warm run in a separate CLI process restores all 4 modules without checking.

@@ -85,6 +85,8 @@ use queries::Kept;
 #[cfg(feature = "native-project")]
 pub use report::{CheckReport, InterfaceChange, QueryCount, Question, Renewed};
 use run::Whole;
+#[cfg(feature = "native-project")]
+pub use shared_packages::PACKAGE_GRAPH;
 #[cfg(all(test, feature = "native-project"))]
 pub(super) use stored::Saved;
 #[cfg(feature = "native-project")]
