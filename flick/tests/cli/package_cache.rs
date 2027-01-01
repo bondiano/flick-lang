@@ -31,6 +31,8 @@ use common::project;
 use flick_core::build::go::executable;
 use flick_core::build::runner_path;
 use flick_core::iface::IFACE_VERSION;
+use flick_core::ir::identity::{ContentId, ContentStore, DirectoryHost};
+use flick_core::project::CachedModule;
 use flick_core::project::config::MAIN_ENTRY;
 use serde_json::{Value, json};
 
@@ -478,8 +480,8 @@ fn worktrees_reuse_verified_package_objects_after_switching_back() {
 
     run(&a);
     let initial = artifact(&a);
-    let objects = shared.join("flick/package-objects");
-    let first = files(&objects);
+    let packages = || saved_packages(&shared);
+    let first = packages();
     assert_eq!(first.len(), 1, "one checked package");
     let lock = b.join("app/flick.lock");
     let original_lock = fs::read_to_string(&lock).expect("A lock");
@@ -494,7 +496,7 @@ fn worktrees_reuse_verified_package_objects_after_switching_back() {
     fs::write(&lock, original_lock.replace(HASH, &next_hash)).expect("B lock");
     run(&b);
     assert_ne!(artifact(&b), initial, "B must use its changed package");
-    assert_eq!(files(&objects).len(), 2, "both immutable packages retained");
+    assert_eq!(packages().len(), 2, "both immutable packages retained");
     assert_eq!(artifact(&a), initial, "B did not overwrite A's output");
 
     // Return to A through B's checkout. A's workspace, original sources
@@ -508,8 +510,5 @@ fn worktrees_reuse_verified_package_objects_after_switching_back() {
     for (_, bytes) in files(&b.join("app/result")) {
         assert!(!String::from_utf8_lossy(&bytes).contains(a.to_str().expect("A checkout path")));
     }
-    assert_eq!(
-        fs::read(objects.join(&first[0].0)).expect("original object"),
-        first[0].1
-    );
+    assert!(packages().contains(&first[0]), "the original objects");
 }

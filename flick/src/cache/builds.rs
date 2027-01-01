@@ -9,7 +9,6 @@ use std::path::Path;
 
 use flick_backend::ArtifactKind;
 use flick_core::parallel::parallel;
-use flick_core::project::Values;
 use serde::{Deserialize, Serialize};
 
 use super::{Built, Said, verified};
@@ -22,9 +21,6 @@ const RECORD: &str = "build-record-cbor-v1";
 const RECORD_LIMIT: usize = 64 << 20;
 
 const PACKS: usize = 16;
-
-/// The store reads no object of more than 16 MiB.
-const PART: usize = 15 << 20;
 
 #[derive(Serialize, Deserialize)]
 struct Record<S> {
@@ -50,7 +46,7 @@ pub(super) fn write(path: &Path, key: &str, (files, said): (&[Artifact], &Said))
         let of_pack = || files.iter().filter(|file| pack(&file.path) == at);
         let mut bytes = Vec::with_capacity(of_pack().map(|file| file.contents.len()).sum());
         of_pack().for_each(|file| bytes.extend_from_slice(&file.contents));
-        bytes.chunks(PART).map(|part| objects.save(part)).collect()
+        objects.save_all(&bytes)
     });
     objects.tell();
     let record = Record {
@@ -70,12 +66,7 @@ pub(super) fn read(path: &Path, key: &str) -> Option<Built> {
     let record: Record<Said> = ciborium::from_reader(bytes.as_slice()).ok()?;
     let objects = Objects::open()?;
     let packs = parallel(&(0..record.packs.len()).collect::<Vec<_>>(), |at| {
-        let mut parts = record.packs[at].iter().map(|id| objects.load(id));
-        let first = parts.next().unwrap_or_else(|| Some(Vec::new()))?;
-        parts.try_fold(first, |mut pack, part| {
-            pack.extend(part?);
-            Some(pack)
-        })
+        objects.load_all(&record.packs[at])
     });
     let packs: Vec<Vec<u8>> = packs.into_iter().collect::<Option<_>>()?;
     let mut left: Vec<&[u8]> = packs.iter().map(Vec::as_slice).collect();

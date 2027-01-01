@@ -33,7 +33,7 @@ impl Checking<'_> {
             }
         }
         uses.retain(|(_, module, _)| {
-            look.loaded(module).is_some() || self.precompiled.ir(module).is_some()
+            look.loaded(module).is_some() || self.precompiled.package_of(module).is_some()
         });
         uses.dedup();
         // it replays the proofs of other modules

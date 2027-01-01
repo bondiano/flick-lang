@@ -130,8 +130,7 @@ impl<'a> Query<Checking<'a>> for SavedClear {
             return Ok(false);
         };
         let names = module.imports.iter().map(String::as_str);
-        let uses = ModuleUses::of(&module.ir);
-        Ok(!missing.concerns(&module.interface, &uses, text, names))
+        Ok(!missing.concerns(&module.interface, module.ir().uses(), text, names))
     }
 
     fn fingerprint(value: &bool) -> Option<Fingerprint> {

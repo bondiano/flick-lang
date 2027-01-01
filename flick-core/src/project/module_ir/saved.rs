@@ -1,6 +1,7 @@
 //! The bytes a host keeps of a module's IR: first what a build asks of every
 //! module, then the code.
 
+use std::ops::Range;
 use std::panic::resume_unwind;
 use std::sync::{Arc, OnceLock};
 use std::thread::Builder;
@@ -23,9 +24,9 @@ pub(super) struct Code {
     pub(super) package: Option<String>,
     pub(super) builtin: bool,
     pub(super) exports: Exports,
-    /// The bytes that [`decode`] took, whose last `length` are the code.
+    /// The bytes that [`decode`] took, and where in them the code is.
     bytes: Arc<Vec<u8>>,
-    length: usize,
+    at: Range<usize>,
     depth: usize,
     /// The file of the module, which its code leaves out.
     pub(super) file: FileId,
@@ -33,7 +34,7 @@ pub(super) struct Code {
 
 impl Code {
     fn json(&self) -> &[u8] {
-        &self.bytes[self.bytes.len() - self.length..]
+        &self.bytes[self.at.clone()]
     }
 
     pub(super) fn read(&self) -> Module {
@@ -125,18 +126,16 @@ impl ModuleIr {
     }
 }
 
-/// The module that [`encode`] gave the last `length` of `bytes` for, now in
-/// `file`.
-pub(crate) fn decode(bytes: Arc<Vec<u8>>, length: usize, file: FileId) -> Option<ModuleIr> {
-    let saved = &bytes[bytes.len().checked_sub(length)?..];
-    let (length, rest) = saved.split_first_chunk()?;
+/// The module that [`encode`] gave the bytes at `at` for, now in `file`.
+pub(crate) fn decode(bytes: Arc<Vec<u8>>, at: Range<usize>, file: FileId) -> Option<ModuleIr> {
+    let (length, rest) = bytes.get(at.clone())?.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (head, code) = rest.split_at_checked(length)?;
     let mut head: Head = serde_json::from_slice(head).ok()?;
     for span in places(&mut head.exports) {
         span.file = file;
     }
-    let length = code.len();
+    let at = at.end - code.len()..at.end;
     Some(ModuleIr(Arc::new(Shared {
         code: OnceLock::new(),
         saved: Some(Code {
@@ -145,7 +144,7 @@ pub(crate) fn decode(bytes: Arc<Vec<u8>>, length: usize, file: FileId) -> Option
             builtin: head.builtin,
             exports: head.exports,
             bytes,
-            length,
+            at,
             depth: head.depth,
             file,
         }),

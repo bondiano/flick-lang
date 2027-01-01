@@ -12,17 +12,11 @@ use std::io::ErrorKind;
 #[cfg(feature = "native-project")]
 use std::mem;
 #[cfg(feature = "native-project")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "native-project")]
 use std::str;
 use std::sync::Arc;
 
-use flick_plugin::ProjectionFact;
-use serde::{Deserialize, Serialize};
-
-#[cfg(feature = "native-project")]
-use super::checking::exported_digest;
 use super::{Compiled, Fresh, Loader};
 #[cfg(feature = "native-project")]
 use super::{Loaded, PackageCache, Root, Shared, Tree, Virtual, module_path};
@@ -32,46 +26,31 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::IFACE_VERSION;
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::OFFICIAL_SOURCE_PACKAGES;
-use crate::ir;
+use crate::project::ModuleIr;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key;
 #[cfg(feature = "native-project")]
 use crate::project::packages::{Library, Packages};
 #[cfg(feature = "native-project")]
 use crate::project::{Host, Project};
+#[cfg(feature = "native-project")]
 use crate::query::Fingerprint;
-use crate::resolve::Interface;
+#[cfg(feature = "native-project")]
+use crate::source::SourceMap;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
 #[cfg(feature = "native-project")]
-use crate::source::{FileId, SourceMap};
-#[cfg(feature = "native-project")]
 use crate::{resolve, syntax};
+#[cfg(feature = "native-project")]
+pub use module::CachedModule;
 
-/// A module of a source package as a run checked and lowered it.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct CachedModule {
-    pub name: String,
-    /// Its path under the source directory of its package.
-    pub path: PathBuf,
-    pub imports: Vec<String>,
-    pub interface: Arc<Interface>,
-    /// The digest of what importers read of the interface.
-    digest: Fingerprint,
-    /// Every top-level entity with its type, for the reference model.
-    declarations: Arc<Interface>,
-    /// The IR with its spans in file 0; a run moves them to the module's file.
-    pub(super) ir: ir::Module,
-    /// A hash of the text it was checked from, which its spans point into.
-    source: u64,
-    /// Checked source for portable template instantiation and source-map
-    /// locations when the immutable package's original files are unavailable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) source_text: Option<String>,
-    /// Target-facing facts projected by plugins for this module.
-    #[serde(default)]
-    projections: Vec<ProjectionFact>,
-}
+#[cfg(feature = "native-project")]
+mod module;
+
+/// Without a project of packages no module is saved.
+#[cfg(not(feature = "native-project"))]
+#[derive(Clone)]
+pub enum CachedModule {}
 
 /// The saved modules a run may use.
 #[derive(Default)]
@@ -94,9 +73,9 @@ pub(super) struct Precompiled {
 impl Precompiled {
     /// The lowered IR of a saved source-package module, if any.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn ir(&self, name: &str) -> Option<&ir::Module> {
+    pub(super) fn ir(&self, name: &str) -> Option<&ModuleIr> {
         #[cfg(feature = "native-project")]
-        return self.saved.get(name).map(|(_, module)| &module.ir);
+        return self.saved.get(name).map(|(_, module)| module.ir());
         #[cfg(not(feature = "native-project"))]
         {
             let _ = name;
@@ -208,7 +187,7 @@ impl Precompiled {
             let Some((_, dir)) = self.packages.get(package) else {
                 continue;
             };
-            if let Some(module) = cached(c, dir, &sources.get(c.file).text) {
+            if let Some(module) = CachedModule::of(c, dir, &sources.get(c.file).text) {
                 by_package
                     .entry(package)
                     .or_default()
@@ -303,37 +282,6 @@ fn key_of(
 }
 
 #[cfg(feature = "native-project")]
-/// `compiled`, checked from `text`, to save, unless its IR has spans in
-/// another file.
-fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
-    let mut ir = (*compiled.ir).clone();
-    let mut own = true;
-    ir.each_span_mut(&mut |span| {
-        own &= span.file == compiled.file;
-        span.file = FileId::default();
-    });
-    if !own {
-        return None;
-    }
-    Some(CachedModule {
-        name: compiled.name.clone(),
-        path: compiled.path.strip_prefix(dir).ok()?.to_path_buf(),
-        imports: compiled.imports.clone(),
-        digest: exported_digest(&compiled.interface),
-        interface: Arc::clone(compiled.interface.shared()),
-        declarations: Arc::clone(compiled.declarations.shared()),
-        ir,
-        source: hash(text),
-        source_text: compiled
-            .interface
-            .template
-            .is_none()
-            .then(|| text.to_owned()),
-        projections: compiled.projections.clone(),
-    })
-}
-
-#[cfg(feature = "native-project")]
 /// The hash of a source text; saved modules are only read by the binary
 /// that saved them, whose hasher does not change.
 fn hash(text: &str) -> u64 {
@@ -358,7 +306,7 @@ impl Loader<'_> {
         }
         let (_, module) = &self.precompiled.saved[name];
         let imports = module.imports.clone();
-        let interface = Shared::Counted(Arc::clone(&module.interface).into());
+        let interface = Shared::Counted(module.interface.clone());
         self.from_packages.insert(name.to_owned(), interface);
         self.precompiled.used.push(name.to_owned());
         for import in imports {
@@ -474,8 +422,6 @@ impl Loader<'_> {
                     .push(Diagnostic::new(codes::P034, Severity::Error, message));
                 continue;
             }
-            let mut ir = module.ir.clone();
-            ir.each_span_mut(&mut |span| span.file = file);
             out.push(Compiled {
                 name: module.name.clone(),
                 path,
@@ -483,9 +429,9 @@ impl Loader<'_> {
                 test: false,
                 package: Some(package.clone()),
                 imports: module.imports.clone(),
-                ir: ir.into(),
-                declarations: module.declarations.clone().into(),
-                interface: module.interface.clone().into(),
+                ir: module.ir_in(file),
+                declarations: module.declarations.clone(),
+                interface: module.interface.clone(),
                 expansion: None,
                 projections: module.projections.clone(),
                 #[cfg(not(slim))]

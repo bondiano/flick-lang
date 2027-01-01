@@ -160,6 +160,31 @@ pub fn is_due(mark: &Path) -> bool {
     age.is_none_or(|age| age >= Duration::from_hours(24)) && fs::write(mark, b"1").is_ok()
 }
 
+/// What earlier versions kept in the cache directory and this one does not read.
+const RETIRED: [&str; 5] = [
+    "modules",
+    "module-inputs",
+    "package-objects",
+    "toolchain-step-v1",
+    "toolchain-step-v2",
+];
+
+/// Removes from `root` the directories of [`RETIRED`] that no version wrote to
+/// for a week.
+pub fn retire(root: &Path) {
+    for dir in RETIRED.map(|name| root.join(name)) {
+        // a shard is as old as the last file put there
+        let shards = fs::read_dir(&dir).into_iter().flatten().flatten();
+        let written = (shards.map(|shard| shard.path()).chain([dir.clone()]))
+            .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
+            .max();
+        let age = written.and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age >= Duration::from_hours(7 * 24)) {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// Removes the directories of `dir` but the `keep` written last, a part of
 /// them in each run. The time of a directory is that of its `inner` one, which
 /// holds its files. One to remove is renamed first: removals would renew it.
@@ -201,7 +226,8 @@ mod tests {
     use std::{env, process};
 
     use super::{
-        REMOVED_AT_ONCE, evict_others, is_due, keep_newest, keep_newest_dirs, rewrite, write,
+        REMOVED_AT_ONCE, evict_others, is_due, keep_newest, keep_newest_dirs, retire, rewrite,
+        write,
     };
 
     fn names(dir: &Path) -> Vec<String> {
@@ -294,6 +320,44 @@ mod tests {
             .expect("a time of writing");
         assert_eq!([is_due(&mark), is_due(&mark)], [true, false]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_caches_of_earlier_versions_go_once_nobody_writes_to_them() {
+        let root = env::temp_dir().join(format!("flick-saved-retired-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let aged = |dir: &str, days: u64| {
+            let written = SystemTime::now() - Duration::from_hours(days * 24);
+            File::open(root.join(dir))
+                .and_then(|file| file.set_modified(written))
+                .expect("a time of writing");
+        };
+        for dir in [
+            "modules",
+            "package-objects/ab",
+            "toolchain-step-v1/cd",
+            "graphs",
+        ] {
+            write(&root.join(dir).join("entry"), b"").expect("written");
+        }
+        for dir in [
+            "package-objects/ab",
+            "package-objects",
+            "toolchain-step-v1",
+            "graphs",
+        ] {
+            aged(dir, 8);
+        }
+        aged("modules", 6);
+        retire(&root);
+        // a shard of the steps is new
+        assert_eq!(names(&root), ["graphs", "modules", "toolchain-step-v1"]);
+        aged("modules/entry", 8);
+        aged("modules", 8);
+        aged("toolchain-step-v1/cd", 8);
+        retire(&root);
+        assert_eq!(names(&root), ["graphs"]);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

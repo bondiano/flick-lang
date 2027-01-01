@@ -1,7 +1,7 @@
 //! A build has its modules in one order, whether it checked its packages or
 //! took them from an earlier run.
 
-use super::super::{CachedModule, Output, PackageCache};
+use super::super::{CachedModule, Fresh, Output, PackageCache};
 use super::*;
 use crate::source::Span;
 
@@ -69,10 +69,8 @@ fn modules_have_one_order_with_and_without_saved_packages() {
     let cold = build(&|_| None);
     assert!(cold.diagnostics.is_empty(), "{:?}", cold.diagnostics);
     let order = names(&cold);
-    let packages: BTreeMap<String, Vec<u8>> = (cold.fresh.into_iter())
-        .map(|p| (p.key, serde_json::to_vec(&p.modules).expect("a package")))
-        .collect();
-    let warm = build(&|key| serde_json::from_slice(packages.get(key)?).ok());
+    let packages = Fresh::kept(cold.fresh);
+    let warm = build(&|key| packages.get(key).cloned());
     assert!(warm.fresh.is_empty(), "the package was checked again");
     assert_eq!(names(&warm), order);
     let expected = [
