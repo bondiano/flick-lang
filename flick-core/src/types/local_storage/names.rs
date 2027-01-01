@@ -34,7 +34,7 @@ pub(in crate::types) enum RegionName {
 
 /// Calls `f` on each region of local state in `ty`: that of a `Local s R`
 /// and that of a `mut s` element.
-fn each_storage_region(ty: &Type, f: &mut dyn FnMut(&Type)) {
+pub(super) fn each_storage_region(ty: &Type, f: &mut dyn FnMut(&Type)) {
     ty.visit(&mut |t| {
         if let Type::App { head, .. } = t
             && let Type::App {
