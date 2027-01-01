@@ -13,7 +13,6 @@ use super::shared_packages::{self, SharedPackages};
 use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::parallel::parallel;
 use crate::project::KeptInterface;
 use crate::project::load::shared::Shared;
 #[cfg(feature = "ide")]
@@ -84,7 +83,7 @@ impl Loader<'_> {
             None => engine,
         };
         let engine = engine.as_ref();
-        let Some(found) = self.found_all(&checking, engine, &levels, &mut said) else {
+        let Some(found) = self.found_all(&checking, engine, &levels, edges, &mut said) else {
             (self.diagnostics, self.lowered) = (said, None);
             if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
                 cache.graph = graph;
@@ -132,61 +131,6 @@ impl Loader<'_> {
             cache.graph = graph;
         }
         Resolved { exported, entry }
-    }
-
-    /// What the check of each module found, a level after another; none when
-    /// the run is to stop. Adds what is wrong to `said`.
-    fn found_all<'a>(
-        &self,
-        checking: &Checking<'a>,
-        engine: Option<&Engine<'_, Checking<'a>>>,
-        levels: &[Vec<usize>],
-        said: &mut Vec<Diagnostic>,
-    ) -> Option<Vec<Option<Found>>> {
-        let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
-        // values that a store holds are decoded by all threads at once, not by
-        // those of one level after another
-        let stores = checking.stores() && (self.lowered.is_some() || checking.wants_whole());
-        let lowering = checking.lowering();
-        let mut ahead: Vec<Option<Found>> = match engine.filter(|_| stores) {
-            Some(engine) => {
-                let all: Vec<usize> = (0..self.modules.len()).collect();
-                parallel(&all, |i| checking.standing(engine, i))
-            }
-            None => Vec::new(),
-        };
-        for level in levels {
-            if said.iter().any(|d| d.severity == Severity::Error) {
-                checking.known.failed.store(true, Ordering::Relaxed);
-            }
-            if checking.lowering() != lowering {
-                ahead.clear();
-            }
-            // most answers stand after an edit, and a look at them costs less
-            // than the threads for it
-            let standing: Vec<Option<Found>> = (level.iter())
-                .map(|&i| match ahead.get_mut(i) {
-                    Some(answer) => answer.take(),
-                    None => checking.standing(engine.filter(|_| !stores)?, i),
-                })
-                .collect();
-            let rest: Vec<usize> = (level.iter().zip(&standing))
-                .filter(|(_, standing)| standing.is_none())
-                .map(|(&i, _)| i)
-                .collect();
-            let worked = parallel(&rest, |i| checking.found(engine, i));
-            let mut worked = worked
-                .into_iter()
-                .collect::<Option<Vec<Found>>>()?
-                .into_iter();
-            for (&i, standing) in level.iter().zip(standing) {
-                let mut answer = (standing.or_else(|| worked.next())).expect("one for each module");
-                checking.known.keep(i, &answer);
-                self.report(i, &mut answer.diagnostics, said);
-                found[i] = Some(answer);
-            }
-        }
-        Some(found)
     }
 
     fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
@@ -256,7 +200,12 @@ impl Loader<'_> {
     }
 
     /// Adds what the check of module `i` found to what the run said.
-    fn report(&self, i: usize, diagnostics: &mut Vec<Diagnostic>, said: &mut Vec<Diagnostic>) {
+    pub(super) fn report(
+        &self,
+        i: usize,
+        diagnostics: &mut Vec<Diagnostic>,
+        said: &mut Vec<Diagnostic>,
+    ) {
         self.packaged_qualifiers(i, diagnostics);
         // a derive of an undeclared package said it first, of the class's module
         diagnostics.retain(|d| {
@@ -388,7 +337,7 @@ const UNSTOPPED: &str = "an answer about a module";
 impl Checking<'_> {
     /// What the run needs of module `i`, from the graph of `engine` or
     /// checked here; none once the run is to stop.
-    fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Option<Found> {
+    pub(super) fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Option<Found> {
         if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
             return None;
         }
@@ -413,15 +362,20 @@ impl Checking<'_> {
 
     /// What the run needs of module `i` when an earlier one found all of it
     /// and it still stands.
-    fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
+    pub(super) fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
         self.asked(&engine.ask(self, self.stop).standing(), &self.modules[i])
             .ok()
     }
 
+    /// Whether checks read what other checks of the run gave beside the graph.
+    pub(super) fn proves(&self) -> bool {
+        self.proving || self.keeps_verdicts
+    }
+
     /// Whether the run needs all that the check of each module gave.
-    fn wants_whole(&self) -> bool {
+    pub(super) fn wants_whole(&self) -> bool {
         match self.whole {
-            Whole::Proving => self.proving || self.keeps_verdicts,
+            Whole::Proving => self.proves(),
             #[cfg(feature = "ide")]
             Whole::Every => true,
         }

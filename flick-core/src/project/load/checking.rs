@@ -68,6 +68,7 @@ mod reads;
 #[cfg(feature = "native-project")]
 mod report;
 mod run;
+mod schedule;
 #[cfg(feature = "native-project")]
 mod shared_packages;
 #[cfg(feature = "native-project")]
