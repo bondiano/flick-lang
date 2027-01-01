@@ -214,13 +214,14 @@ fn what_the_catalog_calls_admitted_is_the_registry() {
             "| `{name}` | {version} | `{keeps}` | {mode} | {since} | |"
         ));
     }
-    let table = (page.lines()).filter(|line| {
-        (line.split('|').nth(1)).is_some_and(|id| id.starts_with(" `RW-") && id.contains('/'))
-    });
+    let table = (page.lines())
+        .skip_while(|line| !line.starts_with("| Variant | Version |"))
+        .skip(2)
+        .take_while(|line| !line.is_empty());
     assert_eq!(table.collect::<Vec<_>>(), listed);
 
     // a pass with tests and a theorem is still only proposed
-    for name in ["RW-B01", "RW-L01", "RW-D02/literal"] {
+    for name in ["RW-B01", "RW-L01", "RW-D02/known"] {
         for mode in [Mode::Local, Mode::EGraph] {
             assert_eq!(REGISTRY.permit(name, 1, mode), Err(Denied::Proposed));
         }

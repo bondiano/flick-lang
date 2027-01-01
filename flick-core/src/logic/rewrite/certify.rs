@@ -6,20 +6,18 @@
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::slice;
 
 use super::decide::{Asked, Undecided};
 use super::proof::{Application, Graph, Node, Proof, Scope, Step};
-use super::registry::Variant;
-use super::rules::{
-    CALL_AS_LET, CALL_OF_VALUE, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE, LET_UNUSED,
-};
 use super::typed::Typing;
-use super::{Admission, LangTypes, Refusal, admit_definitions};
+use super::written::form;
+use super::{Admission, LangTypes, Refusal, admit_definitions, binders};
 use crate::logic::eval::STEPS;
 use crate::logic::{Admitted, Data, Equation, Goal, Program, Statement, Term, Ty};
 
-/// A term for each variable of a rule.
-type Values = Vec<(&'static str, Term)>;
+/// A term for each variable of a rule that was found so far.
+type Values = Vec<(Rc<str>, Term)>;
 
 impl Admission {
     /// A proof of one step that `candidate` has the value of the region: the
@@ -45,10 +43,10 @@ impl Admission {
             .map_err(|refused| Undecided::Refused(Refusal::Outside(refused)))?;
         let by_rule = (asked.rules.iter()).find_map(|(name, version)| {
             let theorem = asked.theorem(name, *version)?;
-            let values = values(name, &goal.left, &defs)?;
             let rule = &theorem.lemma.statement;
+            let values = values(rule, &goal.left, &defs)?;
             let types = types(rule, &values, (&statement, &defs), &mut data, names)?;
-            let facts = facts(rule, &values, &types)?;
+            let facts = facts(rule, &values, &types);
             let mut nodes: Vec<_> = (facts.into_iter())
                 .map(|fact| self.node(fact, Step::Compute))
                 .collect();
@@ -57,7 +55,7 @@ impl Admission {
                 version: *version,
                 types,
                 values: (values.into_iter())
-                    .map(|(x, value)| (x.to_owned(), value))
+                    .map(|(x, value)| (x.to_string(), value))
                     .collect(),
                 premises: (0..nodes.len()).collect(),
             };
@@ -100,47 +98,113 @@ fn written(graph: &Graph) -> Option<Proof> {
     Proof::decode(&graph.encode().ok()?).ok()
 }
 
-/// What stands for the variables of the rule `name` where `t` is its left side.
-fn values(name: &str, t: &Term, defs: &Admitted) -> Option<Values> {
-    let lam = |x: &Rc<str>, body: &Rc<Term>| Term::Lam(x.clone(), body.clone());
-    let is = |variants: &[Variant]| variants.iter().any(|v| v.name == name);
-    match t {
-        Term::App(f, a) if is(&[CALL_OF_VALUE, CALL_AS_LET]) => match &**f {
-            Term::Lam(..) => Some(vec![("f", (**f).clone()), ("v", (**a).clone())]),
-            _ => None,
-        },
-        Term::Let(x, v, e) if is(&[LET_OF_VALUE, LET_OF_LOCAL]) => {
-            Some(vec![("f", lam(x, e)), ("v", (**v).clone())])
-        }
-        Term::Let(_, v, e) if is(&[LET_UNUSED]) => {
-            Some(vec![("e", (**e).clone()), ("v", (**v).clone())])
-        }
-        Term::Let(outer, inner, e) if is(&[LET_IN_LET]) => match &**inner {
-            Term::Let(x, v, body) => Some(vec![
-                ("f", lam(outer, e)),
-                ("g", lam(x, body)),
-                ("v", (**v).clone()),
-            ]),
-            _ => None,
-        },
-        Term::App(..) => {
-            let arity = 1 + DEFINITION.iter().position(|variant| variant.name == name)?;
-            let (mut callee, mut arguments) = (t, Vec::new());
-            while let Term::App(f, a) = callee {
-                arguments.push((**a).clone());
-                callee = f;
-            }
-            let Term::Def(def) = callee else {
-                return None;
-            };
-            let body = defs.body(def).filter(|_| arguments.len() == arity)?;
-            let given = ["v1", "v2", "v3"]
-                .into_iter()
-                .zip(arguments.into_iter().rev());
-            let both = [("f", callee.clone()), ("g", body.clone())];
-            Some(both.into_iter().chain(given).collect())
-        }
+/// What stands for the variables of `rule` where `t` is its left side, in the
+/// order that it declares them.
+fn values(rule: &Statement, t: &Term, defs: &Admitted) -> Option<Values> {
+    let Goal::Equal(goal) = &rule.goal else {
+        return None;
+    };
+    let mut found = Values::new();
+    let read = |side: &Term, t: &Term, found: &mut Values| {
+        let mut reading = Reading {
+            rule,
+            bound: Vec::new(),
+            found,
+        };
+        reading.fits(side, t).then_some(())
+    };
+    read(&goal.left, t, &mut found)?;
+    // a premise says what the definition is that the rule is about
+    for (_, fact) in &rule.premises {
+        let Term::Def(def) = given(&fact.left, &found) else {
+            return None;
+        };
+        read(&fact.right, defs.body(&def)?, &mut found)?;
+    }
+    let in_order = rule.params.iter().map(|(x, _)| {
+        let found = found.iter().find(|(name, _)| name == x);
+        found.cloned()
+    });
+    in_order.collect()
+}
+
+/// `side`, or what stands for it when it is a variable of the rule.
+fn given(side: &Term, values: &Values) -> Term {
+    let found = match side {
+        Term::Var(x) => values.iter().find(|(name, _)| name == x),
         _ => None,
+    };
+    found.map_or(side, |(_, value)| value).clone()
+}
+
+/// Looks for the variables of a rule in a term that is written like one side.
+struct Reading<'a> {
+    rule: &'a Statement,
+    /// The names that both have bound: that of the rule, and that of the term.
+    bound: Vec<(Rc<str>, Rc<str>)>,
+    found: &'a mut Values,
+}
+
+impl Reading<'_> {
+    /// Whether `t` has the form of `side`. That a variable stands for one term
+    /// wherever it is used is left to the checker.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "each form has the same letters on both sides"
+    )]
+    fn fits(&mut self, side: &Term, t: &Term) -> bool {
+        if let Some((variable, names)) = self.variable(side) {
+            if !self.found.iter().any(|(x, _)| *x == variable) {
+                let value = (names.into_iter())
+                    .rfold(t.clone(), |body, name| Term::Lam(name, Rc::new(body)));
+                self.found.push((variable, value));
+            }
+            return true;
+        }
+        match (side, t) {
+            (Term::Var(x), Term::Var(y)) => (self.bound.iter()).any(|(a, b)| (a, b) == (x, y)),
+            (Term::Lam(x, side), Term::Lam(y, t)) => {
+                self.under((slice::from_ref(x), side), (slice::from_ref(y), t))
+            }
+            (Term::App(f, a), Term::App(g, b)) => self.fits(f, g) && self.fits(a, b),
+            (Term::Let(x, v, side), Term::Let(y, w, t)) => {
+                self.fits(v, w) && self.under((slice::from_ref(x), side), (slice::from_ref(y), t))
+            }
+            (Term::Match(side, arms), Term::Match(t, others)) => {
+                self.fits(side, t)
+                    && arms.len() == others.len()
+                    && arms.iter().zip(others.iter()).all(|(arm, other)| {
+                        let (xs, ys) = (binders(&arm.pat), binders(&other.pat));
+                        form(&arm.pat, &other.pat)
+                            && self.under((&xs, &arm.body), (&ys, &other.body))
+                    })
+            }
+            _ => side == t,
+        }
+    }
+
+    fn under(&mut self, (xs, side): (&[Rc<str>], &Term), (ys, t): (&[Rc<str>], &Term)) -> bool {
+        let mark = self.bound.len();
+        (self.bound).extend(xs.iter().cloned().zip(ys.iter().cloned()));
+        let fits = self.fits(side, t);
+        self.bound.truncate(mark);
+        fits
+    }
+
+    /// The variable of the rule that `side` is, or calls with names that are
+    /// bound around it, and what the term calls these.
+    fn variable(&self, side: &Term) -> Option<(Rc<str>, Vec<Rc<str>>)> {
+        let (mut callee, mut names) = (side, Vec::new());
+        while let Term::App(f, a) = callee {
+            let Term::Var(x) = &**a else { return None };
+            let (_, name) = self.bound.iter().rfind(|(bound, _)| bound == x)?;
+            names.insert(0, name.clone());
+            callee = f;
+        }
+        let Term::Var(x) = callee else { return None };
+        let is_bound = self.bound.iter().any(|(bound, _)| bound == x);
+        let is_declared = self.rule.params.iter().any(|(name, _)| name == x);
+        (is_declared && !is_bound).then(|| (x.clone(), names))
     }
 }
 
@@ -156,19 +220,15 @@ fn types(
     let mut open = BTreeSet::new();
     (rule.params.iter()).for_each(|(_, ty)| variables(ty, &mut open));
     let open: Vec<_> = open.into_iter().collect();
-    let given = |x: &str| values.iter().find(|(name, _)| *name == x);
-    let terms = (rule.params.iter()).map(|(x, ty)| Some((&given(x)?.1, ty)));
+    let terms: Vec<_> = (values.iter().zip(&rule.params))
+        .map(|((_, value), (_, ty))| (value, ty))
+        .collect();
     let (Goal::Equal(says), Goal::Equal(goal)) = (&rule.goal, &place.goal) else {
         return None;
     };
     let mut typing = Typing::new(data, names, STEPS);
     typing.define(defs).ok()?;
-    let found = typing.choose(
-        &open,
-        &terms.collect::<Option<Vec<_>>>()?,
-        (&says.ty, &goal.ty),
-        &place.params,
-    );
+    let found = typing.choose(&open, &terms, (&says.ty, &goal.ty), &place.params);
     Some(open.into_iter().zip(found.ok()?).collect())
 }
 
@@ -187,19 +247,13 @@ fn variables(ty: &Ty, out: &mut BTreeSet<String>) {
 }
 
 /// The premises of a rule about its variables, with `values` in them.
-fn facts(rule: &Statement, values: &Values, types: &[(String, Ty)]) -> Option<Vec<Equation>> {
+fn facts(rule: &Statement, values: &Values, types: &[(String, Ty)]) -> Vec<Equation> {
     let (params, args): (Vec<_>, Vec<_>) = types.iter().cloned().unzip();
-    let side = |t: &Term| match t {
-        Term::Var(x) => (values.iter()).find_map(|(name, t)| (**x == **name).then(|| t.clone())),
-        _ => None,
-    };
     (rule.premises.iter())
-        .map(|(_, fact)| {
-            Some(Equation {
-                ty: fact.ty.instantiate(&params, &args),
-                left: side(&fact.left)?,
-                right: side(&fact.right)?,
-            })
+        .map(|(_, fact)| Equation {
+            ty: fact.ty.instantiate(&params, &args),
+            left: given(&fact.left, values),
+            right: given(&fact.right, values),
         })
         .collect()
 }

@@ -8,7 +8,8 @@ use std::fmt;
 
 use super::Profile;
 use super::rules::{
-    CALL_AS_LET, CALL_OF_VALUE, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE, LET_UNUSED,
+    CALL_AS_LET, CALL_OF_VALUE, DATA, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE,
+    LET_UNUSED,
 };
 
 #[cfg(test)]
@@ -60,6 +61,22 @@ pub const REGISTRY: Registry = Registry(&[
     Change::Admit(DEFINITION[0], Mode::Local),
     Change::Admit(DEFINITION[1], Mode::Local),
     Change::Admit(DEFINITION[2], Mode::Local),
+    Change::Admit(DATA[0], Mode::Local),
+    Change::Admit(DATA[1], Mode::Local),
+    Change::Admit(DATA[2], Mode::Local),
+    Change::Admit(DATA[3], Mode::Local),
+    Change::Admit(DATA[4], Mode::Local),
+    Change::Admit(DATA[5], Mode::Local),
+    Change::Admit(DATA[6], Mode::Local),
+    Change::Admit(DATA[7], Mode::Local),
+    Change::Admit(DATA[8], Mode::Local),
+    Change::Admit(DATA[9], Mode::Local),
+    Change::Admit(DATA[10], Mode::Local),
+    Change::Admit(DATA[11], Mode::Local),
+    Change::Admit(DATA[12], Mode::Local),
+    Change::Admit(DATA[13], Mode::Local),
+    Change::Admit(DATA[14], Mode::Local),
+    Change::Admit(DATA[15], Mode::Local),
 ]);
 
 /// That a proof may apply a variant. Only a [`Registry`] makes one.

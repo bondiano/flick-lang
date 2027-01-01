@@ -14,6 +14,9 @@ use crate::logic::rewrite::{Basis, Evidence, Rulebook, Rules, Undecided};
 
 use crate::logic::{Failure, TUPLES, Term, Ty};
 
+#[path = "region_data_tests.rs"]
+mod data;
+
 /// A function for each rule, and after it the same with the rule applied.
 const PLACES: &str = "
 called : Light -> Light
@@ -147,6 +150,18 @@ impl Place<'_> {
         (self.source).replace(&self.taken, &self.task, &offer, book(&rules))
     }
 
+    /// The optimizer changes the region, and a proof of that names `rules`.
+    fn simplifies_by(&self, rules: &[&str]) {
+        let mut after = self.taken.region().body.clone();
+        simplify(&mut after, &Known::of(&[]));
+        assert_ne!(&after, self.taken.region().body, "{rules:?}");
+        let proof = self.certified(&after).expect("a proof");
+        assert_eq!(named(proof.graph()), rules);
+        let (module, basis) = self.check(&after, &proof).expect("accepted");
+        assert_eq!(basis, Basis::Kernel);
+        assert_eq!(problems(self.built, module), Vec::<String>::new());
+    }
+
     /// The body of another function with the same locals.
     fn body_of(&self, function: &str) -> Expr {
         let other = self.source.lights((function, &[0])).expect("a region");
@@ -211,15 +226,7 @@ fn what_the_simplifier_does_has_a_proof_that_names_the_rule() {
         // more than one rule: both sides compute to the same
         ("nested", &[]),
     ] {
-        let at = Place::of(&built, (function, &[0]));
-        let mut after = at.taken.region().body.clone();
-        simplify(&mut after, &Known::of(&[]));
-        assert_ne!(&after, at.taken.region().body, "{function}");
-        let proof = at.certified(&after).expect("a proof");
-        assert_eq!(named(proof.graph()), rules, "{function}");
-        let (module, basis) = at.check(&after, &proof).expect("accepted");
-        assert_eq!(basis, Basis::Kernel);
-        assert_eq!(problems(&built, module), Vec::<String>::new());
+        Place::of(&built, (function, &[0])).simplifies_by(rules);
     }
 }
 

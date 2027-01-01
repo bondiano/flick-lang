@@ -9,8 +9,11 @@ use flick_ir::{
 };
 
 use super::{NotTaken, Scope, Source, Stale, Taken, truth};
+use crate::ir::builtins::builtin_module_of;
 use crate::ir::identity::closed_tests::materialize_fixture;
-use crate::ir::identity::{ClosedCode, FactHash, ModuleIdentity, close_modules, interfaces_hash};
+use crate::ir::identity::{
+    ClosedCode, FactHash, ModuleIdentity, builtin_provenance, close_modules, interfaces_hash,
+};
 use crate::ir::lower::contracts::lang_types;
 use crate::logic::contract::LangTypes;
 use crate::logic::rewrite::{PURE_VALUE, Plan, Refusal};
@@ -104,13 +107,27 @@ struct Built {
 }
 
 fn build(source: &str) -> Built {
+    build_with(source, &[])
+}
+
+/// The program with the code of these modules of the standard library.
+fn build_with(source: &str, library: &[&str]) -> Built {
     let files = [("src/Lights.fl", source)];
-    let (_, _, program, sidecar) =
+    let (_, _, mut program, sidecar) =
         materialize_fixture(Path::new("/region"), "ex/app", &files, &["src/Lights.fl"]);
-    let closed = close_modules(&program.modules, &sidecar.provenance);
+    let mut provenance = sidecar.provenance;
+    if !library.is_empty() {
+        let modules = library.iter().map(|name| {
+            let found = builtin_module_of(name, false).expect("a built-in module");
+            found.module.clone()
+        });
+        program.modules.splice(0..0, modules);
+        provenance.extend(builtin_provenance());
+    }
+    let closed = close_modules(&program.modules, &provenance);
     Built {
         program,
-        provenance: sidecar.provenance,
+        provenance,
         closed,
         interfaces: interfaces_hash(&sidecar.contracts.modules).expect("a digest"),
         lang: lang_types(),
@@ -192,7 +209,11 @@ fn problems(built: &Built, module: Module) -> Vec<String> {
         .collect();
     let old = program.modules.iter_mut().find(|ir| ir.name == module.name);
     *old.expect("the module") = module;
-    validate(&program, &|name| name == "Int", &files)
+    validate(
+        &program,
+        &|name| matches!(name, "Int" | "List.Core"),
+        &files,
+    )
 }
 
 #[test]

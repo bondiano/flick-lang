@@ -5,11 +5,15 @@
 
 use std::rc::Rc;
 
+pub use data::DATA;
+
 use super::PURE_VALUE;
 use super::premise::{Premise, Theorem};
 use super::registry::{Permit, Variant};
 use crate::logic::{Equation, Goal, Lemma, Statement, Term, Ty};
 use crate::source::Span;
+
+mod data;
 
 /// A rule in version 1 that keeps the value.
 const fn value(name: &'static str) -> Variant {
@@ -79,7 +83,13 @@ impl Rules {
         let mut rules: Vec<_> = (bindings.into_iter())
             .map(|(variant, premises, sides)| {
                 let params = vec![("f", f()), ("v", rigid("a"))];
-                rule((variant, span), params, Vec::new(), premises, sides)
+                rule(
+                    (variant, span),
+                    params,
+                    Vec::new(),
+                    premises,
+                    (rigid("b"), sides),
+                )
             })
             .collect();
         // let x = v in e = e
@@ -88,7 +98,7 @@ impl Rules {
             vec![("e", rigid("b")), ("v", rigid("a"))],
             Vec::new(),
             vec![Premise::Total("v")],
-            [bind("x", var("v"), var("e")), var("e")],
+            (rigid("b"), [bind("x", var("v"), var("e")), var("e")]),
         ));
         // let x = (let y = v in g y) in f x = let y = v in let x = g y in f x
         rules.push(rule(
@@ -96,16 +106,20 @@ impl Rules {
             vec![("f", f()), ("g", function(&["c"], "a")), ("v", rigid("c"))],
             Vec::new(),
             Vec::new(),
-            [
-                bind("x", bind("y", var("v"), call("g", "y")), call("f", "x")),
-                bind("y", var("v"), bind("x", call("g", "y"), call("f", "x"))),
-            ],
+            (
+                rigid("b"),
+                [
+                    bind("x", bind("y", var("v"), call("g", "y")), call("f", "x")),
+                    bind("y", var("v"), bind("x", call("g", "y"), call("f", "x"))),
+                ],
+            ),
         ));
         rules.extend(
             (1..)
                 .zip(DEFINITION)
                 .map(|(n, variant)| definition((variant, span), n)),
         );
+        rules.extend(data::rules(span));
         Self(rules)
     }
 
@@ -117,6 +131,13 @@ impl Rules {
             lemma,
             premises: premises.to_vec(),
         }])
+    }
+
+    /// The rules as a writer has them that does not know their premises.
+    #[cfg(test)]
+    pub(crate) fn careless(mut self) -> Self {
+        self.0.iter_mut().for_each(|rule| rule.premises.clear());
+        self
     }
 
     pub fn variants(&self) -> impl Iterator<Item = Variant> + '_ {
@@ -156,7 +177,7 @@ fn definition(rule_of: (Variant, Span), arity: usize) -> Rule {
         params.chain(values.map(|(v, ty)| (v, rigid(ty)))).collect(),
         vec![("body".into(), body)],
         vec![Premise::Exact("f")],
-        [calls("f", &VALUES[..arity]), bound],
+        (rigid("b"), [calls("f", &VALUES[..arity]), bound]),
     )
 }
 
@@ -165,7 +186,7 @@ fn rule(
     params: Vec<(&str, Ty)>,
     facts: Vec<(Rc<str>, Equation)>,
     premises: Vec<Premise>,
-    [left, right]: [Term; 2],
+    (ty, [left, right]): (Ty, [Term; 2]),
 ) -> Rule {
     let params: Vec<_> = (params.into_iter())
         .map(|(x, ty)| (Rc::from(x), ty))
@@ -179,11 +200,7 @@ fn rule(
         span,
         params,
         premises: facts,
-        goal: Goal::Equal(Equation {
-            ty: rigid("b"),
-            left,
-            right,
-        }),
+        goal: Goal::Equal(Equation { ty, left, right }),
     };
     Rule {
         variant,

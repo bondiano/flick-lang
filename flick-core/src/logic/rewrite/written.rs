@@ -130,7 +130,7 @@ fn same(a: Part, b: Part, bound: usize) -> bool {
 }
 
 /// Whether two patterns differ only in names.
-fn form(a: &Pat, b: &Pat) -> bool {
+pub(super) fn form(a: &Pat, b: &Pat) -> bool {
     match (a, b) {
         (Pat::Wild, Pat::Wild) | (Pat::Bind(_), Pat::Bind(_)) => true,
         (Pat::Lit(a), Pat::Lit(b)) => a == b,
