@@ -108,7 +108,7 @@ impl Checker<'_> {
             return true;
         }
         let discard_ok = matches!(
-            self.check_ownership(ty, givens, Lang::Discard, &mut Vec::new(), 0),
+            self.check_ownership(ty, givens, Lang::Discard),
             Outcome::Solved(..)
         );
         if !discard_ok {
@@ -118,7 +118,7 @@ impl Checker<'_> {
             return true;
         }
         matches!(
-            self.check_ownership(ty, givens, Lang::Dup, &mut Vec::new(), 0),
+            self.check_ownership(ty, givens, Lang::Dup),
             Outcome::Solved(..)
         )
     }

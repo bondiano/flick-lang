@@ -1,5 +1,6 @@
 //! Counted memory-IR lowering for VM execution, shared by `flick` and `flick-wasm`.
 
+mod copies;
 mod edges;
 mod reachability;
 #[cfg(test)]
@@ -18,11 +19,14 @@ use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus::{self, LowerError};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::parallel::parallel;
 use crate::project::{Compilation, Compiled};
 use crate::sort::filled;
 use crate::types::{self, NativeOverrideEnv};
+#[cfg(not(target_arch = "wasm32"))]
+use copies::specialized;
+use copies::{drop_copies, explicit_modules};
+#[cfg(not(target_arch = "wasm32"))]
+pub use reachability::warm_reachable_builtins;
 use reachability::{CORE_SEED_BUILTINS, reachable_builtins};
 
 impl Phrase {
@@ -142,20 +146,38 @@ pub fn lower_compilation_for_vm_run(
     release: bool,
     include_all_module_globals: bool,
 ) -> Result<LoweredProgram, LowerError> {
+    let explicit_ir = explicit_modules(&compilation.modules, release);
+    let lowered = lower_explicit_for_vm_run(
+        compilation,
+        &explicit_ir,
+        entries,
+        release,
+        include_all_module_globals,
+    );
+    drop_copies(explicit_ir);
+    lowered
+}
+
+fn lower_explicit_for_vm_run(
+    compilation: &Compilation,
+    explicit_ir: &[Cow<Module>],
+    entries: &[MemoryName],
+    release: bool,
+    include_all_module_globals: bool,
+) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
-    let explicit_ir = explicit_modules(modules, release);
-    let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
+    let reachable = reachable_builtins(explicit_ir, modules, &[], &[]);
     let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
     let ir = combined_modules_from(
-        &explicit_ir,
+        explicit_ir,
         &reachable,
         compilation.native_overrides.as_ref(),
     );
     #[cfg(target_arch = "wasm32")]
     let ir = {
         let vm_env = vm_native_env();
-        combined_modules_from(&explicit_ir, &reachable, Some(&vm_env))
+        combined_modules_from(explicit_ir, &reachable, Some(&vm_env))
     };
     let root_layer = MemoryName::new("Host", "live");
     let has_root = ir.iter().any(|m| {
@@ -166,7 +188,7 @@ pub fn lower_compilation_for_vm_run(
     });
     let root = has_root.then_some(root_layer);
     let extra_globals = if include_all_module_globals {
-        collect_extra_globals(&explicit_ir, entries, root.as_ref())
+        collect_extra_globals(explicit_ir, entries, root.as_ref())
     } else {
         Vec::new()
     };
@@ -204,6 +226,10 @@ pub fn lower_compilation_for_vm_run(
 
     if extra_globals.is_empty() {
         let program = try_lower_set(&base_roots)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(copies) = copies {
+            drop_copies(copies);
+        }
         return Ok(LoweredProgram { program, root });
     }
 
@@ -227,15 +253,6 @@ pub fn lower_compilation_for_vm_run(
         program: last_program,
         root,
     })
-}
-
-/// `ir` with copies of the generic functions for the instances they are called
-/// with. A program that needs too many copies keeps passing the instances.
-#[cfg(not(target_arch = "wasm32"))]
-fn specialized<'a>(ir: &'a [Cow<Module>], roots: &[&MemoryName]) -> Vec<Cow<'a, Module>> {
-    let modules: Vec<&Module> = ir.iter().map(AsRef::as_ref).collect();
-    perceus::specialize_for_vm(&modules, roots)
-        .unwrap_or_else(|_| modules.into_iter().map(Cow::Borrowed).collect())
 }
 
 fn collect_extra_globals(
@@ -411,19 +428,6 @@ fn vm_native_env() -> NativeOverrideEnv {
     env.active_tags = Some(tags);
     env.active_backend_id = Some("flick/vm".to_owned());
     env
-}
-
-/// The code of `modules`, which a release build optimizes first.
-fn explicit_modules(modules: &[Compiled], release: bool) -> Vec<Cow<'_, Module>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if release {
-        let all: Vec<usize> = (0..modules.len()).collect();
-        return parallel(&all, |i| {
-            Cow::Owned(build::optimized(modules, &modules[i], false))
-        });
-    }
-    let _ = release;
-    modules.iter().map(|m| Cow::Borrowed(&*m.ir)).collect()
 }
 
 /// The directory each module's file is in, by module name.
