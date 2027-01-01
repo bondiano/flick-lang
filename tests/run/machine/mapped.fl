@@ -1,0 +1,121 @@
+/// A machine as a part of a program: its commands become cases of the
+/// program's own, and the program sees only the phase. What it decides stays
+/// that of the whole state.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), plugin machine)
+import Platform
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed
+  terminal Published | Aborted
+
+  event Append { count : Int } | Report | Seal | Publish | Cancel
+  command Progress Int | Audit | Commit Int
+
+  on Writing + Append { count } when count > 0 && count <= 4 - data.bytes
+    -> stay { bytes = data.bytes + count }
+  on Writing + Report -> stay emit Progress data.bytes
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Writing + Cancel -> Aborted
+  on Sealed + Report -> stay emit Audit emit Audit
+  on Sealed + Publish -> Published emit Audit emit Commit data.bytes
+  on Sealed + Cancel -> Aborted
+  otherwise reject
+}
+
+type Task = | Uploading Command | Waiting
+
+type Wrapped = | First Task | Second Task
+
+part : Machine.Model State Event Task Reason Phase
+let part = model |> Machine.map_command Uploading |> Machine.map_view .phase
+
+nested : Machine.Model State Event Wrapped Reason String
+let nested = part |> Machine.map_command Second |> Machine.map_view phase_name
+
+/// The commits alone: a function that stops the program for any other command.
+commits : Machine.Model State Event Int Reason String
+let commits = model |> Machine.map_command committed |> Machine.map_view (phase_name _.phase)
+
+committed : Command -> Int
+let committed command =
+  let assert Commit bytes = command
+  bytes
+
+/// A machine that asks for two commands when it starts.
+started : Machine.Model Int Unit Task Unit Int
+let started =
+  Machine.make_started {
+    initial = 7
+    asked = [Audit, Commit 1]
+    step = fun state _ -> Accepted (state + 1) [Progress state]
+    observe = (* 2)
+  }
+    |> Machine.map_command Uploading
+
+phase_name : Phase -> String
+let phase_name = fun
+  | Writing -> "Writing"
+  | Sealed -> "Sealed"
+  | Published -> "Published"
+  | Aborted -> "Aborted"
+
+command_name : Command -> String
+let command_name = fun
+  | Progress bytes -> "Progress \{show bytes}"
+  | Audit -> "Audit"
+  | Commit bytes -> "Commit \{show bytes}"
+
+task_name : Task -> String
+let task_name = fun
+  | Uploading command -> "Uploading (\{command_name command})"
+  | Waiting -> "Waiting"
+
+wrapped_name : Wrapped -> String
+let wrapped_name = fun
+  | First one -> "First (\{task_name one})"
+  | Second one -> "Second (\{task_name one})"
+
+/// What a machine decides, with what it shows of the next state.
+told : Machine.Model state event command reason String -> (command -> String) -> state -> event -> String
+let told machine asked state event =
+  match Machine.step machine state event with
+  | Accepted next commands ->
+    "\{Machine.observe machine next} [\{String.join ", " (List.map asked commands)}]"
+  | Rejected _ -> "refused"
+
+after : List Event -> State
+let after = List.fold_left taken initial _
+
+taken : State -> Event -> State
+let taken state event =
+  match step state event with
+  | Accepted reached _ -> reached
+  | Rejected _ -> state
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let two = after [Append { count = 2 }]
+  let sealed = after [Append { count = 2 }, Seal]
+  let as_part = told (Machine.map_view phase_name part) task_name
+  Platform.stdout_line (as_part sealed Publish)
+  Platform.stdout_line (as_part sealed Report)
+  Platform.stdout_line (as_part two Seal)
+  // the same phase, other data
+  for state <- [initial, two] do {
+    Platform.stdout_line "\{as_part state Report}, \{as_part state (Append { count = 3 })}"
+  }
+  Platform.stdout_line (as_part (after [Cancel]) Report)
+  Platform.stdout_line (told nested wrapped_name sealed Publish)
+  // the function of the commands is not run for a refusal, or without commands
+  Platform.stdout_line (told commits show initial Publish)
+  Platform.stdout_line (told commits show two Seal)
+  // the machine itself still shows its bytes
+  Platform.stdout_line (told (Machine.map_view (show _.bytes) model) command_name sealed Publish)
+  let { state; commands } = Machine.start started
+  Platform.stdout_line "\{show state} [\{String.join ", " (List.map task_name commands)}]"
+  Platform.stdout_line (told (Machine.map_view show started) task_name state ())

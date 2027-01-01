@@ -11,7 +11,8 @@ use super::CostScope;
 use super::candidates::{Callee, CalleeOrigin, DeclineReason, LookupEntry};
 use super::pass::{PassEnv, WalkMode, WalkState};
 use super::shape_signal::{
-    SubstKind, evaluate_shape_benefit, substitute_once, substitute_record_fields,
+    SubstKind, evaluate_shape_benefit, gives_a_known_case, substitute_once,
+    substitute_record_fields,
 };
 use super::trial::{make_inline_decision, try_inline_trial};
 use crate::opt::eval::{InlineDecisionOutcome, InlinePolicy};
@@ -81,9 +82,9 @@ pub(super) fn parse_raw_call(e: &Expr) -> Option<RawCall<'_>> {
 /// 3. Target-neutral shape benefits (single-use callable / callback-record
 ///    arguments, known-data scrutinees, taken-apart results, forwarding
 ///    wrappers).
-/// 4. Bounded speculative trials for `@inline always` and target boundary cost
-///    (`InlineCost`), gated by strictly separate work/retry
-///    (`InlineWorkBudget`) and code-size (`InlineBudget`) limits.
+/// 4. Bounded speculative trials for `@inline always`, a known case of a hinted
+///    callee and target boundary cost (`InlineCost`), gated by strictly separate
+///    work/retry (`InlineWorkBudget`) and code-size (`InlineBudget`) limits.
 pub(super) fn decide_call_site(
     st: &mut WalkState<'_, '_>,
     e: &mut Expr,
@@ -178,14 +179,21 @@ pub(super) fn decide_call_site(
         return true;
     }
 
-    // Tier 3: Bounded speculative trial for explicit hints and target cost.
+    // Tier 3: Bounded speculative trial for explicit hints, a known case that
+    // may leave little of a large callee, and target cost.
     let try_always = callee.flags.is_always();
     let try_cost =
         (st.env.cost_enabled || st.optimize.is_some()) && callee.flags.is_cost_eligible();
-    if (!try_always && !try_cost) || !matches!(st.mode, WalkMode::Full | WalkMode::TrialNested) {
+    let try_case = !try_always
+        && !try_cost
+        && callee.flags.has_cases()
+        && gives_a_known_case(&callee, &raw.args, data);
+    if (!try_always && !try_cost && !try_case)
+        || !matches!(st.mode, WalkMode::Full | WalkMode::TrialNested)
+    {
         return false;
     }
-    let Some(replacement) = try_inline_trial(st, e, &raw, &callee, scope) else {
+    let Some(replacement) = try_inline_trial(st, e, &raw, &callee, scope, try_case) else {
         return false;
     };
     *e = replacement;

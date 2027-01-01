@@ -21,7 +21,9 @@ const SMALL: usize = 8;
 
 /// `let x = C a b` before a `match x with …` of the same block: the `match`
 /// reads the data, whose parts are names and literals, and `x` stays for
-/// whatever else reads it. Whether a `match` was given its data.
+/// whatever else reads it. A `match (x, y) with …` gets the data when nothing
+/// else reads `x`, so that it is still built once. Whether a `match` was given
+/// its data.
 pub fn scrutinees(stmts: &mut [Stmt], result: &mut Expr) -> bool {
     let mut changed = false;
     for i in 0..stmts.len() {
@@ -37,18 +39,25 @@ pub fn scrutinees(stmts: &mut [Stmt], result: &mut Expr) -> bool {
             continue;
         }
         let (name, value) = (name.clone(), value.clone());
-        for later in &mut stmts[i + 1..] {
+        let uses = |stmt: &Stmt| match stmt {
+            Stmt::Let { value: v, .. }
+            | Stmt::Var { value: v, .. }
+            | Stmt::Assign(_, v)
+            | Stmt::Expr(v)
+            | Stmt::Fun { value: v, .. } => v.uses(&name),
+        };
+        let later = &mut stmts[i + 1..];
+        let once = later.iter().map(uses).sum::<usize>() + result.uses(&name) == 1;
+        for later in later {
             match later {
                 Stmt::Let { value: v, .. }
                 | Stmt::Var { value: v, .. }
                 | Stmt::Assign(_, v)
-                | Stmt::Expr(v) => {
-                    changed |= given(v, &name, &value);
-                }
-                Stmt::Fun { value: v, .. } => changed |= given(v, &name, &value),
+                | Stmt::Expr(v)
+                | Stmt::Fun { value: v, .. } => changed |= given(v, &name, &value, once),
             }
         }
-        changed |= given(result, &name, &value);
+        changed |= given(result, &name, &value, once);
     }
     changed
 }
@@ -83,14 +92,21 @@ pub fn named_again(e: &mut Expr) -> bool {
     changed
 }
 
-/// Gives every `match name with …` in `e` the data `name` is bound to.
-fn given(e: &mut Expr, name: &str, value: &Expr) -> bool {
+/// Gives every `match name with …` in `e` the data `name` is bound to, and
+/// with `in_tuples` every `match (name, …) with …`.
+fn given(e: &mut Expr, name: &str, value: &Expr, in_tuples: bool) -> bool {
+    let is_name = |e: &Expr| matches!(&e.kind, ExprKind::Local(l) if l == name);
     let mut changed = false;
     e.walk_preorder_mut(&mut |node| {
-        if let ExprKind::Match(scrutinee, _) = &mut node.kind
-            && matches!(&scrutinee.kind, ExprKind::Local(l) if l == name)
-        {
-            **scrutinee = value.clone();
+        let ExprKind::Match(scrutinee, _) = &mut node.kind else {
+            return;
+        };
+        let place = match &mut scrutinee.kind {
+            ExprKind::Tuple(items) if in_tuples => items.iter_mut().find(|item| is_name(item)),
+            _ => Some(&mut **scrutinee).filter(|scrutinee| is_name(scrutinee)),
+        };
+        if let Some(place) = place {
+            *place = value.clone();
             changed = true;
         }
     });

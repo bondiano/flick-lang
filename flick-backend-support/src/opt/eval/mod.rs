@@ -240,8 +240,8 @@ pub trait PrimitiveEval {
         budget: &mut EvalBudget,
     ) -> PrimitiveOutcome<'a>;
 
-    /// The reviewed `List.length` or `List.get` that `(module, name)` is,
-    /// which the folds of list literals apply instead of the evaluator.
+    /// The reviewed `List.length`, `List.get` or `List.map` that `(module, name)`
+    /// is, which the folds of list literals apply instead of the evaluator.
     fn list_primitive(&self, _module: &str, _name: &str) -> Option<NativePrimitive> {
         None
     }

@@ -3,10 +3,12 @@
 
 use std::collections::HashSet;
 
-use flick_ir::{Arith, BinOp, Dict, ExprKind, ItemKind, Lit, Num, Pat, RecordField, Stmt};
+use flick_ir::{
+    Arith, BinOp, Dict, ExprKind, ItemKind, Lit, Num, Param, Pat, RecordField, Stage, Stmt,
+};
 
 use super::super::materialize::expr_cost;
-use super::{app, bin, empty_module, ex, global, int, lam, local, val_item};
+use super::{app, bin, ctor, empty_module, ex, global, int, lam, local, val_item};
 use crate::Known;
 use crate::opt::eval::{
     DefTable, DictEnv, Env, EvalBudget, EvalConfig, EvalOutcome, NoPrimitives, StopReason, evaluate,
@@ -91,6 +93,74 @@ fn top_level_records_of_closures_materialize_with_distinct_captures_and_collapse
         expr_cost(find_body("rec_a")).bytes,
         0,
         "expected preserved literal payload in rec_a"
+    );
+}
+
+/// `{ put = fun x -> wrap x }` with a constructor for `wrap`.
+#[test]
+fn a_constructor_that_a_function_keeps_is_written_back() {
+    let wrapped = ExprKind::Con(ctor("App", "Box", "Box", 1));
+    let make = lam(
+        &["wrap"],
+        ex(ExprKind::Record(vec![(
+            "put".into(),
+            lam(&["x"], app(local("wrap"), local("x"))),
+        )])),
+    );
+    let put = ex(ExprKind::Field(
+        Box::new(app(global("App", "make"), ex(wrapped.clone()))),
+        RecordField::from("put".to_owned()),
+    ));
+    let mut module = empty_module(
+        "App",
+        vec![
+            val_item("make", make),
+            val_item("use", lam(&["n"], app(put, local("n")))),
+        ],
+    );
+    optimize_with_eval(
+        &mut module,
+        &|_| true,
+        &|_, _| None,
+        &|_, _| None,
+        &Known::of(&[]),
+        &|_| false,
+        &EvalConfig::default(),
+        &NoPrimitives,
+    );
+    let ItemKind::Value { body, .. } = &module.items[1].kind else {
+        panic!("`use` is a value");
+    };
+    let ExprKind::Lambda { body, .. } = &body.kind else {
+        panic!("`use` is a function, got {body:?}");
+    };
+    let ExprKind::App { func, arg, .. } = &body.kind else {
+        panic!("only the constructor is left, got {body:?}");
+    };
+    assert_eq!(func.kind, wrapped);
+    assert_eq!(arg.kind, ExprKind::Local("n".into()));
+}
+
+/// `(fun (Pair a b) -> a + b) p` is `{ let Pair a b = p; a + b }`.
+#[test]
+fn a_call_of_a_function_that_takes_its_argument_apart_is_a_destructuring() {
+    let names = || vec![Pat::Bind("a".into()), Pat::Bind("b".into())];
+    let pair = Pat::Con(ctor("App", "Pair", "Pair", 2), names());
+    let sum = bin(BinOp::Arith(Arith::Add, Num::Int), local("a"), local("b"));
+    let apart = ex(ExprKind::Lambda {
+        params: vec![Param {
+            pat: pair.clone(),
+            stage: Stage::Pure,
+            ty: None,
+            binder_types: Vec::new(),
+        }],
+        body: Box::new(sum.clone()),
+    });
+    let mut call = app(apart, local("p"));
+    simplify(&mut call, &Known::of(&[]));
+    assert_eq!(
+        call.kind,
+        ExprKind::Block(vec![Stmt::let_bind(pair, local("p"))], Box::new(sum))
     );
 }
 

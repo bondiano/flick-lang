@@ -355,7 +355,8 @@ impl PrimitiveEval for ReviewedPrimitives {
     }
 
     fn list_primitive(&self, module: &str, name: &str) -> Option<NativePrimitive> {
-        self.lookup(module, name).filter(|p| p.of_list())
+        self.lookup(module, name)
+            .filter(|&p| p.of_list() || p == NativePrimitive::ListMap)
     }
 
     fn list_combinator(

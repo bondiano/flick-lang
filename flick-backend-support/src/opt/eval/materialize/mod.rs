@@ -265,7 +265,9 @@ fn materialize_inner<'v>(
                 Value::Tuple(items) => Some((MatSeqKind::Tuple, items.as_slice(), 1_u32)),
                 Value::List(items) => Some((MatSeqKind::List, items.as_slice(), 1_u32)),
                 Value::Con { ctor, args, dicts } => {
-                    if args.len() != ctor.arity
+                    // A bare constructor is a function, as a closure is.
+                    let function = args.is_empty() && closure_ctx.is_some();
+                    if (args.len() != ctor.arity && !function)
                         || !dicts.is_empty()
                         || ctor.dicts != 0
                         || !ctx.can_emit_ctor(ctor)

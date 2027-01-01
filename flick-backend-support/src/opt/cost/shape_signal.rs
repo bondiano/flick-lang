@@ -84,15 +84,24 @@ pub(super) fn is_callback_record(body: &Expr, name: &str, arg: &Expr) -> bool {
         && record_fields_read_at_most_once(body, name).is_some_and(|n| n > 0)
 }
 
-/// Whether `body` is, under its statements, a `match` of the local `name`.
+/// Whether `body` is, under its statements and the matches that only take a
+/// value apart, a `match` of the local `name`, alone or in a tuple.
 pub(super) fn takes_apart(body: &Expr, name: &str) -> bool {
+    let is_name = |e: &Expr| matches!(&e.kind, ExprKind::Local(l) if l == name);
     match &body.kind {
         ExprKind::Block(_, tail) => takes_apart(tail, name),
-        ExprKind::Match(scrutinee, _) => {
-            matches!(&scrutinee.kind, ExprKind::Local(l) if l == name)
+        ExprKind::Match(scrutinee, arms) => {
+            is_name(scrutinee)
+                || matches!(&scrutinee.kind, ExprKind::Tuple(items) if items.iter().any(is_name))
+                || matches!(&arms[..], [only] if only.guard.is_none() && takes_apart(&only.body, name))
         }
         _ => false,
     }
+}
+
+/// Whether the call gives a known case to a parameter that `callee` takes apart.
+pub(super) fn gives_a_known_case(callee: &Callee, args: &[&Expr], data: &[String]) -> bool {
+    (callee.takes_apart_params.iter().zip(args)).any(|(&takes, a)| takes && is_known_data(a, data))
 }
 
 /// Whether every branch of `e` ends in a tuple literal (such as `Option.partition_map`).
@@ -229,11 +238,7 @@ pub(super) fn evaluate_shape_benefit(
             _ => SubstKind::None,
         })
         .collect();
-    let apart = callee
-        .takes_apart_params
-        .iter()
-        .zip(args)
-        .any(|(&takes, a)| takes && is_known_data(a, data));
+    let apart = gives_a_known_case(callee, args, data);
     let forwarding_wrapper = callee.flags.is_forwarding_wrapper_eligible()
         && callee.params.iter().zip(args).any(|(p, a)| {
             matches!(

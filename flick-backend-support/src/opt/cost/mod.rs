@@ -19,6 +19,7 @@ mod decision;
 mod helpers;
 #[cfg(all(test, feature = "typed-ir"))]
 mod hint_tests;
+mod own;
 mod pass;
 pub mod profile;
 mod retry;
