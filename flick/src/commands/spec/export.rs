@@ -69,8 +69,18 @@ fn earlier(out: &Path, module: &str) -> Result<BTreeSet<String>, String> {
 /// Puts the files of a module in the place of those of an earlier run, so that
 /// nobody checks one that is no more. Another `flick` does it before or after.
 pub fn publish(out: &Path, module: &str, files: &[Artifact]) -> Result<(), String> {
+    // another run is between two of its files only while it has the lock
+    let look = || {
+        let old = OnceCell::new();
+        let now = || {
+            old.get_or_init(|| earlier(out, module));
+            Ok(())
+        };
+        commit_if(out, &[], &[], None, &now).map_err(|why| failed(out, &why))?;
+        old.into_inner().expect("a commit without files asks")
+    };
     loop {
-        let old = earlier(out, module)?;
+        let old = look()?;
         let is_new = |name: &&String| files.iter().any(|file| file.path == **name);
         let removes: Vec<String> = old.iter().filter(|name| !is_new(name)).cloned().collect();
         // the first look under the lock, before anything is written

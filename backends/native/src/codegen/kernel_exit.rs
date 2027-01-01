@@ -38,8 +38,7 @@ impl FnLower<'_> {
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, out)))
             }
             "flickIsSuccess" | "flickIsFailure" | "flickHasInterrupts" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
-                self.require_cause_decls();
+                self.require_scope_runtime();
                 let sym = if fname == "flickHasInterrupts" {
                     "flick_par_exit_has_interrupts"
                 } else {
