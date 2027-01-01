@@ -297,6 +297,8 @@ mod fuse_shared_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gadt_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod gather_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod inline_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod lazy_local_tests;

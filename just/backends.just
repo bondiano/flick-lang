@@ -110,6 +110,11 @@ bench-llvm runs="5" *args:
     node --test tools/bench/llvm_lane.test.mjs
     node tools/bench/llvm_lane.mjs target/release/flick --runs {{runs}} {{args}}
 
+# Compile the same nested gather with the JS components before and after index composition.
+bench-gather base="a6f1877baf59363fde0adfa679d41ba8c69937b2":
+    cargo build --locked -p flick --no-default-features --features wasm-backends
+    node tools/bench/gather.mjs target/debug/flick {{quote(base)}}
+
 # Idiomatic functional programming & explicit effects benchmark suite (#2548).
 bench-fp runs="3" *args:
     cargo build --release -p flick
