@@ -1,9 +1,10 @@
 # Rewrites: when one part of a program may stand for another
 
 Status: **contract** of the checker of optimizer rewrites. The admission of a
-region is implemented in `flick-core/src/logic/rewrite.rs`. Certificates and
-the rules that use them are not yet: [the catalog](rewrite-catalog.md) lists the
-rules and says when a proof may apply one. [Changing the release
+region is implemented in `flick-core/src/logic/rewrite.rs`, and the stored proof
+of §7 in `flick-core/src/logic/rewrite/proof.rs`. No pass writes such proofs yet.
+[The catalog](rewrite-catalog.md) lists the rules and says when a proof may apply
+one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
 this checker.
 
@@ -113,5 +114,58 @@ two bodies are compared, and the names do not matter.
   `Region` holds what the reader of the IR found, and a plan cannot write to it.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
+- For a stored proof (§7), that one step of it is one question to the kernel: the
+  check of the types of its terms and the way its steps are put together.
 
 Checked by: `flick-core/src/logic/rewrite/tests.rs`.
+
+## 7. The stored proof
+
+A proof is a list of steps in canonical CBOR, `"flick:rewrite-proof:v1"`. Each
+step has a scope, a profile and an equation, and says why the equation holds:
+
+| Step | Gives the equation from |
+| - | - |
+| Compute | nothing: both sides have one normal form |
+| Flip | a step with the sides exchanged |
+| Chain | two steps with a common middle |
+| Under | a step, and a term with a hole: each side stands in the hole |
+| Pointwise | a step about the two functions at a new local |
+| Cases | a step for each form of one local |
+| Given | a fact of the place, by its name |
+| Apply | a rule in one version, a type and a term for each of its variables, and a step for each of its premises |
+
+The first scope has the locals and the facts of the place. Another one adds a
+local of any value, or says which constructor a local has and names its fields. A
+step uses steps of its own scope and of those around it. Only Pointwise and Cases
+use a step of an inner scope, and only of the one that they open. So nothing that
+is known in one case is used in another.
+
+**The header** has the key of the [claim](../architecture/semantic-code-identities.md#rewrite-tasks-and-claims-v1)
+and the version of the registry. Nothing in a proof says that it was checked.
+
+**One form.** A local is a number, and so is a name that a term binds. Equal
+terms, types, scopes and steps are written once. Steps that nothing uses are
+dropped, and the others stand in the order of a walk from the last one. So the
+names that a prover chose and the order of its work do not change the address of
+a proof. A reader refuses any other form of the same steps.
+
+**Limits.** A step uses only steps before it, so there are no cycles. A reader
+accepts at most 1 MiB, a depth of 256 and 262,144 items, and checks that before it
+builds anything. A proof has at most 4,096 steps, 16,384 uses of a step and a
+chain of 1,024 of them. A scope has at most 256 locals. A term is written once and
+can be used by each step, so the sum over all uses is limited too, to 1,048,576
+items.
+
+**Replay** checks a proof against a question: the claim, the registry, the
+profile and the statement that `Admission::statement` built from the program. The
+locals, the facts and the last equation have to be the same. Then each term is
+typed in its scope and each step is asked of the kernel, with the steps it uses as
+premises. Steps meet only in terms that are written the same. A rule is looked up
+by its name and version, and the proof cannot bring one. The answer is one of
+four: accepted, another question, a step that does not follow, or too much work.
+The last one says nothing about the proof.
+
+Checked by: `cargo test -p flick-core --lib logic::rewrite::proof`. One test
+changes every number, text and row of four proofs, one at a time, and all changed
+proofs are refused.
