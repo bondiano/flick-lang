@@ -1,0 +1,114 @@
+/// Every decision of the published machine: each state that a run reaches, with
+/// each input, `Append` with zero to five bytes. `bind.mjs` puts this module
+/// beside `Shop.Upload` and runs it, so the machine itself makes the rows:
+///
+///     Sealed 3 | Publish | Publishing 3 | Audit, Commit 3
+///     Sealed 3 | Seal | refused | Unhandled
+module Shop.Table exposing (main)
+
+import Host
+import Machine exposing (Decision(..), Refusal(..))
+import Platform
+import Shop.Upload exposing (
+  Command(..),
+  Completion(..),
+  Event(..),
+  Phase(..),
+  Reason(..),
+  State,
+  complete,
+  initial,
+  observe,
+  step,
+)
+
+type Input = Asked Event | Answered Completion
+
+inputs : List Input
+let inputs =
+  List.append (List.map (fun count -> Asked (Append { count })) [0, 1, 2, 3, 4, 5]) [
+    Asked Seal,
+    Asked Publish,
+    Answered Confirmed,
+    Answered Failed,
+    Answered Unknown,
+    Answered FoundPublished,
+    Answered FoundAbsent,
+  ]
+
+input_name : Input -> String
+let input_name = fun
+  | Asked (Append { count }) -> "Append \{show count}"
+  | Asked Seal -> "Seal"
+  | Asked Publish -> "Publish"
+  | Answered Confirmed -> "Confirmed"
+  | Answered Failed -> "Failed"
+  | Answered Unknown -> "Unknown"
+  | Answered FoundPublished -> "FoundPublished"
+  | Answered FoundAbsent -> "FoundAbsent"
+
+phase_name : Phase -> String
+let phase_name = fun
+  | Writing -> "Writing"
+  | Sealed -> "Sealed"
+  | Publishing -> "Publishing"
+  | Uncertain -> "Uncertain"
+  | Published -> "Published"
+
+command_name : Command -> String
+let command_name = fun
+  | Audit -> "Audit"
+  | Commit bytes -> "Commit \{show bytes}"
+
+refusal_name : Refusal Reason -> String
+let refusal_name = fun
+  | GuardFailed -> "GuardFailed"
+  | Unhandled -> "Unhandled"
+  | Terminal -> "Terminal"
+  | Denied Pending -> "Pending"
+
+state_name : State -> String
+let state_name state =
+  let seen = observe state
+  "\{phase_name seen.phase} \{show seen.bytes}"
+
+decide : State -> Input -> Decision State Command Reason
+let decide state = fun
+  | Asked event -> step state event
+  | Answered completion -> complete state completion
+
+row : State -> Input -> String
+let row state input =
+  let outcome =
+    match decide state input with
+    | Accepted next commands ->
+      "\{state_name next} | \{String.join ", " (List.map command_name commands)}"
+    | Rejected refusal -> "refused | \{refusal_name refusal}"
+  "\{state_name state} | \{input_name input} | \{outcome}"
+
+after : State -> List State
+let after state =
+  List.filter_map
+    (fun input ->
+      match decide state input with
+      | Accepted next _ -> Some next
+      | Rejected _ -> None
+    )
+    inputs
+
+/// The states in the order that a search meets them.
+reached : List State -> List State -> List State
+let rec reached seen = fun
+  | [] -> seen
+  | [state, ...rest] ->
+    if List.any (fun one -> state_name one == state_name state) seen then
+      reached seen rest
+    else
+      reached (List.append seen [state]) (List.append rest (after state))
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  reached [] [initial]
+  |> List.flat_map (fun state -> List.map (row state) inputs)
+  |> String.join "\n"
+  |> Platform.stdout_line
