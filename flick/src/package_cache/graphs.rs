@@ -4,17 +4,16 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use flick_core::ir::identity::{
-    ArtifactHash, ContentId, ContentStore, DirectoryHost, SemanticRef, VerifiedObject,
-};
-use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, Values, graphs_of};
+use flick_core::ir::identity::DirectoryHost;
+use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, graphs_of, store};
 use tracing::debug;
 
-use super::Saved;
+use super::objects::{Objects, Traffic};
+#[cfg(feature = "wasm-backends")]
+use crate::cache::step_cache;
 use crate::cache::verified;
 use crate::saved;
 
@@ -34,79 +33,15 @@ const KEPT: usize = 64;
 /// are to leave no graph of a project out.
 const KEPT_PACKAGES: usize = 256;
 
+/// The other directories of single results, and how many each keeps.
+const RESULTS: [(&str, usize); 3] = [
+    ("plugins", 4096),
+    ("go-specialization-page-v1", 1024),
+    ("runtime-archives", 64),
+];
+
 /// The size of the objects the cache keeps.
 const OBJECTS: u64 = 2 << 30;
-
-pub(crate) struct Objects {
-    store: ContentStore<DirectoryHost>,
-    traffic: Arc<Traffic>,
-}
-
-impl Objects {
-    fn under(root: &Path, traffic: Arc<Traffic>) -> Self {
-        let store = ContentStore::new(DirectoryHost::new(root));
-        Self { store, traffic }
-    }
-
-    /// The objects of the user's cache.
-    pub(crate) fn open() -> Option<Self> {
-        Some(Self::under(&Saved::new()?.root, Arc::default()))
-    }
-
-    /// Adds to the counters of `--timings` what went through this.
-    pub(crate) fn tell(&self) {
-        self.traffic.tell();
-    }
-}
-
-/// What a run read from the store and gave it, in objects and bytes.
-#[derive(Default)]
-struct Traffic {
-    read: [AtomicU64; 2],
-    written: [AtomicU64; 2],
-}
-
-fn count([objects, all]: &[AtomicU64; 2], bytes: &[u8]) {
-    objects.fetch_add(1, Ordering::Relaxed);
-    all.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-}
-
-impl Traffic {
-    /// Tells `--timings`, zeros too: they were counted.
-    fn tell(&self) {
-        let value = |of: &AtomicU64| of.load(Ordering::Relaxed);
-        let [objects, bytes] = &self.read;
-        debug!(counter = "store: objects read", count = value(objects));
-        debug!(counter = "store: bytes read", count = value(bytes));
-        let [objects, bytes] = &self.written;
-        debug!(counter = "store: objects written", count = value(objects));
-        debug!(counter = "store: bytes written", count = value(bytes));
-    }
-}
-
-impl Values for Objects {
-    fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>> {
-        let id =
-            SemanticRef::from_parts(ArtifactHash::DOMAIN_TAG, ArtifactHash::SCHEMA, *id).ok()?;
-        let bytes = (self.store)
-            .get(ContentId::from(ArtifactHash::try_from(id).ok()?))
-            .ok()??
-            .into_payload()?;
-        count(&self.traffic.read, &bytes);
-        Some(bytes)
-    }
-
-    fn save(&self, bytes: &[u8]) -> Option<[u8; 32]> {
-        let id = ArtifactHash::from_payload(bytes);
-        // the first read of a damaged one sets it aside
-        if !self.store.contains(id.into()).ok()? {
-            let object = VerifiedObject::from_payload(id.into(), bytes).ok()?;
-            self.store.put(&object).ok()?;
-            count(&self.traffic.written, bytes);
-        }
-        Some(*id.as_bytes())
-    }
-}
 
 /// The graphs of one compiler under the cache directory `root`.
 pub(super) struct Graphs {
@@ -150,13 +85,14 @@ impl Graphs {
     pub(super) fn cache(&self, salt: String) -> ModuleCache {
         let file = self.files();
         let (read, kept) = (Arc::clone(&self.pending), Arc::clone(&self.pending));
+        let traffic = Arc::clone(&self.traffic);
         ModuleCache::stored(ModuleStore {
             salt,
             load: Box::new(move |name| {
                 let pending = read.lock().unwrap_or_else(PoisonError::into_inner);
                 pending.get(name).cloned().or_else(|| {
                     let path = file(name);
-                    let bytes = verified::read(&path, RECORD, name, LIMIT)?;
+                    let bytes = traffic.record(verified::read(&path, RECORD, name, LIMIT))?;
                     // one that is used stays, also when it has nothing new
                     let _ = File::open(&path).and_then(|f| f.set_modified(SystemTime::now()));
                     Some(bytes)
@@ -205,8 +141,32 @@ impl Graphs {
             saved::evict_others(&dir, PREFIX, &self.binary);
             saved::keep_newest(&dir, kept);
         }
-        if saved::is_due(&self.root.join("cas").join("trimmed")) {
-            DirectoryHost::new(&self.root).trim(OBJECTS);
+        // a policy of trust gives packages and graphs a directory of their own
+        let shared = store::cache_dir().filter(|dir| *dir != self.root);
+        for root in shared.iter().chain([&self.root]) {
+            tidy(root);
         }
     }
+}
+
+/// Once a day, removes from the cache directory `root` what is beyond its
+/// limits and what no version uses.
+fn tidy(root: &Path) {
+    if !saved::is_due(&root.join("cas").join("trimmed")) {
+        return;
+    }
+    saved::retire(root);
+    for (dir, kept) in RESULTS {
+        saved::keep_newest(&root.join(dir), kept);
+    }
+    #[cfg(feature = "wasm-backends")]
+    step_cache::trim(root);
+    let host = DirectoryHost::new(root);
+    host.sweep();
+    let Some(trimmed) = host.trim(OBJECTS) else {
+        return debug!(store = "in use: nothing is removed today");
+    };
+    debug!(counter = "store: objects removed", count = trimmed.removed);
+    debug!(counter = "store: bytes removed", count = trimmed.freed);
+    debug!(counter = "store: bytes kept", count = trimmed.kept);
 }

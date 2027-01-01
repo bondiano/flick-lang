@@ -23,24 +23,26 @@ operator. The CLI reads this policy once per invocation.
    dedicated, empty `XDG_CACHE_HOME`. Use locked, immutable dependencies.
    A bundle includes package source text, documentation, interfaces and IR.
    Select only packages intended for that replica's readers.
-2. Collect the `locked-v1-` action and object fields from the trusted
-   builder's `flick/packages/*.json` records. Path dependencies and their
-   transitive clients are local. Each object file in
-   `flick/package-objects/<object>` contains the exact JSON bundle.
-3. Publish those files under `objects/<object>` at the endpoint. Publish
-   `catalog.json` last, with the SHA-256 of the compiler executable.
-   The reader accepts UTF-8 JSON with this shape.
+2. Collect the `action` and `objects` fields from the trusted builder's
+   `flick/packages/*.json` records whose action starts with `locked-v1-`. Path
+   dependencies and their transitive clients are local. The objects are the
+   files of the builder's content store, under `flick/cas/v1/objects/`.
+3. Publish those files at the same places under the endpoint:
+   `cas/v1/objects/<two digits>/<object>`, where the two digits are the ninth and
+   the tenth of the object's name. A static file server over the builder's cache
+   directory serves them. Publish `catalog.json` last, with the SHA-256 of the
+   compiler executable. The reader accepts UTF-8 JSON with this shape.
 
 ```json
 {
-  "protocol": "flick-checked-package-catalog-v1",
+  "protocol": "flick-checked-package-catalog-v2",
   "namespace": "production",
   "builder": "release-ci",
   "compiler_sha256": "<SHA-256 of the binary used by the builder>",
   "entries": [
     {
       "action": "locked-v1-<64 lowercase hexadecimal digits>",
-      "object": "<64 lowercase hexadecimal digits>"
+      "objects": ["<72 lowercase hexadecimal digits>"]
     }
   ]
 }
@@ -50,9 +52,9 @@ operator. The CLI reads this policy once per invocation.
    and distribute it with the namespace and builder identity in the local
    policy. Update the pin when the builder authorizes a different catalog.
 
-The object address is SHA-256 over the ASCII domain
-`flick/checked-package/json/v1`, one zero byte, then the payload. The v1
-action hashes labeled, length-framed inputs, including the compiler and
+An object is named by its [address in the store](user-cache.md): four bytes of
+protocol, algorithm, kind and schema, then the BLAKE3 digest of its bytes. The
+v1 action hashes labeled, length-framed inputs, including the compiler and
 stdlib salt, schema versions, checker settings, package identity and
 transitive package actions. The loader recomputes them from the current
 dependency graph before asking for a result. Selecting another lockfile
@@ -66,7 +68,7 @@ revision or dependency branch requires its own mapping.
 | Matching catalog pin, namespace, builder, compiler, action and object | Decode the checked package and atomically promote it into the policy-scoped cache. |
 | Valid object with no permitted action | Check from source. |
 | Different catalog, namespace, builder, compiler or protocol | Discard the mapping and use local inputs. |
-| Invalid object digest, schema or path | Discard the object and check from source. |
+| Invalid object digest, name or path of a module | Discard the object and check from source. |
 | Missing object, denied response, timeout or redirect | Use local inputs. |
 | Offline | Perform local reads for the current policy. |
 
@@ -74,7 +76,8 @@ The supported payload is the compiler's checked-package bundle. JS, Go and
 VM builds consume its portable IR and materialize their own target output.
 Executable files, platform-specific outputs and remote tool invocations
 are outside this protocol. The HTTPS reader accepts at most 1 MiB of
-catalog and 512 MiB per object, with a five-second request timeout.
+catalog, 32 objects for a package and 16 MiB per object, with a five-second
+request timeout.
 Each request carries `User-Agent: flick/<version>`, the version of the CLI.
 Plain HTTP is available on IPv4 loopback for local replication tests.
 
