@@ -1,0 +1,112 @@
+/// The clock of a check and the clock of a test, moved alike: the same reads,
+/// and the same timers go off in the same order.
+module App.ClockTest exposing (tests)
+
+import Clock as Time
+import Duration
+import Effect
+import Host
+import Int
+import List
+import Machine.Clock as Clock exposing (Choice(..), Place(..))
+import Machine.Service as Service exposing (Model(..), Session)
+import SynchronizedRef
+import Test
+
+/// When each timer is due, in milliseconds from the start.
+timers : List Int
+let timers = [30, 10, 30, 0]
+
+/// The times at which the test looks.
+moments : List Int
+let moments = [0, 10, 25, 30, 60]
+
+/// The reads at a moment, and the timers that went off by then.
+type alias Seen = { millis : Float; nanos : BigInt; since : BigInt; fired : List Int }
+
+seen : List Int ->{Host.Clock} Seen
+let seen fired = {
+  millis = Time.current_time_millis ()
+  nanos = Time.current_time_nanos ()
+  since = Time.monotonic_time_nanos ()
+  fired
+}
+
+clock : Clock.Clock Unit
+let clock = Clock.virtual { epoch = 0; moments; horizon = 60; timers = 4; late = false }
+
+/// All that is due goes off, the first one first.
+settled : Session Clock.Time -> Session Clock.Time
+let rec settled session =
+  match Service.happen clock session (Fire First) with
+  | Some (next, _) -> settled next
+  | None -> session
+
+until : Int -> Session Clock.Time -> Session Clock.Time
+let rec until moment session =
+  let session = settled session
+  match Service.happen clock session Advance with
+  | Some (next, _) when session.now.now < moment -> until moment next
+  | _ -> session
+
+/// The time after one more timer.
+set : Clock.Time -> Int -> Clock.Time
+let set time after =
+  let (Model { operations }) = clock
+  let (change, _) = operations.set time after
+  change.state
+
+look : Session Clock.Time -> Option Seen
+let look session =
+  let (Model { operations }) = clock
+  let ran =
+    Service.run session (fun calls ->
+      let reads = {
+        current_time_millis = Service.ask calls operations.current_time_millis
+        current_time_nanos = Service.ask calls operations.current_time_nanos
+        monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+      }
+      provide Host.Clock reads { seen session.now.fired }
+    )
+  ran.result
+
+modeled : List (Option Seen)
+let modeled =
+  let started = Service.start clock
+  let begun = { ...started; now = List.fold_left set started.now timers }
+  List.map (fun moment -> look (until moment begun)) moments
+
+ms : Int -> Duration.Duration
+let ms n = Result.with_default Duration.zero (Duration.millis (Int.to_float n))
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+tests : List Test.Test
+let tests = [
+  Test.clock_test
+    "the clock of a check goes as the clock of a test"
+    (task {
+      let log : SynchronizedRef.SynchronizedRef (List Int) = SynchronizedRef.make []
+      let looks : SynchronizedRef.SynchronizedRef (List (Option Seen)) = SynchronizedRef.make []
+      scope owner {
+        List.each
+          (fun (number, after) ->
+            let sleeper = task {
+              Effect.sleep (ms after)
+              SynchronizedRef.update (++ [number]) log
+            }
+            ignore (Fiber.spawn owner quiet sleeper)
+          )
+          (List.zip [1, 2, 3, 4] timers)
+        List.each
+          (fun moment ->
+            Test.set_time (Int.to_float moment)
+            let look = seen (SynchronizedRef.get log)
+            SynchronizedRef.update (++ [Some look]) looks
+          )
+          moments
+      }
+      Test.check (Test.equal modeled (SynchronizedRef.get looks))
+    }),
+]

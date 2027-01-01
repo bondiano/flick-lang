@@ -7,12 +7,19 @@ break programs.
 ## Unreleased
 
 What changes in the VM, in its native code and for Rust hosts that embed it is
-in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
+in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md), and what is new in state machines
+and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md); add
+such entries there.
 
 What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A callback that gets a handle of another function's private storage, as in
+  `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
+  the handle that it returns or stores is refused with `FLICK-T007` or
+  `FLICK-G001`. Before, such a closure read the storage after its block had
+  ended.
 - `:break machine Shop.Upload` in the REPL
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
@@ -117,25 +124,8 @@ entries there.
   violate a [precondition](docs/src/content/docs/reference/proofs.md)
   (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
   still type-check, and `flick prove` checks them when proving the caller.
-- The new official package `machine` declares
-  [state machines](docs/src/content/docs/reference/machine.md): a block gives
-  types and a pure `step` to the next state and its commands. States may stand
-  inside states, with work on entry and exit and with events that the machine
-  tells itself. `flick spec`
-  [checks one](docs/src/content/docs/reference/machine-spec.md) by scenarios
-  and invariants, and `Machine.Inspect` tells why an event was decided so.
-  The playground and VS Code draw
-  [its chart](docs/src/content/docs/reference/machine.md#the-chart-of-a-machine),
-  where a picked rule is picked in the source as well, and
-  [run it by hand](docs/src/content/docs/reference/machine.md#leading-a-machine-by-hand)
-  without carrying out a command. They open
-  [a counterexample or a recorded run](docs/src/content/docs/reference/machine.md#going-through-a-result-or-a-recorded-run)
-  too, show where the machine does something else, and
-  [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
-  that tells its lines with `Machine.Live` while it runs. A check reads code
-  that [calls a service](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service)
-  or fails where a `try` in it answers, and the library's functions of lists.
-  `.iface` is version 61.
+- The TypeScript of `[(1, "a")] ++ rest`, a list of tuples written before `++`,
+  type-checks. It was `TS2322`.
 - On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
   Before, such a codec stopped the program.
 - `Ui` draws `text` in an SVG picture.
@@ -267,6 +257,8 @@ entries there.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- An unknown name in a type is one error: the captures of its values, which
+  nothing can know then, are no second one (`FLICK-G001`).
 
 ## 0.5.0 — 2026-12-25
 

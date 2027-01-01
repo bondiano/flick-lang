@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "after(\"  model Wire = one\\n  fairness weak Wire.deliver 2\")"
+---
+refused `2`: the model of the service says which choices this is of, so no value follows

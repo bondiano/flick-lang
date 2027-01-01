@@ -1,0 +1,209 @@
+/// An upload client that waits for an answer only so long. It gets timers from a
+/// service of its own and cancels the one it set when the answer comes.
+module App.Client exposing (Action(..), Answer(..), Note(..), hasty, patient)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine.Clock as Clock exposing (Clock, NoTimer(..), Time)
+import Host
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Channel as Channel exposing (Channel, Envelope)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Machine.System as System exposing (System)
+import Option
+
+type Party = Client | Store
+
+type Work = Save
+
+type Answer = Refused | Stored
+
+service Wire =
+  receive : Unit -> Envelope Party Work Answer
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+/// A timer with the time at which it was read.
+type alias Read = { number : Int; at : BigInt }
+
+/// The program waits a tenth of a second for an answer.
+limit : Unit ->{Host.Clock, Timer; NoTimer} Read
+let limit () = { number = Timer.set 100; at = Host.Clock.monotonic_time_nanos () }
+
+/// The program looks which timer went off, and when that is.
+wake : Unit ->{Host.Clock, Timer} Read
+let wake () = { number = Timer.fired (); at = Host.Clock.monotonic_time_nanos () }
+
+type alias Way = Channel Party Work Unit Answer Note
+
+type alias Traffic = Channel.Traffic Party Work Unit Answer
+
+type alias World = {
+  client : Upload.State
+  issued : Int
+  wire : Session Traffic
+  clock : Session Time
+  /// The timer of the attempt that the client waits for.
+  timer : Option Read
+}
+
+type Action =
+  | Publish
+  | Wire (Channel.Choice Answer)
+  | Clock Clock.Choice
+  /// The client looks which timer went off.
+  | Wake
+
+type Note =
+  | StaleAnswer Int
+  | StaleTimer Int
+  /// The client gave up after so many nanoseconds.
+  | TimedOut BigInt
+
+type alias View = { phase : Phase; issued : Int; now : Int; waiting : Int; fired : Int }
+
+phase_of : World -> Phase
+let phase_of world = (Upload.observe world.client).phase
+
+timed :
+  Clock Note -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} a) -> Ran Time Note (Option a)
+let timed (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let clock = {
+      current_time_millis = Service.ask calls operations.current_time_millis
+      current_time_nanos = Service.ask calls operations.current_time_nanos
+      monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+    }
+    let timer = {
+      set = Service.ask calls operations.set
+      cancel = Service.ask calls operations.cancel
+      fired = Service.ask calls operations.fired
+    }
+    try provide Host.Clock clock, Timer timer { Some (program ()) } with
+    | NoTimer -> None
+  )
+
+publish : Way -> Clock Note -> World -> Decision World Note Unit
+let publish (Model { operations }) clock world =
+  let attempt = world.issued + 1
+  let request = {
+    sender = Client
+    recipient = Store
+    operation = Save
+    attempt
+    command = 0
+    body = ()
+  }
+  let (sent, _) = operations.send world.wire.now request
+  let set = timed clock world.clock limit
+  match (Upload.step world.client Upload.Publish, set.result) with
+  | (Accepted client _, Some (Some timer)) ->
+    Accepted
+      {
+        client
+        issued = attempt
+        wire = { now = sent.state; before = [] }
+        clock = set.session
+        timer = Some timer
+      }
+      []
+  | _ -> Rejected Unhandled
+
+completion : Phase -> Answer -> Completion
+let completion phase answer =
+  match (phase, answer) with
+  | (Uncertain, Stored) -> ResolvedPublished
+  | (Uncertain, Refused) -> ResolvedAbsent
+  | (_, Stored) -> CommitConfirmed
+  | (_, Refused) -> CommitRejected
+
+answered : Way -> Clock Note -> World -> Decision World Note Unit
+let answered (Model { operations }) clock world =
+  let read =
+    Service.run
+      world.wire
+      (fun calls -> provide Wire ({ receive = Service.ask calls operations.receive }) {
+        Wire.receive ()
+      })
+  match read.result with
+  | None -> Accepted world []
+  | Some { attempt } when attempt != world.issued ->
+    Accepted { ...world; wire = read.session } [StaleAnswer attempt]
+  | Some { body } ->
+    let number = Option.map .number world.timer |> Option.with_default 0
+    let stopped = timed clock world.clock (fun () -> Timer.cancel number)
+    match Upload.complete world.client (completion (phase_of world) body) with
+    | Accepted client _ ->
+      Accepted { ...world; client; wire = read.session; clock = stopped.session; timer = None } []
+    | Rejected _ -> Accepted { ...world; wire = read.session } []
+
+/// Time is up for the attempt, and nobody knows what became of it.
+woken : Bool -> Clock Note -> World -> Decision World Note Unit
+let woken looks clock world =
+  let read = timed clock world.clock wake
+  let next = { ...world; clock = read.session }
+  match (read.result, world.timer) with
+  | (Some (Some { number; at }), Some timer) when timer.number == number || not looks ->
+    match Upload.complete world.client OutcomeUnknown with
+    | Accepted client _ -> Accepted { ...next; client; timer = None } [TimedOut (at - timer.at)]
+    | Rejected _ -> Accepted next [StaleTimer number]
+  | (Some (Some { number }), _) -> Accepted next [StaleTimer number]
+  | _ -> Rejected Unhandled
+
+step : Bool -> { wire : Way; clock : Clock Note } -> World -> Action -> Decision World Note Unit
+let step looks { wire; clock } world action =
+  match action with
+  | Publish -> publish wire clock world
+  | Wake -> woken looks clock world
+  | Wire choice ->
+    match Service.happen wire world.wire choice with
+    | Some (next, _) -> answered wire clock { ...world; wire = next }
+    | None -> Rejected Unhandled
+  | Clock choice ->
+    match Service.happen clock world.clock choice with
+    | Some (next, _) -> Accepted { ...world; clock = next } []
+    | None -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+system : Bool -> { wire : Way; clock : Clock Note } -> System World Action Note Unit View
+let system looks models =
+  System.make {
+    initial = {
+      client = sealed
+      issued = 0
+      wire = Service.start models.wire
+      clock = Service.start models.clock
+      timer = None
+    }
+    step = step looks models
+    observe = fun world -> {
+      phase = phase_of world
+      issued = world.issued
+      now = world.clock.now.now
+      waiting = List.length world.clock.now.waiting
+      fired = List.length world.clock.now.fired
+    }
+    done = fun world ->
+      match phase_of world with
+      | Published -> true
+      | Sealed -> world.issued == 2
+      | _ -> false
+  }
+
+patient : { wire : Way; clock : Clock Note } -> System World Action Note Unit View
+let patient = system true
+
+/// The client that does not look which timer went off.
+hasty : { wire : Way; clock : Clock Note } -> System World Action Note Unit View
+let hasty = system false

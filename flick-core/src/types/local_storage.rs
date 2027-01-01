@@ -136,6 +136,17 @@ pub(super) fn slot_parts(ty: &Type) -> (FieldMode, &Type) {
 }
 
 impl Checker<'_> {
+    /// The block that made `region`. The region of a callback's parameter is
+    /// made by its caller, so it has none here.
+    pub(super) fn storage_block(&self, region: u32) -> Option<Span> {
+        let regions = &self.cx.regions;
+        if regions.callback_regions.contains(&region) {
+            return None;
+        }
+        let mut blocks = regions.storage_blocks.iter();
+        blocks.find(|(id, _)| *id == region).map(|(_, at)| *at)
+    }
+
     /// Fresh block skolems use their binder position even for nested, identically
     /// named blocks. Signature regions retain their quantified name.
     pub(super) fn storage_region_name(&self, region: &Type) -> String {
@@ -152,16 +163,10 @@ impl Checker<'_> {
             return name.clone();
         }
         match self.store.resolve(region) {
-            Type::Skolem(s) => self
-                .cx
-                .regions
-                .storage_blocks
-                .iter()
-                .find(|(id, _)| *id == s)
-                .map_or_else(
-                    || self.store.skolem_name(s).to_owned(),
-                    |(_, span)| format!("mut@{}", span.start),
-                ),
+            Type::Skolem(s) => self.storage_block(s).map_or_else(
+                || self.store.skolem_name(s).to_owned(),
+                |span| format!("mut@{}", span.start),
+            ),
             other => self.show_exact(&other),
         }
     }
