@@ -8,6 +8,7 @@ use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
 
+use super::format::cold_globals;
 use super::heap_snap::HeapSnapper;
 use super::heap_types::{HeapSnapshot, SnapValue};
 use super::{
@@ -261,23 +262,14 @@ pub fn static_image_of_lowered(
         });
     }
 
-    let code_owners = infer_static_code_owners(&program);
-    let globals: Vec<GlobalEntry> = program
-        .globals
-        .iter()
-        .map(|g| GlobalEntry {
-            name: g.name.clone(),
-            initializer: g.initializer,
-            value: None,
-        })
-        .collect();
-
+    let globals = cold_globals(&program);
     let manifest = ImageManifest {
         entry,
         root_layer,
         modules: modules_set.into_iter().collect(),
         external_imports: BTreeMap::new(),
-        code_owners,
+        // found from the globals when a session loads the image
+        code_owners: BTreeMap::new(),
         static_areas: Vec::new(),
     };
 
@@ -492,23 +484,4 @@ fn collect_program_foreign_names(program: &Program) -> BTreeSet<(String, String)
         }
     }
     names
-}
-
-fn infer_static_code_owners(program: &Program) -> BTreeMap<CodeId, String> {
-    let mut owners = BTreeMap::new();
-    for global in &program.globals {
-        let mut work = vec![global.initializer];
-        while let Some(id) = work.pop() {
-            if owners.contains_key(&id) {
-                continue;
-            }
-            owners.insert(id, global.name.module.clone());
-            if let Some(func) = program.functions.get(&id) {
-                let mut refs = BTreeSet::new();
-                collect_block_codes(&func.body, &mut refs);
-                work.extend(refs);
-            }
-        }
-    }
-    owners
 }

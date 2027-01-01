@@ -57,7 +57,7 @@ struct Lower<'a> {
     pending_globals: VecDeque<(Name, Option<Span>)>,
     program: Program,
     next: CodeId,
-    loop_counter: usize,
+    loop_counter: u32,
     iterable_loops: HashMap<String, String>,
     active_for_loop: Option<String>,
     in_for_each_body: HashSet<String>,

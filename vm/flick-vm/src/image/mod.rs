@@ -166,7 +166,9 @@ pub(crate) struct ImageManifest {
     pub(crate) modules: Vec<String>,
     /// Closed interfaces of external modules imported by modules in this image.
     pub(crate) external_imports: BTreeMap<String, Interface>,
-    /// Owning module name for each `CodeId` in `program`.
+    /// Owning module name for each `CodeId` in `program`; empty when each
+    /// belongs to the module of the global that reaches it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) code_owners: BTreeMap<CodeId, String>,
     /// The bytes each `Static.area` of the program takes for as long as it
     /// runs, `None` for one whose size the compiler could not tell. A plan for

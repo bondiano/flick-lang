@@ -10,11 +10,9 @@ use std::thread;
 
 use flick_ir::ItemKind;
 
-use crate::ir::memory::{CodeId, Name, Operation, Program};
+use crate::ir::memory::{Name, Numbers};
 use crate::parallel::parallel;
 
-use super::super::codes::{code_mut, each_operation_mut};
-use super::loops::LOOP;
 use super::{Context, Lower, LowerError};
 
 /// Fewer definitions than these take less time than starting threads.
@@ -113,13 +111,6 @@ impl<F: Fn()> Drop for Finally<F> {
     }
 }
 
-/// Where the codes and loops of a definition start in the program.
-#[derive(Clone, Copy)]
-struct Place {
-    code: CodeId,
-    of_loops: usize,
-}
-
 impl<'a> Lower<'a> {
     /// Lowers all that the code asks for once that is worth starting threads.
     pub(super) fn lower_ahead(&mut self) {
@@ -134,13 +125,14 @@ impl<'a> Lower<'a> {
     /// it now.
     pub(super) fn link(&mut self, definition: Definition<'a>) -> Result<(), LowerError> {
         let Definition { lower, result } = definition;
-        let at = Place {
-            code: self.next,
-            of_loops: self.loop_counter,
+        let at = Numbers {
+            codes: self.next,
+            loops: self.loop_counter,
+            files: 0,
         };
         result.map_err(|error| match error {
             LowerError::Ownership { code, error } => LowerError::Ownership {
-                code: code + at.code,
+                code: code + at.codes,
                 error,
             },
             other => other,
@@ -148,10 +140,10 @@ impl<'a> Lower<'a> {
         self.next += lower.next;
         self.loop_counter += lower.loop_counter;
         (self.initializers)
-            .extend((lower.initializers.into_iter()).map(|(name, code)| (name, code + at.code)));
-        self.add(lower.program, at);
+            .extend((lower.initializers.into_iter()).map(|(name, code)| (name, code + at.codes)));
+        (self.program.link(lower.program, at)).expect("fewer codes than numbers");
         if let (Some(all), Some(typed)) = (&mut self.typed, lower.typed) {
-            all.add(typed, at.code);
+            all.add(typed, at.codes);
         }
         if let (Some(all), Some(fused)) = (&mut self.list_fuse, lower.list_fuse) {
             all.add_report(fused);
@@ -160,53 +152,6 @@ impl<'a> Lower<'a> {
             self.enqueue_global(&name, span);
         }
         Ok(())
-    }
-
-    fn add(&mut self, program: Program, at: Place) {
-        let Program {
-            functions,
-            globals,
-            op_spans,
-            op_evidence,
-            op_ownership,
-            debug,
-            // of the whole program, or of code that is lowered in turn
-            c_structs: _,
-            sole_tags: _,
-            no_alloc: _,
-        } = program;
-        let all = &mut self.program;
-        let moved = |(code, index): (CodeId, usize)| (code + at.code, index);
-        all.functions
-            .extend(functions.into_iter().map(|(code, mut function)| {
-                each_operation_mut(&mut function, |operation| move_operation(operation, at));
-                (code + at.code, function)
-            }));
-        all.globals.extend(globals.into_iter().map(|mut global| {
-            global.initializer += at.code;
-            global
-        }));
-        (all.op_spans).extend(op_spans.into_iter().map(|(site, span)| (moved(site), span)));
-        (all.op_evidence).extend(op_evidence.into_iter().map(|(site, e)| (moved(site), e)));
-        (all.op_ownership).extend(op_ownership.into_iter().map(|(site, o)| (moved(site), o)));
-        (all.debug.locals).extend(
-            (debug.locals.into_iter()).map(|((code, site), local)| ((code + at.code, site), local)),
-        );
-        (all.debug.functions).extend(
-            (debug.functions.into_iter()).map(|(code, function)| (code + at.code, function)),
-        );
-    }
-}
-
-fn move_operation(operation: &mut Operation, at: Place) {
-    if let Some(code) = code_mut(operation) {
-        *code += at.code;
-    }
-    if let Operation::Loop { id, .. } | Operation::LoopExit { id, .. } = operation
-        && let Some(number) = id.strip_prefix(LOOP)
-        && let Ok(number) = number.parse::<usize>()
-    {
-        *id = format!("{LOOP}{}", number + at.of_loops);
     }
 }
 

@@ -2,15 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use flick_ir::memory::LOOP;
 use flick_ir::{Constructor, Rep};
 
 use super::{
     Code, Env, Expr, ExprKind, Intrinsic, Lit, Local, Lower, LowerError, Operation, Pat, Span,
     SpannedBlock, SpannedFunction, ValueRep, free, lookup, memory,
 };
-
-/// What the label of a generated loop starts with; its number follows.
-pub(super) const LOOP: &str = "$loop#";
 
 pub(super) fn contains_direct_unwrap(expr: &Expr) -> bool {
     match &expr.kind {
