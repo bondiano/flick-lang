@@ -36,10 +36,7 @@ pub(crate) fn check_target_for_project(
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
 ) -> Vec<Diagnostic> {
-    if matches!(
-        environment.backend_id.as_str(),
-        options::OFFICIAL_JS | options::OFFICIAL_GO
-    ) {
+    if !options::checks_programs(&environment.backend_id) {
         return Vec::new();
     }
     let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));

@@ -33,6 +33,8 @@ pub(crate) use prune::prune_compilation;
 #[cfg(feature = "native-js")]
 pub(crate) use prune::prune_compilation_for_env;
 use refs::{Reference, collect_item_references, initialization_refs, module_reexports};
+#[cfg(feature = "native-project")]
+pub(crate) use taint::Missing;
 use taint::{Taint, is_quiet, lacks_adapter};
 pub(crate) use uses::ModuleUses;
 
@@ -48,7 +50,7 @@ use crate::project::Compilation;
 use crate::source::{SourceMap, Span};
 use crate::types::{builtins_of, implicit_package_of};
 
-/// A runner selected for an app entry, with its optional span in `flick.toml`.
+/// A runner selected for an app entry, with its span in `flick.toml`.
 #[derive(Debug, Clone)]
 pub(crate) struct RunnerRef {
     pub entry: String,
@@ -56,10 +58,10 @@ pub(crate) struct RunnerRef {
     pub span: Option<Span>,
 }
 
-/// Host lookup returning whether the selected backend handles a gated service.
+/// Whether the selected backend handles a gated service.
 pub(crate) type HandlesService<'a> = &'a dyn Fn(&str) -> Option<bool>;
 
-/// Options controlling which roots environment preflight starts from.
+/// Which roots the preflight starts from.
 pub(crate) struct CheckOptions<'a> {
     pub entries: &'a [(String, String, Option<Span>)],
     pub runners: &'a [RunnerRef],

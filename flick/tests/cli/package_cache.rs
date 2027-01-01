@@ -162,20 +162,27 @@ fn run(binary: &Path, root: &Path, cache: &str, args: &[&str]) -> (Option<i32>, 
 #[test]
 fn a_saved_library_is_not_checked_again() {
     let (root, geo) = fetched("package-cache-hit");
+    let target = ["check", "--target", "js"];
     assert_eq!(flick(&root, "cache", &["check"]), Some(0));
+    for _ in 0..2 {
+        assert_eq!(flick(&root, "cache", &target), Some(0));
+    }
     // the sources of a fetched library never change in the store: had the
     // runs below read them, these would fail
     fs::write(&geo, BROKEN).expect("write");
     assert_eq!(flick(&root, "other-cache", &["check"]), Some(1));
     assert_eq!(flick(&root, "cache", &["check"]), Some(0));
     // a build compiles the saved module in its file, which must be the text
-    // it was checked from: here it says so instead of reading the change
-    let (status, stderr) = flick_output(&root, "cache", &["build", "--out-dir", "out"]);
-    assert_eq!(status, Some(1));
-    assert!(
-        stderr.contains("FLICK-P034") && stderr.contains("changed since"),
-        "{stderr}"
-    );
+    // it was checked from: here it says so instead of reading the change, as a
+    // check for a target does
+    for args in [&target[..], &["build", "--out-dir", "out"]] {
+        let (status, stderr) = flick_output(&root, "cache", args);
+        assert_eq!(status, Some(1));
+        assert!(
+            stderr.contains("FLICK-P034") && stderr.contains("changed since"),
+            "{stderr}"
+        );
+    }
 }
 
 /// `Geo` with a schema its plugin derives, and `tail` after it.

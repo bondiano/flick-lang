@@ -382,6 +382,9 @@ mod line_edits;
 mod names;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_clear.rs"]
+mod clear;
+#[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_deps.rs"]
 mod deps;
 #[cfg(all(feature = "ide", feature = "native-project"))]
