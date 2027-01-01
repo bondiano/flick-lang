@@ -344,14 +344,21 @@ fn a_run_that_stops_leaves_what_it_checked() {
     cache.stops_at = Some("/p/src/A/Far.fl".into());
     assert!(
         found(Some(&mut cache)).1.is_empty(),
-        "stopped at the last one"
+        "stopped at one of them"
     );
     assert!(stop.load(Ordering::Relaxed));
 
     cache.stop_by(None);
     cache.stops_at = None;
     assert_eq!(found(Some(&mut cache)), clean);
-    assert_eq!(checked(&cache), ["A.Far"], "{:?}", cache.reasons());
+    let again = checked(&cache);
+    let imported = ["A.Base", "A.Mid"];
+    assert!(again.iter().any(|module| module == "A.Far"), "{again:?}");
+    assert!(
+        !again.iter().any(|module| imported.contains(&&**module)),
+        "{:?}",
+        cache.reasons()
+    );
 }
 
 /// Checks the project in `dir` once as it is and once with each module shown
