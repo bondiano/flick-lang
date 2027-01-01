@@ -164,3 +164,26 @@ fn a_module_with_a_long_chain_of_operators_is_taken_from_the_store() {
     assert_eq!(taken, second.1.len());
     assert_eq!(second, first);
 }
+
+#[test]
+fn an_interface_with_a_deep_type_is_taken_from_the_store() {
+    let deep = format!("{}Int{}", "Option (".repeat(80), ")".repeat(80));
+    let deep = format!(
+        "module A.Deep exposing (deep)\n\ndeep : {deep}\nlet deep = inner\n\ninner : {deep}\nlet inner = None\n"
+    );
+    let run = |saved: &Saved, number: usize| {
+        let text = format!(
+            "module A.Use exposing (y)\nimport A.Deep exposing (deep)\n\ny : Int\nlet y = if Option.is_none deep then {number} else 0\n"
+        );
+        let host = Checkout(Memory(BTreeMap::from([
+            ("/p/src/A/Deep.fl".into(), deep.clone()),
+            ("/p/src/A/Use.fl".into(), text),
+        ])));
+        process(&host, &["/p/src/A/Use.fl"], saved).0
+    };
+    let saved = Saved::default();
+    let first = run(&saved, 1);
+    assert!(first.0.is_empty(), "{:?}", first.0);
+    let edited = run(&saved, 2);
+    assert!(edited == run(&Saved::default(), 2), "other than anew");
+}

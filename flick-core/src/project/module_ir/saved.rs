@@ -1,19 +1,15 @@
 //! The bytes a host keeps of a module's IR: first what a build asks of every
 //! module, then the code.
 
-use std::panic::resume_unwind;
 use std::sync::{Arc, OnceLock};
-use std::thread::Builder;
-use std::{iter, thread};
 
 use flick_ir::{Exports, FileMap, ModuleFacts, ModuleRef, ModuleView};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Deserializer;
 
 use super::{Facts, ModuleIr, Shared};
 use crate::iface::{Abi, Print};
 use crate::ir::Module;
+use crate::project::deep_json::{DEEPEST, from_json, nesting, read};
 use crate::project::target_preflight::ModuleUses;
 use crate::source::{FileId, Span};
 
@@ -132,7 +128,7 @@ pub(crate) fn decode(bytes: Arc<Vec<u8>>, length: usize, file: FileId) -> Option
     let (length, rest) = saved.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (head, code) = rest.split_at_checked(length)?;
-    let mut head: Head = serde_json::from_slice(head).ok()?;
+    let mut head: Head = read(head).ok()?;
     for span in places(&mut head.exports) {
         span.file = file;
     }
@@ -158,58 +154,4 @@ pub(crate) fn decode(bytes: Arc<Vec<u8>>, length: usize, file: FileId) -> Option
         },
         digest: head.digest.into(),
     })))
-}
-
-/// How deep the code of a kept module may nest: some 10,000 operators in a
-/// row.
-const DEEPEST: usize = 40_000;
-
-/// How deep JSON may nest to be read on the stack of any thread.
-const SHALLOW: usize = 120;
-
-/// The stack that a level of nesting takes at most, in a debug build.
-const LEVEL: usize = 32 << 10;
-
-/// How deep the values of `json` nest.
-fn nesting(json: &[u8]) -> usize {
-    let (mut depth, mut deepest) = (0_usize, 0);
-    let mut bytes = json.iter();
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'[' | b'{' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            b']' | b'}' => depth -= 1,
-            b'"' => {
-                let inside = iter::from_fn(|| match bytes.next() {
-                    Some(b'\\') => bytes.next(),
-                    byte => byte.filter(|byte| **byte != b'"'),
-                });
-                inside.for_each(drop);
-            }
-            _ => {}
-        }
-    }
-    deepest
-}
-
-/// Reads `json`, which nests `depth` deep, on a stack with room for that.
-fn from_json<T: DeserializeOwned + Send>(json: &[u8], depth: usize) -> serde_json::Result<T> {
-    let read = || {
-        let mut from = Deserializer::from_slice(json);
-        from.disable_recursion_limit();
-        T::deserialize(&mut from)
-    };
-    if depth <= SHALLOW {
-        return read();
-    }
-    thread::scope(|scope| {
-        Builder::new()
-            .stack_size(depth * LEVEL)
-            .spawn_scoped(scope, read)
-            .expect("a thread for deep code")
-            .join()
-            .unwrap_or_else(|panic| resume_unwind(panic))
-    })
 }
