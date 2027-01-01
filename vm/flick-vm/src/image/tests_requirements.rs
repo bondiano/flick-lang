@@ -2,7 +2,7 @@ use flick_core::ir::memory::{
     HostServiceIntrinsic, Instruction, Intrinsic, Name, Operation, Program,
 };
 
-use super::format::{cbor_encode, encode_around};
+use super::format::{cbor_encode, encode_around, framed};
 use super::tests::adder_module_program;
 use super::{VmImage, build_static_image};
 use crate::runtime::Service;
@@ -83,11 +83,11 @@ fn a_read_image_requires_the_services_its_entry_reaches() {
 fn an_image_reads_the_programs_of_its_parts_as_one() {
     let image = image_with_listener("tag");
     let other = adder_module_program("Other");
-    let mut parts = cbor_encode(image.program(), "memory-ir").expect("encode");
+    let mut parts = framed(image.program(), "memory-ir").expect("encode");
     let interfaces = (image.interfaces().iter())
         .flat_map(|record| cbor_encode(record, "interfaces").expect("encode"))
         .collect();
-    parts.append(&mut cbor_encode(&other, "memory-ir").expect("encode"));
+    parts.append(&mut framed(&other, "memory-ir").expect("encode"));
     let bytes = encode_around(&image, interfaces, parts).expect("encode");
     let read = VmImage::decode(&bytes).expect("decode");
     let codes = |program: &Program| program.functions.len();

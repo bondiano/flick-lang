@@ -4,7 +4,7 @@
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{Name, Program};
 
-use super::format::{cbor_encode, encode_around};
+use super::format::{cbor_encode, encode_around, framed};
 use super::save::{module_record, static_image_of_lowered};
 use super::{BundledVmPlugin, ImageError};
 
@@ -23,7 +23,7 @@ pub fn interface_part(interface: &Interface) -> Result<Vec<u8>, ImageError> {
 ///
 /// Returns an error if the program has no encoding.
 pub fn program_part(program: &Program) -> Result<Vec<u8>, ImageError> {
-    cbor_encode(program, "memory-ir")
+    framed(program, "memory-ir")
 }
 
 /// An image of a program that has not run.

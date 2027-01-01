@@ -11,14 +11,18 @@
 //!   - `tag: u32`
 //!   - `offset: u64`
 //!   - `length: u64`
-//! - Followed by section payloads encoded with CBOR (`ciborium`), and the raw
-//!   SHA-256 of the memory-IR section
+//! - Followed by section payloads encoded with CBOR (`ciborium`), except for the
+//!   memory IR and its raw SHA-256
 //!
 //! The memory-IR section holds programs one after another, each of which
 //! counts its codes, loops and files from zero, as [`Program::link`] takes
 //! them. So a build writes a definition that did not change as it did before.
-//! The interfaces section holds the record of each module in the same way. An
-//! image in which no global has a value yet has no globals and heap sections.
+//! It is most of an image, so it does not name types and fields, which would
+//! be three quarters of it: [`IMAGE_FORMS`] says what the numbers in it mean.
+//! The interfaces section holds the records of the modules one after another.
+//! An image in which no global has a value yet has no globals and heap sections.
+//!
+//! [`IMAGE_FORMS`]: super::IMAGE_FORMS
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
@@ -40,7 +44,10 @@ use super::{
 use crate::sandbox::{MAX_IMAGE_BYTES, split_cbor_values, verify_cbor_budget, verify_image};
 
 mod sizes;
+mod values;
 pub use sizes::{Parts, image_parts};
+pub(super) use values::framed;
+use values::unframed;
 
 /// Fixed 4-byte container magic header.
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
@@ -115,7 +122,7 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
                 all.append(&mut cbor_encode(record, "interfaces")?);
                 Ok(all)
             }),
-        _ => cbor_encode(&image.program, "memory-ir"),
+        _ => framed(&image.program, "memory-ir"),
     });
     let program = large.remove(1)?;
     let interfaces = large.remove(0)?;
@@ -203,7 +210,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
 
     let manifest: ImageManifest = cbor_decode(manifest_slice, "manifest")?;
     let interfaces: Vec<ModuleRecord> = cbor_sequence(interfaces_slice, "interfaces")?;
-    let program = linked(cbor_sequence(memory_ir_slice, "memory-ir")?)?;
+    let program = linked(unframed(memory_ir_slice, "memory-ir")?)?;
     let globals: Vec<GlobalEntry> = match slices[TAG_GLOBALS as usize] {
         Some(slice) => cbor_decode(slice, "globals")?,
         None => cold_globals(&program),

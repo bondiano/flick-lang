@@ -101,16 +101,17 @@ pub fn compiler_hash() -> ImageHash {
     hasher.finalize().into()
 }
 
+/// The digest of the names of all types, fields and variants in the memory IR,
+/// of which an image has only the numbers. A test computes it.
+pub(crate) const IMAGE_FORMS: &str =
+    "bc97c48b005b109114aa2dcf3dc961266af0965dea27167a160785d058a298d4";
+
 /// Computes the exact memory-IR and heap-snapshot schema hash for this build.
 #[must_use]
 pub fn memory_ir_hash() -> ImageHash {
     let mut hasher = Sha256::new();
     hasher.update(b"flick-vm-memory-ir-v1\0");
-    // Schema tags for memory-IR operations, intrinsics, value reps, and heap snapshot v1.
-    hasher.update(
-        b"memory-ir:Program(functions,globals,op_spans,op_evidence,c_structs,sole_tags,no_alloc:v1)\0",
-    );
-    hasher.update(b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0");
+    hasher.update(IMAGE_FORMS.as_bytes());
     hasher.update(b"memory-ir-digest:v1\0");
     hasher.update(b"heap-snap:v1\0");
     hasher.update(b"host-http:v1\0");
