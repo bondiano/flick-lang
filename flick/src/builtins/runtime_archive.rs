@@ -44,6 +44,10 @@ const AR_MAGIC: &[u8; 8] = b"!<arch>\n";
 #[cfg(feature = "wasm-backends")]
 pub(crate) const RUNTIME_ARCHIVE_INPUT_PREFIX: &str = "runtime-archive/";
 
+/// A file compiled with this says nothing of the folder it is compiled in:
+/// each archive has a temporary one of its own.
+const NO_FOLDER: &str = "-ffile-compilation-dir=.";
+
 /// Full binding key for one prebuilt minimal C99 runtime archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RuntimeArchiveSpec {
@@ -92,6 +96,7 @@ impl RuntimeArchiveSpec {
             toolchain::COMPILER,
             self.clang_version.as_str(),
             &self.guest_key(),
+            NO_FOLDER,
         ] {
             h.update((part.len() as u64).to_le_bytes());
             h.update(part.as_bytes());
@@ -267,9 +272,9 @@ fn compile_runtime_unit(
     idx: usize,
     rel: &str,
 ) -> Result<PathBuf, String> {
-    let obj = work.join(format!("rt_{idx}.o"));
+    let obj = format!("rt_{idx}.o");
     let mut cmd = Command::new(clang);
-    cmd.env("NIX_HARDENING_ENABLE", "");
+    cmd.current_dir(work).env("NIX_HARDENING_ENABLE", "");
     if spec.is_wasm {
         cmd.args([
             "--target=wasm32-unknown-unknown",
@@ -306,14 +311,7 @@ fn compile_runtime_unit(
             _ => {}
         }
     }
-    cmd.args([
-        "-I",
-        &work.join("runtime/include").to_string_lossy(),
-        "-c",
-        &work.join(rel).to_string_lossy(),
-        "-o",
-        &obj.to_string_lossy(),
-    ]);
+    cmd.args([NO_FOLDER, "-I", "runtime/include", "-c", rel, "-o", &obj]);
     let status = cmd
         .output()
         .map_err(|e| format!("cannot invoke {}: {e}", clang.display()))?;
@@ -324,7 +322,7 @@ fn compile_runtime_unit(
             String::from_utf8_lossy(&status.stderr).trim()
         ));
     }
-    Ok(obj)
+    Ok(work.join(obj))
 }
 
 fn build_archive_in(
