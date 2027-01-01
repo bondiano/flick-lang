@@ -66,9 +66,9 @@ calculus: `terminates` in `formal/Formal/Proofs/Fundamental.lean`.
 
 The theorem is about terms with a type, whose matches cover every value. The
 type checker has seen the program, and it has not seen a replacement. The kernel
-does not notice: it compares values, so `let x = match false with | true -> 1`
-before `y` equals `y` for it, and fails when it runs. So admission finds the type
-of each term and the cases of each `match` itself
+does not notice: it compares values, so `let x = match b with | true -> 1` before
+`y` equals `y` for it, and fails when it runs with a `b` that is `false`. So
+admission finds the type of each term and the cases of each `match` itself
 (`flick-core/src/logic/rewrite/typed.rs`). It reads the bodies of the
 definitions, and no type that the IR says. A `let` has one type there: a term
 that uses one local at two types is refused.

@@ -2,8 +2,8 @@
 //!
 //! The terms of a program went through the type checker, and a replacement did
 //! not. The kernel compares values, so it does not look at what a term computes
-//! and drops: `let x = match false with | true -> 1` before `y` equals `y`
-//! there, and fails in a program. A term with a type, whose matches are
+//! and drops: `let x = match b with | true -> 1` before `y` equals `y` there, and
+//! fails in a program where `b` is `false`. A term with a type, whose matches are
 //! exhaustive, ends with a value: `terminates` in
 //! `formal/Formal/Proofs/Fundamental.lean`.
 //!

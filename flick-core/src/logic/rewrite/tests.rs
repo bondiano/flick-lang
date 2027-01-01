@@ -376,8 +376,8 @@ fn bool_pat(value: bool) -> Pat {
     Pat::Lit(Literal(Lit::Bool(value)))
 }
 
-/// The kernel finds each of these equal to `v`, since it never looks at what
-/// they drop.
+/// The kernel finds them equal to `v`, all but the one without arms, since it
+/// does not look at what they drop.
 #[test]
 fn what_a_candidate_drops_has_to_have_a_value_too() {
     let (program, body) = (module(), local("v"));
