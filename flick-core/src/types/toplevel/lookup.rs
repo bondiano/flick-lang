@@ -1,7 +1,7 @@
 //! Queries over top-level items: signature spans, value lookup, and
 //! unresolved-type checks.
 
-use super::{State, covers, foreign_name, next_non_attr};
+use super::{State, foreign_name, next_non_attr};
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
@@ -51,29 +51,6 @@ impl<'a> Checker<'a> {
             return top.sig;
         }
         find_local_sig(top.decl, target)
-    }
-
-    /// The top-level declaration containing `span`: a paired signature and
-    /// definition share one owner, and any other top-level declaration (such
-    /// as a `class`, `instance`, or `type` declaration) owns only itself.
-    pub(in crate::types) fn owner_of(&self, span: Span) -> Option<(u32, u32)> {
-        let within = |node: &Node| {
-            let (start, end) = node.range();
-            (start <= span.start && span.end <= end)
-                || (span.start < self.generated && covers(node, span.start, self.generated))
-        };
-        if let Some(item) = self
-            .top
-            .items
-            .iter()
-            .find(|item| item.sig.is_some_and(within) || within(item.decl))
-        {
-            return Some(item.decl.range());
-        }
-        self.root?
-            .nodes()
-            .find(|node| within(node))
-            .map(Node::range)
     }
 
     /// The top-level declaration whose text holds `span`, if any.

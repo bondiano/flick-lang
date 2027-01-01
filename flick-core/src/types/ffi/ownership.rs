@@ -83,7 +83,7 @@ impl Checker<'_> {
                 );
             }
             if !matches!(
-                self.check_ownership(param, &givens, Lang::Dup, &mut Vec::new(), 0),
+                self.check_ownership(param, &givens, Lang::Dup),
                 Outcome::Missing(..)
             ) {
                 continue;
@@ -153,7 +153,7 @@ impl Checker<'_> {
             );
         }
         let result_non_dup = matches!(
-            self.check_ownership(&result, &givens, Lang::Dup, &mut Vec::new(), 0),
+            self.check_ownership(&result, &givens, Lang::Dup),
             Outcome::Missing(..)
         );
         if result_non_dup {

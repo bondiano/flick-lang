@@ -1,6 +1,7 @@
 //! Declarations are order-independent. Infer recursive function groups
 //! before checking bodies, then check uses of values for evaluation cycles.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
@@ -21,10 +22,12 @@ mod automatic;
 mod current;
 mod cycles;
 mod lookup;
+mod owner;
 mod rec_trial;
 mod unsigned_rec;
 use current::prev_non_attr;
 pub(in crate::types) use current::{foreign_name, next_non_attr};
+use owner::{Extent, covers};
 
 #[derive(Default)]
 pub struct TopLevel<'a> {
@@ -32,6 +35,8 @@ pub struct TopLevel<'a> {
     exported_values: HashSet<String>,
     by_name: HashMap<String, usize>,
     items: Vec<Item<'a>>,
+    /// The places of the declarations, found when a check first asks.
+    extents: OnceCell<Vec<Extent>>,
     /// The item being checked, whose uses of other items are recorded.
     current: Option<usize>,
     edges: Vec<(usize, usize, Span)>,
@@ -85,15 +90,6 @@ impl TopLevel<'_> {
     pub fn declares(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
     }
-}
-
-/// Whether a node of the user's code under `node`, before `generated`,
-/// holds `offset`; a generated node may range from the user's code to its own.
-pub(super) fn covers(node: &Node, offset: u32, generated: u32) -> bool {
-    node.nodes().any(|n| {
-        let (start, end) = n.range();
-        (start <= offset && offset < end && end <= generated) || covers(n, offset, generated)
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
