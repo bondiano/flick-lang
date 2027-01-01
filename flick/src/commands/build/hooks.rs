@@ -13,9 +13,10 @@ use crate::artifact::Artifact;
 use crate::plugins;
 use crate::sources::FsHost;
 
+mod frozen;
 mod ir;
 
-pub(crate) use ir::ir;
+pub(crate) use ir::{freeze, ir};
 
 /// The files of the build as each plugin whose package says `hooks =
 /// ["emit"]` writes them instead; an emitted artifact it changes while the

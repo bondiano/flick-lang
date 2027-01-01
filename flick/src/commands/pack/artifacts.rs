@@ -316,6 +316,7 @@ mod tests {
                 inputs: false,
                 watch: false,
                 no_native_overrides: false,
+                freeze: false,
                 backend_options: BTreeMap::new(),
             },
             Some(root.to_string_lossy().into_owned()),

@@ -124,6 +124,11 @@ impl Accepted {
         &self.claims
     }
 
+    /// What was checked, to look at.
+    pub fn program(&self) -> &[Module] {
+        &self.modules
+    }
+
     /// The modules, for a build that still has the program `input`, in the bytes
     /// that a plugin gets.
     pub fn modules(self, input: &[u8]) -> Option<Vec<Module>> {

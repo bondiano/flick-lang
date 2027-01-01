@@ -140,6 +140,10 @@ impl Compilation {
         let mut inputs = Vec::with_capacity(self.modules.len());
         for compiled in &self.modules {
             let Some(&module_index) = program_indices.get(compiled.name.as_str()) else {
+                // a program may leave its tests out
+                if compiled.test {
+                    continue;
+                }
                 return Err(SidecarError::DanglingModuleRef {
                     module_index: 0,
                     module_name: compiled.name.clone(),

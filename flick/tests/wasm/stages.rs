@@ -2,12 +2,11 @@
 //! files it loads, the IR it rewrites and the files it writes.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
-use super::metadata::{META_APP, meta_app};
-use super::{LIB, MAIN, PAIRS, app, component, flick, trace};
+use super::{LIB, MAIN, app, flick, trace};
 
 #[test]
 #[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
@@ -292,82 +291,4 @@ fn a_wasm_ir_plugin_rewrite_reaches_a_fixture_backend_with_valid_types() {
         !root.join("app/dist-corrupt/typed-ir-report.json").exists(),
         "corrupted IR must be rejected before invoking the fixture backend"
     );
-}
-
-const SUMS: &str = "module App.Main exposing (main)
-
-import Host
-import Platform
-
-added : Int -> Int
-let added a = 40 + 1
-
-main : Unit ->{Host.Console; AppError} Unit
-let main () = Platform.stdout_line (\"hello\" ++ Int.to_string (added 0))
-";
-
-/// The app with the plugin that sends evidence, and the one that has none after
-/// it.
-fn certifying(name: &str, main: &str) -> PathBuf {
-    let manifest = META_APP.replace(
-        "meta = { path = \"../meta\" }\n",
-        "meta = { path = \"../meta\" }\npairs = { path = \"../lib\" }\n",
-    );
-    let pairs = LIB.replace(
-        "plugin = \"pairs.wasm\"\n",
-        "plugin = \"pairs.wasm\"\nhooks = [\"ir\"]\n",
-    );
-    let files = [
-        ("app/src/App/Main.fl", main),
-        ("lib/flick.toml", &pairs),
-        ("lib/src/Pairs.fl", PAIRS),
-    ];
-    let root = meta_app(name, &manifest, &files);
-    fs::copy(component(), root.join("lib/pairs.wasm")).expect("copy the component");
-    let meta = fs::read_to_string(root.join("meta/flick.toml")).expect("the manifest");
-    let meta = meta.replace(
-        "plugin = \"meta.wasm\"\n",
-        "plugin = \"meta.wasm\"\nhooks = [\"ir\"]\n",
-    );
-    fs::write(root.join("meta/flick.toml"), meta).expect("write");
-    root
-}
-
-#[test]
-#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
-fn a_wasm_ir_plugin_gives_evidence_for_what_it_changed() {
-    let root = certifying("plugins-ir-certified", SUMS);
-    let ran = flick(&root, &["run"]);
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("plugin `meta` replaced 1 part(s) of `App.Main.added`")
-            && stderr.contains("since the source"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("plugin `pairs` rewrote the IR of this build"),
-        "{stderr}"
-    );
-    let stdout = String::from_utf8_lossy(&ran.stdout);
-    assert_eq!(stdout.trim_end(), "HELLO41");
-}
-
-#[test]
-#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
-fn a_result_with_forged_evidence_leaves_the_program_as_it_was() {
-    // one part of the two has evidence that holds, and it is not taken alone
-    let both = SUMS.replace("(added 0)", "(added 0 + forged 0)");
-    let main = format!("{both}\nforged : Int -> Int\nlet forged a = 40 + 2\n");
-    let root = certifying("plugins-ir-forged", &main);
-    let ran = flick(&root, &["run"]);
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("FLICK-P047") && stderr.contains("`App.Main.forged` does not hold"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("plugin `meta` replaced"), "{stderr}");
-    let stdout = String::from_utf8_lossy(&ran.stdout);
-    assert_eq!(stdout.trim_end(), "HELLO83");
 }

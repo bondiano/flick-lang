@@ -247,6 +247,33 @@ fn a_changed_part_of_a_run_is_refused() {
     assert!(Run::decode(&next).is_err());
 }
 
+/// A change of any byte gives no answer or the same one. What the file says in
+/// other places, as in the report, stands for nothing.
+#[test]
+fn no_byte_of_a_file_makes_another_program() {
+    let found = run(&BUILT_PLACES);
+    let accepted = replay(&BUILT_PLACES, &found).expect("it holds");
+    let expected = accepted.expect("a program").program().to_vec();
+    let bytes = found.encode().expect("bytes");
+    let rules = rules();
+    let terms = Terms::of_build(&rules, "flick");
+    let input = BUILT_PLACES.program.to_cbor();
+    let mut refused = 0;
+    for at in (0..bytes.len()).step_by(71) {
+        let mut changed = bytes.clone();
+        changed[at] ^= 1;
+        let answer = Run::decode(&changed).ok().and_then(|run| {
+            let check = |result: &_| check(&BUILT_PLACES, result, &terms);
+            run.replay(&input, check).ok()?
+        });
+        match answer {
+            Some(accepted) => assert_eq!(accepted.program(), expected, "{at}"),
+            None => refused += 1,
+        }
+    }
+    assert!(refused > bytes.len() / 71 / 2, "{refused}");
+}
+
 #[test]
 fn a_program_of_this_process_is_for_one_input() {
     let rules = rules();
