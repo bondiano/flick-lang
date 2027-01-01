@@ -1,16 +1,14 @@
 //! Typed Memory IR lowering from a compiled Flick project (`#2526`).
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::build;
+use crate::ir::ItemKind;
 use crate::ir::memory::{self, Name as MemoryName};
-use crate::ir::{ItemKind, Module};
 use crate::opt::perceus::{self, LowerError};
 use crate::project::Compilation;
 
 use super::reachability::reachable_builtins_for_build;
 #[cfg(target_arch = "wasm32")]
 use super::vm_native_env;
-use super::{combined_modules_from, declarations_from, module_dirs};
+use super::{combined_modules_from, declarations_from, explicit_modules, module_dirs};
 
 /// A lowered typed memory-IR program (`#2526`) and its optional `Host.live` root layer.
 #[derive(Debug, Clone)]
@@ -34,16 +32,7 @@ pub fn lower_compilation_typed(
     target_profile: memory::TargetMemoryProfile,
 ) -> Result<LoweredTypedProgram, LowerError> {
     let modules = &compilation.modules;
-    let explicit_ir: Vec<Module> = modules
-        .iter()
-        .map(|module| {
-            #[cfg(not(target_arch = "wasm32"))]
-            if release {
-                return build::optimized(modules, module, false);
-            }
-            (*module.ir).clone()
-        })
-        .collect();
+    let explicit_ir = explicit_modules(modules, release);
     let reachable = reachable_builtins_for_build(&explicit_ir, modules);
     let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]

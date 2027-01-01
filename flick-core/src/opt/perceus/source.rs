@@ -20,6 +20,8 @@ mod core_records_ops;
 mod core_scalars;
 mod core_strings;
 mod debug_names;
+#[cfg(not(target_arch = "wasm32"))]
+mod definitions;
 mod derived;
 mod dictionaries;
 mod direct;
@@ -184,12 +186,16 @@ mod transient_synth;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::Known;
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::opt::FusionReport;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{Constructor, Dict, Foreign, InstanceInfo, Shape, TypeRef};
 
 use crate::iface::Interface;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ir::lang_items;
 use crate::ir::memory::{
     self, ArenaIntrinsic, Block, CodeId, DebugFunctionKind, Exit, Function, Global, HostPrimitive,
     Instruction, Intrinsic, Local, MemorySpan, Name, Operation, Program, ValueRep,
@@ -222,6 +228,8 @@ struct LowerFlags {
     enable_transients: bool,
     /// Whether the engine that prepares the program confirms its `@no_alloc`.
     confirms_no_alloc: bool,
+    /// Lowers one definition after another, as wasm32 does.
+    in_turn: bool,
 }
 
 impl Default for LowerFlags {
@@ -235,6 +243,7 @@ impl Default for LowerFlags {
             collect_fusion_report: false,
             enable_transients: true,
             confirms_no_alloc: false,
+            in_turn: cfg!(target_arch = "wasm32"),
         }
     }
 }
@@ -413,25 +422,21 @@ fn lower_in_with_typed<'a>(
     #[cfg(not(target_arch = "wasm32"))]
     let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
     #[cfg(not(target_arch = "wasm32"))]
-    let list_fuse = flags.enable_list_fuse.then(|| {
-        list_fuse::ListFuseContext::new(&module_vec, &external_globals, flags.collect_fusion_report)
-    });
+    let lang_table = lang_items();
     #[cfg(not(target_arch = "wasm32"))]
-    let transient_sessions = (flags.enable_reuse && flags.enable_transients)
-        .then(|| transient_sessions::TransientSessionContext::new(&module_vec, &external_globals));
+    let fusable = (flags.enable_list_fuse)
+        .then(|| list_fuse::trusted(&lang_table, &module_vec, &external_globals));
+    #[cfg(not(target_arch = "wasm32"))]
+    let collections = (flags.enable_reuse && flags.enable_transients)
+        .then(|| transient_sessions::trusted(&lang_table, &module_vec, &external_globals));
     #[cfg(target_arch = "wasm32")]
     let _ = (
         flags.allow_native_c_ffi,
         flags.enable_list_fuse,
         flags.collect_fusion_report,
         flags.enable_transients,
+        flags.in_turn,
     );
-    #[cfg(not(target_arch = "wasm32"))]
-    let ownership_plans = {
-        let root_modules = roots.iter().map(|name| name.module.as_str());
-        let reached = flick_ir::Program::reached_from(&module_vec, root_modules);
-        build_ownership_plans(&module_vec, &reached, flags.enable_reuse)
-    };
     let reached_items = flick_ir::Program::reached_items_from(
         &module_vec,
         [],
@@ -454,7 +459,7 @@ fn lower_in_with_typed<'a>(
     } else {
         foreign_bridge::BridgeFamilies::default()
     };
-    let mut lower = Lower {
+    let context = Context {
         declarations,
         #[cfg(not(target_arch = "wasm32"))]
         c_catalog,
@@ -467,45 +472,37 @@ fn lower_in_with_typed<'a>(
         enable_reuse: flags.enable_reuse,
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
-        ownership_plans,
+        ownership_plans: OwnershipPlans::new(&module_vec),
         #[cfg(not(target_arch = "wasm32"))]
-        list_fuse,
+        fusable,
         #[cfg(not(target_arch = "wasm32"))]
-        transient_sessions,
-        direct: Direct::new(&module_vec),
-        current_in_fallback: false,
-        higher_rank_locals: HashMap::new(),
+        collect_fusion_report: flags.collect_fusion_report,
+        #[cfg(not(target_arch = "wasm32"))]
+        collections,
+        demands: direct::demands(&module_vec),
         bridge_families,
         module_dirs,
         sources,
         external_globals,
-        initializers: HashMap::new(),
-        queued_globals: HashSet::new(),
-        pending_globals: VecDeque::new(),
-        program: Program {
-            c_structs: c_layouts,
-            sole_tags: helpers::sole_tags(&module_vec, &reached_items),
-            ..Program::default()
-        },
-        next: 0,
-        loop_counter: 0,
-        iterable_loops: HashMap::new(),
-        active_for_loop: None,
-        in_for_each_body: HashSet::new(),
-        optimize: None,
-        debug_owner: None,
-        debug_types: HashMap::new(),
-        debug_entry: false,
-        typed: collect_typed.then(debug_names::TypedCollector::default),
+        collect_typed,
+        #[cfg(not(target_arch = "wasm32"))]
+        modules: &module_vec,
     };
+    let mut lower = Lower::new(&context);
+    lower.program.c_structs = c_layouts;
+    lower.program.sole_tags = helpers::sole_tags(&module_vec, &reached_items);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        lower.in_turn = flags.in_turn;
+    }
     for root in roots {
         lower.enqueue_global(root, None);
     }
     lower.pending()?;
     if flags.allow_foreign_bridge {
-        foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
+        foreign_bridge::resolve_routes(&mut lower.program, bridge_families);
     }
-    memory::validate_program_with_externals(&lower.program, &lower.external_globals)
+    memory::validate_program_with_externals(&lower.program, &context.external_globals)
         .map_err(LowerError::Program)?;
     #[cfg(not(target_arch = "wasm32"))]
     let fusion_report = lower
@@ -519,55 +516,11 @@ fn lower_in_with_typed<'a>(
     })
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "internal lowering mode flags"
-)]
-struct Lower<'a> {
-    declarations: Option<scalar_context::ScalarContext<'a>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    c_catalog: c_abi::CTypeCatalog<'a>,
-    allow_foreign_bridge: bool,
-    stdlib_foreign_only: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    allow_native_c_ffi: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    c_structs: c_structs::CStructs,
-    enable_reuse: bool,
-    aggregates: AggregatePolicy,
-    #[cfg(not(target_arch = "wasm32"))]
-    ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
-    #[cfg(not(target_arch = "wasm32"))]
-    list_fuse: Option<list_fuse::ListFuseContext>,
-    #[cfg(not(target_arch = "wasm32"))]
-    transient_sessions: Option<transient_sessions::TransientSessionContext<'a>>,
-    direct: Direct,
-    current_in_fallback: bool,
-    higher_rank_locals: HashMap<String, FallbackTarget>,
-    bridge_families: foreign_bridge::BridgeFamilies,
-    module_dirs: BTreeMap<String, String>,
-    sources: HashMap<Name, &'a Item>,
-    external_globals: BTreeSet<Name>,
-    initializers: HashMap<Name, CodeId>,
-    queued_globals: HashSet<Name>,
-    pending_globals: VecDeque<(Name, Option<Span>)>,
-    program: Program,
-    next: CodeId,
-    loop_counter: usize,
-    iterable_loops: HashMap<String, String>,
-    active_for_loop: Option<String>,
-    in_for_each_body: HashSet<String>,
-    debug_owner: Option<Name>,
-    optimize: Option<flick_ir::OptimizeMode>,
-    debug_types: HashMap<String, TypeRef>,
-    debug_entry: bool,
-    typed: Option<debug_names::TypedCollector>,
-}
-
 use code_builder::{Code, Saturation, SpannedBlock, SpannedFunction};
 use direct::{Direct, float_equality, is_float};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup, plain};
 use match_in_place::object_literal;
+include!("source/state.rs");
 include!("source/vm_roots.rs");
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");

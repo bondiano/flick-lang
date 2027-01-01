@@ -154,14 +154,14 @@ impl Lower<'_> {
                     "$list"
                 };
                 let rep = if matches!(expr.kind, ExprKind::Tuple(_))
-                    && self.aggregates.is_aggregate_tag("$tuple")
+                    && self.cx.aggregates.is_aggregate_tag("$tuple")
                 {
                     ValueRep::Aggregate
                 } else {
                     ValueRep::Cell
                 };
                 let layout = if rep.is_cell() {
-                    self.aggregates.cell_layout(tag)
+                    self.cx.aggregates.cell_layout(tag)
                 } else {
                     None
                 };
@@ -201,7 +201,7 @@ impl Lower<'_> {
             ExprKind::Field(object, field) => {
                 let slot = if !self.optimize_body() {
                     None
-                } else if self.aggregates.specialize_record_reads {
+                } else if self.cx.aggregates.specialize_record_reads {
                     object
                         .ty
                         .as_ref()

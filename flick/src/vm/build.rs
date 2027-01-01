@@ -15,7 +15,9 @@ use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
+use super::file_numbers::number_files;
 use super::{RuntimeBinary, extensions, lower};
+use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -50,22 +52,8 @@ pub(crate) fn artifacts(
             };
         }
     };
-    let interfaces: Vec<Interface> = compilation
-        .modules
-        .iter()
-        .map(|m| m.interface.as_ref().clone())
-        .collect();
-
     if let Some(binary) = &output.options.vm_binary {
-        return emit_executables(
-            project,
-            compilation,
-            &interfaces,
-            output,
-            tier,
-            &sandbox,
-            binary,
-        );
+        return emit_executables(project, compilation, output, tier, &sandbox, binary);
     }
 
     let runtime = match super::selected_runtime(&output.options) {
@@ -90,7 +78,6 @@ pub(crate) fn artifacts(
             match emit_one(
                 project,
                 compilation,
-                &interfaces,
                 &roots,
                 Some(entry.clone()),
                 output.release,
@@ -119,7 +106,6 @@ pub(crate) fn artifacts(
     match emit_one(
         project,
         compilation,
-        &interfaces,
         &roots,
         None,
         output.release,
@@ -140,7 +126,6 @@ pub(crate) fn artifacts(
 fn emit_executables(
     project: Option<&Project>,
     compilation: &Compilation,
-    interfaces: &[Interface],
     output: &BuildPlan,
     tier: VmExecTier,
     sandbox: &SandboxConfig,
@@ -163,7 +148,6 @@ fn emit_executables(
         let image_bytes = match encode_image(
             project,
             compilation,
-            interfaces,
             slice::from_ref(&entry),
             Some(entry.clone()),
             output.release,
@@ -208,17 +192,17 @@ fn emit_executables(
 fn encode_image(
     project: Option<&Project>,
     compilation: &Compilation,
-    interfaces: &[Interface],
     roots: &[MemoryName],
     entry: Option<MemoryName>,
     release: bool,
     runtime: Runtime,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let lowered = timings::timed("vm lower & specialize", || {
+    let mut lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, release, false)
     })
     .map_err(|err| super::check::lowering_failed(&err))?;
     super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
+    number_files(&mut lowered.program);
     let bundled_plugins = if runtime.has(Service::VmPlugins) {
         extensions::bundle(project)?
     } else {
@@ -237,7 +221,10 @@ fn encode_image(
         })
         .collect();
     timings::timed("vm image encode", || {
-        let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
+        let interfaces = (compilation.modules.iter())
+            .map(|m| m.interface.as_ref().clone())
+            .collect();
+        let image = build_static_image(lowered.program, interfaces, entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
             .map(|img| {
                 img.with_vm_plugins(bundled_plugins)
@@ -250,36 +237,28 @@ fn encode_image(
                     format!("VM image build failed: {err}"),
                 )
             })?;
-        image.encode().map_err(|err| {
+        let bytes = image.encode().map_err(|err| {
             Diagnostic::new(
                 codes::P012,
                 Severity::Error,
                 format!("VM image encoding failed: {err}"),
             )
-        })
+        });
+        drop_apart(image);
+        bytes
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "single VM image emit inputs")]
 fn emit_one(
     project: Option<&Project>,
     compilation: &Compilation,
-    interfaces: &[Interface],
     roots: &[MemoryName],
     entry: Option<MemoryName>,
     release: bool,
     path: &str,
     runtime: Runtime,
 ) -> Result<Artifact, Diagnostic> {
-    let bytes = encode_image(
-        project,
-        compilation,
-        interfaces,
-        roots,
-        entry,
-        release,
-        runtime,
-    )?;
+    let bytes = encode_image(project, compilation, roots, entry, release, runtime)?;
     Ok(Artifact {
         path: path.to_owned(),
         contents: bytes,

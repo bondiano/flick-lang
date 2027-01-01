@@ -4,7 +4,9 @@
 //! rewrite of typed expressions. [`lower`] accepts either debug or optimized
 //! compiler modules; existing JS/Go codegen still has its own typed-IR path.
 
+mod codes;
 mod source;
+pub use codes::{code_mut, each_operation_mut};
 pub use source::{
     AggregatePolicy, FallbackTarget, LowerError, lower, lower_roots_for_attach_client,
     lower_roots_for_vm, lower_roots_typed, lower_roots_with_aggregates,
