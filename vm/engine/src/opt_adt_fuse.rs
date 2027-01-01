@@ -17,8 +17,8 @@ use flick_core::types::Constructor;
 
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_adt_fuse_clean::{
-    cancel_dead_literal_drops, collapse_dead_drop_reuse, elide_dead_closures,
-    promote_project_drop_to_owned,
+    cancel_dead_literal_drops, collapse_dead_drop_reuse, elide_dead_closures, forwarded_unpack,
+    promote_project_drop_to_owned, scan_field0_or_drop_prefix,
 };
 use super::opt_adt_fuse_filter::fold_filter_dup_match;
 use super::opt_adt_fuse_splice::{inline_known_callbacks, splice_std_option_calls};
@@ -99,34 +99,6 @@ pub(super) struct MatchedArm {
     pub(super) field0_dst: Option<usize>,
     pub(super) body_pc: usize,
     pub(super) extra_dead: Vec<usize>,
-}
-
-fn scan_field0_or_drop_prefix(
-    instrs: &[Instr],
-    mut pc: usize,
-    obj: usize,
-    skip_m: Option<usize>,
-) -> Option<(Option<usize>, Vec<usize>, usize)> {
-    let mut drops = Vec::new();
-    while let Some(ins) = instrs.get(pc) {
-        match *ins {
-            Instr::Drop { src } if Some(src) == skip_m => pc += 1,
-            Instr::Drop { src } if src == obj => return Some((None, drops, pc + 1)),
-            Instr::Drop { src } => {
-                drops.push(src);
-                pc += 1;
-            }
-            Instr::ProjectOwned {
-                dst,
-                object,
-                field: 0,
-            } if object == obj && !drops.contains(&dst) => {
-                return Some((Some(dst), drops, pc + 1));
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 fn collect_prefix_to_match(
@@ -440,6 +412,14 @@ fn fold_known_construct_match(tags: &[String], func: &mut CompiledFunction) -> b
 
     for c_pc in 0..old_len {
         if fallback_pcs[c_pc] {
+            continue;
+        }
+        if let Some((unpack, target)) =
+            forwarded_unpack(instrs, c_pc, &jump_targets, &target_counts, &fallback_pcs)
+        {
+            repls[c_pc + 1][0].0 = unpack;
+            repls[c_pc + 2][0].0 = Instr::Jump { target };
+            changed = true;
             continue;
         }
         let (c_dst, reuse_tok, tag, fields) = match &instrs[c_pc] {
