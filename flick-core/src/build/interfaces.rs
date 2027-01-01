@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::Path;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::codegen::abi::{self, with_abi};
 use crate::iface::{Interface, Target};
 use crate::parallel::parallel;
 use crate::project::Compilation;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::Compiled;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::project::abi::{self, with_abi};
 
 pub fn published_interfaces<'a>(
     compilation: &'a Compilation,

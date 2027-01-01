@@ -13,13 +13,13 @@ use flick_ir::{LazyModule, ModuleFacts};
 
 #[cfg(not(slim))]
 use super::target_preflight::ModuleUses;
-#[cfg(not(slim))]
-use crate::codegen::abi;
 #[cfg(feature = "native-project")]
 use crate::iface::Print;
 #[cfg(not(slim))]
 use crate::iface::{Abi, Interface};
 use crate::ir::{Foreign, Item, ItemKind, Module};
+#[cfg(not(slim))]
+use crate::project::abi;
 #[cfg(not(slim))]
 use crate::source::FileId;
 

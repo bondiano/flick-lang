@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crate::codegen::abi;
 use crate::iface::{self, Built, Interface, Target};
 use crate::parallel::parallel;
+use crate::project::abi;
 use crate::project::{Compilation, Compiled, KeptInterface, machines, published_machine};
 
 /// The interfaces that a build publishes, by module.
