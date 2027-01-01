@@ -106,9 +106,15 @@ pub(in crate::opt) fn specialize_pure_effects(
         found
             .entry((m.to_owned(), name.to_owned()))
             .or_insert_with(|| {
-                definitions(m, name).filter(|g| {
-                    g.optimize != Some(flick_ir::OptimizeMode::None) && g.dicts.is_empty()
-                })
+                let head = definitions.head(m, name)?;
+                let wanted = head.optimize != Some(flick_ir::OptimizeMode::None)
+                    && head.dicts.is_empty()
+                    && runs_at_runtime(&head.body);
+                if wanted {
+                    definitions.body(m, name)
+                } else {
+                    None
+                }
             })
             .clone()
     };
@@ -228,6 +234,13 @@ fn strip_at_once_expr(e: &mut Expr) {
             *node = inner;
         }
     });
+}
+
+/// Whether `function` takes an argument at a runtime stage, so that it may
+/// have a pure copy.
+fn runs_at_runtime(function: &Expr) -> bool {
+    matches!(&function.kind, ExprKind::Lambda { params, .. }
+        if params.iter().any(|p| p.stage == Stage::Runtime))
 }
 
 fn rewrite_calls(

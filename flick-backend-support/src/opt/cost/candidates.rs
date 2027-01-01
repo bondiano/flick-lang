@@ -209,7 +209,18 @@ impl<'a> CallLookup<'a> {
         {
             return cached.clone();
         }
-        let found = (self.generics)(module, name).and_then(|g| {
+        // only a hint lets the code of another module be copied
+        let head = self.generics.head(module, name);
+        let hinted = (head.as_ref()).is_some_and(|g| {
+            g.inline.is_some_and(|hint| hint != InlineHint::Never)
+                && g.optimize != Some(OptimizeMode::None)
+        });
+        let generic = if hinted {
+            self.generics.body(module, name)
+        } else {
+            head
+        };
+        let found = generic.and_then(|g| {
             foreign_callee(
                 module,
                 name,

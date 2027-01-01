@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use flick_ir::{Arith, BinOp, Dict, ExprKind, Item, ItemKind, Lit, Num, Stage, Stmt};
+use flick_ir::{Arith, BinOp, Dict, ExprKind, ItemKind, Lit, Num, Stage, Stmt};
 
 use super::super::defs::MAX_EXTERNAL_DEFS;
 use super::super::materialize::{
@@ -270,7 +270,7 @@ fn outer_refusal_keeps_independent_inner_fold() {
     let counters = optimize_with_eval(
         &mut module,
         &|name| name == "res",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,
@@ -421,7 +421,7 @@ fn capture_avoidance_and_shadowing_in_nested_blocks_and_rec_groups() {
     let counters = optimize_with_eval(
         &mut module,
         &|name| name == "res",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,
@@ -492,7 +492,7 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
     let c1 = optimize_with_eval(
         &mut m1,
         &|name| name == "looping",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,
@@ -517,7 +517,7 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
     let c2 = optimize_with_eval(
         &mut m2,
         &|name| name == "looping",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,
@@ -532,54 +532,10 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
 }
 
 #[test]
-fn external_polymorphic_preload_is_deterministic_at_cap() {
+fn the_first_external_definitions_up_to_the_cap_are_taken() {
     use crate::opt::devirt;
 
-    // Reference more external instances than `MAX_EXTERNAL_DEFS`, in reversed
-    // insertion order, alongside a polymorphic `Dict::Given` method call:
-    // `DefTable::build` must always load the same lexicographically first
-    // `MAX_EXTERNAL_DEFS` entries.
-    let poly_fn = Item {
-        kind: ItemKind::Value {
-            name: "poly".into(),
-            type_params: Vec::new(),
-            dicts: vec!["d".into()],
-            dict_constraints: Vec::new(),
-            ty: None,
-            inline: None,
-            optimize: None,
-            body: lam(
-                &["x"],
-                app(
-                    ex(ExprKind::Method {
-                        dict: Dict::Given("d".into()),
-                        name: "m".into(),
-                        type_args: Vec::new(),
-                    }),
-                    local("x"),
-                ),
-            ),
-        },
-        span: sp(0, 1),
-    };
-    let mut items = vec![poly_fn];
-    let count = MAX_EXTERNAL_DEFS + 44;
-    for idx in (0..count).rev() {
-        let inst = format!("Inst{idx:04}");
-        let call = app(
-            ex(ExprKind::Dicts(
-                Box::new(global("App", "poly")),
-                vec![Dict::Instance {
-                    module: "Ext".into(),
-                    name: inst,
-                    args: vec![],
-                }],
-            )),
-            int(0),
-        );
-        items.push(val_item(&format!("use_{idx:04}"), call));
-    }
-    let module = empty_module("App", items);
+    let module = empty_module("App", vec![]);
     let known = Known::of(&[]);
     let generics = |owner: &str, key: &str| -> Option<Generic> {
         (owner == "Ext" && key.ends_with("#m")).then(|| Generic {
@@ -593,18 +549,10 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
         })
     };
     let lookup = devirt::Lookup::new(&module, &generics, &known);
-
-    let first = DefTable::build(&module, &lookup, &generics, &known);
-    let second = DefTable::build(&module, &lookup, &generics, &known);
-    for idx in 0..count {
-        let inst = format!("Inst{idx:04}");
-        let loaded_1 = first.method("Ext", &inst, "m").is_some();
-        let loaded_2 = second.method("Ext", &inst, "m").is_some();
-        assert_eq!(loaded_1, loaded_2, "determinism mismatch at {inst}");
-        assert_eq!(
-            loaded_1,
-            idx < MAX_EXTERNAL_DEFS,
-            "unexpected preload boundary at {inst}"
-        );
+    let table = DefTable::of_module(&module, &lookup, &generics, &generics);
+    for idx in 0..MAX_EXTERNAL_DEFS + 44 {
+        let taken = table.method("Ext", &format!("Inst{idx}"), "m").is_some();
+        assert_eq!(taken, idx < MAX_EXTERNAL_DEFS, "{idx}");
     }
+    assert!(table.method("Ext", "Inst0", "m").is_some());
 }

@@ -7,6 +7,8 @@ use crate::common;
 mod foreign;
 #[path = "emission_units/go.rs"]
 mod go;
+#[path = "emission_units/release.rs"]
+mod release;
 #[path = "emission_units/stored.rs"]
 mod stored;
 
@@ -88,9 +90,12 @@ fn build(root: &Path, cache: &str) -> (Files, Counts) {
     build_with(root, cache, &[])
 }
 
+/// A debug build, unless `args` name another profile.
 fn run(root: &Path, cache: &str, args: &[&str]) -> Output {
+    let debug = (!args.contains(&"--profile")).then_some(["--profile", "debug"]);
     Command::new(env!("CARGO_BIN_EXE_flick"))
-        .args(["build", "--profile", "debug", "--timings"])
+        .args(["build", "--timings"])
+        .args(debug.into_iter().flatten())
         .args(args)
         .args(["--diagnostics", "json"])
         .current_dir(root.join("app"))

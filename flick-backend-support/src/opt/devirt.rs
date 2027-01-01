@@ -138,7 +138,9 @@ impl<'a> Lookup<'a> {
         super_class: &str,
     ) -> Option<(Vec<String>, Dict)> {
         if module != self.module {
-            let g = (self.generics)(module, &format!("{instance}^{super_class}"))?;
+            let g = self
+                .generics
+                .body(module, &format!("{instance}^{super_class}"))?;
             let ExprKind::Dicts(_, mut dicts) = g.body.into_kind() else {
                 return None;
             };
@@ -155,7 +157,7 @@ impl<'a> Lookup<'a> {
         if module == self.module {
             return self.values.get(name).cloned();
         }
-        (self.generics)(module, name)
+        self.generics.body(module, name)
     }
 
     /// The context dictionary parameters and raw body of `method` on `module.instance`.
@@ -166,7 +168,9 @@ impl<'a> Lookup<'a> {
         method: &str,
     ) -> Option<(Vec<String>, Expr)> {
         if module != self.module {
-            let g = (self.generics)(module, &format!("{instance}#{method}"))?;
+            let g = self
+                .generics
+                .body(module, &format!("{instance}#{method}"))?;
             return Some((g.dicts, g.body));
         }
         let key = (instance.to_owned(), method.to_owned());
@@ -193,7 +197,7 @@ impl<'a> Lookup<'a> {
         // the code of a default is of the class's module, whatever the instance's
         let mut elsewhere = *module != self.module;
         let (context, mut code) = if elsewhere {
-            let g = (self.generics)(module, &format!("{name}#{method}"))?;
+            let g = self.generics.body(module, &format!("{name}#{method}"))?;
             (g.dicts, g.body)
         } else if let Some(own) = self.own.get(&key) {
             own.clone()

@@ -18,9 +18,6 @@ pub mod value;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, DefaultHasher};
-
 use flick_ir::{Constructor, Expr};
 
 use crate::Known;
@@ -293,7 +290,7 @@ impl PrimitiveEval for NoPrimitives {
 )]
 pub fn evaluate<'a>(
     expr: &'a Expr,
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     env: Env<'a>,
     dict_env: DictEnv<'a>,
     lang: &'a Known<'a>,
@@ -309,15 +306,14 @@ pub fn evaluate<'a>(
 )]
 pub(crate) fn evaluate_with_telemetry<'a>(
     expr: &'a Expr,
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     env: Env<'a>,
     dict_env: &DictEnv<'a>,
     lang: &'a Known<'a>,
     primitives: &dyn PrimitiveEval,
     budget: &mut EvalBudget,
-    body_labels: Option<&HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>>,
     telemetry: Option<&mut EvalTelemetry>,
 ) -> (EvalOutcome<'a>, u32) {
-    Machine::new_with_telemetry(defs, lang, primitives, budget, body_labels, telemetry)
+    Machine::new_with_telemetry(defs, lang, primitives, budget, telemetry)
         .run_with_peak(expr, env, dict_env)
 }

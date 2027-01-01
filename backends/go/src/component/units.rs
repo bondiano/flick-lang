@@ -11,7 +11,8 @@ mod summary;
 use std::collections::BTreeMap;
 
 use flick_backend::units::{
-    BackendUnits, EmissionPlan, EmittedUnit, ModuleSummary, Remainder, UNITS_CAPABILITY, UnitReport,
+    BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, ModuleSummary, Remainder,
+    UNITS_CAPABILITY, UnitReport,
 };
 use flick_backend::{
     BuildRequest, BuildResult, Capability, Diagnostic, Inputs, Mode, ModuleRole, Profile,
@@ -92,14 +93,17 @@ impl BackendUnits for Go {
         &self,
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
-    ) -> Result<Vec<u8>, Vec<Diagnostic>> {
+    ) -> Result<ModuleOutline, Vec<Diagnostic>> {
         let mut data = Data::read_unbound(request, inputs)?;
         supported(request, &data)?;
         only(request, &data)?;
         let storage = flick_ir::PRIVATE_STORAGE_CAPABILITIES;
         check_unit_storage(request, &data.program, &storage)?;
         data.check_modules(request)?;
-        Ok(encode(&Summary::of(data.program.modules.remove(0))))
+        Ok(ModuleOutline {
+            summary: encode(&Summary::of(data.program.modules.remove(0))),
+            offers: vec![],
+        })
     }
 
     fn plan(
@@ -131,7 +135,7 @@ impl BackendUnits for Go {
         facts: &[u8],
         reports: &[UnitReport],
         inputs: &mut dyn Inputs,
-    ) -> Result<BuildResult, Vec<Diagnostic>> {
+    ) -> Result<Conclusion, Vec<Diagnostic>> {
         let data = Data::read_unbound(request, inputs)?;
         supported(request, &data)?;
         let Closing { program, whole } = decode(facts)?;
@@ -156,7 +160,7 @@ impl BackendUnits for Go {
             runtime: concluded.runtime,
         };
         add(&mut result, &data, Some(go), &program, code);
-        Ok(result)
+        Ok(Conclusion::Finished(result))
     }
 }
 
