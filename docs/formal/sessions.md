@@ -156,7 +156,9 @@ live-session calculus specified in [`hot-swap.md`](hot-swap.md) and proved in
   parameters, narrowing effect/error rows, and widening contravariant parameter
   capture/region qualifiers are accepted; narrowing polymorphism, widening
   effects, or narrowing contravariant parameter qualifiers are refused atomically
-  with all transitive dependents listed.
+  with all transitive dependents listed. The VM passes class evidence as
+  arguments, so a swap also needs the same evidence in the same order
+  (`check_replacement`).
 - **Safe points and two-version frames**: swaps commit only at VM safe points.
   Active frames, suspended continuations, parked fibers, and pre-swap closures
   retain their already-captured `CodeId` (`v_old`), while subsequent global

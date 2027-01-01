@@ -94,12 +94,15 @@ A statement is about the values of this domain: computations that end, without e
   - `Bool`;
   - data types whose declarations do not name themselves, through their fields or through other types (`types/proof_data.rs`, `recursive`).
 
+  - lists of types of the domain, which are finite. `List` is the one recursive type.
+
   - tuples of types of the domain.
 
   Effects, records, unknown types (metas), applied type variables and types with errors are refused (`FLICK-T082`).
 - **Terms**, from the checked IR (`logic/term.rs`):
   - variables, literals, `fun`, application at the pure stage;
   - constructors, tuples, `match` without guards (tuple patterns too), `if`;
+  - lists written out, before another list or alone (`[x, y] ++ rest`), and their patterns. `++` after a list that is not written out is refused, because it is an operation of the host;
   - `let` of a name.
 
   - a definition or a method the statement names, once admitted (§6).
@@ -119,14 +122,16 @@ The body elaborates to a finite certificate (`logic/cert.rs`). The checker decid
 | `trans m p q` | `l = r` | `p` proves `l = m` and `q` proves `m = r` |
 | `cong (fun x -> e) p` | `l = r` | `p` proves `a = b`, stated by a premise or a `let`, and `e[a/x]`, `e[b/x]` have the normal forms of `l`, `r` |
 | `funext (fun x -> p)` | `f = g` at `A -> B` | `p` proves `f x = g x` for a fresh `x : A` |
-| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; a base type, such as `String`, has no cases, so its split needs the `_` arm; in each arm `v` is `C xs` for fresh `xs` |
+| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; a base type, such as `String`, has no cases, so its split needs the `_` arm; in each arm `v` is `C xs` for fresh `xs`. A list has the constructors `[]` and `[x, ...rest]` |
 | `h` | `l = r` | `h` is a premise, or a proof a `let` named, of the same normal forms |
 | `let h = p` then `q` | the goal | `p`'s equation is written by its rules (a premise, a lemma, `symm`, `trans`), and `q` proves the goal with `h` |
 | `name args` | the lemma's goal of `args` | `name` is a proof of this module before this one, which checked; `args` give a value of its type for each parameter and a proof of each premise, in its order, and the lemma's type variables stand for one type each in every use (`types/proof_lemmas.rs`); its instance is the goal with definitions folded (exact subject) |
+| `self args` | the proof's own goal at `args` | `self` is the proof itself, and one list parameter is the same in every use: the argument there is the rest of it, or the rest of a rest, which a `match` above gave (`logic/check/induction.rs`) |
 
 - There is no η in normal forms: `fun x -> f x` and `f` are equal only by `funext`.
 - **Lemmas are typed.** The checker settles the types of `args`, as Lean's `check` demands of a lemma (`FLICK-T003`, `tests/check/fail/proofs/lemma_types.fl`). The comparison of terms alone would not do: a proof that every `o : One` is `One` used at `true` and at `false` would prove `true = false`.
-- **Lemmas are exact.** A lemma's instance is compared with the goal by β, ζ and ι with every definition folded. So a lemma about `flat_map` of `Monad Option` closes no goal about another definition, even one with the same body (`tests/check/fail/proofs/lemmas.fl`). A proof names only proofs before it, and one that failed is no lemma: the proofs of a module form no cycle.
+- **Lemmas are exact.** A lemma's instance is compared with the goal by β, ζ and ι with every definition folded. So a lemma about `flat_map` of `Monad Option` closes no goal about another definition, even one with the same body (`tests/check/fail/proofs/lemmas.fl`). A proof names only proofs before it and, at a shorter list, itself. One that failed is no lemma: the proofs of a module form no cycle.
+- **Induction.** The hypothesis is the whole statement at a shorter list, with the other parameters free. So `reverse_onto ([x] ++ done) rest` may use it at a longer `done`. The type variables stand for themselves in it: the hypothesis is at the statement's own types. Its premises are proved at each use, as a lemma's are. What the kernel checks is the argument, not the equation: a use at the list itself, at a longer one, at the rest of another parameter, or at two parameters by turns is no certificate (`FLICK-T083`, `tests/check/fail/proofs/lists.fl`). The suggestions of an editor never offer it.
 - `refl` reads no claim: a certificate is the tree of these rules, and the checker trusts no part it did not check.
 
 ## 5. Outcomes
@@ -149,7 +154,8 @@ Checked by: `logic/tests.rs` (each rule and each failure on hand-built statement
 A statement may name the definitions of its module and of the built-in modules, and the methods of their instances. Each one is admitted before any proof is checked (`logic/defs.rs`):
 
 - **Bodies.** A body is read from the IR the module is compiled to (`ir::lower` of the module; the built-in bundle for the core). It goes through the same strict extraction as a statement (§3). For a method, this is the method of the instance its dictionary resolves to: the instance the checker chose at that use, or a superclass field of one, followed through `InstanceInfo.supers`.
-- **Closure.** Admission covers everything the statement, its premises and its proof name, and everything those bodies name in turn. It does so whether or not a computation reaches it. A cycle anywhere in that closure is refused: direct recursion, a `rec` group, a helper that calls back.
+- **Closure.** Admission covers everything the statement, its premises and its proof name, and everything those bodies name in turn. It does so whether or not a computation reaches it. A cycle anywhere in that closure is refused: a `rec` group, a helper that calls back, and a definition that calls itself in any way but the next one.
+- **Structural recursion.** A definition may call itself when one of its parameters is a list and every call passes there the rest of that list, which a `match` of the parameter gave (`logic/recursion.rs`). The check reads the calls of the body, through other names of the list and a `match` of a tuple of parameters, and wherever a call stands. A call at a value a function returns, at the rest of another parameter, two elements on (`[_, _, ...rest]`), or without that argument is refused (`FLICK-T082`). An empty effect row is no witness of termination, so none is asked for.
 - **Refused:**
   - foreign code, including `foreign pure`;
   - a definition that takes dictionaries;
@@ -158,7 +164,7 @@ A statement may name the definitions of its module and of the built-in modules, 
   - a definition another project module compiles (phase 4).
 
   Each reports the definition and the reason (`FLICK-T082`).
-- **Unfolding.** Normalization unfolds an admitted definition where it is evaluated (δ).
+- **Unfolding.** Normalization unfolds an admitted definition where it is evaluated (δ). One that calls itself is unfolded only where its list is `[]` or has a first element, so the normal form of `map f xs` at an unknown `xs` is itself.
 
 So `equal (map (fun x -> x) v) v` is proved by a split of `v` against the real `Functor Option`. A diverging definition never enters a proof, even as an argument a function ignores: `(fun _ -> None) (forever ())` is refused, not reduced to `None` (`tests/check/fail/proofs/definitions.fl`). Defining such functions stays legal; only the proofs that name them fail.
 
@@ -211,10 +217,11 @@ With `ap fs xs = map2 (fun f x -> f x) fs xs`, the law `ap (ap (ap (pure compose
 
 The logic is host code (`logic/`). It runs no Flick program and accepts no success it did not check.
 
-`formal/Formal/Proofs/` mechanizes the domain as λPT: rigid type variables, `unit`, products, sums and functions, with a data type that does not contain itself written as a sum of products of its fields, and an acyclic environment of globals. The logical equality relates functions pointwise (funext).
+`formal/Formal/Proofs/` mechanizes the domain as λPT: rigid type variables, `unit`, products, sums and functions, with a data type that does not contain itself written as a sum of products of its fields, finite lists with their recursor `rec_`, and an acyclic environment of globals. A definition that calls itself is the recursor at its list, so the environment stays acyclic. The logical equality relates functions pointwise (funext) and lists element by element (`RList`).
 
-- **`fundamental` and `terminates`:** every typed term terminates, and equal parts make equal wholes.
+- **`fundamental` and `terminates`:** every typed term terminates, and equal parts make equal wholes. For the recursor this is by induction on the list it reads (`compat_rec`).
 - **`check_sound`:** a statement a certificate checks holds at every instance of its type variables and every values of its variables. The checker covers the rules of §4: `refl` by normal forms, `symm`, `trans`, `cong`, `funext`, case splits, premises, and lemmas, whose premises are facts of the statement with the same normal forms (`lemmaF`), as a bundle applies a lemma to a law's own premises.
+- **Induction in `check_sound`:** `induct x p` proves a statement about the list `x`, and inside `p` the certificate `ih` is the statement itself. The checker keeps which variables are shorter than `x` (`Ind`): a split of `x`, or of a variable already shorter, adds the rest it gives. `ih` is accepted only at one of those, with the facts of the statement for its premises. The proof is by strong induction on the length of the list, over every value of the other variables at once, which is why the hypothesis may change them.
 - **`bundle_sound` (`formal/Formal/Proofs/Bundles.lean`):**
   - A dictionary is a record: a chain of pairs whose fields are its methods and the dictionaries of its superclasses, and a method call projects its field.
   - A law is a statement over its parameters and a variable for each method it names; at a dictionary `d` each is the projection of `d` along that method's path (`Law.atDict`).
@@ -230,14 +237,15 @@ What stays trusted:
 - **Dependent features outside the static index fragment:** ordinary runtime value binders in types, $\Pi$, $\Sigma$, and runtime erasure for dependent features are not part of λPT or `Flick.TypeIndex`.
 - **Execution:** the compiler and runtimes that run the program.
 
-**Replays.** `just formal-proofs` translates the proofs of `packages/core/proofs/Laws/Option.fl` into λPT: the five definitions they unfold, and each statement with its certificate. It writes the result to `formal/FormalCert/Gen/Proofs.lean`, where `decide` checks all twelve and `Flick.PT.Gen.Option.sound` concludes that they hold (`ir/lower/proofs/replay.rs`, test-only).
+**Replays.** `just formal-proofs` also translates the proofs of `tests/check/pass/proofs/lists.fl`, about a `map`, an `append` and a reversal onto a list, into `formal/FormalCert/Gen/Lists.lean` (`Flick.PT.Gen.Lists.sound`). `formal/Formal/Proofs/Examples.lean` has Lean refuse the same induction with its hypothesis at the whole list, without it, and with a wrong step. The recipe translates the proofs of `packages/core/proofs/Laws/Option.fl` into λPT: the five definitions they unfold, and each statement with its certificate. It writes the result to `formal/FormalCert/Gen/Proofs.lean`, where `decide` checks all twelve and `Flick.PT.Gen.Option.sound` concludes that they hold (`ir/lower/proofs/replay.rs`, test-only).
 - **Drift:** a test fails when the proofs or the definitions change and the file was not written again.
 - **A broken method:** a `map2` that answers `None` to two `Some` values fails the Rust proofs, and its replay is refuted by `decide`.
 - **What a replay checks:** the certificate again, in the mechanized checker, not the Rust one.
 - **The translation:**
   - it encodes data types and compiles patterns;
   - Lean checks every annotation it infers;
-  - it translates `refl`, `symm`, `trans`, splits and premises.
+  - it writes a definition that calls itself as the recursor of its list, reading the body once for `[]` and once for a first element with its rest, where the call is the recursor's result for the rest (`logic/lean/lists.rs`);
+  - it translates `refl`, `symm`, `trans`, splits, premises, a proof's uses of itself, and `cong` over them.
 
 ## 12. The contracts of `PureTotalV2`
 

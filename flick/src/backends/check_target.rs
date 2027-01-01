@@ -15,7 +15,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir;
 use flick_core::project::{Compilation, Project, ResolvedEnvironment};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_ir::{ItemKind, Program, ProgramView, STORAGE_CAPABILITY_VERSION};
+use flick_ir::{Program, ProgramView, STORAGE_CAPABILITY_VERSION};
 
 use super::foreign::{load, selected_bytes};
 use super::{options, request};
@@ -36,22 +36,14 @@ pub(crate) fn check_target_for_project(
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
 ) -> Vec<Diagnostic> {
-    if matches!(
-        environment.backend_id.as_str(),
-        options::OFFICIAL_JS | options::OFFICIAL_GO
-    ) {
+    if !options::checks_programs(&environment.backend_id) {
         return Vec::new();
     }
     let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));
     let has_foreign_or_exports = compilation.modules.iter().any(|m| {
         m.package.is_none()
             && compilation.module_available(&m.name)
-            && (!m.ir.preambles.is_empty()
-                || !m.ir.exports.host.is_empty()
-                || m.ir
-                    .items
-                    .iter()
-                    .any(|item| matches!(item.kind, ItemKind::Foreign(_))))
+            && (m.ir.facts().foreign || !m.ir.exports().host.is_empty())
     });
     let has_matching_projections = descriptor.as_ref().is_some_and(|desc| {
         !desc.projections.is_empty()
@@ -216,7 +208,7 @@ fn build_check_request(
         .map(|m| ModuleInput {
             name: m.name.clone(),
             role: ModuleRole::Own,
-            package: m.ir.package.clone().or_else(|| m.package.clone()),
+            package: (m.ir.package().map(str::to_owned)).or_else(|| m.package.clone()),
             output: format!("{}.out", m.name.replace('.', "/")),
             interface: None,
         })
@@ -386,11 +378,12 @@ fn collect_storage_capabilities(
     let reached = view.reached_items_from(own, roots);
     let mut names = BTreeSet::new();
     for (module_view, items) in view.modules.iter().zip(reached) {
-        module_view
-            .module
-            .each_storage_requirement_in(&items, |name, _| {
-                names.insert(name);
-            });
+        if !module_view.module.demands_storage() {
+            continue;
+        }
+        (module_view.module.read()).each_storage_requirement_in(&items, |name, _| {
+            names.insert(name);
+        });
     }
     names
         .into_iter()

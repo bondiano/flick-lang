@@ -22,7 +22,7 @@ let agree v = v
 
 #[test]
 fn a_saved_type_let_package_checks_as_its_sources() {
-    use crate::project::{CachedModule, PackageCache, compile_with};
+    use crate::project::{Fresh, PackageCache, compile_with};
     use crate::source::Span;
 
     let mut host = Memory(BTreeMap::from([
@@ -52,13 +52,7 @@ fn a_saved_type_let_package_checks_as_its_sources() {
     };
     let (diagnostics, _, fresh) = check(&host, &empty);
     assert!(diagnostics.is_empty(), "from sources: {diagnostics:?}");
-    let saved: BTreeMap<_, Vec<CachedModule>> = fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (package.key, serde_json::from_slice(&json).expect("round trips"))
-        })
-        .collect();
+    let saved = Fresh::kept(fresh);
     host.0.retain(|path, _| !path.starts_with("/lib/src"));
     let cache = PackageCache {
         salt: "flags",

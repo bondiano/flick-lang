@@ -27,6 +27,7 @@ use super::completer::{COMPLETION_MENU_NAME, FlickCompleter, build_completion_me
 use super::config::{EditModeKind, RedefMode};
 use super::dispatch::dispatch_terminal_input;
 use super::engine::{CompletionHandle, ReplEngine, SignatureHandle};
+use super::hangup::or_hangup;
 use super::highlighter::{EditorSnapshot, FailedInput, FailureSlot, FlickHighlighter};
 use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
 use super::measure::format_seconds;
@@ -219,7 +220,7 @@ impl TerminalEditor {
 
     pub fn read(&mut self, stderr: &mut impl Write) -> io::Result<Option<String>> {
         loop {
-            match self.line.read_line(&self.prompt)? {
+            match or_hangup(|| self.line.read_line(&self.prompt))? {
                 Signal::Success(line) => {
                     self.consecutive_ctrl_c = 0;
                     let _ = self.line.sync_history();

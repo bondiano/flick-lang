@@ -85,6 +85,15 @@ pub struct DirectoryHost {
     lease: Option<Arc<File>>,
 }
 
+/// What [`DirectoryHost::trim`] did, in bytes as the files hold them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Trimmed {
+    /// How many objects it removed.
+    pub removed: u64,
+    pub freed: u64,
+    pub kept: u64,
+}
+
 impl DirectoryHost {
     /// The version of the layout, the directory under `<root>/cas`.
     pub const LAYOUT: &'static str = "v1";
@@ -132,18 +141,15 @@ impl DirectoryHost {
         }
     }
 
-    /// The file `name` of an existing store, to lock. A process that may not
+    /// The file `name` of an existing store, to lock: open for writing, without
+    /// which NFS gives nobody a lock for one holder. A process that may not
     /// write the store opens the one a writer made. Windows locks no file that
     /// is open only for appending.
     fn lock_file(&self, name: &str) -> io::Result<File> {
         let path = self.cas.join(name);
-        File::open(&path).or_else(|_| {
-            File::options()
-                .read(true)
-                .append(true)
-                .create(true)
-                .open(&path)
-        })
+        (File::options().read(true).append(true).create(true))
+            .open(&path)
+            .or_else(|_| File::open(&path))
     }
 
     /// Waits for the right to move or replace bad bytes.
@@ -193,11 +199,9 @@ impl DirectoryHost {
 
     /// Removes the objects written first until the rest take `limit` bytes,
     /// in a store that only saves work: whoever misses one makes it again.
-    /// Leaves the store as it is while anyone holds a lease.
-    pub fn trim(&self, limit: u64) {
-        let Ok(Some(_alone)) = self.alone() else {
-            return;
-        };
+    /// Leaves the store as it is, and gives `None`, while anyone holds a lease.
+    pub fn trim(&self, limit: u64) -> Option<Trimmed> {
+        let _alone = self.alone().ok()??;
         let mut kept: Vec<_> = (files(&self.objects).into_iter().flatten())
             .filter_map(|path| {
                 let meta = fs::metadata(&path).ok()?;
@@ -205,13 +209,17 @@ impl DirectoryHost {
             })
             .collect();
         kept.sort_by(|a, b| b.cmp(a));
-        let mut size = 0;
+        let (mut size, mut trimmed) = (0, Trimmed::default());
         for (_, bytes, path) in kept {
             size += bytes;
-            if size > limit {
-                let _ = fs::remove_file(path);
+            if size > limit && fs::remove_file(path).is_ok() {
+                trimmed.removed += 1;
+                trimmed.freed += bytes;
+            } else {
+                trimmed.kept += bytes;
             }
         }
+        Some(trimmed)
     }
 
     /// Where reads set aside bad bytes.

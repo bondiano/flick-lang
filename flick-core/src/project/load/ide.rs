@@ -367,7 +367,10 @@ pub(super) fn collect_packages(
                 .precompiled
                 .saved_path(name)
                 .or_else(|| iface.source.as_ref().map(PathBuf::from));
-            (name.clone(), (iface.clone().into_counted(), path))
+            (
+                name.clone(),
+                (Arc::clone(iface.clone().into_counted().shared()), path),
+            )
         })
         .collect()
 }

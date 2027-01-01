@@ -4,11 +4,10 @@ import Formal.Proofs.Fundamental
 # Reduction of open terms
 
 `Step`: one reduction anywhere in a term, under binders too: β, a split
-of a pair, a case of an injection, `let`, and a global unfolded. In a
+of a pair, a case of an injection, `let`, recursion over a known list, and
+a global unfolded. In a
 pure, total calculus each is an equality (`Step.sound`), the argument of β
 need not be a value, and a step keeps a term typed (`Step.typed`).
-
-`norm` reduces with a budget of steps, so `refl` compares normal forms.
 -/
 
 namespace Flick.PT
@@ -46,6 +45,14 @@ inductive Step (G : List Tm) : Tm → Tm → Prop where
   | caseR' {e l r r₁ : Tm} : Step G r r₁ → Step G (.case e l r) (.case e l r₁)
   | letE {e e₁ c : Tm} : Step G e e₁ → Step G (.let_ e c) (.let_ e₁ c)
   | letC {e c c₁ : Tm} : Step G c c₁ → Step G (.let_ e c) (.let_ e c₁)
+  | recN {a : Ty} {n f : Tm} : Step G (.rec_ (.nil a) n f) n
+  | recC {x y n f : Tm} :
+      Step G (.rec_ (.cons x y) n f) (.app (.app (.app f x) y) (.rec_ y n f))
+  | consL {x x₁ y : Tm} : Step G x x₁ → Step G (.cons x y) (.cons x₁ y)
+  | consR {x y y₁ : Tm} : Step G y y₁ → Step G (.cons x y) (.cons x y₁)
+  | recL {l l₁ n f : Tm} : Step G l l₁ → Step G (.rec_ l n f) (.rec_ l₁ n f)
+  | recN' {l n n₁ f : Tm} : Step G n n₁ → Step G (.rec_ l n f) (.rec_ l n₁ f)
+  | recF {l n f f₁ : Tm} : Step G f f₁ → Step G (.rec_ l n f) (.rec_ l n f₁)
 
 theorem Prog.body_of {P : Prog} {g : Nat} {t : Tm} (h : P.bodies[g]? = some t) :
     ∃ hg : g < P.length, P[g].1 = t := by
@@ -103,6 +110,18 @@ theorem Step.typed {P : Prog} (hP : P.WF) {e e' : Tm} (h : Step P.bodies e e') :
   | caseR' _ ih => intro Γ t ht; cases ht with | case he hl hr => exact .case he hl (ih hr)
   | letE _ ih => intro Γ t ht; cases ht with | let_ he hc => exact .let_ (ih he) hc
   | letC _ ih => intro Γ t ht; cases ht with | let_ he hc => exact .let_ he (ih hc)
+  | recN => intro Γ t ht; cases ht with | rec_ _ hn _ => exact hn
+  | recC =>
+    intro Γ t ht
+    cases ht with
+    | rec_ hl hn hf =>
+      cases hl with
+      | cons hx hy => exact .app (.app (.app hf hx) hy) (.rec_ hy hn hf)
+  | consL _ ih => intro Γ t ht; cases ht with | cons hx hy => exact .cons (ih hx) hy
+  | consR _ ih => intro Γ t ht; cases ht with | cons hx hy => exact .cons hx (ih hy)
+  | recL _ ih => intro Γ t ht; cases ht with | rec_ hl hn hf => exact .rec_ (ih hl) hn hf
+  | recN' _ ih => intro Γ t ht; cases ht with | rec_ hl hn hf => exact .rec_ hl (ih hn) hf
+  | recF _ ih => intro Γ t ht; cases ht with | rec_ hl hn hf => exact .rec_ hl hn (ih hf)
 
 /-- A related term at the head of a substitution: a value is related to a
 term that evaluates to a related value. -/
@@ -219,183 +238,50 @@ theorem Step.sound {P : Prog} (hP : P.WF) {e e' : Tm} (h : Step P.bodies e e') :
     intro Γ t ht; cases ht with | let_ he hc => exact compat_let (ih he) (fundamental hG hc)
   | letC _ ih =>
     intro Γ t ht; cases ht with | let_ he hc => exact compat_let (fundamental hG he) (ih hc)
-
-/-! ## Annotations -/
-
-/-- The term without its annotations: evaluation and typing read none. -/
-def Tm.erase : Tm → Tm
-  | .var n => .var n
-  | .glob g _ => .glob g []
-  | .lam _ b => .lam .unit b.erase
-  | .app f x => .app f.erase x.erase
-  | .unit => .unit
-  | .pair x y => .pair x.erase y.erase
-  | .split e c => .split e.erase c.erase
-  | .inl x _ => .inl x.erase .unit
-  | .inr _ x => .inr .unit x.erase
-  | .case e l r => .case e.erase l.erase r.erase
-  | .let_ e c => .let_ e.erase c.erase
-
-/-- A typed term is equal to its erasure. -/
-theorem Typed.erase {P : Prog} (hP : P.WF) {Γ : List Ty} {e : Tm} {t : Ty}
-    (h : Typed P.schemes Γ e t) : Equiv P.bodies Γ e e.erase t := by
-  have hG := hP.globOK
-  induction h with
-  | var hn => exact compat_var hn
-  | glob hg => exact compat_glob₂ _ _ _ hG hg
-  | lam _ ih => exact compat_lam ih
-  | app _ _ ihf ihx => exact compat_app ihf ihx
-  | unit => exact compat_unit
-  | pair _ _ ihx ihy => exact compat_pair ihx ihy
-  | split _ _ ihe ihc => exact compat_split ihe ihc
-  | inl _ ih => exact compat_inl ih
-  | inr _ ih => exact compat_inr ih
-  | case _ _ _ ihe ihl ihr => exact compat_case ihe ihl ihr
-  | let_ _ _ ihe ihc => exact compat_let ihe ihc
-
-/-! ## Many steps, and the normalizer -/
-
-inductive Steps (G : List Tm) : Tm → Tm → Prop where
-  | refl {e : Tm} : Steps G e e
-  | step {e e₁ e₂ : Tm} : Step G e e₁ → Steps G e₁ e₂ → Steps G e e₂
-
-theorem Steps.sound {P : Prog} (hP : P.WF) {e e' : Tm} (h : Steps P.bodies e e') :
-    ∀ {Γ : List Ty} {t : Ty}, Typed P.schemes Γ e t →
-      Typed P.schemes Γ e' t ∧ Equiv P.bodies Γ e e' t := by
-  induction h with
-  | refl => intro Γ t ht; exact ⟨ht, fundamental hP.globOK ht⟩
-  | step s _ ih =>
+  | recN =>
     intro Γ t ht
-    obtain ⟨ht', hq⟩ := ih (s.typed hP ht)
-    exact ⟨ht', (s.sound hP ht).trans hq⟩
-
-/-- A step of an application, given the steps of its parts: β first. -/
-def appStep (sf sx : Option Tm) (f x : Tm) : Option Tm :=
-  match f with
-  | .lam _ b => some (b.inst x)
-  | _ =>
-    match sf with
-    | some f' => some (.app f' x)
-    | none => sx.map (.app f)
-
-def pairStep (sx sy : Option Tm) (x y : Tm) : Option Tm :=
-  match sx with
-  | some x' => some (.pair x' y)
-  | none => sy.map (.pair x)
-
-def splitStep (se sc : Option Tm) (e c : Tm) : Option Tm :=
-  match e with
-  | .pair x y => some (c.inst2 x y)
-  | _ =>
-    match se with
-    | some e' => some (.split e' c)
-    | none => sc.map (.split e)
-
-def caseStep (se sl sr : Option Tm) (e l r : Tm) : Option Tm :=
-  match e with
-  | .inl x _ => some (l.inst x)
-  | .inr _ x => some (r.inst x)
-  | _ =>
-    match se with
-    | some e' => some (.case e' l r)
-    | none =>
-      match sl with
-      | some l' => some (.case e l' r)
-      | none => sr.map (.case e l)
-
-/-- A step of the leftmost outermost redex, where there is one. -/
-def step? (G : List Tm) : Tm → Option Tm
-  | .var _ | .unit => none
-  | .glob g _ => G[g]?
-  | .let_ e c => some (c.inst e)
-  | .lam a b => (step? G b).map (.lam a)
-  | .app f x => appStep (step? G f) (step? G x) f x
-  | .pair x y => pairStep (step? G x) (step? G y) x y
-  | .split e c => splitStep (step? G e) (step? G c) e c
-  | .inl x b => (step? G x).map (.inl · b)
-  | .inr a x => (step? G x).map (.inr a)
-  | .case e l r => caseStep (step? G e) (step? G l) (step? G r) e l r
-
-theorem step?_sound {G : List Tm} : ∀ {e e' : Tm}, step? G e = some e' → Step G e e' := by
-  intro e
-  induction e with
-  | var | unit => intro e' h; simp [step?] at h
-  | glob g l => intro e' h; exact .glob h
-  | let_ e c _ _ => intro e' h; simp only [step?] at h; cases h; exact .let_
-  | lam a b ih =>
-    intro e' h; simp only [step?, Option.map_eq_some_iff] at h
-    obtain ⟨b', hb, rfl⟩ := h; exact .lam (ih hb)
-  | app f x ihf ihx =>
-    intro e' h; simp only [step?, appStep] at h
-    split at h
-    · cases h; exact .beta
-    · split at h
-      · rename_i f' hf; cases h; exact .appL (ihf hf)
-      · simp only [Option.map_eq_some_iff] at h
-        obtain ⟨x', hx, rfl⟩ := h; exact .appR (ihx hx)
-  | pair x y ihx ihy =>
-    intro e' h; simp only [step?, pairStep] at h
-    split at h
-    · rename_i x' hx; cases h; exact .pairL (ihx hx)
-    · simp only [Option.map_eq_some_iff] at h
-      obtain ⟨y', hy, rfl⟩ := h; exact .pairR (ihy hy)
-  | split e c ihe ihc =>
-    intro e' h; simp only [step?, splitStep] at h
-    split at h
-    · cases h; exact .split
-    · split at h
-      · rename_i e₁ he; cases h; exact .splitE (ihe he)
-      · simp only [Option.map_eq_some_iff] at h
-        obtain ⟨c', hc, rfl⟩ := h; exact .splitC (ihc hc)
-  | inl x b ih =>
-    intro e' h; simp only [step?, Option.map_eq_some_iff] at h
-    obtain ⟨x', hx, rfl⟩ := h; exact .inl (ih hx)
-  | inr a x ih =>
-    intro e' h; simp only [step?, Option.map_eq_some_iff] at h
-    obtain ⟨x', hx, rfl⟩ := h; exact .inr (ih hx)
-  | case e l r ihe ihl ihr =>
-    intro e' h; simp only [step?, caseStep] at h
-    split at h
-    · cases h; exact .caseL
-    · cases h; exact .caseR
-    · split at h
-      · rename_i e₁ he; cases h; exact .caseE (ihe he)
-      · split at h
-        · rename_i l' hl; cases h; exact .caseL' (ihl hl)
-        · simp only [Option.map_eq_some_iff] at h
-          obtain ⟨r', hr, rfl⟩ := h; exact .caseR' (ihr hr)
-
-/-- At most `k` steps of the leftmost outermost redex. -/
-def norm (G : List Tm) : Nat → Tm → Tm
-  | 0, e => e
-  | k + 1, e =>
-    match step? G e with
-    | some e' => norm G k e'
-    | none => e
-
-theorem norm_steps {G : List Tm} : ∀ (k : Nat) (e : Tm), Steps G e (norm G k e)
-  | 0, _ => .refl
-  | k + 1, e => by
-    simp only [norm]
-    split
-    · rename_i e' h; exact .step (step?_sound h) (norm_steps k e')
-    · exact .refl
-
-/-- What `norm` gives is equal to the term, and typed as it is. -/
-theorem norm_sound {P : Prog} (hP : P.WF) {Γ : List Ty} {e : Tm} {t : Ty}
-    (ht : Typed P.schemes Γ e t) (k : Nat) :
-    Typed P.schemes Γ (norm P.bodies k e) t ∧ Equiv P.bodies Γ e (norm P.bodies k e) t :=
-  (norm_steps k e).sound hP ht
-
-/-- Two typed terms with one erased normal form are equal. -/
-theorem same_normal_form {P : Prog} (hP : P.WF) {Γ : List Ty} {e₁ e₂ : Tm} {t : Ty}
-    (h₁ : Typed P.schemes Γ e₁ t) (h₂ : Typed P.schemes Γ e₂ t) (k : Nat)
-    (h : (norm P.bodies k e₁).erase = (norm P.bodies k e₂).erase) : Equiv P.bodies Γ e₁ e₂ t := by
-  obtain ⟨t₁, q₁⟩ := norm_sound hP h₁ k
-  obtain ⟨t₂, q₂⟩ := norm_sound hP h₂ k
-  have r₁ := q₁.trans (t₁.erase hP)
-  have r₂ := q₂.trans (t₂.erase hP)
-  rw [h] at r₁
-  exact r₁.trans r₂.symm
+    cases ht with
+    | rec_ _ hn _ =>
+      intro θ γ₁ γ₂ hγ
+      obtain ⟨v₁, v₂, ev₁, ev₂, rv⟩ := fundamental hG hn θ γ₁ γ₂ hγ
+      exact ⟨v₁, v₂, .recN .nil ev₁, ev₂, rv⟩
+  | recC =>
+    intro Γ t ht
+    cases ht with
+    | rec_ hl hn hf =>
+      cases hl with
+      | cons hx hy =>
+        intro θ γ₁ γ₂ hγ
+        obtain ⟨v₁, _, ev₁, _, rv⟩ := fundamental hG hx θ γ₁ γ₂ hγ
+        obtain ⟨w₁, _, ew₁, _, rw⟩ := fundamental hG hy θ γ₁ γ₂ hγ
+        -- the function is applied to the values of the head and the tail
+        have hhead := E.of_value ev₁ (rv.trans rv.symm)
+        have htail := E.of_value ew₁ (rw.trans rw.symm)
+        have hlist := rw.trans rw.symm
+        simp only [Ty.subst, R] at hlist
+        have hrest := E.rec_ (fundamental hG hn θ γ₁ γ₁ hγ.left) (fundamental hG hf θ γ₁ γ₁ hγ.left)
+          hlist
+        have whole :=
+          (((fundamental hG hf θ γ₁ γ₁ hγ.left).app hhead).app htail).app (hrest.rec_of ew₁)
+        have step := (((fundamental hG hf θ γ₁ γ₂ hγ).app (fundamental hG hx θ γ₁ γ₂ hγ)).app
+          (fundamental hG hy θ γ₁ γ₂ hγ)).app (fundamental hG (.rec_ hy hn hf) θ γ₁ γ₂ hγ)
+        obtain ⟨u₁, u₂, eu₁, eu₂, ru⟩ := whole.trans step
+        exact ⟨u₁, u₂, .recC (.cons ev₁ ew₁) eu₁, eu₂, ru⟩
+  | consL _ ih =>
+    intro Γ t ht; cases ht with | cons hx hy => exact compat_cons (ih hx) (fundamental hG hy)
+  | consR _ ih =>
+    intro Γ t ht; cases ht with | cons hx hy => exact compat_cons (fundamental hG hx) (ih hy)
+  | recL _ ih =>
+    intro Γ t ht
+    cases ht with
+    | rec_ hl hn hf => exact compat_rec (ih hl) (fundamental hG hn) (fundamental hG hf)
+  | recN' _ ih =>
+    intro Γ t ht
+    cases ht with
+    | rec_ hl hn hf => exact compat_rec (fundamental hG hl) (ih hn) (fundamental hG hf)
+  | recF _ ih =>
+    intro Γ t ht
+    cases ht with
+    | rec_ hl hn hf => exact compat_rec (fundamental hG hl) (fundamental hG hn) (ih hf)
 
 end Flick.PT

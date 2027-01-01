@@ -1,6 +1,6 @@
-//! Checking the loaded modules: each after the modules it imports, those
-//! of one level of the import graph in parallel, reusing what a
-//! [`ModuleCache`] kept of earlier runs.
+//! Checking the loaded modules: each once those it imports are done, as many
+//! at once as there are cores, reusing what a [`ModuleCache`] kept of earlier
+//! runs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ use crate::types;
 
 include!("checking_file.rs");
 
+#[cfg(feature = "native-project")]
+mod clear;
 #[cfg(test)]
 mod declaration_reference_tests;
 #[cfg(feature = "native-project")]
@@ -68,6 +70,7 @@ mod reads;
 #[cfg(feature = "native-project")]
 mod report;
 mod run;
+mod schedule;
 #[cfg(feature = "native-project")]
 mod shared_packages;
 #[cfg(feature = "native-project")]
@@ -80,7 +83,7 @@ pub use deps::{Asked, Dependencies, dependencies};
 pub(super) use facts::exported_digest;
 pub(super) use graph::levels;
 use look::{Known, Look, Plain};
-pub(super) use queries::Kept;
+use queries::Kept;
 #[cfg(feature = "native-project")]
 pub use report::{CheckReport, InterfaceChange, QueryCount, Question, Renewed};
 use run::Whole;
@@ -261,6 +264,13 @@ impl ModuleCache {
             .collect()
     }
 
+    /// The parse kept for the module at `path`.
+    #[cfg(all(test, feature = "ide", feature = "native-project"))]
+    pub(super) fn parse_of(&self, path: &str) -> Option<Arc<Tree>> {
+        let (.., (tree, _)) = self.parses.get(Path::new(path))?;
+        Some(Arc::clone(tree))
+    }
+
     /// The parse kept of `path`, if it is of this file, text, and head
     /// catalog; of a store, the outline that the project at `root` has of the
     /// text.
@@ -362,7 +372,7 @@ impl<'a> Checking<'a> {
                 Arc::make_mut(&mut output.exported).package = Some(package.clone());
             }
         }
-        output.kept = Kept::new(output.ir.take());
+        output.kept = Kept::new(output.ir.take().map(|ir| Arc::unwrap_or_clone(ir).into()));
         output.lowering = lowering;
         output
     }

@@ -53,7 +53,9 @@ pub mod first_slice;
 pub mod fmt_command;
 pub mod forwarding_timing;
 pub mod help_command;
+pub mod incremental_programs;
 pub mod incremental_report;
+mod known_cases;
 pub mod lsp_command;
 mod machine_fusion;
 pub mod mcp_command;
@@ -145,6 +147,7 @@ pub mod vm_http;
 #[cfg(feature = "vm")]
 pub mod vm_http_hot_reload_guide;
 pub mod vm_image;
+pub mod vm_lazy_code;
 pub mod vm_live_console;
 pub mod vm_live_timers;
 #[cfg(feature = "vm")]
@@ -152,6 +155,7 @@ pub mod vm_memory_report;
 pub mod vm_native;
 pub mod vm_no_alloc;
 pub mod vm_pinned;
+pub mod vm_prepared;
 pub mod vm_runtime;
 pub mod vm_static;
 pub mod vm_std_cli;

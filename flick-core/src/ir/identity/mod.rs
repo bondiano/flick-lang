@@ -147,7 +147,7 @@ pub use store::{
 #[cfg(feature = "native-project")]
 pub use store_collect::{CollectError, Collected, Collector, PROGRAM_OUTPUT, Usage};
 #[cfg(feature = "native-project")]
-pub use store_directory::DirectoryHost;
+pub use store_directory::{DirectoryHost, Trimmed};
 #[cfg(feature = "native-project")]
 pub use store_layered::LayeredHost;
 #[cfg(feature = "machines")]

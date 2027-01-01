@@ -1,0 +1,54 @@
+// A proof about every list uses itself at the rest of the list it splits,
+// and the functions it is about call themselves there. `just formal-proofs`
+// has Lean check these proofs again.
+module App.Lists exposing (..)
+
+map_all : (a -> b) -> List a -> List b
+let map_all f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> [f x] ++ map_all f rest
+
+append : List a -> List a -> List a
+let append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ append rest ys
+
+reverse_onto : List a -> List a -> List a
+let reverse_onto done xs =
+  match xs with
+  | [] -> done
+  | [x, ...rest] -> reverse_onto ([x] ++ done) rest
+
+proof map_identity (xs : List a)
+where equal (map_all (fun x -> x) xs) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (map_identity rest)
+
+proof map_composition (g : b -> c) (f : a -> b) (xs : List a)
+where equal (map_all (fun x -> g (f x)) xs) (map_all g (map_all f xs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [g (f x)] ++ r) (map_composition g f rest)
+
+proof append_empty (xs : List a)
+where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (append_empty rest)
+
+proof append_associative (xs : List a) (ys : List a) (zs : List a)
+where equal (append (append xs ys) zs) (append xs (append ys zs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (append_associative rest ys zs)
+
+// The other argument may grow: the hypothesis is about every one of them. It
+// is of `append ([x] ++ done) more`, and `cong` compares that unfolded.
+proof reverse_onto_append (done : List a) (more : List a) (xs : List a)
+where equal (append (reverse_onto done xs) more) (reverse_onto (append done more) xs) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> r) (reverse_onto_append ([x] ++ done) more rest)

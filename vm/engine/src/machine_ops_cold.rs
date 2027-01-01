@@ -326,7 +326,13 @@ impl Machine<'_, '_> {
             }
             Instr::Die { src } => self.exec_die(*src)?,
             Instr::FailureRethrow { src } => self.exec_failure_rethrow(*src)?,
-            Instr::MatchFail => return Err(Error::NoMatch),
+            Instr::MatchFail => {
+                // nothing of a program whose code is gone may run on
+                let lost = self.image.functions.lost();
+                return Err(lost.map_or(Error::NoMatch, |why| {
+                    Error::VerificationFailed(why.to_owned())
+                }));
+            }
 
             // All hot opcodes are handled directly in `step_at` / `exec_batch_instr`.
             Instr::Literal { .. }

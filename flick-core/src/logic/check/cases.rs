@@ -7,8 +7,8 @@ use flick_ir::Lit;
 
 use super::{Checker, GoalOrigin, invalid};
 use crate::logic::eval::Value;
-use crate::logic::term::{Literal, Pat, tuple};
-use crate::logic::{Cert, Equation, Failure, TUPLES, Ty};
+use crate::logic::term::{CONS, LISTS, Literal, Pat, TUPLES, cons, nil, tuple};
+use crate::logic::{Cert, Equation, Failure, Ty};
 use crate::source::Span;
 
 impl Checker<'_> {
@@ -36,6 +36,13 @@ impl Checker<'_> {
                     args.clone(),
                 )]
             }
+            Ty::Data { module, args, .. } if module == LISTS => vec![
+                (Pat::Bind(nil().name.as_str().into()), Vec::new()),
+                (
+                    Pat::Bind(cons().name.as_str().into()),
+                    args.iter().chain([&ty]).cloned().collect(),
+                ),
+            ],
             Ty::Data { module, name, args } => {
                 self.admit_data(module, name, span)?;
                 let decl = self
@@ -68,9 +75,10 @@ impl Checker<'_> {
         let mut covered = vec![false; cases.len()];
         let mut failure = None;
         for arm in arms {
-            let mark = self.vars.len();
+            let (mark, rests) = (self.vars.len(), self.induction.rests.len());
             let result = self.check_arm(goal, v, &cases, &mut covered, arm, origin);
             self.vars.truncate(mark);
+            self.induction.rests.truncate(rests);
             if let Err(why) = result {
                 if !self.is_observing() {
                     return Err(why);
@@ -84,7 +92,7 @@ impl Checker<'_> {
         if let Some(i) = covered.iter().position(|c| !c) {
             return invalid(
                 span,
-                format!("the split of `{v}` misses `{}`", case_name(&cases[i].0)),
+                format!("the split of `{v}` misses `{}`", shown(&cases[i].0)),
             );
         }
         Ok(())
@@ -112,6 +120,12 @@ impl Checker<'_> {
         for (b, field_ty) in binders.into_iter().zip(&cases[index].1) {
             self.bind(&b, field_ty, proof.span)?;
             fields.push(Value::Sym(b));
+        }
+        if let (Pat::Con(c, _), [_, Value::Sym(rest)]) = (pat, &fields[..])
+            && c.module == LISTS
+            && let Some(x) = self.list_parameter(v)
+        {
+            self.induction.rests.push((rest.clone(), x));
         }
         let value = match pat {
             Pat::Lit(l) => Value::Lit(l.clone()),
@@ -141,10 +155,7 @@ impl Checker<'_> {
             return invalid(span, "this arm is no case of the variable's type");
         };
         if covered[index] {
-            return invalid(
-                span,
-                format!("`{}` is split twice", case_name(&cases[index].0)),
-            );
+            return invalid(span, format!("`{}` is split twice", shown(&cases[index].0)));
         }
         let mut binders = Vec::new();
         if let Pat::Con(_, fields) = pat {
@@ -168,5 +179,13 @@ fn case_name(p: &Pat) -> String {
         Pat::Bind(c) => c.to_string(),
         Pat::Lit(Literal(Lit::Bool(b))) => b.to_string(),
         _ => "a case".into(),
+    }
+}
+
+/// `case_name` as the source writes it.
+fn shown(p: &Pat) -> String {
+    match case_name(p) {
+        c if c == CONS => "[x, ...rest]".into(),
+        c => c,
     }
 }

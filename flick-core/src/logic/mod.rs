@@ -13,6 +13,7 @@ mod eval;
 #[cfg(test)]
 pub(crate) mod lean;
 pub mod omega;
+mod recursion;
 #[cfg(all(feature = "contracts", not(slim)))]
 pub mod rewrite;
 #[cfg(not(slim))]
@@ -37,7 +38,9 @@ pub use defs::{Admitted, Program, admit};
 pub use search::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 #[cfg(not(slim))]
 pub(crate) use search::{SEARCH_CANDIDATES, SEARCH_NORMALIZATION, SEARCH_PROBE_STEPS};
-pub use term::{Arm, Ctor, Def, LEMMAS, Literal, Pat, RULES, Refused, TUPLES, Term, term};
+pub use term::{
+    Arm, CONS, Ctor, Def, LEMMAS, LISTS, Literal, Pat, RULES, Refused, TUPLES, Term, term,
+};
 pub use trace::{ProofStep, show_equation, show_goal};
 
 /// The domain every statement is about, and the version of its checker.
@@ -232,6 +235,9 @@ pub struct Lemma {
     /// Its parameters in the order declared, each with whether it is a
     /// premise.
     pub order: Vec<(Rc<str>, bool)>,
+    /// It is the proof being checked: what the proof may assume of itself,
+    /// by induction on a list.
+    pub own: bool,
 }
 
 /// Source-qualified spellings of checked imported lemma identities.

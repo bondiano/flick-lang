@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::ir::{Expr, ExprKind, reach};
-use crate::project::{BackendTags, Host, Project, check, compile, discover};
+use crate::project::{BackendTags, Host, Project, compile, discover};
 use crate::source::SourceMap;
+
+use super::checked;
 
 struct MemHost {
     files: BTreeMap<PathBuf, Vec<u8>>,
@@ -56,6 +58,10 @@ impl Host for MemHost {
         self.backends.clone()
     }
 
+    fn checks_programs(&self, _backend: &str) -> bool {
+        false
+    }
+
     fn loads_backends(&self) -> bool {
         self.load_backends
     }
@@ -63,13 +69,8 @@ impl Host for MemHost {
 
 fn check_files(files: &[(&str, &str)], roots: &[&str]) -> (Vec<Diagnostic>, SourceMap) {
     let host = MemHost::new(files, vec![]);
-    let mut sources = SourceMap::default();
-    let project = discover(&host, &mut sources, Path::new("/app"), None)
-        .expect("manifest parses")
-        .expect("project found");
     let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
-    let diags = check(&host, &mut sources, Some(&project), &roots);
-    (diags, sources)
+    checked(&host, &roots, None)
 }
 
 const APP_JS_TOML: &str = "\

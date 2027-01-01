@@ -12,17 +12,12 @@ use std::io::ErrorKind;
 #[cfg(feature = "native-project")]
 use std::mem;
 #[cfg(feature = "native-project")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "native-project")]
 use std::str;
+#[cfg(feature = "native-project")]
 use std::sync::Arc;
 
-use flick_plugin::ProjectionFact;
-use serde::{Deserialize, Serialize};
-
-#[cfg(feature = "native-project")]
-use super::checking::exported_digest;
 use super::{Compiled, Fresh, Loader};
 #[cfg(feature = "native-project")]
 use super::{Loaded, PackageCache, Root, Shared, Tree, Virtual, module_path};
@@ -32,59 +27,44 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::IFACE_VERSION;
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::OFFICIAL_SOURCE_PACKAGES;
-use crate::ir;
+use crate::project::ModuleIr;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key;
 #[cfg(feature = "native-project")]
 use crate::project::packages::{Library, Packages};
 #[cfg(feature = "native-project")]
 use crate::project::{Host, Project};
+#[cfg(feature = "native-project")]
 use crate::query::Fingerprint;
-use crate::resolve::Interface;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
 #[cfg(feature = "native-project")]
 use crate::source::{FileId, SourceMap};
 #[cfg(feature = "native-project")]
 use crate::{resolve, syntax};
+#[cfg(feature = "native-project")]
+pub use module::CachedModule;
 
-/// A module of a source package as a run checked and lowered it.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct CachedModule {
-    pub name: String,
-    /// Its path under the source directory of its package.
-    pub path: PathBuf,
-    pub imports: Vec<String>,
-    pub interface: Arc<Interface>,
-    /// The digest of what importers read of the interface.
-    digest: Fingerprint,
-    /// Every top-level entity with its type, for the reference model.
-    declarations: Arc<Interface>,
-    /// The IR with its spans in file 0; a run moves them to the module's file.
-    ir: ir::Module,
-    /// A hash of the text it was checked from, which its spans point into.
-    source: u64,
-    /// Checked source for portable template instantiation and source-map
-    /// locations when the immutable package's original files are unavailable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    source_text: Option<String>,
-    /// Target-facing facts projected by plugins for this module.
-    #[serde(default)]
-    projections: Vec<ProjectionFact>,
-}
+#[cfg(feature = "native-project")]
+mod module;
+
+/// Without a project of packages no module is saved.
+#[cfg(not(feature = "native-project"))]
+#[derive(Clone)]
+pub enum CachedModule {}
 
 /// The saved modules a run may use.
 #[derive(Default)]
 pub(super) struct Precompiled {
     /// The key and source directory of each package that has one.
     #[cfg(feature = "native-project")]
-    packages: BTreeMap<String, (String, PathBuf)>,
+    pub(super) packages: BTreeMap<String, (String, PathBuf)>,
     /// The saved modules by name, with their package.
     #[cfg(feature = "native-project")]
-    saved: BTreeMap<String, (String, CachedModule)>,
+    pub(super) saved: BTreeMap<String, (String, CachedModule)>,
     /// The saved modules the run used, in the order it took them.
     #[cfg(feature = "native-project")]
-    used: Vec<String>,
+    pub(super) used: Vec<String>,
     /// The packages whose plugin blocks tell the blocks of other modules
     /// something, which a saved module would no longer do.
     #[cfg(feature = "native-project")]
@@ -94,9 +74,9 @@ pub(super) struct Precompiled {
 impl Precompiled {
     /// The lowered IR of a saved source-package module, if any.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn ir(&self, name: &str) -> Option<&ir::Module> {
+    pub(super) fn ir(&self, name: &str) -> Option<&ModuleIr> {
         #[cfg(feature = "native-project")]
-        return self.saved.get(name).map(|(_, module)| &module.ir);
+        return self.saved.get(name).map(|(_, module)| module.ir());
         #[cfg(not(feature = "native-project"))]
         {
             let _ = name;
@@ -208,7 +188,7 @@ impl Precompiled {
             let Some((_, dir)) = self.packages.get(package) else {
                 continue;
             };
-            if let Some(module) = cached(c, dir, &sources.get(c.file).text) {
+            if let Some(module) = CachedModule::of(c, dir, &sources.get(c.file).text) {
                 by_package
                     .entry(package)
                     .or_default()
@@ -303,40 +283,6 @@ fn key_of(
 }
 
 #[cfg(feature = "native-project")]
-/// `compiled`, checked from `text`, to save, unless its IR has spans in
-/// another file.
-fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
-    let mut ir = (*compiled.ir).clone();
-    // saved as lowered: a module a cache kept has its exports and package
-    // filled by the run before, which every run that loads it fills again
-    (ir.exports.values, ir.exports.reexports, ir.package) = Default::default();
-    let mut own = true;
-    ir.each_span_mut(&mut |span| {
-        own &= span.file == compiled.file;
-        span.file = FileId::default();
-    });
-    if !own {
-        return None;
-    }
-    Some(CachedModule {
-        name: compiled.name.clone(),
-        path: compiled.path.strip_prefix(dir).ok()?.to_path_buf(),
-        imports: compiled.imports.clone(),
-        digest: exported_digest(&compiled.interface),
-        interface: compiled.interface.clone(),
-        declarations: compiled.declarations.clone(),
-        ir,
-        source: hash(text),
-        source_text: compiled
-            .interface
-            .template
-            .is_none()
-            .then(|| text.to_owned()),
-        projections: compiled.projections.clone(),
-    })
-}
-
-#[cfg(feature = "native-project")]
 /// The hash of a source text; saved modules are only read by the binary
 /// that saved them, whose hasher does not change.
 fn hash(text: &str) -> u64 {
@@ -361,7 +307,7 @@ impl Loader<'_> {
         }
         let (_, module) = &self.precompiled.saved[name];
         let imports = module.imports.clone();
-        let interface = Shared::Counted(Arc::clone(&module.interface));
+        let interface = Shared::Counted(module.interface.clone());
         self.from_packages.insert(name.to_owned(), interface);
         self.precompiled.used.push(name.to_owned());
         for import in imports {
@@ -391,18 +337,20 @@ impl Loader<'_> {
     }
 
     /// What to save of the modules of source packages in `compiled`, when
-    /// `save`; a build or environment preflight also compiles the saved modules it used.
+    /// `save`; a build or environment preflight also compiles the saved modules
+    /// it used, and when all are `clear` only looks at their files.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn finish_packages(
         &mut self,
         compiled: &mut Vec<Compiled>,
         keep_saved_ir: bool,
+        clear: bool,
         save: bool,
     ) -> Vec<Fresh> {
         // without a project of packages nothing is saved: the browser build
         // carries none of the serialization of the IR
         #[cfg(not(feature = "native-project"))]
-        let _ = (compiled, keep_saved_ir, save);
+        let _ = (compiled, keep_saved_ir, clear, save);
         #[cfg(not(feature = "native-project"))]
         return Vec::new();
         #[cfg(feature = "native-project")]
@@ -428,12 +376,46 @@ impl Loader<'_> {
             };
             // A build or selected target/environment checks reachable uses in
             // package bodies, including bodies reused from an earlier check.
-            if keep_saved_ir {
+            if keep_saved_ir && clear {
+                for name in mem::take(&mut self.precompiled.used) {
+                    self.saved_file(&name);
+                }
+            } else if keep_saved_ir {
                 let saved = self.saved_compiled();
                 compiled.extend(saved);
             }
+            // One order whether a package was checked or taken as saved: a
+            // program and the keys of its units follow it.
+            compiled.sort_by_cached_key(|m| m.package.as_ref().map(|_| m.name.clone()));
             fresh
         }
+    }
+
+    /// The file of a saved module, which has to be the text that it was
+    /// checked from; adds what is wrong with it to the diagnostics.
+    #[cfg(feature = "native-project")]
+    fn saved_file(&mut self, name: &str) -> Option<(PathBuf, FileId)> {
+        let (package, module) = &self.precompiled.saved[name];
+        let dir = &self.precompiled.packages[package].1;
+        let path = dir.join(&module.path);
+        let bytes = match (self.host.read(&path), &module.source_text) {
+            (Ok(bytes), _) => bytes,
+            (Err(err), Some(text)) if err.kind() == ErrorKind::NotFound => text.clone().into(),
+            (Err(err), _) => {
+                let message = format!("cannot read `{}`: {err}", self.host.display(&path));
+                self.diagnostics
+                    .push(Diagnostic::new(codes::P001, Severity::Error, message));
+                return None;
+            }
+        };
+        let (file, _) = self.sources.add_bytes(self.host.display(&path), bytes);
+        // spans into another text would point past it
+        if hash(&self.sources.get(file).text) != module.source {
+            self.diagnostics
+                .push(package_changed(&self.host.display(&path)));
+            return None;
+        }
+        Some((path, file))
     }
 
     #[cfg(feature = "native-project")]
@@ -443,39 +425,10 @@ impl Loader<'_> {
         let used = mem::take(&mut self.precompiled.used);
         let mut out = Vec::new();
         for name in used {
-            let (package, module) = &self.precompiled.saved[&name];
-            let dir = &self.precompiled.packages[package].1;
-            let path = dir.join(&module.path);
-            let bytes = match self.host.read(&path) {
-                Ok(bytes) => bytes,
-                Err(err) if err.kind() == ErrorKind::NotFound && module.source_text.is_some() => {
-                    module
-                        .source_text
-                        .as_ref()
-                        .expect("saved source")
-                        .as_bytes()
-                        .to_vec()
-                }
-                Err(err) => {
-                    let message = format!("cannot read `{}`: {err}", self.host.display(&path));
-                    self.diagnostics
-                        .push(Diagnostic::new(codes::P001, Severity::Error, message));
-                    continue;
-                }
-            };
-            let (file, _) = self.sources.add_bytes(self.host.display(&path), bytes);
-            // spans into another text would point past it
-            if hash(&self.sources.get(file).text) != module.source {
-                let message = format!(
-                    "`{}` changed since its package was checked: `flick install` restores the package store",
-                    self.host.display(&path)
-                );
-                self.diagnostics
-                    .push(Diagnostic::new(codes::P034, Severity::Error, message));
+            let Some((path, file)) = self.saved_file(&name) else {
                 continue;
-            }
-            let mut ir = module.ir.clone();
-            ir.each_span_mut(&mut |span| span.file = file);
+            };
+            let (package, module) = &self.precompiled.saved[&name];
             out.push(Compiled {
                 name: module.name.clone(),
                 path,
@@ -483,7 +436,7 @@ impl Loader<'_> {
                 test: false,
                 package: Some(package.clone()),
                 imports: module.imports.clone(),
-                ir: Arc::new(ir),
+                ir: module.ir_in(file),
                 declarations: module.declarations.clone(),
                 interface: module.interface.clone(),
                 expansion: None,

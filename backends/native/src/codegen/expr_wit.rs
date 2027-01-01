@@ -1,7 +1,7 @@
 //! WIT core-Wasm foreign import lowering (`foreign pure ... from "wit:..." "..."`)
 //! via LLVM `wasm-import-module` and `wasm-import-name` attributes (`#2537`).
 
-use flick_ir::{Span, TypeRef};
+use flick_ir::{Shape, Span, TypeRef};
 
 use super::CodegenError;
 use super::closure_abi::{closure_abi_tag, emit_boxed_closure_thunk, emit_dual_abi_closure};
@@ -45,6 +45,15 @@ impl FnLower<'_> {
                 format!(
                     "WIT foreign import `{wit_mod}#{wit_name}` requires a wasm32 target, not `{}`",
                     self.rt.profile.triple
+                ),
+            ));
+        }
+        // the cells of a range are no bytes that a host could have in place
+        if (foreign.adapter.shapes.iter()).any(|shape| matches!(shape, Shape::Lent { .. })) {
+            return Err(CodegenError::at(
+                span,
+                format!(
+                    "`{module}.{name}` lends storage to its host, which a Wasm import cannot do: pass `Bytes`"
                 ),
             ));
         }

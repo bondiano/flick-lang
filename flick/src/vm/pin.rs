@@ -161,6 +161,6 @@ pub(super) fn restore(dir: &Path, root: &str, release: bool) -> Result<VmImage, 
     let bytes = (hit.outputs.get(IMAGE))
         .and_then(VerifiedObject::payload)
         .ok_or_else(|| failed(format!("program {root} has no VM image among its outputs")))?;
-    VmImage::decode(&bytes)
+    VmImage::decode(bytes)
         .map_err(|error| failed(format!("program {root}: invalid VM image: {error}")))
 }

@@ -1,7 +1,19 @@
+/// A file of a package is not the text it was checked from.
+fn package_changed(file: &str) -> Diagnostic {
+    let message = format!(
+        "`{file}` changed since its package was checked: `flick install` restores the package store"
+    );
+    Diagnostic::new(codes::P034, Severity::Error, message)
+}
+
 impl Loader<'_> {
     #[cfg(feature = "native-project")]
     fn restore_template(&mut self, name: &str) -> bool {
         let (package, module) = &self.precompiled.saved[name];
+        // the source of a template is in its interface
+        if module.source_text.is_some() {
+            return false;
+        }
         let Some(template) = &module.interface.template else {
             return false;
         };
@@ -10,8 +22,8 @@ impl Loader<'_> {
         if self.host.read(&path).is_ok_and(|bytes| {
             str::from_utf8(&bytes).map_or(true, |text| hash(text) != module.source)
         }) {
-            self.diagnostics.push(Diagnostic::new(codes::P034, Severity::Error,
-                format!("`{}` changed since its package was checked: `flick install` restores the package store", self.host.display(&path))));
+            self.diagnostics
+                .push(package_changed(&self.host.display(&path)));
         }
         let file = self
             .sources
@@ -57,12 +69,8 @@ impl Loader<'_> {
     #[cfg(feature = "native-project")]
     pub(super) fn scope_source(&mut self, name: &str) -> Option<Loaded> {
         let (package, saved) = self.precompiled.saved.get(name)?;
-        let source = saved
-            .interface
-            .template
-            .as_ref()
-            .map(|t| &t.source)
-            .or(saved.source_text.as_ref())?
+        let source = (saved.source_text.as_ref())
+            .or_else(|| (saved.interface.template.as_ref()).map(|template| &template.source))?
             .clone();
         let path = self.precompiled.packages[package].1.join(&saved.path);
         if self.host.read(&path).is_ok_and(|bytes| {

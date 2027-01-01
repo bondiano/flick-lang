@@ -8,7 +8,7 @@ use super::lang::Lang;
 use super::proof_decls::{GoalType, ProofInfo, proof_type};
 use super::ty::{Binder, Type};
 use super::typing::{Range, Ref, range};
-use crate::logic::{LEMMAS, TUPLES, Ty};
+use crate::logic::{LEMMAS, LISTS, TUPLES, Ty};
 use crate::source::Span;
 
 impl ProofInfo {
@@ -50,10 +50,10 @@ fn type_of(ty: &Ty, names: &mut Vec<String>) -> Option<Type> {
         Ty::Data { module, name, args } => {
             let args = args.iter().map(|a| type_of(a, names));
             let args: Vec<Type> = args.collect::<Option<_>>()?;
-            if module == TUPLES {
-                Type::Tuple(args)
-            } else {
-                Type::apps(Type::con(module, name), args)
+            match module.as_str() {
+                TUPLES => Type::Tuple(args),
+                LISTS => Type::apps(Type::lang(Lang::List), args),
+                _ => Type::apps(Type::con(module, name), args),
             }
         }
         Ty::Refused(_) => return None,
@@ -81,9 +81,16 @@ impl Checker<'_> {
         Some(self.use_lemma(name, lemma.as_ref(), range(span)))
     }
 
-    /// `name` in a proof, of a proof before it in this module, or in an
-    /// earlier phrase of the REPL.
+    /// `name` in a proof, of the proof itself, of a proof before it in this
+    /// module, or in an earlier phrase of the REPL.
     pub(super) fn lemma(&mut self, name: &str, at: Range) -> Option<Type> {
+        if let Some((own, ty)) = &self.cx.own_proof
+            && own == name
+        {
+            let (module, name) = (LEMMAS.into(), name.to_owned());
+            self.typing.names.insert(at, Ref::Value { module, name });
+            return Some(ty.clone());
+        }
         if let Some(proof) = self.typing.proofs.iter().find(|p| p.name == name) {
             let lemma = proof.lemma();
             return Some(self.use_lemma(name.to_owned(), lemma.as_ref(), at));

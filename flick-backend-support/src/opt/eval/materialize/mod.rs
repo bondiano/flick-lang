@@ -385,13 +385,7 @@ fn materialize_inner<'v>(
                             args,
                             ..
                         } => {
-                            if !can_emit_global(
-                                module,
-                                name,
-                                ctx.current_module,
-                                cctx.visible_external_globals,
-                                cctx.export_generics,
-                            ) {
+                            if !can_emit_global(module, name, ctx, cctx) {
                                 return Err(StopReason::Unmaterializable);
                             }
                             let mut ir_dicts = Vec::with_capacity(dicts.len());

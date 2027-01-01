@@ -13,6 +13,7 @@ use std::time::Instant;
 use flick_core::build::{self, BuiltinModules, BuiltinPreflight, BuiltinStore};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Interface;
+use flick_core::parallel::reserve_heap;
 use flick_core::types::{self, BuiltinRead};
 use flick_core::world::PerWorld;
 
@@ -293,6 +294,7 @@ fn saved(bytes: &[u8]) -> Option<Vec<(BuiltinRead, Interface)>> {
     let lines = &lines;
     // every `readers`-th line each: the big modules stand together
     let read = move |first: usize| {
+        reserve_heap();
         (lines.iter().skip(first).step_by(readers))
             .map(|line| {
                 let (read, mut interface) =

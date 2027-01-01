@@ -27,7 +27,7 @@ use crate::project::config::{Build, Config, Kind};
 #[cfg(feature = "ide")]
 use crate::project::config::{Dependency, Source};
 #[cfg(feature = "ide")]
-use crate::project::{Host, Project};
+use crate::project::{Host, ModuleIr, Project};
 #[cfg(feature = "ide")]
 use crate::source::SourceMap;
 #[cfg(feature = "ide")]
@@ -361,6 +361,10 @@ include!("checking_tests_ported_package.rs");
 #[cfg(feature = "ide")]
 include!("checking_tests_support.rs");
 
+#[cfg(all(feature = "contracts", feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_evidence.rs"]
+mod evidence;
+
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_histories.rs"]
 mod histories;
@@ -378,8 +382,17 @@ mod line_edits;
 mod names;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_clear.rs"]
+mod clear;
+#[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_deps.rs"]
 mod deps;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_kept_code.rs"]
+mod kept_code;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_package_order.rs"]
+mod package_order;
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_report.rs"]
 mod report;

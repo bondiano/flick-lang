@@ -29,8 +29,12 @@ static void ba_memzero(void *dst, size_t n) {
 #include <stdlib.h>
 #include <string.h>
 
+/* Without its arena a scope would put its values on the counted heap, and the
+ * compiled code does not count them. */
 static void *ba_alloc_mem(size_t bytes) {
-    return malloc(bytes);
+    void *mem = malloc(bytes);
+    if (mem == NULL) abort();
+    return mem;
 }
 
 static void ba_free_mem(void *ptr) {

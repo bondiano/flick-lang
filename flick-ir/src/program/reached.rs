@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ptr;
 
-use super::{ModuleView, Program, ProgramView};
+use super::{ModuleRef, ModuleView, Program, ProgramView};
 use crate::{Constraint, Expr, ExprKind, IrType, ItemKind, Module, Pat, Stmt};
 
 impl Program {
@@ -26,7 +26,8 @@ impl Program {
         roots: impl IntoIterator<Item = &'a str>,
     ) -> Vec<bool> {
         let builtin: Vec<bool> = modules.iter().map(|m| m.builtin).collect();
-        reached_with_flags(modules, &builtin, roots)
+        let modules: Vec<ModuleRef<'_>> = modules.iter().map(|&m| m.into()).collect();
+        reached_with_flags(&modules, &builtin, roots)
     }
 }
 
@@ -34,7 +35,7 @@ impl ProgramView<'_> {
     /// Same runtime module reachability closure as [`Program::reached_from`],
     /// honoring each [`ModuleView`]'s `builtin` flag without cloning.
     pub fn reached_from<'a>(&self, roots: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
-        let modules: Vec<&Module> = self.modules.iter().map(|m| m.module).collect();
+        let modules: Vec<ModuleRef<'_>> = self.modules.iter().map(|m| m.module).collect();
         let builtin: Vec<bool> = self.modules.iter().map(|m| m.builtin).collect();
         reached_with_flags(&modules, &builtin, roots)
     }
@@ -55,14 +56,14 @@ impl ProgramView<'_> {
 }
 
 pub(super) fn reached_with_flags<'a>(
-    modules: &[&Module],
+    modules: &[ModuleRef<'_>],
     builtin: &[bool],
     roots: impl IntoIterator<Item = &'a str>,
 ) -> Vec<bool> {
     let index: HashMap<&str, usize> = modules
         .iter()
         .enumerate()
-        .map(|(i, m)| (m.name.as_str(), i))
+        .map(|(i, m)| (m.name(), i))
         .collect();
     let mut reached: Vec<bool> = builtin.iter().map(|&b| !b).collect();
     for name in roots {
@@ -72,7 +73,7 @@ pub(super) fn reached_with_flags<'a>(
     }
     let mut pending: Vec<usize> = (0..reached.len()).filter(|&i| reached[i]).collect();
     while let Some(i) = pending.pop() {
-        referred(modules[i], &mut |name| {
+        modules[i].each_run(&mut |name| {
             if let Some(&j) = index.get(name)
                 && !reached[j]
             {
@@ -282,7 +283,7 @@ fn pat_referenced(pat: &Pat, f: &mut dyn FnMut(&str)) {
 }
 
 /// Each module `module` names in a global, a dictionary or a re-export.
-fn referred(module: &Module, f: &mut dyn FnMut(&str)) {
+pub(super) fn referred(module: &Module, f: &mut dyn FnMut(&str)) {
     for item in &module.items {
         item.each_body(&mut |body| expr_referred(body, f));
         if let ItemKind::Instance { info, .. } = &item.kind {

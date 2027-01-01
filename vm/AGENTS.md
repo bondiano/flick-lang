@@ -141,7 +141,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   - `src/attach/` — opt-in authenticated REPL attach listener (`native-host`).
   - `src/session/`, `src/image/`, `src/sandbox/` — persistent `VmSession`
     hot-swap/migrations, `.fvm` image save/load/unload, and CBOR/image
-    verifiers.
+    verifiers. `image/prepared/` is the `.fvb` format of bytecode: a change of
+    an instruction or a table changes its version (`layout.rs`), and what
+    follows from the code is derived in `engine/src/restore.rs`, never read.
+    `--lazy-code` leaves code on a `Shelf` (`engine/src/functions.rs`): what
+    runs at a start asks `Functions::look`, since an index keeps the function.
   - `src/plugins/` (`vm-plugins` feature) — `flick:vm-plugin@0.1.0` component
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,

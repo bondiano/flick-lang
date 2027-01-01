@@ -344,10 +344,8 @@ pub(super) fn prepare_inner(
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
     }
-    let globals: Vec<usize> = lowering
-        .globals
-        .values
-        .iter()
+    let names = lowering.globals.values.iter();
+    let globals = names
         .map(|name| lowering.codes.entries[&lowering.initializers[name]])
         .collect();
     let operations = lowering
@@ -373,12 +371,10 @@ pub(super) fn prepare_inner(
         })
         .collect();
     let dictionary_fields = lowering.dictionary_fields.values;
-    let dictionary_label_ids = dictionary_fields
-        .iter()
-        .map(|s| DictLabelId::intern(s))
-        .collect();
+    let labels = dictionary_fields.iter();
+    let dictionary_label_ids = labels.map(|s| DictLabelId::intern(s)).collect();
     let mut prepared = Prepared {
-        functions,
+        functions: functions.into(),
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,

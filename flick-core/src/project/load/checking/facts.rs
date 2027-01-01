@@ -229,6 +229,9 @@ pub(super) const CONFIG: &str = "config";
 pub(super) const WORLD: &str = "implicit packages";
 pub(super) const MODE: &str = "mode";
 pub(super) const PLUGINS: &str = "plugin inputs";
+pub(super) const PACKAGE: &str = "package name";
+#[cfg(feature = "native-project")]
+pub(super) const ENVIRONMENT: &str = "environment";
 
 impl<'a> Query<Checking<'a>> for Setting {
     type Value = Fingerprint;
@@ -245,6 +248,9 @@ impl<'a> Query<Checking<'a>> for Setting {
                 Fingerprint::of(format!("{read:?}").as_bytes())
             }
             WORLD => Fingerprint::of(format!("{:?}", types::world_digest()).as_bytes()),
+            PACKAGE => Fingerprint::of(format!("{:?}", checking.own_package).as_bytes()),
+            #[cfg(feature = "native-project")]
+            ENVIRONMENT => Fingerprint::of(format!("{:?}", checking.env_ctx.resolved).as_bytes()),
             MODE => {
                 let kept = match checking.cached_ir {
                     CachedIr::Kept => 0,

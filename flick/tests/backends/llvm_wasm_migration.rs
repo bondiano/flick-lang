@@ -2,6 +2,8 @@
 //! packaging, `@no_alloc` / `storage.local` verification, synchronous plugin
 //! compilation, and rollback-to-pinned-seed tests.
 
+#[path = "llvm_wasm_migration/bytes.rs"]
+mod bytes;
 #[path = "llvm_wasm_migration/component.rs"]
 mod component;
 #[path = "llvm_wasm_migration/local_no_alloc.rs"]

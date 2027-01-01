@@ -1,4 +1,4 @@
-{"format":"flick-machine-trace","version":1,"machine":{"name":"Main","digest":"56896c98209ec31eb172faf18b7dab93fc77a0891d873e491032aba1e092b9b7"},"adapter":{"name":"faulty-upload","version":"1"}}
+{"format":"flick-machine-trace","version":1,"machine":{"name":"Main","digest":"80112e2e7dca84d8211f4f3e57e01b3b31769c32d1f12e3466b378e2c9743531"},"adapter":{"name":"faulty-upload","version":"1"}}
 {"_tag":"Turn","_0":{"turn":1,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ bytes = 2, phase = Writing }"},"commands":[]}}}}
 {"_tag":"Turn","_0":{"turn":2,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 9 }"}},"decided":{"_tag":"Refused","_0":{"_tag":"Shown","_0":"GuardFailed"}}}}
 {"_tag":"Turn","_0":{"turn":3,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Seal"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ bytes = 2, phase = Sealed }"},"commands":[]}}}}

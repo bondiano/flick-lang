@@ -37,7 +37,7 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
             compilation
                 .modules
                 .iter()
-                .any(|m| m.name == entry.module && m.interface.exports_value("main"))
+                .any(|m| m.name == entry.module && m.interface.outline().exports_value("main"))
         })
         .map(|entry| Name::new(&entry.module, "main"))
         .collect();
@@ -46,7 +46,7 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
     }
     for module in &compilation.modules {
         if module.test
-            && module.interface.exports_value("tests")
+            && module.interface.outline().exports_value("tests")
             && compilation.module_available(&module.name)
         {
             roots.push(Name::new(&module.name, "tests"));

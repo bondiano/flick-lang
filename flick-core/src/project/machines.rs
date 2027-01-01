@@ -12,6 +12,7 @@ use flick_spec::{
 };
 use sha2::{Digest, Sha256};
 
+use super::ModuleIr;
 use super::load::Compiled;
 use crate::iface::{Interface, MachineModel, Namespace};
 use crate::ir::builtins::builtin_module_of;
@@ -79,14 +80,14 @@ pub fn machines(modules: &[Compiled]) -> Vec<FoundMachine> {
 
 fn marked<'a>(modules: &'a [Compiled], kind: &'a str) -> impl Iterator<Item = Marked> + 'a {
     modules.iter().flat_map(move |module| {
-        let labels = module.ir.labels.iter();
+        let labels = module.ir.facts().labels.iter();
         labels
-            .filter(move |(_, label)| label.kind == kind)
-            .map(|(name, _)| Marked {
+            .filter(move |(of, _)| of == kind)
+            .map(|(_, name)| Marked {
                 module: module.name.clone(),
                 package: module.package.clone(),
-                code: module.ir.name.clone(),
-                name: (**name).to_owned(),
+                code: module.ir.name().to_owned(),
+                name: name.clone(),
             })
     })
 }
@@ -117,12 +118,12 @@ fn library(name: &str) -> Option<&'static Module> {
 /// compilation over the library.
 pub struct Descriptions<'a> {
     modules: &'a [Compiled],
-    own: HashMap<&'a str, &'a Module>,
+    own: HashMap<&'a str, &'a ModuleIr>,
 }
 
 impl<'a> Descriptions<'a> {
     pub fn new(modules: &'a [Compiled]) -> Self {
-        let own = modules.iter().map(|m| (m.ir.name.as_str(), &*m.ir));
+        let own = modules.iter().map(|m| (m.ir.name(), &m.ir));
         Self {
             modules,
             own: own.collect(),
@@ -130,7 +131,8 @@ impl<'a> Descriptions<'a> {
     }
 
     fn module(&self, name: &str) -> Option<&'a Module> {
-        self.own.get(name).copied().or_else(|| library(name))
+        let own = self.own.get(name).map(|ir| &***ir);
+        own.or_else(|| library(name))
     }
 
     pub fn reader(&self) -> Reader<'_> {
@@ -140,7 +142,7 @@ impl<'a> Descriptions<'a> {
     /// Whether code outside the module may name the constructors of its type.
     #[cfg(feature = "ide")]
     pub(super) fn shows(&self, module: &str, ty: &str) -> bool {
-        let own = self.modules.iter().find(|m| m.ir.name == module);
+        let own = self.modules.iter().find(|m| m.ir.name() == module);
         let own = own.map(|m| &*m.interface);
         let library = || builtins_of(false).iter().find(|i| i.module == module);
         own.or_else(library).is_some_and(|interface| {
@@ -184,7 +186,7 @@ impl<'a> Descriptions<'a> {
         let mut named: Vec<Marked> = marked(self.modules, SPEC_LABEL).collect();
         let reader = self.reader();
         let types = |value: &Marked| declared(&reader, &value.code, &value.name);
-        let module = |value: &Marked| self.modules.iter().position(|m| m.ir.name == value.code);
+        let module = |value: &Marked| self.modules.iter().position(|m| m.ir.name() == value.code);
         named.sort_by_cached_key(|value| (module(value), types(value).map(|(_, span)| span.start)));
         let addresses = self.addresses(&named);
         let systems = self.systems(&reader);
@@ -298,7 +300,7 @@ impl<'a> Descriptions<'a> {
         };
         let library = builtin_sources().iter();
         let builtins = library.map(|(name, _)| ((*name).to_owned(), "std".to_owned()));
-        let modules = (self.modules.iter()).map(|m| (m.ir.name.clone(), of(m)));
+        let modules = (self.modules.iter()).map(|m| (m.ir.name().to_owned(), of(m)));
         builtins.chain(modules).collect()
     }
 }

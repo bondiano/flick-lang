@@ -12,7 +12,7 @@ use flick_core::project::{self, Compiled, Project};
 use flick_core::source::SourceMap;
 use flick_vm::engine::{self, PrepareError, native};
 use flick_vm::ffi::link_program;
-use flick_vm::image::IMAGE_MAGIC;
+use flick_vm::image::{IMAGE_MAGIC, PreparedImage};
 use flick_vm::reference::{
     Heap, HostMode, execute_main_program_outcome_with_bridge,
     execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
@@ -56,7 +56,9 @@ fn is_image_path(cwd: &Path, name: &str) -> bool {
     if !candidate.is_file() {
         return false;
     }
-    fs::read(&candidate).is_ok_and(|bytes| bytes.starts_with(IMAGE_MAGIC))
+    // the loader says what it cannot do with a prepared image
+    fs::read(&candidate)
+        .is_ok_and(|bytes| bytes.starts_with(IMAGE_MAGIC) || PreparedImage::is_one(&bytes))
 }
 
 fn is_standalone_path(cwd: &Path, name: &str) -> bool {
@@ -448,7 +450,7 @@ fn find_entry_module(
     if let Some(name) = explicit {
         if modules
             .iter()
-            .any(|m| m.name == name && m.interface.exports_value("main"))
+            .any(|m| m.name == name && m.interface.outline().exports_value("main"))
         {
             return Ok(name.to_owned());
         }
@@ -460,7 +462,7 @@ fn find_entry_module(
     }
     let mains: Vec<&Compiled> = modules
         .iter()
-        .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+        .filter(|m| roots.contains(&m.path) && m.interface.outline().exports_value("main"))
         .collect();
     match mains.as_slice() {
         [only] => Ok(only.name.clone()),

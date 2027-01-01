@@ -26,6 +26,7 @@ mod engine;
 mod graph;
 #[cfg(feature = "native-project")]
 mod saved;
+mod settle;
 #[cfg(test)]
 mod tests;
 
@@ -80,14 +81,15 @@ pub(crate) trait Query<C: ?Sized>: 'static {
         None
     }
 
-    fn decode(_context: &C, _key: &str, _bytes: &[u8]) -> Option<Self::Value> {
+    fn decode(_context: &C, _key: &str, _bytes: Vec<u8>) -> Option<Self::Value> {
         None
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
-    /// Reads the world outside, once in each revision that asks for it.
+    /// Reads the world outside, once in each revision that asks for it, and no
+    /// query.
     Input,
     /// Reads other queries only.
     Derived,
@@ -154,6 +156,8 @@ pub(crate) enum Stopped {
 
 /// Where the encoded values of a saved graph live, by a hash of their bytes.
 pub trait Values: Sync {
+    /// The bytes that were saved as `id`, and no others: what reads them
+    /// trusts them.
     fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>>;
     /// Keeps `bytes`; `None` when it cannot, and the value is computed again.
     fn save(&self, bytes: &[u8]) -> Option<[u8; 32]>;
