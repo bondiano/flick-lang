@@ -123,7 +123,13 @@ impl KeptInterface {
     }
 
     pub(crate) fn decode(bytes: Vec<u8>) -> Option<Self> {
-        let (length, rest) = bytes.split_first_chunk()?;
+        let at = 0..bytes.len();
+        Self::decode_at(&Arc::new(bytes), at)
+    }
+
+    /// The same of the bytes at `at`, which lie among others.
+    pub(crate) fn decode_at(bytes: &Arc<Vec<u8>>, at: Range<usize>) -> Option<Self> {
+        let (length, rest) = bytes.get(at.clone())?.split_first_chunk()?;
         let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
         let (outline, json) = rest.split_at_checked(length)?;
         if outline.is_empty() {
@@ -131,8 +137,8 @@ impl KeptInterface {
             return Some(interface.into());
         }
         let outline = serde_json::from_slice(outline).ok()?;
-        let json = bytes.len() - json.len()..bytes.len();
-        Some(Self::of(Arc::new(bytes), json, Some(outline)))
+        let json = at.end - json.len()..at.end;
+        Some(Self::of(Arc::clone(bytes), json, Some(outline)))
     }
 
     /// The JSON of a kept interface with an outline.

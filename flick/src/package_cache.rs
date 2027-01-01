@@ -6,7 +6,7 @@
 //! in other directories.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
@@ -21,16 +21,17 @@ use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
 use crate::{builtins, fetch, saved, timings, toolchain};
-pub(crate) use graphs::Objects;
+pub(crate) use objects::Objects;
+#[cfg(feature = "vm")]
+pub(crate) use server::{HttpHost, agent as remote_agent, plain_endpoint};
 
 use graphs::Graphs;
 
 mod graphs;
 mod objects;
+mod packages;
 mod remote;
-
-#[cfg(feature = "vm")]
-pub(crate) use remote::{agent as remote_agent, plain_endpoint};
+mod server;
 
 static REMOTE: OnceLock<remote::Remote> = OnceLock::new();
 
@@ -46,8 +47,8 @@ pub(crate) fn trust_scope() -> Option<&'static str> {
 
 const PREFIX: &str = "packages-";
 
-/// How many packages the cache directory keeps: those written last.
-const KEPT_OBJECTS: usize = 1024;
+/// How many packages the cache directory has records of: those written last.
+const KEPT: usize = 1024;
 
 /// `run` with the modules of packages saved so far, if any, saving the
 /// ones it gives back.
@@ -66,6 +67,10 @@ fn with_saved_from<R>(
     let (result, fresh) = saved.with(read, |cache| run(Some(cache)));
     if !fresh.is_empty() && current.is_none_or(|valid| valid()) {
         saved.save(fresh);
+    }
+    saved.objects.tell();
+    if let Some(replica) = REMOTE.get() {
+        replica.objects.tell();
     }
     result
 }
@@ -192,6 +197,7 @@ fn explain(cache: &ModuleCache) {
 struct Saved {
     root: PathBuf,
     dir: PathBuf,
+    objects: Objects,
     fingerprint: String,
     /// The start of this binary's file names.
     binary: String,
@@ -204,10 +210,11 @@ impl Saved {
         let fingerprint = toolchain::fingerprint()?;
         let mut root = store::cache_dir()?;
         if let Some(scope) = trust_scope() {
-            root = root.join("package-trust").join(scope);
+            root = remote::scoped(&root, scope);
         }
         Some(Saved {
             dir: root.join("packages"),
+            objects: Objects::under(&root, Arc::default()),
             root,
             binary: format!("{PREFIX}{fingerprint}-"),
             salt: format!("{fingerprint} {}", builtins::implicit_hash()),
@@ -223,8 +230,9 @@ impl Saved {
     ) -> R {
         let saved = |key: &str| -> Option<Vec<CachedModule>> {
             let index = self.path(key);
-            let dir = self.dir.with_file_name("package-objects");
-            objects::load(&index, &dir, key).or_else(|| REMOTE.get()?.load(&index, &dir, key))
+            let entry = self.objects.found(packages::find(&index, key));
+            (entry.and_then(|entry| entry.read(&self.objects)))
+                .or_else(|| REMOTE.get()?.load(&index, key))
         };
         f(&PackageCache {
             salt: &self.salt,
@@ -240,11 +248,10 @@ impl Saved {
         }
         // other binaries' files are stale once this one saves
         saved::evict_others(&self.dir, PREFIX, &self.binary);
-        let objects = self.dir.with_file_name("package-objects");
         for Fresh { key, modules } in fresh {
-            let _ = objects::save(&self.path(&key), &objects, &key, &modules);
+            packages::save(&self.path(&key), &self.objects, &key, &modules);
         }
-        saved::keep_newest(&objects, KEPT_OBJECTS);
+        saved::keep_newest(&self.dir, KEPT);
     }
 
     fn path(&self, key: &str) -> PathBuf {

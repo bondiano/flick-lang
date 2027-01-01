@@ -2,10 +2,12 @@
 //! (per-CGU `.bc`/`.o`, C99 runtime `.o`, and independently cached link steps, `#2556`).
 //!
 //! Each entry is keyed by the pinned tool identity (`id`, `version`, executable
-//! `sha256`), exact step arguments and environment, sorted cryptographic digests
-//! of every declared input file, and declared output paths/kinds. Records are
-//! integrity-framed via [`super::verified`] so damaged, truncated, or stale
-//! entries degrade safely to a cache miss and self-heal on the next write.
+//! `sha256`), exact step arguments and environment, the settings the tool takes
+//! from the user's environment, sorted cryptographic digests
+//! of every declared input file, and declared output paths/kinds. The outputs
+//! are objects of the user's content store, which the record of the step names.
+//! Both are verified when read, so damaged, truncated, or removed ones degrade
+//! safely to a cache miss and self-heal on the next write.
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,8 +23,20 @@ use tracing::debug;
 
 use super::verified;
 use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit};
+use crate::backends::tools;
+use crate::package_cache::Objects;
+use crate::saved;
 
-const KIND: &str = "toolchain-step-v2";
+const KIND: &str = "toolchain-step-v3";
+
+/// The directory of the records in the cache directory.
+const RECORDS: &str = "steps";
+
+/// How many records each of its 256 shards keeps: those written last.
+const KEPT: usize = 64;
+
+/// A record names at most as many objects as the largest outputs take.
+const RECORD_LIMIT: usize = 64 * 32;
 const RAM_CACHE_MAX_ENTRIES: usize = 512;
 const RAM_CACHE_MAX_BYTES: usize = 32 << 20;
 
@@ -165,9 +179,17 @@ impl StepStats {
     }
 }
 
-/// Default user-wide verified step cache directory (`<cache_dir>/toolchain-step-v1`).
+/// The user's cache directory, where the records and the store are.
 pub(crate) fn default_dir() -> Option<PathBuf> {
-    Some(store::cache_dir()?.join(KIND))
+    store::cache_dir()
+}
+
+/// Removes the oldest records of the cache directory `dir`.
+pub(crate) fn trim(dir: &Path) {
+    let shards = fs::read_dir(dir.join(RECORDS)).into_iter().flatten();
+    for shard in shards.flatten() {
+        saved::keep_newest(&shard.path(), KEPT);
+    }
 }
 
 fn kind_tag(kind: ArtifactKind) -> u8 {
@@ -196,7 +218,19 @@ fn tag_kind(tag: u8) -> Option<ArtifactKind> {
 }
 
 /// Computes the deterministic SHA-256 content key for one hermetic `ToolchainStep`.
+/// Its tool runs with the settings that [`tools::inherited`] gives.
+///
+/// shortcut: headers and libraries of the system are not in the key, as no
+/// tool names them; add them once a step reports what it read.
 pub(crate) fn action_key(step: &ToolchainStep, inputs: &[(String, &[u8])]) -> String {
+    key_of(step, inputs, &tools::inherited(&step.toolchain.id))
+}
+
+fn key_of(
+    step: &ToolchainStep,
+    inputs: &[(String, &[u8])],
+    inherited: &[(&str, Vec<u8>)],
+) -> String {
     let mut hash = Sha256::new();
     let feed = |h: &mut Sha256, bytes: &[u8]| {
         h.update((bytes.len() as u64).to_le_bytes());
@@ -220,6 +254,11 @@ pub(crate) fn action_key(step: &ToolchainStep, inputs: &[(String, &[u8])]) -> St
     for (k, v) in env_pairs {
         feed(&mut hash, k.as_bytes());
         feed(&mut hash, v.as_bytes());
+    }
+    hash.update((inherited.len() as u64).to_le_bytes());
+    for (name, value) in inherited {
+        feed(&mut hash, name.as_bytes());
+        feed(&mut hash, value);
     }
     let mut input_digests: Vec<(&str, [u8; 32])> = inputs
         .iter()
@@ -246,7 +285,7 @@ fn entry_path(dir: &Path, action: &str) -> Option<PathBuf> {
     if action.len() != 64 || !action.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    Some(dir.join(&action[..2]).join(action))
+    Some(dir.join(RECORDS).join(&action[..2]).join(action))
 }
 
 /// Loads and validates cached outputs for `action`; returns `None` on miss or damage.
@@ -267,7 +306,14 @@ pub(crate) fn load(dir: &Path, action: &str, expected: &[StepOutput]) -> Option<
     {
         return Some(cached_outputs.clone());
     }
-    let raw = verified::read(&path, KIND, action, EXECUTABLE_CACHE_BYTES)?;
+    let record = verified::read(&path, KIND, action, RECORD_LIMIT)?;
+    let (ids, []) = record.as_chunks() else {
+        return None;
+    };
+    let objects = Objects::at(dir);
+    let raw = objects.load_all(ids);
+    objects.tell();
+    let raw = raw?;
     let stored: Vec<StoredOutput> = ciborium::from_reader(raw.as_slice()).ok()?;
     if stored.len() != expected.len() {
         return None;
@@ -308,14 +354,97 @@ pub(crate) fn store(dir: &Path, action: &str, outputs: &[Artifact]) {
         })
         .collect();
     let mut payload = Vec::new();
+    let objects = Objects::at(dir);
     if ciborium::into_writer(&stored, &mut payload).is_ok()
         && payload.len() <= EXECUTABLE_CACHE_BYTES
-        && verified::write(&path, KIND, action, payload).is_ok()
+        && let Some(ids) = objects.save_all(&payload)
+        && verified::write(&path, KIND, action, ids.concat()).is_ok()
         && let Some(stamp) = file_stamp(&path)
     {
         ram_cache()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path, stamp, outputs.to_vec());
+    }
+    objects.tell();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, process};
+
+    use flick_backend::{StepOutput, Toolchain, ToolchainStep};
+    use flick_core::ir::identity::DirectoryHost;
+
+    use super::{
+        ArtifactKind, KEPT, RAM_CACHE_MAX_BYTES, entry_path, fs, key_of, load, store, trim,
+    };
+    use crate::artifact::Artifact;
+
+    #[test]
+    fn a_step_whose_outputs_are_gone_runs_again() {
+        let root = env::temp_dir().join(format!("flick-step-cache-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let action = "ab".repeat(32);
+        // too large to be kept in memory, and for one object
+        let made = [Artifact {
+            path: "program".into(),
+            contents: vec![7; RAM_CACHE_MAX_BYTES / 2 + 1],
+            kind: ArtifactKind::Executable,
+        }];
+        let expected = [StepOutput {
+            id: "program".into(),
+            path: "program".into(),
+            kind: ArtifactKind::Executable,
+        }];
+        let found = || load(&root, &action, &expected);
+        assert!(found().is_none());
+        store(&root, &action, &made);
+        assert_eq!(found().as_deref(), Some(&made[..]));
+        DirectoryHost::new(&root).trim(0);
+        assert!(found().is_none());
+        store(&root, &action, &made);
+        assert_eq!(found().as_deref(), Some(&made[..]));
+
+        let record = entry_path(&root, &action).expect("a record");
+        let shard = record.parent().expect("a shard");
+        for n in 0..KEPT + 3 {
+            fs::write(shard.join(n.to_string()), b"").expect("written");
+        }
+        trim(&root);
+        assert_eq!(fs::read_dir(shard).expect("the shard").count(), KEPT);
+        let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn a_step_runs_again_when_its_tool_finds_other_settings() {
+        let step = ToolchainStep {
+            id: "compile".into(),
+            toolchain: Toolchain {
+                id: "clang".into(),
+                version: "20".into(),
+                sha256: "ab".repeat(32),
+            },
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        let key = |set: &[(&str, &str)]| {
+            let set: Vec<_> = (set.iter())
+                .map(|(name, value)| (*name, value.as_bytes().to_vec()))
+                .collect();
+            key_of(&step, &[], &set)
+        };
+        let keys = [
+            key(&[]),
+            key(&[("CPATH", "/one")]),
+            key(&[("CPATH", "/two")]),
+            key(&[("LIBRARY_PATH", "/one")]),
+        ];
+        for (at, one) in keys.iter().enumerate() {
+            assert!(!keys[..at].contains(one), "{at}");
+        }
+        assert_eq!(key(&[("CPATH", "/one")]), keys[1]);
     }
 }
