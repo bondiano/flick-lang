@@ -31,7 +31,7 @@ impl Lower<'_> {
         let b = ExprBuilder::new(span, "$cdc");
 
         if value.mode == ForeignMode::Effect && value.dicts == 0 {
-            if self.allow_foreign_bridge && from == "flick:rt" && bind == "codecStandardAsync" {
+            if self.cx.allow_foreign_bridge && from == "flick:rt" && bind == "codecStandardAsync" {
                 return None;
             }
             let expr = codec_effect_template(&b, from, bind, stages)?;

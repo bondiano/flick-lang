@@ -4,6 +4,7 @@
 use flick_backend_support::Known;
 use flick_ir::{IrType, Lang, Rep};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtShape, align_up};
 use super::arith::Native;
@@ -20,7 +21,7 @@ pub(super) enum OptCon {
 }
 
 /// The payload slot of a presence-flag `flickrt.Opt[T]`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum OptPayload {
     Int,
     Float,
@@ -76,7 +77,7 @@ impl OptPayload {
 }
 
 /// The allocation-free Go layout of a concrete `Option T`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum OptRepr {
     /// 1-byte sentinel `flickrt.OptBool` (`0 = None`, `1 = Some(false)`, `2 = Some(true)`).
     BoolSentinel,

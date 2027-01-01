@@ -27,14 +27,24 @@ interface units {
         /// The units emitted in any case. Another one is emitted once the
         /// code of an emitted unit `needs` it.
         roots: list<string>,
-        /// The files, steps and launches that depend on no unit's code.
-        rest: build-result,
+        rest: remainder,
+    }
+    /// The files, steps and launches that are no unit's.
+    variant remainder {
+        /// They depend on no unit's code.
+        known(build-result),
+        /// `conclude` makes them, given this and what the units reported.
+        closing(list<u8>),
     }
     record emitted-unit {
         artifacts: list<artifact>,
         /// The modules this code loads; one the plan does not name is no unit.
         needs: list<string>,
+        /// What `conclude` needs to know of this code.
+        report: list<u8>,
     }
+    /// What `emit` reported of one unit.
+    record unit-report { module: string, report: list<u8> }
 
     /// Checks the module `request.module-root`, the only one of the request,
     /// and tells what a plan needs to know of it. The files of the request
@@ -42,11 +52,15 @@ interface units {
     summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
     /// Plans the emission from the summaries of all modules, in the order of
     /// `request.modules`. The program of the request has no modules and no
-    /// files, so its exports have empty spans.
+    /// files, so its exports have empty spans. Its inputs are those no module
+    /// names, which the request of each module has too.
     plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
     /// Emits the module `request.module-root` of the request `summarize`
     /// accepted.
     emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
+    /// Makes the remainder of a plan that asked for it, from the reports of the
+    /// emitted units in the order of the program. The request is that of `plan`.
+    conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<build-result, list<diagnostic>>;
 }
 
 /// Optional world exported alongside `world backend` by backends that emit in units.

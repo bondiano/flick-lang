@@ -243,7 +243,7 @@ impl Lower<'_> {
         let (arg_hints, result_hint) = if is_native_c {
             (Vec::new(), WireHint::Any)
         } else {
-            self.declarations.as_ref().map_or_else(
+            self.cx.declarations.as_ref().map_or_else(
                 || (vec![WireHint::Any; value.arity], WireHint::Any),
                 |decls| decls.foreign_wire_hints(&source, value.arity, taken),
             )
@@ -257,7 +257,7 @@ impl Lower<'_> {
         };
         let spec = ForeignCallSpec {
             module: name.module.clone(),
-            source_dir: self.module_dirs.get(&name.module).cloned(),
+            source_dir: self.cx.module_dirs.get(&name.module).cloned(),
             from,
             name: export_name,
             mode: value.mode,

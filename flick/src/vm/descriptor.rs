@@ -335,11 +335,16 @@ pub(crate) fn descriptor() -> Descriptor {
 
 #[cfg(feature = "vm")]
 pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
-    Ok(match super::tier_from_options(options, None, None)? {
+    super::tier_from_options(options, None, None).map(exec_tier)
+}
+
+#[cfg(feature = "vm")]
+pub(super) const fn exec_tier(tier: VmTier) -> VmExecTier {
+    match tier {
         VmTier::Reference => VmExecTier::Reference,
         VmTier::Engine => VmExecTier::Engine,
         VmTier::EngineNative => VmExecTier::EngineNative,
-    })
+    }
 }
 
 #[cfg(feature = "vm")]

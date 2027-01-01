@@ -3,7 +3,7 @@
 //! that and emits one module at a time, so a host keeps every answer by what
 //! its call was given and calls again only for what an edit changed.
 
-use crate::{Backend, BuildRequest, Diagnostic, Inputs};
+use crate::{Backend, BuildRequest, BuildResult, Diagnostic, Inputs, Severity};
 
 /// Capability prefix (version `0.1.0`): the backend emits a build of the
 /// profile that follows, `debug` or `release`, in units.
@@ -30,7 +30,7 @@ pub mod bindings {
 }
 
 pub use bindings::exports::flick::backend::units::{
-    EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit,
+    EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder, UnitReport,
 };
 
 /// The operations of `flick:backend/units@0.1.0`. An answer depends on nothing
@@ -45,11 +45,13 @@ pub trait BackendUnits: Backend {
     ) -> Result<Vec<u8>, Vec<Diagnostic>>;
 
     /// Plans the emission of the modules of `request`, whose program has
-    /// none, from their summaries in the same order.
+    /// none, from their summaries in the same order. Its inputs are those no
+    /// module names; the request of a module has them too.
     fn plan(
         &self,
         request: &BuildRequest,
         summaries: &[ModuleSummary],
+        inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>>;
 
     /// Emits the only module of `request`, its `module_root`.
@@ -59,6 +61,25 @@ pub trait BackendUnits: Backend {
         facts: &[u8],
         inputs: &mut dyn Inputs,
     ) -> Result<EmittedUnit, Vec<Diagnostic>>;
+
+    /// Makes the remainder of a plan that asked for it with
+    /// [`Remainder::Closing`]. A backend that never asks has nothing to add.
+    fn conclude(
+        &self,
+        request: &BuildRequest,
+        _facts: &[u8],
+        _reports: &[UnitReport],
+        _inputs: &mut dyn Inputs,
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        let id = &request.backend.identity.id;
+        Err(vec![Diagnostic {
+            code: "P013".into(),
+            severity: Severity::Error,
+            message: format!("backend `{id}` plans no closing call"),
+            span: None,
+            notes: vec![],
+        }])
+    }
 }
 
 /// Exports `flick:backend/units@0.1.0` through the [`BackendUnits`] value
@@ -80,7 +101,7 @@ macro_rules! export_units {
                 $crate::units::EmissionPlan,
                 ::std::vec::Vec<$crate::Diagnostic>,
             > {
-                $crate::units::BackendUnits::plan(&$backend, &request, &summaries)
+                $crate::units::BackendUnits::plan(&$backend, &request, &summaries, &mut $inputs)
             }
             fn emit(
                 request: $crate::BuildRequest,
@@ -90,6 +111,20 @@ macro_rules! export_units {
                 ::std::vec::Vec<$crate::Diagnostic>,
             > {
                 $crate::units::BackendUnits::emit(&$backend, &request, &facts, &mut $inputs)
+            }
+            fn conclude(
+                request: $crate::BuildRequest,
+                facts: ::std::vec::Vec<u8>,
+                reports: ::std::vec::Vec<$crate::units::UnitReport>,
+            ) -> ::std::result::Result<$crate::BuildResult, ::std::vec::Vec<$crate::Diagnostic>>
+            {
+                $crate::units::BackendUnits::conclude(
+                    &$backend,
+                    &request,
+                    &facts,
+                    &reports,
+                    &mut $inputs,
+                )
             }
         }
         $crate::units::bindings::export_unit_world!($component);

@@ -16,6 +16,7 @@ use super::{Env, Lower};
 
 /// Sidecar collector populated when lowering into a [`flick_ir::memory::TypedMemoryProgram`].
 #[derive(Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct TypedCollector {
     pub(super) global_types: Vec<GlobalType>,
     pub(super) signatures: BTreeMap<CodeId, TypedFunctionSig>,
@@ -25,10 +26,29 @@ pub(super) struct TypedCollector {
 }
 
 impl TypedCollector {
+    /// The type of the global `name`, which is lowered once.
     pub(super) fn record_global_type(&mut self, name: Name, ty: TypeRef) {
-        if self.global_types.iter().all(|entry| entry.name != name) {
-            self.global_types.push(GlobalType { name, ty });
-        }
+        self.global_types.push(GlobalType { name, ty });
+    }
+
+    /// Adds what a definition collected whose codes start at `base`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn add(&mut self, definition: Self, base: CodeId) {
+        let Self {
+            global_types,
+            signatures,
+            code_identities,
+            local_facts,
+            owner_ordinals,
+        } = definition;
+        self.global_types.extend(global_types);
+        (self.signatures).extend(signatures.into_iter().map(|(code, sig)| (code + base, sig)));
+        (self.code_identities)
+            .extend((code_identities.into_iter()).map(|(code, identity)| (code + base, identity)));
+        (self.local_facts).extend(
+            (local_facts.into_iter()).map(|((code, local), fact)| ((code + base, local), fact)),
+        );
+        self.owner_ordinals.extend(owner_ordinals);
     }
 
     fn next_ordinal(&mut self, owner: &Name) -> u32 {
@@ -253,7 +273,18 @@ impl Lower<'_> {
     /// within it; `entry` tells whether it is a lambda. Returns what
     /// [`Self::leave_debug_owner`] restores.
     pub(super) fn enter_debug_owner(&mut self, owner: &Name, entry: bool) -> SavedOwner {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // so do the names the rewrites of its body add
+            if let Some(fuse) = &mut self.list_fuse {
+                fuse.fresh = 0;
+            }
+            if let Some(sessions) = &mut self.transient_sessions {
+                sessions.fresh = 0;
+            }
+        }
         let optimize = self
+            .cx
             .sources
             .get(owner)
             .and_then(|item| item.optimize_mode());
