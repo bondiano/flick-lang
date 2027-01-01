@@ -30,15 +30,14 @@ version 1:
 | Defects | Neither side has one. They are not compared, because the domain has no term with a defect. |
 | Divergence | Neither side diverges, for the same reason. |
 | Identity | Not observed. A rewrite may share two equal values, or build one value twice. |
-| Numbers | A literal equals itself: an `Int` by its value, a `Float` by its bits, so `0.0` is not `-0.0`. There is no arithmetic. An `Int` operation is refused, since `Int` wraps and the integers of a proof do not. |
+| Numbers | Two literals are equal when they have one value: `16n` is `0x10n`, and a `Float` goes by its bits, so `0.0` is not `-0.0`. All `NaN`s are one value. A pattern matches as it does in a program, where `0.0` takes `-0.0` too. There is no arithmetic. An `Int` operation is refused, since `Int` wraps and the integers of a proof do not. |
 | Cost, memory and the stack | Not observed. A rewrite can change what a program allocates and how deep it goes. |
 | Contexts | Every place where the region stood. |
 
 The second one is `numbers`, version 1, for a region that only computes with
-numbers and compares them. It differs in two rows. The arithmetic is that of the
+numbers and compares them. It differs in one row. The arithmetic is that of the
 [numeric policy](../backends/numeric-policy.md): a width wraps, and a division by
-zero gives zero. All `NaN`s are one value, because no program can tell them apart.
-`0.0` is still not `-0.0`. Evidence for one of the two is refused for the other.
+zero gives zero. Evidence for one of the two is refused for the other.
 
 The region and its replacement stand at the same place and are evaluated when
 that place is. So the rewrite moves no effect, and a region inside a function, a
@@ -54,7 +53,7 @@ nothing: `admit` finds out the rest.
 | Checked | Refused when |
 | - | - |
 | The profile | its name or version is unknown |
-| The form of the region | it has a form outside [`PureTotalV1`](proofs.md#3-the-domain-puretotalv1): an effect, a loop, a mutable variable, arithmetic, a record |
+| The form of the region | it has a form outside [`PureTotalV1`](proofs.md#3-the-domain-puretotalv1): an effect, a loop, a mutable variable, arithmetic, a list, a record |
 | What it calls, and what that calls | a definition is foreign, calls itself, or takes dictionaries |
 | The locals it reads | one is not bound there, or may hold a function |
 | The type of the region | the program may give its value a function, as in `(a -> b) -> c` |
@@ -142,7 +141,7 @@ part at a time. On the way it collects what the next part may use:
 | into a function | its parameters | |
 | past `let x = e` in a block | `x` | `e` is `x` |
 | into a branch of `if c` | | `c` is `true`, or `false` |
-| into an arm of `match e` | the names of the pattern | `e` is the value of the pattern, if the pattern says all of it |
+| into an arm of `match e` | the names of the pattern | `e` is the value of the pattern, if the pattern says all of it. A zero does not say its sign |
 | past a guard `if c` | | `c` is `true` |
 | into an argument, a tuple, a list, a field, an operand or a task | | |
 
@@ -158,6 +157,37 @@ function and the path), the region with its locals and the code it reaches, and
 the declarations of the program. The last one is there because a proof by cases
 names the constructors of a type, and the code may not: with one more colour, two
 functions with a wildcard arm can differ where they did not before.
+
+**What is refused.** `pure-value` speaks of little of an ordinary program today. A region
+is left as it is when it, or code that it calls, has one of these:
+
+- a record, also to read one field or to update it, and a list;
+- an operator: arithmetic, a comparison, `not`, `++` of texts;
+- a `match` with a guard, and a `let` that takes a value apart;
+- a literal of a type with a fixed width, such as `Int64`, and a `Char`;
+- a function with constraints, since it takes dictionaries, and a local that may hold
+  a function;
+- a definition that calls itself, also one that only walks a list, and foreign code.
+
+What is left are constructors, tuples, functions, calls of them, `if` and `match` on
+literals and constructors. `numbers` adds `Int` arithmetic on its own terms (§8).
+
+**The form of a new part.** A term of the kernel drops what only a backend reads. So
+the new part is compared with what the compiler writes, before anyone looks at the
+evidence and whatever its kind is (`flick-core/src/ir/region/strict.rs`):
+
+| In the new part | Has to be |
+| - | - |
+| A name that it binds | a name of a source program, or one that the old function bound. It is bound once in the whole function, and is no value of the module |
+| A constructor | as its type declares it, with its number of fields, its dictionaries and its representation |
+| A value of another module | exported by that module, or named in this one before |
+| A function, a tuple | with a parameter or more, with two parts or more |
+| An integer without a limit | digits |
+| An expression, a local that is bound | with its type |
+
+The optimizer counts on names that are bound once, and a backend prints names and
+digits as they are. The validation of the IR looks at the characters of both in every
+program, also in one without evidence.
 
 `Source::put` takes the region again from the program it is given. When one of the
 three has changed, or when the replacement is not the expression that was
@@ -328,6 +358,8 @@ wraps for the largest one, and the proof would be about another sum.
   to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
   Trying again with more work can help only with the last one.
 
+The replay of one proof may take 2,000,000 steps, and `EveryCase` 200,000.
+
 Only the answer *equal* changes the program. It says that the candidate may stand
 there, not that it should: the grammar, the feasibility and the budget of the task
 are for whoever searches and chooses.
@@ -351,8 +383,8 @@ The host takes all of it or nothing. It looks, in this order, at:
 
 1. the digest of the input, so a result is taken once and not for another program;
 2. the form and the types of the program, as for a plugin without evidence;
-3. each change: the region at its place, taken from the program of the host, and
-   the evidence for what stands there now, as in §8;
+3. each change: the region at its place, taken from the program of the host, the form
+   of what stands there now, as in §6, and then the evidence for it, as in §8;
 4. the rest of the program: the input with exactly these parts replaced has to be
    the program of the plugin, down to the types and the spans, it says the same
    about who owns a value, and no new part reaches the function that it stands in.
@@ -363,6 +395,9 @@ ends. So the host puts all changes in place first, and then refuses a new part t
 reaches the function it stands in, as in §6. What the other parts reach lies below
 their functions, so every definition keeps its values, and what was shown of one part
 still holds with the others. No two changes may lie inside one another.
+
+All changes of one result share 200,000,000 steps, some ten seconds of a processor. A
+result that needs more is refused, and the answer names the function where they ran out.
 
 A result has no field for a profile, a rule or a registry. The kind of evidence
 decides the profile, and the host says which profiles and rules it takes.
@@ -387,12 +422,18 @@ record of one search, whether it found something or not:
 Only the claims are verified, and the record keeps them apart from the report.
 Nobody checks the report, and no build depends on it.
 
-A replay believes nothing in the record. It compares the digest of the program,
+A replay believes nothing in the record. It compares the whole request with what the
+build would ask now: the name of the plugin, the digest of its installed component and
+the digest of the program. The component is read for that and not run. Then the replay
 checks the evidence again, and compares the claims it finds with the recorded
 ones. The key of a claim has the closed code that the region reaches, so an edit of a
 private body, of an instance or of the library makes a record old, also when all
 interfaces stayed the same. The rules and the version of the registry are in the
 key too.
+
+A record that says "nothing was found" has no evidence, and nobody can check it. The
+program stays as it was, so nothing wrong comes of it but a slower program. The build
+says it in a note with the reason of the record, also when it has to have a result.
 
 Inside one process, a checked program is an `Accepted`. Only the checker makes one.
 It has no copy and no bytes, and it gives its modules out for the program that it
