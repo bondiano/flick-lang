@@ -1,8 +1,6 @@
 //! Modules whose code another process kept: what is said beside the code is
 //! what a walk over it finds, and a build reads the code it works on.
 
-use flick_ir::LazyModule as _;
-
 use super::names::Checkout;
 use super::*;
 use crate::source::Span;
@@ -131,12 +129,12 @@ fn what_is_kept_beside_the_code_is_what_a_walk_finds() {
         }
         unread.push(name.as_str());
         let kept = (ir.facts(), ir.uses(), ir.inline_types(), ir.abi(interface));
-        let known = (ir.name(), ir.package(), ir.exports(), ir.files());
-        assert!(ir.digest().is_some(), "{name}");
+        let known = (ir.name(), ir.package(), ir.exports(), ir.files(), ir.id());
         assert!(!ir.is_read(), "{name}: read for what is beside its code");
 
         let anew = ModuleIr::from((**ir).clone());
-        let found = (anew.name(), anew.package(), anew.exports(), anew.files());
+        let (files, id) = (anew.files(), anew.id());
+        let found = (anew.name(), anew.package(), anew.exports(), files, id);
         assert_eq!(known, found, "{name}");
         let walked = (
             anew.facts(),
@@ -163,5 +161,5 @@ fn a_module_with_a_long_chain_of_operators_is_taken_from_the_store() {
     assert!(first.0.is_empty(), "{:?}", first.0);
     assert!(!second.1["A.Use"].1.as_ref().expect("lowered").is_read());
     assert_eq!(taken, second.1.len());
-    assert!(second == first);
+    assert_eq!(second, first);
 }

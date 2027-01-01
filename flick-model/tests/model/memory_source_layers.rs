@@ -318,7 +318,7 @@ let answer () = provide Read outer, (Layer.succeed Read broken) { Read.read () }
         let mut modules = run::compile_source(text).expect("well-typed source before corruption");
         let body = modules
             .iter_mut()
-            .flat_map(|module| &mut Arc::make_mut(&mut module.ir).items)
+            .flat_map(|module| &mut module.ir.make_mut().items)
             .find_map(|item| match &mut item.kind {
                 ItemKind::Value { name, body, .. } if name == "broken" => Some(body),
                 _ => None,

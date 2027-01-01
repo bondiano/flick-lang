@@ -57,7 +57,7 @@ fn a_field_visitor_rejects_another_fields_dictionary() {
     assert!(errors.is_empty(), "{errors:?}");
     let mut visitor = None;
     for module in &mut modules {
-        for item in &mut Arc::make_mut(&mut module.ir).items {
+        for item in &mut module.ir.make_mut().items {
             if let ItemKind::Instance { info, methods } = &mut item.kind
                 && lang::item(Lang::AllFields).is(&info.class.0, &info.class.1)
             {

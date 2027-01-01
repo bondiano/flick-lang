@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::Builder;
 use std::{iter, thread};
 
-use flick_ir::{Exports, ModuleFacts};
+use flick_ir::{Exports, FileMap, ModuleFacts, ModuleRef, ModuleView};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Deserializer;
@@ -15,7 +15,7 @@ use super::{Facts, ModuleIr, Shared};
 use crate::iface::Abi;
 use crate::ir::Module;
 use crate::project::target_preflight::ModuleUses;
-use crate::source::FileId;
+use crate::source::{FileId, Span};
 
 /// The code of a module as it was kept, with what is said beside it.
 pub(super) struct Code {
@@ -60,38 +60,61 @@ struct Head {
 /// The module in `file` as bytes, which do not name the file; `None` when it
 /// has a span in another one or nests deeper than [`DEEPEST`].
 pub(crate) fn encode(ir: &ModuleIr, file: FileId) -> Option<Vec<u8>> {
-    let mut module = (**ir).clone();
-    let mut own = true;
-    module.each_span_mut(&mut |span| {
-        own &= span.file == file;
-        span.file = FileId::default();
-    });
-    if !own {
+    if ir.files().iter().any(|named| *named != file) {
         return None;
     }
-    let code = serde_json::to_vec(&module).ok()?;
+    let code = code(ir);
     let depth = nesting(&code);
     if depth > DEEPEST {
         return None;
     }
-    let digest = *ir.0.digest.get_or_init(|| *blake3::hash(&code).as_bytes());
+    let mut exports = ir.exports().clone();
+    for span in places(&mut exports) {
+        span.file = FileId::default();
+    }
     let head = Head {
-        name: module.name,
-        package: module.package,
-        builtin: module.builtin,
-        exports: module.exports,
+        name: ir.name().to_owned(),
+        package: ir.package().map(str::to_owned),
+        builtin: ir.builtin(),
+        exports,
         walked: ir.facts().clone(),
         uses: ir.uses().clone(),
         inline: ir.inline_types().into(),
         abi: ir.0.facts.abi.get().cloned(),
         depth,
-        digest,
+        digest: *(ir.0.digest).get_or_init(|| *blake3::hash(&code).as_bytes()),
     };
     let head = serde_json::to_vec(&head).ok()?;
     let mut out = u32::try_from(head.len()).ok()?.to_le_bytes().to_vec();
     out.extend(head);
     out.extend(code);
     Some(out)
+}
+
+/// The places in the source that the exports of a module name.
+fn places(exports: &mut Exports) -> impl Iterator<Item = &mut Span> {
+    let host = exports.host.iter_mut().map(|export| &mut export.span);
+    host.chain((exports.no_alloc.iter_mut()).map(|demand| &mut demand.span))
+}
+
+/// The module as bytes, with its files numbered as its spans first name them:
+/// the same whatever other files a run has.
+fn code(ir: &ModuleIr) -> Vec<u8> {
+    let files = (ir.files().into_iter().zip(0..)).map(|(file, at)| (file, FileId::new(at)));
+    let view = ModuleView {
+        module: ModuleRef::Ready(ir),
+        files: FileMap::Map(files.collect()),
+        builtin: ir.builtin(),
+    };
+    serde_json::to_vec(&view).expect("a module as JSON")
+}
+
+impl ModuleIr {
+    /// A digest of the code and of the places in the source it names, known
+    /// without reading the code of a module from a store.
+    pub fn id(&self) -> &[u8; 32] {
+        (self.0.digest).get_or_init(|| *blake3::hash(&code(self)).as_bytes())
+    }
 }
 
 /// The module [`encode`] gave `bytes` of, now in `file`; `None` for other
@@ -104,9 +127,7 @@ pub(crate) fn decode(bytes: &[u8], file: FileId) -> Option<ModuleIr> {
     if *blake3::hash(code).as_bytes() != head.digest {
         return None;
     }
-    let host = head.exports.host.iter_mut().map(|export| &mut export.span);
-    let demands = (head.exports.no_alloc.iter_mut()).map(|demand| &mut demand.span);
-    for span in host.chain(demands) {
+    for span in places(&mut head.exports) {
         span.file = file;
     }
     Some(ModuleIr(Arc::new(Shared {
@@ -124,7 +145,7 @@ pub(crate) fn decode(bytes: &[u8], file: FileId) -> Option<ModuleIr> {
             walked: head.walked.into(),
             uses: head.uses.into(),
             inline: head.inline.into(),
-            abi: head.abi.map(OnceLock::from).unwrap_or_default(),
+            abi: head.abi.map_or_default(OnceLock::from),
         },
         digest: head.digest.into(),
     })))

@@ -230,13 +230,15 @@ impl ModuleIr {
 
     /// Whether its code can have `name` in it: the text of kept code tells
     /// without being read.
+    #[cfg(feature = "native-project")]
     pub(crate) fn may_mention(&self, name: &str) -> bool {
-        #[cfg(feature = "native-project")]
-        if let (Some(saved), false) = (&self.0.saved, self.is_read()) {
-            return saved.mentions(name);
-        }
-        let _ = name;
-        true
+        self.is_read() || (self.0.saved.as_ref()).is_none_or(|saved| saved.mentions(name))
+    }
+
+    /// The same without kept code: only a look at the code tells.
+    #[cfg(not(feature = "native-project"))]
+    pub(crate) fn may_mention(&self, _name: &str) -> bool {
+        self.is_read()
     }
 
     /// The ABI it gives the `interface` it was checked with, as far as the
