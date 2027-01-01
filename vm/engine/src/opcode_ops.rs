@@ -1,15 +1,13 @@
 //! Immediate scalar operands, value sources, and boxed instruction payloads
 //! shared by [`super::opcode::Instr`].
 
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::Value;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 /// Copyable immediate scalar values stored directly in bytecode instructions.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Immediate {
     Unit,
     Bool(bool),
@@ -63,8 +61,7 @@ impl Immediate {
 }
 
 /// Source operand for fused arithmetic, comparison, and in-place cell updates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum ValueSource {
     Slot(usize),
     Cell(usize),
@@ -72,8 +69,7 @@ pub enum ValueSource {
 }
 
 /// One constructor arm in [`super::opcode::Instr::SwitchTag`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchTagArm {
     pub tag: usize,
     pub arity: usize,
@@ -83,8 +79,7 @@ pub struct SwitchTagArm {
 
 /// Boxed payload for [`super::opcode::Instr::SwitchTag`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwitchTagOp {
     pub object: usize,
     pub arms: Vec<SwitchTagArm>,
@@ -93,8 +88,7 @@ pub struct SwitchTagOp {
 
 /// Boxed payload for [`super::opcode::Instr::CallDirect`] /
 /// [`super::opcode::Instr::TailCallDirect`], keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectCallOp {
     pub dsts: Vec<usize>,
     pub code: usize,
@@ -105,8 +99,7 @@ pub struct DirectCallOp {
 
 /// Boxed payload for [`super::opcode::Instr::ClosureSpec`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClosureSpecOp {
     pub dst: usize,
     pub base_code: usize,
@@ -120,8 +113,7 @@ pub struct ClosureSpecOp {
 
 /// Boxed payload for [`super::opcode::Instr::TryCall`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TryCallOp {
     pub dst: usize,
     pub body_code: usize,
@@ -135,8 +127,7 @@ pub struct TryCallOp {
 }
 
 /// Checked string-indexing variant lowered into `Instr::StringCharCodeAtBranch`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StringReadKind {
     /// `String.char_code_at`: non-negative UTF-16 code unit (`Int`).
     #[default]

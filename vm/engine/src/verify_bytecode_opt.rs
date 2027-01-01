@@ -46,21 +46,18 @@ pub(super) fn try_verify_opt_instr(
                 ..
             } = op.as_ref();
             for (label, c) in [("base_code", *base_code), ("spec_code", *spec_code)] {
-                let Some(target) = prepared.functions.get(c) else {
+                let Some(params) = prepared.functions.params(c) else {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
                         pc,
                         format!("{label} fn#{c} out of bounds"),
                     ));
                 };
-                if target.params.len() != 2 {
+                if params.len() != 2 {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
                         pc,
-                        format!(
-                            "{label} fn#{c} expects {} params, must be 2",
-                            target.params.len()
-                        ),
+                        format!("{label} fn#{c} expects {} params, must be 2", params.len()),
                     ));
                 }
             }
@@ -104,20 +101,20 @@ pub(super) fn try_verify_opt_instr(
         Instr::Move { .. } | Instr::Jump { .. } => Ok(true),
         Instr::GuardInlined { callee, .. } => {
             if let Some((_, expected_code)) = callee {
-                let Some(target) = prepared.functions.get(*expected_code) else {
+                let Some(params) = prepared.functions.params(*expected_code) else {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
                         pc,
                         format!("guard_inlined expected_code fn#{expected_code} out of bounds"),
                     ));
                 };
-                if target.params.len() != 2 {
+                if params.len() != 2 {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
                         pc,
                         format!(
                             "guard_inlined fn#{expected_code} expects {} params, must be 2",
-                            target.params.len()
+                            params.len()
                         ),
                     ));
                 }
@@ -177,9 +174,8 @@ pub(super) fn try_verify_opt_instr(
                     ),
                 ));
             }
-            if prepared.functions[*body_code].params.len() != 2
-                || prepared.functions[*sel_code].params.len() != 2
-            {
+            let params = |code: usize| prepared.functions.params(code).map_or(0, <[usize]>::len);
+            if params(*body_code) != 2 || params(*sel_code) != 2 {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
                     pc,
@@ -200,13 +196,13 @@ pub(super) fn try_verify_opt_instr(
                     ));
                 }
             };
-            if prepared.functions[*callee_code].params.len() != expected_callee_params {
+            if params(*callee_code) != expected_callee_params {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
                     pc,
                     format!(
                         "try_call callee fn#{callee_code} expects {} params, got {expected_callee_params}",
-                        prepared.functions[*callee_code].params.len()
+                        params(*callee_code)
                     ),
                 ));
             }
@@ -302,7 +298,7 @@ fn verify_direct_call(
     is_tail: bool,
 ) -> Result<(), BytecodeVerifyError> {
     let fn_count = prepared.functions.len();
-    let Some(target) = prepared.functions.get(op.code) else {
+    let Some(params) = prepared.functions.params(op.code) else {
         return Err(BytecodeVerifyError::at(
             func_idx,
             pc,
@@ -312,14 +308,14 @@ fn verify_direct_call(
             ),
         ));
     };
-    if target.params.len() != op.args.len() {
+    if params.len() != op.args.len() {
         return Err(BytecodeVerifyError::at(
             func_idx,
             pc,
             format!(
                 "direct call arity mismatch for fn#{}: expected {} args, got {}",
                 op.code,
-                target.params.len(),
+                params.len(),
                 op.args.len()
             ),
         ));
@@ -370,7 +366,7 @@ fn verify_direct_call(
             ));
         }
     }
-    let expected_ret = function_return_arity(target);
+    let expected_ret = prepared.functions.returns(op.code);
     if expected_ret != op.dsts.len() {
         return Err(BytecodeVerifyError::at(
             func_idx,
@@ -386,7 +382,13 @@ fn verify_direct_call(
 }
 
 pub(super) fn function_return_arity(func: &CompiledFunction) -> usize {
-    for instr in &func.instructions {
+    returned_values(&func.instructions)
+}
+
+/// How many values a function with these `instructions` returns.
+#[must_use]
+pub fn returned_values(instructions: &[Instr]) -> usize {
+    for instr in instructions {
         if let Instr::ReturnMulti { values } = instr {
             return values.len();
         }
