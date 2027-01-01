@@ -214,32 +214,41 @@ pub fn js_ships(path: &str) -> bool {
 /// it, for every target alike; `by_class` is the mode the build is checked in.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir::Module {
+    optimizer(modules, by_class)(module)
+}
+
+/// [`optimized`] for many modules of one build: what they share is found once.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn optimizer(
+    modules: &[Compiled],
+    by_class: bool,
+) -> impl Fn(&Compiled) -> ir::Module + Sync + '_ {
     let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     let table = ir::lang_items();
+    let mut names: Vec<&str> = vec!["Int", "String", "List", "List.Core"];
     let known = Known::of_program(&table, &own);
-    let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
-    let mut prim_names: Vec<&str> = vec!["Int", "String", "List", "List.Core"];
-    if let Some((m, _)) = known.get(flick_ir::Lang::Instances) {
-        prim_names.push(m);
-    }
-    if let Some((m, _)) = known.get(flick_ir::Lang::Option) {
-        prim_names.push(m);
-    }
-    prim_names.sort_unstable();
-    prim_names.dedup();
-    let prim_modules: Vec<ir::Module> = prim_names
+    names.extend(
+        [flick_ir::Lang::Instances, flick_ir::Lang::Option]
+            .into_iter()
+            .filter_map(|role| known.get(role).map(|(module, _)| module)),
+    );
+    names.sort_unstable();
+    names.dedup();
+    let reviewed: Vec<ir::Module> = names
         .into_iter()
         .filter_map(|name| builtin_module_of(name, by_class).map(|b| b.module.clone()))
         .collect();
-    let primitives = ReviewedPrimitives::for_js(
-        &prim_modules,
-        &is_builtin,
-        &known,
-        by_class,
-        EffectBridge::Absent,
-        &|_, _| None,
-    );
-    optimized_with_primitives(modules, module, by_class, &primitives)
+    move |module| {
+        let primitives = ReviewedPrimitives::for_js(
+            &reviewed,
+            &|owner| !own.contains(&owner),
+            &Known::of_program(&table, &own),
+            by_class,
+            EffectBridge::Absent,
+            &|_, _| None,
+        );
+        optimized_with_primitives(modules, module, by_class, &primitives)
+    }
 }
 
 #[cfg(all(feature = "native-js", not(target_arch = "wasm32")))]

@@ -8,7 +8,7 @@ use flick_backend::ArtifactKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::parallel::drop_apart;
+use flick_core::parallel::{drop_apart, parallel};
 use flick_core::project::{self, Compilation, Project};
 use flick_core::repl::memory_lower::warm_reachable_builtins;
 use flick_core::world::{current_world, enter_world};
@@ -240,9 +240,9 @@ fn encode_image(
         })
         .collect();
     timings::timed("vm image encode", || {
-        let interfaces = (compilation.modules.iter())
-            .map(|m| m.interface.as_ref().clone())
-            .collect();
+        // one kept from an earlier build is decoded here
+        let all: Vec<usize> = (0..compilation.modules.len()).collect();
+        let interfaces = parallel(&all, |i| compilation.modules[i].interface.as_ref().clone());
         let image = static_image_of_lowered(lowered.program, interfaces, entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
             .map(|img| {
