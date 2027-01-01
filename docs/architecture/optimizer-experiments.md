@@ -104,18 +104,7 @@ with those that failed or ran out of time, peak memory, the size of the
 component and the time to build it. An engine change says nothing about the
 speed of the generated code. That code is the same.
 
-## Results
-
-**A, the same search in less time.** One hot path of the current engine, chosen
-from a profile, gets faster in the component. The replay is equal on the whole
-corpus.
-
-**B, a better search at an equal price.** One frozen policy finds verified code
-of the declared quality sooner, or finds better verified code with the same
-logical work, on the class `ScalarDecision-v1`. The time of the checker and of
-the searches that found nothing counts.
-
-### Where the time goes
+## Where the time goes
 
 `flick build --timings` shows a generation of the component with the phases of
 the optimizer, what each of them did and why it stopped. Use it to choose what to
@@ -132,6 +121,17 @@ that a build needs shows it exactly:
 What the host does for a listener is not in these numbers. In 25 pairs of calls
 on the same request the listened one took 1.002 times the processor time of the
 other, in both projects.
+
+## Results
+
+**A, the same search in less time.** One hot path of the current engine, chosen
+from a profile, gets faster in the component. The replay is equal on the whole
+corpus.
+
+**B, a better search at an equal price.** One frozen policy finds verified code
+of the declared quality sooner, or finds better verified code with the same
+logical work, on the class `ScalarDecision-v1`. The time of the checker and of
+the searches that found nothing counts.
 
 The goal, the thresholds, the protected measures, the corpus with its split and
 the number of runs are written down and committed before the first measurement.

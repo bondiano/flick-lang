@@ -177,14 +177,21 @@ fn generations_add_up(timings: &serde_json::Value) {
     let micros = |of: &serde_json::Value| of["micros"].as_u64().expect("micros");
     let phases = generation["phases"].as_array().expect("phases");
     assert!(phases.iter().any(|phase| phase["label"] == "print"));
-    assert!(phases.iter().any(|phase| phase["label"] == "optimizer: inline"));
+    assert!(
+        phases
+            .iter()
+            .any(|phase| phase["label"] == "optimizer: inline")
+    );
     let call = (generation["calls"].as_array().expect("calls").iter())
         .find(|call| call["call"] == "generate")
         .expect("the first call");
     // each of them is rounded down
     let (together, whole) = (phases.iter().map(micros).sum::<u64>(), micros(call));
     let rounded = u64::try_from(phases.len()).expect("few phases");
-    assert!(together <= whole && whole <= together + rounded, "{generation}");
+    assert!(
+        together <= whole && whole <= together + rounded,
+        "{generation}"
+    );
 }
 
 /// The request's byte counts: each kind of input, their sum and the whole request.
