@@ -1,0 +1,11 @@
+module Shop.Gate exposing (..)
+
+opposite : Bool -> Bool
+let opposite shut = not shut
+
+admit : Bool -> Bool
+let admit closed
+where
+  ensure (fun open -> open != closed)
+=
+  if closed then opposite closed else true

@@ -20,6 +20,7 @@ use crate::search::{Finding, Met, Search, Stop, asked, waits};
 use crate::simulate::{HELD, held};
 use crate::spec::{Property, Rule, Spec, is_like};
 use crate::steps::{Step, walk, walk_while};
+use crate::theorem::Theorem;
 use crate::trace::{Difference, Seen};
 
 pub const FORMAT: &str = "flick-evidence";
@@ -42,6 +43,9 @@ pub struct Report {
     /// The specs that nothing was checked of.
     pub unread: Vec<Unread>,
     pub records: Vec<Record>,
+    /// What provers outside Flick accepted. Nothing here counts as checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub theorems: Vec<Theorem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,6 +398,7 @@ impl Report {
             checker: None,
             unread: Vec::new(),
             records,
+            theorems: Vec::new(),
         }
     }
 
@@ -416,6 +421,11 @@ impl Report {
             if let Some(flaw) = record.evidence.flaw(record.claim.property.form) {
                 let name = &record.claim.property.name;
                 return Err(format!("the record of `{name}` has {flaw}"));
+            }
+        }
+        for theorem in &report.theorems {
+            if let Some(flaw) = theorem.flaw() {
+                return Err(format!("the theorem `{}` has {flaw}", theorem.name));
             }
         }
         Ok(report)

@@ -1087,6 +1087,13 @@ is refused with exit code 2. The view of the machine
 of such a file. The [JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
 field.
 
+A file may have `theorems` too. Each is about one function, and a proof
+assistant such as Lean checked it. An entry names the prover and its version,
+the function with digests of its body and of the code it reaches, each artifact
+that the proof speaks of, what is assumed, and the commands that check it again.
+`replay` runs no prover. It shows the commands, and the entry is `none`, which
+does not pass.
+
 A search takes it that any outcome of any command may come in any state, as
 `any-completion-any-time` says. A counterexample may need an outcome that never
 comes there. [In a system](#a-machine-among-others) only its actions happen, and

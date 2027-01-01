@@ -112,6 +112,8 @@ pub mod spec_command;
 pub mod spec_export;
 pub mod spec_policy;
 pub mod spec_system;
+#[cfg(feature = "vm")]
+mod spec_theorem;
 #[cfg(unix)]
 pub mod spec_tlc;
 pub mod spec_trace;

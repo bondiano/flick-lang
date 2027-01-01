@@ -18,6 +18,7 @@ pub mod simulate;
 mod spec;
 mod steps;
 mod text;
+mod theorem;
 pub mod tla;
 pub mod trace;
 mod value;
@@ -33,3 +34,4 @@ pub use search::{Finding, How, Met, Move, Reached, Search, Stop, Wait, search, s
 pub use spec::{Domain, Expected, Fair, Property, Rule, Scenario, Spec, Step, Where, spec};
 pub use steps::{Moment, Step as Taken};
 pub use text::Shown;
+pub use theorem::{Artifact, Function, Theorem};

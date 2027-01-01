@@ -12,5 +12,7 @@ import FormalCert.Gen.Omega
 import FormalCert.Gen.Contract
 import FormalCert.Gen.Revision
 import FormalCert.Gen.Induction
+import FormalCert.Gen.Gate
 import FormalCert.Induction
 import FormalCert.Revision
+import FormalCert.Gate

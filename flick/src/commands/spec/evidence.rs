@@ -5,7 +5,8 @@ use std::path::Path;
 
 use flick_core::project::{Again, FoundSpec, KnownSpec};
 use flick_explore::{
-    At, Checker, Evidence, Explored, Form, Record, Report as File, Search, Tool, Unread, search,
+    At, Checker, Evidence, Explored, Form, Record, Report as File, Search, Theorem, Tool, Unread,
+    search,
 };
 use flick_spec::{Place, Reader};
 
@@ -148,6 +149,19 @@ impl Report<'_> {
         for Unread { module, spec, why } in &file.unread {
             other += 1;
             println!("FAIL  {spec} in {module}\n      nothing was checked: {why}");
+        }
+        for Theorem {
+            name,
+            prover,
+            replay,
+            ..
+        } in &file.theorems
+        {
+            lacking += 1;
+            println!("none  {name}\n      {prover} checks it, and Flick does not. Run:");
+            for command in replay {
+                println!("        {command}");
+            }
         }
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
