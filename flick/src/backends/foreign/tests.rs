@@ -78,18 +78,21 @@ fn a_package_file_that_cannot_be_read_is_not_a_missing_one() {
             .map(|d| d.message.clone())
             .collect()
     };
-    // the manifest, a package's, and the directory of the packages
+    // the manifest, a package's, the directory of the packages, and one of a
+    // scope, which has none and may still be entered
     let unread = [
-        "package.json",
-        "node_modules/left/package.json",
-        "node_modules",
+        ("package.json", 0o000),
+        ("node_modules/left/package.json", 0o000),
+        ("node_modules", 0o000),
+        ("node_modules/@scope", 0o100),
     ];
     let cases = (unread.into_iter()).flat_map(|path| [(path, false), (path, true)]);
-    for (case, (path, read_before)) in cases.enumerate() {
+    for (case, ((path, mode), read_before)) in cases.enumerate() {
         // what an earlier analysis of a project read is kept
         let root = at.join(case.to_string());
         let left = root.join("node_modules/left");
         fs::create_dir_all(&left).expect("dir");
+        fs::create_dir(root.join("node_modules/@scope")).expect("dir");
         let manifest = r#"{"name":"demo","dependencies":{"left":"1"}}"#;
         fs::write(root.join("package.json"), manifest).expect("write");
         let manifest = r#"{"name":"left","version":"1.0.0","flick":{"source-dir":"src"}}"#;
@@ -113,7 +116,7 @@ fn a_package_file_that_cannot_be_read_is_not_a_missing_one() {
             readable();
         }
         let usual = fs::metadata(&path).expect("made").permissions();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("mode");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("mode");
         // the super-user reads everything
         let refused = fs::File::open(&path).is_err();
         let unread = said(&foreign(&project));

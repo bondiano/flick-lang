@@ -4,6 +4,7 @@
 //! graphs the backend resolves. The host knows nothing of the ecosystem: it
 //! matches paths, reads files and hashes directories.
 
+mod patterns;
 mod scope;
 #[cfg(test)]
 pub(super) mod tests;
@@ -24,6 +25,8 @@ use flick_backend::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use patterns::matching;
+pub(crate) use patterns::{any_match, listed, named, top_dirs};
 use scope::{ancestor_ceiling, is_allowed_need, record_supplied};
 pub(crate) use scope::{
     canonical_slashed, is_safe_pattern, is_safe_relative, normalize_canonical_str,
@@ -222,45 +225,6 @@ fn finalize_report(
     })
 }
 
-/// Whether any file under `root` matches one of `patterns`, or cannot be
-/// told: then [`report`] says why.
-pub(crate) fn any_match(root: &Path, patterns: &[String]) -> bool {
-    let mut files = Vec::new();
-    patterns.iter().filter(|p| is_safe_pattern(p)).any(|p| {
-        let matched = matching(root, Path::new(""), p, false, &mut files);
-        matched.is_err() || !files.is_empty()
-    })
-}
-
-/// The files under `root` that `patterns` name, relative to it, and those a
-/// pattern without `*` names though absent: creating one matters too.
-pub(crate) fn named(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for pattern in patterns.iter().filter(|p| is_safe_pattern(p)) {
-        if pattern.contains('*') {
-            // what cannot be listed fails the report
-            let _ = matching(root, Path::new(""), pattern, false, &mut files);
-        } else {
-            files.push(PathBuf::from(pattern));
-        }
-    }
-    files
-}
-
-/// Unique top-level directory names referenced by `patterns`.
-pub(crate) fn top_dirs(patterns: &[String]) -> Vec<String> {
-    let mut dirs = BTreeSet::new();
-    for pattern in patterns.iter().filter(|p| is_safe_pattern(p)) {
-        if let Some((first, _)) = pattern.split_once('/')
-            && !first.is_empty()
-            && !first.contains('*')
-        {
-            dirs.insert(first.to_owned());
-        }
-    }
-    dirs.into_iter().collect()
-}
-
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -302,52 +266,6 @@ fn read(path: &Path, asked: String) -> Result<ProjectFile, String> {
         },
         None => absent,
     })
-}
-
-/// The files under `root` that `pattern` names, relative to it, `*` standing
-/// for any one name, part of a name with a prefix or suffix, as `@*`. When
-/// `include_missing_in_dir` is set, a leaf entry under an existing matched
-/// subdirectory is also reported as absent so a backend can tell a broken or
-/// empty package directory from one that is not installed.
-fn matching(
-    root: &Path,
-    at: &Path,
-    pattern: &str,
-    include_missing_in_dir: bool,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-    let (part, rest) = pattern
-        .split_once('/')
-        .map_or((pattern, None), |(p, r)| (p, Some(r)));
-    let mut names: Vec<String> = match part.split_once('*') {
-        None => vec![part.to_owned()],
-        Some((prefix, suffix)) => {
-            let dir = root.join(at);
-            let listed = fs::read_dir(&dir).and_then(Iterator::collect::<io::Result<Vec<_>>>);
-            (present(&dir, listed)?.into_iter().flatten())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| {
-                    n.len() >= prefix.len() + suffix.len()
-                        && n.starts_with(prefix)
-                        && n.ends_with(suffix)
-                })
-                .collect()
-        }
-    };
-    names.sort();
-    for name in names {
-        let path = at.join(&name);
-        if let Some(rest) = rest {
-            matching(root, &path, rest, include_missing_in_dir, out)?;
-        } else if is_file(&root.join(&path))?
-            || (include_missing_in_dir
-                && !at.as_os_str().is_empty()
-                && fs::symlink_metadata(root.join(at)).is_ok())
-        {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 #[derive(Serialize)]

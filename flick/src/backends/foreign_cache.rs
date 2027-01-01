@@ -77,8 +77,9 @@ pub(super) fn get_foreign(root: &Path, sha256: &str) -> Option<Foreign> {
 }
 
 /// Records `foreign` under `(canonical_root, backend_sha256)`, stamping the
-/// backend's reported inputs, matched package files, and top-level package
-/// directories (including ancestor directories up to the scope ceiling).
+/// backend's reported inputs, matched package files, the directories listed to
+/// match them, and top-level package directories (including ancestor
+/// directories up to the scope ceiling).
 pub(super) fn put_foreign(
     root: &Path,
     sha256: &str,
@@ -98,6 +99,7 @@ pub(super) fn put_foreign(
     for rel in packages::named(root, patterns) {
         watched.insert(root.join(rel));
     }
+    watched.extend(packages::listed(root, patterns));
     let top_dirs = packages::top_dirs(patterns);
     for dir in root.ancestors() {
         for top in &top_dirs {

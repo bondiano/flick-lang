@@ -134,21 +134,33 @@ fn an_edited_table_rebinds_a_cached_go_build() {
 
     // a table is one input of every module: a row that the program has no use
     // of emits them all again, and the program is what it was
+    let emitted = || {
+        let args = ["build", "--profile", "debug", "--target", "go", "--timings"];
+        let out = flick_with_std(&app, &std, &args);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let count = |label: &str| {
+            let line = said.lines().find(|line| line.ends_with(label));
+            line.and_then(|line| line.split_whitespace().next()?.parse::<u32>().ok())
+        };
+        (
+            count(" emission units"),
+            count(" emission units emitted"),
+            said,
+        )
+    };
+    emitted();
+    let main = app.join("src/App/Main.fl");
+    fs::write(&main, UPPER_MAIN.replace("Ab", "aB")).expect("edit the module");
+    let (_, one, said) = emitted();
+    assert_eq!(one, Some(1), "{said}");
     let table = std.join("src/go/values.txt");
     let text = fs::read_to_string(&table).expect("std's values table");
     let unused = text.replace("stripMargin StripMargin(", "stripMargin Trim(");
     assert_ne!(unused, text, "the table binds `stripMargin`");
     fs::write(&table, unused).expect("edit the table");
-    let args = ["build", "--profile", "debug", "--target", "go", "--timings"];
-    let out = flick_with_std(&app, &std, &args);
-    let said = String::from_utf8_lossy(&out.stderr);
-    let count = |label: &str| {
-        let line = said.lines().find(|line| line.ends_with(label));
-        line.and_then(|line| line.split_whitespace().next()?.parse::<u32>().ok())
-    };
-    let units = count(" emission units");
+    let (units, all, said) = emitted();
     assert!(units.is_some_and(|units| units > 1), "{said}");
-    assert_eq!(count(" emission units emitted"), units, "{said}");
+    assert_eq!(all, units, "{said}");
     run("ab");
 }
 
