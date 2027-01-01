@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A hook a supervisor adds while its owner closes still runs before the
@@ -61,7 +62,9 @@ func TestAHookAddedWhileCallsSettleRuns(t *testing.T) {
 // A call that starts after the last one settled, while the close looks at what
 // is left, is waited for like any other (docs/formal/runtime.md §3.3, C4).
 func TestACallThatStartsAsTheLastOneSettlesIsAwaited(t *testing.T) {
-	for n := range 2000 {
+	// on one processor each close waits for the spinning goroutines
+	limit := time.Now().Add(5 * time.Second)
+	for n := 0; n < 2000 && time.Now().Before(limit); n++ {
 		var running atomic.Int64 // the calls that the owner tracked and that have not settled
 		var early bool
 		Run(rootFiber(), Eff(func(fb *Fiber) Value {

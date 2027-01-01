@@ -33,7 +33,7 @@ export const owned = <T extends object>(
   );
 
 /** `task` acquiring into the owner of `collection`. */
-export const inOwner = <A, E, R>(collection: object, task: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Scope.Scope>> => {
+const inOwner = <A, E, R>(collection: object, task: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Scope.Scope>> => {
   const group = owners.get(collection);
   // without an owner (made outside every scope) the task keeps the scope of its fiber
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the compiler provides `Scope` lexically
@@ -43,8 +43,22 @@ export const inOwner = <A, E, R>(collection: object, task: Effect.Effect<A, E, R
   return Effect.suspend(() => (group.open ? within(group.owner, task) : Effect.interrupt));
 };
 
+/**
+ * Runs `task` in `collection` with its own `run`. A closed collection gives a
+ * fiber that is interrupted already: some of Effect's interrupt the caller.
+ */
+export const runIn = <A, E, R>(
+  collection: object,
+  task: Effect.Effect<A, E, R>,
+  run: (task: Effect.Effect<A, E, Exclude<R, Scope.Scope>>) => Effect.Effect<Fiber.Fiber<A, E>, never, Exclude<R, Scope.Scope>>,
+): Effect.Effect<FlickFiber<A, E>, never, Exclude<R, Scope.Scope>> =>
+  Effect.suspend(() => {
+    const closed = owners.get(collection)?.open === false;
+    return Effect.map(closed ? Effect.forkDetach(Effect.interrupt) : run(inOwner(collection, task)), flickFiber);
+  });
+
 /** A native child as a Flick `Fiber`. */
-export const flickFiber = <A, E>(fiber: Fiber.Fiber<A, E>): FlickFiber<A, E> => new FlickFiber(fiber);
+const flickFiber = <A, E>(fiber: Fiber.Fiber<A, E>): FlickFiber<A, E> => new FlickFiber(fiber);
 
 /** The Flick `Fiber` of an `Option` of a native one. */
 export const flickFiberOption = <A, E>(fiber: Option.Option<Fiber.Fiber<A, E>>): Option.Option<FlickFiber<A, E>> =>

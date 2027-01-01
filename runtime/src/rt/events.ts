@@ -2,7 +2,7 @@
 // one child handles them; closing the owner stops admission before detaching
 // the source, then interrupts and waits for that child.
 import { die, hasInterruptsOnly } from "./cause.ts";
-import { type Ctx, type Run, Suspend, Under, asExit, currentCtx, exitOf, inCtx } from "./fiber.ts";
+import { type Ctx, type Run, Suspend, Under, asExit, currentCtx, currentFiber, exitOf, inCtx } from "./fiber.ts";
 import { Failure } from "./outcome.ts";
 import { type Owner, fiberSpawn, fiberSpawnNow, within } from "./owner.ts";
 
@@ -84,11 +84,14 @@ export const eventsListen = <A>(
     },
     { [STATE]: state },
   );
-  state.closed = !owner.onClose(() => { state.closed = true; });
+  owner.onClose(() => { state.closed = true; });
   return listener;
 };
 
-/** `Events.attach`: a removal sees the evidence of its registration. */
+/**
+ * `Events.attach`: a removal sees the evidence of its registration.
+ * Uninterruptible, so that nothing is added without its removal.
+ */
 export function* eventsAttach<A>(
   listener: Listener<A>,
   add: (listener: Listener<A>) => unknown,
@@ -97,11 +100,17 @@ export function* eventsAttach<A>(
   const ctx = currentCtx();
   const owner = ctx.owner;
   if (owner === undefined) throw new Error("an event listener needs an owner: run it inside `main` or a scope");
-  yield add(listener);
-  const detach = (): unknown => {
-    listener[STATE].closed = true;
-    return new Under(ctx, () => remove(listener));
-  };
-  if (!owner.onClose(detach)) yield detach();
+  const fiber = currentFiber();
+  fiber.mask++;
+  try {
+    yield add(listener);
+    const detach = (): unknown => {
+      listener[STATE].closed = true;
+      return new Under(ctx, () => remove(listener));
+    };
+    if (!owner.onClose(detach)) yield detach();
+  } finally {
+    fiber.mask--;
+  }
   return undefined;
 }

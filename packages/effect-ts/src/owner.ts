@@ -16,7 +16,7 @@ export type { OwnerEvidence } from "./owner_evidence.ts";
 
 import { Failure, dropSignalsOnDie } from "./cause.ts";
 import { holdFirstTurn } from "./first_turn.ts";
-import { spawnedChild, traceChild, traceEvent, traceId, traceSites, tracing } from "./trace.ts";
+import { spawnedChild, traceChild, traceEvent, traceExit, traceId, traceSites, tracing } from "./trace.ts";
 
 /** The owner of the innermost scope; the entry runner's root owner outside one. */
 export const CurrentOwner = /*#__PURE__*/ Context.Reference<Owner | undefined>("@flick-lang/runtime/CurrentOwner", {
@@ -76,6 +76,9 @@ export class Owner {
   }
 }
 
+/** Why a closing owner refuses a child. */
+export const CLOSING = "the owner is closing: it admits no new children";
+
 /** Defects of supervisors under the root: the entry runner reports them and fails. */
 const reported: Array<Cause.Cause<unknown>> = [];
 export const reportedDefects = (): ReadonlyArray<Cause.Cause<unknown>> => reported;
@@ -105,16 +108,23 @@ export const closeOwn = <A, E>(owner: Owner, exit: Exit.Exit<A, E>): Effect.Effe
       }
     });
     owner.phase("C1");
-    yield* hooks;
-    owner.phase("C2");
-    if (tracing && owner.trace !== 0) {
-      for (const child of owner.children) {
-        // the children of callbacks have no watcher and are not traced
-        const f = spawnedChild(child);
-        if (f !== undefined) traceEvent({ e: "interrupt", o: owner.trace, f });
+    // one step looks at the hooks and asks the children: between two steps
+    // another fiber may run, and add a hook
+    const stop: Effect.Effect<void> = Effect.withFiber((closer) => {
+      if (ran.size !== owner.closing.size) return Effect.andThen(hooks, stop);
+      owner.phase("C2");
+      const children = [...owner.children];
+      if (tracing && owner.trace !== 0) {
+        for (const child of children) {
+          // the children of callbacks have no watcher and are not traced
+          const f = spawnedChild(child);
+          if (f !== undefined) traceEvent({ e: "interrupt", o: owner.trace, f });
+        }
       }
-    }
-    yield* Fiber.interruptAll([...owner.children]);
+      for (const child of children) child.interruptUnsafe(closer.id);
+      return Effect.asVoid(Fiber.awaitAll(children));
+    });
+    yield* stop;
     for (let next = first(owner.watchers); next !== undefined; next = first(owner.watchers)) {
       yield* Fiber.await(next);
     }
@@ -290,7 +300,7 @@ export const fiberSpawn = <A, E, R, R2>(
     const traced = tracing && owner.trace !== 0;
     if (!owner.open) {
       if (traced) traceEvent({ e: "refuse", o: owner.trace });
-      return yield* Effect.die(new Error("the owner is closing: it admits no new children"));
+      return yield* Effect.die(new Error(CLOSING));
     }
     const child = yield* Effect.forkDetach(inside(owner, withOwnerEvidence(owner, () => task)));
     holdFirstTurn(child);
@@ -387,12 +397,6 @@ export const acquireRelease = <A, E, R, R2>(
         ),
       )
     : Effect.acquireRelease(acquire, (resource) => release(resource));
-
-/** How a fiber ended, as the trace names it. */
-export const traceExit = (exit: Exit.Exit<unknown, unknown>): string => {
-  if (Exit.isSuccess(exit)) return "ok";
-  return Cause.hasFails(exit.cause) || Cause.hasDies(exit.cause) ? "fail" : "int";
-};
 
 const UNTRACED: Effect.Effect<Effect.Effect<void>> = /*#__PURE__*/ Effect.succeed(Effect.void);
 

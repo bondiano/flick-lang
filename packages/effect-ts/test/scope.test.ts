@@ -5,6 +5,8 @@ import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 
 import { type Owner, acquireRelease, bracket, fiberSpawn, foreignAsync, scope } from "../src/index.ts";
 import { causeOf, errorsOf } from "./support.ts";
+import * as FiberHandle from "../src/effect/FiberHandle.ts";
+import * as FiberMap from "../src/effect/FiberMap.ts";
 import { flickMake, flickRun } from "../src/effect/FiberSet.ts";
 import { inside } from "../src/owner.ts";
 
@@ -25,6 +27,52 @@ test("a group made by a closing hook runs until its own closing hook", async () 
     })));
   })));
   assert.deepEqual(log, ["acquire file", "started", "stopped", "release file"]);
+});
+
+test("a group made in a finalizer gives a stopped fiber and lets the finalizer go on", async () => {
+  const options = { onlyIfMissing: false, propagateInterruption: false, startImmediately: true };
+  const log: Array<string> = [];
+  const task = Effect.sync(() => log.push("ran"));
+  const groups = [
+    Effect.flatMap(flickMake<number, never>(), flickRun(options)(task)),
+    Effect.flatMap(FiberMap.flickMake<string, number, never>(), FiberMap.flickRun(options)("key")(task)),
+    Effect.flatMap(FiberHandle.flickMake<number, never>(), FiberHandle.flickRun(options)(task)),
+  ];
+  for (const group of groups) {
+    const late = Effect.gen(function* () {
+      const { fiber } = yield* group;
+      const exit = yield* Fiber.await(fiber);
+      log.push(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? "stopped" : "ended");
+    });
+    // oxlint-disable-next-line no-await-in-loop -- one close after another
+    await Effect.runPromise(scope((owner) => acquireRelease(Effect.void, () => inside(owner, late))));
+  }
+  assert.deepEqual(log, ["stopped", "stopped", "stopped"]);
+});
+
+test("a hook that another fiber adds as the last one ends runs before the children are stopped", async () => {
+  // Effect lets another fiber run after 2048 steps: each count puts that at another place of the close
+  for (let steps = 1900; steps < 2060; steps++) {
+    const log: Array<string> = [];
+    const body = (owner: Owner) =>
+      Effect.gen(function* () {
+        const close = { begun: false };
+        yield* fiberSpawn(owner, quiet, Effect.onInterrupt(Effect.never, () => Effect.sync(() => log.push("stopped"))));
+        yield* Effect.forkDetach(Effect.gen(function* () {
+          while (!close.begun) yield* Effect.yieldNow;
+          log.push("added");
+          yield* owner.onClose(() => Effect.sync(() => log.push("hook")));
+        }));
+        yield* owner.onClose(() => Effect.gen(function* () {
+          close.begun = true;
+          for (let step = 0; step < steps; step++) yield* Effect.sync(() => step);
+        }));
+        yield* Effect.yieldNow;
+      });
+    // oxlint-disable-next-line no-await-in-loop -- one close after another
+    await Effect.runPromise(scope(body));
+    if (log[0] === "added") assert.equal(log[1], "hook", `after ${steps} steps`);
+  }
 });
 
 const resource = (log: Array<string>, name: string) =>

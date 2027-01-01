@@ -374,7 +374,8 @@ fn child_step(o: &mut Owner, e: &Event) -> Step {
     }
 }
 
-/// A closing hook is added, or runs: in C1, or after C3 when it came later.
+/// A closing hook is added, or starts to run: in C1, or after C3 when it came
+/// later, and after those that were added before it.
 fn hook(o: &mut Owner, e: &Event) -> Step {
     if e.name == "hook" {
         if o.phase >= 6 {
@@ -385,7 +386,11 @@ fn hook(o: &mut Owner, e: &Event) -> Step {
         }
         return Ok(());
     }
+    let first = o.hooks.iter().find(|(_, ran)| !**ran).map(|(h, _)| *h);
     match o.hooks.get_mut(&e.hook) {
+        Some(false) if first < Some(e.hook) => {
+            fail("C1", format!("hook {} runs before an earlier one", e.hook))
+        }
         Some(ran) if !*ran && matches!(o.phase, 2 | 4) => {
             *ran = true;
             Ok(())
@@ -517,6 +522,16 @@ mod tests {
         assert_eq!(with(1, 4, &[hook]), Err(("C1", 7)), "and so does C4");
         assert_eq!(with(0, 2, &[ran, ran]), Err(("C1", 6)), "it runs once");
         assert_eq!(with(0, 1, &[ran]), Err(("C1", 4)), "and not before C1");
+        let (next, next_ran) = (
+            r#"{"e":"hook","o":1,"h":5}"#,
+            r#"{"e":"hooked","o":1,"h":5}"#,
+        );
+        assert_eq!(with(0, 2, &[next, ran, next_ran]), Ok(()));
+        assert_eq!(
+            with(0, 2, &[next, next_ran, ran]),
+            Err(("C1", 6)),
+            "in order"
+        );
         assert_eq!(
             with(1, 6, &[hook]),
             Err(("I2", 8)),

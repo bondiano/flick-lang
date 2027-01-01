@@ -231,10 +231,11 @@ func (o *Owner) onClose(fb *Fiber, hook func(fb *Fiber)) {
 	hook(fb)
 }
 
-// runHooks runs the hooks added so far, and those they add, uninterruptibly.
+// runHooks runs the hooks added so far, and those they add, uninterruptibly,
+// and gives `cause` with their failures.
 // It returns with `o.mu` held and no hook left, so what the caller does before
 // it unlocks comes before any other hook.
-func (o *Owner) runHooks(fb *Fiber) (cause *Cause) {
+func (o *Owner) runHooks(fb *Fiber, cause *Cause) *Cause {
 	for {
 		o.mu.Lock()
 		hooks := o.hooks
@@ -270,7 +271,7 @@ func (o *Owner) closeFinalizers(fb *Fiber, exit *Cause) (cause *Cause) {
 	o.tracePhase("C0")
 	o.mu.Unlock()
 	o.tracePhase("C1")
-	cause = Sequential(cause, o.runHooks(fb))
+	cause = o.runHooks(fb, cause)
 	children := make([]*child, 0, len(o.children))
 	for c := range o.children {
 		children = append(children, c)
@@ -294,7 +295,7 @@ func (o *Owner) closeFinalizers(fb *Fiber, exit *Cause) (cause *Cause) {
 	// settling foreign call may add a hook, and a hook may leave a call: repeat
 	// until neither (`docs/formal/runtime.md#a-hook-added-during-c4-does-not-run`)
 	for {
-		cause = Sequential(cause, o.runHooks(fb))
+		cause = o.runHooks(fb, cause)
 		if len(o.pending) == 0 {
 			break // still locked: a hook added from now on runs at once
 		}

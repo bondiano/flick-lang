@@ -552,13 +552,13 @@ T5 speaks about paths, but the runtimes show only output. So both runtimes write
 - an owner opened, and its phases C0–C6: `main`, `scope`, `provide`, `request` (a request of an HTTP or RPC server), `launch` (a launched layer), and on JS `atom` (a UI atom's task) and the runner's `task`, `facade`, `repl`;
 - a child: registration with its watcher, end with an outcome, the supervisor call, the end of the watcher, refusal in a closed owner, the C2 request;
 - a finalizer added by Flick (`acquire_release`, `Scope.add_finalizer`, `add_finalizer_exit`, `add_close`): onto the stack or at once (Fin-Now), and its run. Its event names the binding (`api`) and, when known, the site of the acquisition (`at`, `path:line`): the Flick line of the last call of compiled Flick code that passed owner evidence in the fiber, which the runtime notes on the fiber as the evidence passes, leaving the evidence and the fiber's context as they are (JS through the source map, Go through the `//line` directive the backend writes before the call; such a path may stay relative to the generated code). The standard library has neither, so an acquisition inside it takes the site of the app's call; an acquisition in a fiber no Flick call passed evidence in has no `at`;
-- a closing hook added before C5, and its start;
+- a closing hook added before C5, and its start (`hooked`; its end has no event, so the trace does not show that a hook has ended before the next step);
 - a foreign call the owner waits for, and its settling;
 - the build of a memoizable layer and its release, the end of `main`.
 
 A disabled trace costs one check per point.
 
-The monitor `flick-model/src/rt/monitor.rs` replays a trace and reports the first step λRT does not admit, with the preceding steps of the same owner. It checks I1–I3, R1–R4, that each closing hook runs once and that none is left at C2, C4 and C5, and R6 and I6 as far as they are visible without memo maps: each build is released at most once and is released by the end of `main`. The trace does not check I4: it does not record which fiber took a step. The cause-law properties (`cause_laws.fl`) check I5 and R5; R7 is not traced. A hook added from C5 on runs at once and is not traced either.
+The monitor `flick-model/src/rt/monitor.rs` replays a trace and reports the first step λRT does not admit, with the preceding steps of the same owner. It checks I1–I3, R1–R4, that each closing hook starts once, after those added before it, and that none is left at C2, C4 and C5, and R6 and I6 as far as they are visible without memo maps: each build is released at most once and is released by the end of `main`. The trace does not check I4: it does not record which fiber took a step. The cause-law properties (`cause_laws.fl`) check I5 and R5; R7 is not traced. A hook added from C5 on runs at once and is not traced either.
 
 The projection `flick-trace/src/project.rs` is what JS and Go must agree on. Owners are named by their place in the tree: each among its siblings by order of opening. For each: the kind, how far closing got, the outcomes of children, the finalizers with their binding and the file name and line of their site, and the order they ran in. The projection excludes fiber numbers, the global order of steps, foreign calls (Go puts a call into `P` only after it is interrupted, §1.3), closing hooks (each runtime's standard library adds its own) and C2 requests (only a child that has not yet finished receives one).
 
@@ -593,8 +593,8 @@ Each law below names the cases that exercise it, under `tests/run/runtime/` unle
 | R7 | `ref_linearizable`, `handoff` | both; only Go takes steps at once | output: by its consequences (each ticket once, each fiber's tickets in order, no half-done transfer seen, a cell unchanged by a dying `modify`). Not a check of the history itself |
 | R8 | `cause_laws`, `cause_lists`, `closing_causes`; `cause_test.go` for (Seq=Par) | both | output |
 | R1, R3 for the control kernel's timer and wait | `control_kernel` (a delay that is not positive, timers by delay, `never` ended by an interruption, the timer of an interrupted sleep stopped, an infinite delay losing a race) | both | output |
-| C0 | `closed_owner` | both | trace (`refuse`, the phase), output |
-| C1 | `closing_hooks`; a hook added during C1 or C3: `group_in_closing`, `close_in_order`; a group made in C5: `group_in_finalizer` | both | trace (`hook`, `hooked`, not projected), output |
+| C0 | `closed_owner`, `stdlib/late_listener` | both | trace (`refuse`, the phase), output |
+| C1 | `closing_hooks`, `stdlib/late_listener`; a hook added during C1 or C3: `group_in_closing`, `close_in_order`; a group made in C5: `group_in_finalizer` | both | trace (`hook`, `hooked`, not projected), output |
 | C1, a failing hook; a hook added during C4 | not checked by a case: the hooks a Flick program adds (group stops, listener detaches) do not fail, and only a foreign callback can add one in C4. Unit tests: `packages/effect-ts/test/scope.test.ts`, `owner_test.go` (a hook added during C4) | | not on a run of a program |
 | C2 | `closing_hooks`, `interrupt_in_finalizer` (closing asks every child before it waits for one), `closing_child_fails` | both | trace (`interrupt`, not projected), output |
 | C3 | `close_phases`, `closing_child_fails`, `supervisor_defect` | both | trace; the output of these cases can hold without the wait, so the monitor is what checks it |
@@ -985,7 +985,7 @@ Found by the model of `examples/closing-scope`.
 
 - Divergence: after the foreign calls had settled, the runtimes looked only for new hooks. Between the end of that wait and this look other code may run: on JS the callbacks of the same turn, on Go any goroutine. A call that entered `P(π)` there was not awaited, and C5 released what it used. Go had the same window before C2: a hook added after the hooks had run and before the children were asked ran only after C3.
 - It breaks the premise `P(π) = ∅` of `Step.fins`, and `H(π) = ∅` of `Step.kids` in Go. The Lean model and the reference evaluator take the look and the step as one and are right.
-- Resolution — JS and Go: one look finds both no hook and no call, and nothing comes between it and `finalizing`; Go holds `o.mu` from the last look at the hooks to the request of C2 and to `finalizing`. Fixed; tests: `runtime/test/rt-owner.test.ts`, `packages/effect-ts/test/scope.test.ts`, `owner_test.go` `TestACallThatStartsAsTheLastOneSettlesIsAwaited`, which fail without the fix.
+- Resolution — JS and Go: one look finds both no hook and no call, and nothing comes between it and `finalizing`; Go holds `o.mu` from the last look at the hooks to the request of C2 and to `finalizing`. Effect had the window before C2 too, where its scheduler lets another fiber run between two steps: the last look and the request are one step now. Fixed; tests: `runtime/test/rt-owner.test.ts`, `packages/effect-ts/test/scope.test.ts`, `owner_test.go` `TestACallThatStartsAsTheLastOneSettlesIsAwaited`, which fail without the fix.
 
 ### The provide-liveness premise is stronger than typing gives
 
@@ -1010,7 +1010,23 @@ Found by the Lean development of the core (`formal/Formal/`).
 
 - Divergence: on `runtime/src/rt/` a `FiberSet` made while the finalizers run added its hook to the list that C1–C4 had gone through already. A task given to the group started, and nobody stopped it: it outlived its owner. Go, the VM and Effect close such a group at once, so the task does not run.
 - Breaks R2 and R3 for the children of the group.
-- Resolution — JS: `Owner.onClose` tells that C5 has begun, and who adds the hook then runs it at once, as (Fin-Now) does for a finalizer: fiber groups, event listeners and the HTTP server of Node. Fixed. Case: `tests/run/runtime/group_in_finalizer.fl`.
+- Resolution — JS: `Owner.onClose` tells that C5 has begun, and who adds the hook then runs it at once, as (Fin-Now) does for a finalizer: a fiber group, and the removal of an attached listener. `Events.listen` and the HTTP server of Node start a child, so a closing owner refuses them like any other (C0). Fixed. Cases: `tests/run/runtime/group_in_finalizer.fl`, `tests/run/stdlib/late_listener.fl`.
+
+### A listener attached as its fiber is interrupted is not removed
+
+- Divergence: `Events.attach` ran `add` and only then registered `remove` with the owner. An interruption of the fiber during `add`, or between the two on JS, left what `add` had done without its removal.
+- Resolution — every runtime: `add` and the registration are uninterruptible, as `acquire` is in `acquire_release`. Fixed. Case: `tests/run/stdlib/late_listener.fl`.
+
+### VM: an interruption during an acquisition loses the release
+
+- Divergence: (Acquire) registers `rel` under the mask of the acquisition. The VM took the mask off first, so an interruption that came during the acquisition was delivered before the registration: the resource of `acquire_release` and of `bracket` was never released, and nothing was left of it to release later.
+- Breaks R1 for every resource whose acquisition can wait.
+- Resolution — VM, both tiers: the release is registered, then the interruption is delivered. Fixed; test: `vm/flick-vm/tests/engine_effects.rs` `a_resource_acquired_as_its_fiber_is_interrupted_is_released`.
+
+### Effect: a `FiberMap` or `FiberHandle` in a finalizer interrupts who runs a task in it
+
+- Divergence: `run` on a collection that is closed already interrupted the calling fiber, and with it the rest of the finalizer. A `FiberSet` gives a fiber that is interrupted, and Go and the VM do so for all three.
+- Resolution — Effect: the closed collection is looked at first and gives an interrupted fiber. Fixed; test: `packages/effect-ts/test/scope.test.ts`.
 
 ### The runtime of `effect = "rt"`
 

@@ -307,6 +307,7 @@ stdlib/effect/effect_errors
 stdlib/effect/effect_errors_more
 stdlib/effect/exit_cause
 stdlib/effect/fibers
+stdlib/effect/late_groups
 stdlib/effect/filesystem
 stdlib/effect/filesystem_node
 stdlib/effect/function
@@ -398,6 +399,7 @@ stdlib/http/types
 stdlib/http/values
 stdlib/http/websocket
 stdlib/http/websocket_errors
+stdlib/late_listener
 stdlib/lists
 stdlib/markdown
 stdlib/mutable_array

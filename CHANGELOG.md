@@ -249,8 +249,12 @@ entries there.
   for `fun cell -> read cell`.
 - A `scope` waits for a foreign call that starts while the last one settles. It
   ran the finalizers under such a call, on JS and Go.
-- On JS a `FiberSet` or an event listener made in a finalizer is closed at once,
-  as on the other targets. Its children ran on, and nobody stopped them.
+- On JS a `FiberSet`, `FiberMap` or `FiberHandle` made in a finalizer is closed
+  at once, as on the other targets: a task given to it does not run. It ran on,
+  and nobody stopped it. `Events.listen` in a finalizer fails on JS with Effect
+  too, as the closing scope admits no handler.
+- `Events.attach` is not interrupted between `add` and `remove`: an interrupted
+  fiber could leave its listener registered for good.
 - The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
   added (`hook`) and that starts (`hooked`).
 - `flick prove` refuses a `require` or `ensure` that calls a class method with

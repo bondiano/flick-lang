@@ -217,6 +217,7 @@ runtime/error_map
 stdlib/effect/deferred
 stdlib/effect/ref
 stdlib/effect/fibers
+stdlib/effect/late_groups
 stdlib/effect/layer
 stdlib/effect/layer_finalizer_services
 stdlib/effect/layer_map
@@ -269,6 +270,7 @@ stdlib/http/api_bodies
 stdlib/http/auth
 stdlib/http/derive
 stdlib/http/inject
+stdlib/late_listener
 stdlib/markdown
 stdlib/mutable_array
 stdlib/buffer_conversions

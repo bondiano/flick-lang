@@ -40,8 +40,8 @@ fn a_close_ends_as_long_as_every_promise_is_kept() {
     let found: Vec<String> = (file["records"].as_array().expect("records").iter())
         .map(|one| {
             let (evidence, asked) = (&one["evidence"], &one["claim"]["property"]);
-            let [spec, name, kind] =
-                [&asked["spec"], &asked["name"], &evidence["kind"]].map(|v| v.as_str().expect("a word"));
+            let [spec, name, kind] = [&asked["spec"], &asked["name"], &evidence["kind"]]
+                .map(|v| v.as_str().expect("a word"));
             let steps = evidence["steps"].as_array().map_or(0, Vec::len);
             let again = &evidence["again"];
             let again = again
