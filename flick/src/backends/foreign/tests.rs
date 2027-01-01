@@ -63,9 +63,9 @@ fn a_failed_package_files_call_is_not_kept() {
     fs::remove_file(path).expect("cleanup");
 }
 
-/// A file that cannot be read is no missing one: the project is told, and the
-/// next analysis of the same process reads the file again, whose length and
-/// time are what they were.
+/// A file that cannot be read is no missing one: the project is told, also by
+/// a process that read the file before, and the next analysis reads it again.
+/// Its length and time stay what they were.
 #[cfg(unix)]
 #[test]
 fn a_package_file_that_cannot_be_read_is_not_a_missing_one() {
@@ -84,7 +84,8 @@ fn a_package_file_that_cannot_be_read_is_not_a_missing_one() {
         "node_modules/left/package.json",
         "node_modules",
     ];
-    for (case, path) in unread.into_iter().enumerate() {
+    let cases = (unread.into_iter()).flat_map(|path| [(path, false), (path, true)]);
+    for (case, (path, read_before)) in cases.enumerate() {
         // what an earlier analysis of a project read is kept
         let root = at.join(case.to_string());
         let left = root.join("node_modules/left");
@@ -100,24 +101,30 @@ fn a_package_file_that_cannot_be_read_is_not_a_missing_one() {
             config_file,
             workspace: None,
         };
+        let shown = format!("{} {read_before}", path.display());
+        let readable = || {
+            let read = foreign(&project);
+            assert_eq!(read.name.as_deref(), Some("demo"), "{shown}");
+            assert_eq!(said(&read), Vec::<String>::new(), "{shown}");
+            let installed: Vec<_> = (read.packages.iter().map(|p| &p.version)).collect();
+            assert_eq!(installed, [&Some("1.0.0".to_owned())], "{shown}");
+        };
+        if read_before {
+            readable();
+        }
         let usual = fs::metadata(&path).expect("made").permissions();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("mode");
         // the super-user reads everything
         let refused = fs::File::open(&path).is_err();
-        let first = said(&foreign(&project));
+        let unread = said(&foreign(&project));
         fs::set_permissions(&path, usual).expect("mode");
-        let shown = path.display();
         if refused {
             assert!(
-                matches!(&first[..], [one] if one.contains("cannot read")),
-                "{shown}: {first:?}"
+                matches!(&unread[..], [one] if one.contains("cannot read")),
+                "{shown}: {unread:?}"
             );
         }
-        let read = foreign(&project);
-        assert_eq!(read.name.as_deref(), Some("demo"), "{shown}");
-        assert_eq!(said(&read), Vec::<String>::new(), "{shown}");
-        let installed: Vec<_> = (read.packages.iter().map(|p| &p.version)).collect();
-        assert_eq!(installed, [&Some("1.0.0".to_owned())], "{shown}");
+        readable();
     }
     fs::remove_dir_all(at).expect("cleanup");
 }

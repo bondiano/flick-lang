@@ -6,7 +6,7 @@
 //! changed on disk.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
+use std::fs::{self, Permissions};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -15,7 +15,8 @@ use flick_core::project::Foreign;
 
 use super::packages;
 
-type FileStamp = Option<(bool, u64, Option<SystemTime>)>;
+/// What `stat` says of a file, with who may read it.
+type FileStamp = Option<(bool, u64, Option<SystemTime>, Permissions)>;
 
 struct CachedForeign {
     stamps: Vec<(PathBuf, FileStamp)>,
@@ -49,7 +50,12 @@ pub(super) fn put_patterns(sha256: &str, patterns: &[String]) {
 
 fn stamp_path(path: &Path) -> FileStamp {
     let meta = fs::metadata(path).ok()?;
-    Some((meta.is_dir(), meta.len(), meta.modified().ok()))
+    Some((
+        meta.is_dir(),
+        meta.len(),
+        meta.modified().ok(),
+        meta.permissions(),
+    ))
 }
 
 /// Returns a cached [`Foreign`] report for `(canonical_root, backend_sha256)`

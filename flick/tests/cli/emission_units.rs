@@ -261,12 +261,13 @@ fn an_edit_is_one_unit_for_one_backend_and_the_program_for_another() {
 }
 
 #[test]
-fn a_unit_that_fails_leaves_the_build_before_it() {
+fn a_generation_that_fails_leaves_the_build_before_it() {
     let root = app("emission-units-failing");
     let (before, _) = build(&root, "cache");
     let base = root.join("app/src/App/Base.fl");
     fs::write(&base, BASE.replace("n * 2.0", "n * 3.0")).expect("write");
-    // the other units are kept, so only the edited one has work to run out of
+    // a call for the edited unit runs out and is refused, and then the
+    // generation of the whole program runs out too
     let out = run(&root, "cache", &["--backend-fuel", "1"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");

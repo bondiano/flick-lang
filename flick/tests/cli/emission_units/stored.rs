@@ -84,19 +84,8 @@ let main () =
 
 const PRINTED: &str = "yes, no, .\nint 6, ., int 12, ., .\n";
 
-/// The same object of another version of its format: `[domain, schema,
-/// payload]`, where the domain is a text of less than 24 bytes.
-fn of_another_format(path: &Path) {
-    let mut bytes = fs::read(path).expect("an object");
-    let domain = bytes[1].checked_sub(0x60).filter(|length| *length < 24);
-    let schema = 2 + usize::from(domain.expect("a short text"));
-    assert_eq!((bytes[0], bytes[schema]), (0x83, 1), "{}", path.display());
-    bytes[schema] += 1;
-    fs::write(path, bytes).expect("write");
-}
-
 /// Builds the program from its sources, from the store, and from a store
-/// that lost its objects or has them in another format.
+/// that lost its objects or refuses them, as it does one of another format.
 fn from_the_store(target: &str, ran: impl Fn(&Path) -> Command) {
     let root = project(
         &format!("emission-units-stored-{target}"),
@@ -137,9 +126,9 @@ fn from_the_store(target: &str, ran: impl Fn(&Path) -> Command) {
     same("no object", 0);
     same("the objects saved again", 4);
     for object in objects() {
-        of_another_format(&object);
+        fs::write(object, "{").expect("write");
     }
-    same("another format", 0);
+    same("refused objects", 0);
 }
 
 #[test]
