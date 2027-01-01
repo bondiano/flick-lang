@@ -9,7 +9,7 @@ use flick_ir::{
     Stmt, TypeRef, is_name,
 };
 
-use super::super::{Built, LIGHTS, build};
+use super::super::{Built, LIGHTS, build_all};
 use super::{Terms, rules};
 use crate::ir::builtins::builtin_modules;
 use crate::ir::region::certified::{Certified, Change, Claim, Denied, Offered, digest};
@@ -58,9 +58,28 @@ let inner light =
   let seen = next light
   let kept = back seen
   next kept
+
+said : Bool -> Bool
+let said go = if go then true else false
 ";
 
-static BUILT: LazyLock<Built> = LazyLock::new(|| build(&format!("{LIGHTS}{PLACES}")));
+const CLOCKS: &str = "
+module Clocks exposing (shown)
+
+kept : Bool -> Bool
+let kept go = go
+
+shown : Bool -> Bool
+let shown go = kept go
+";
+
+static BUILT: LazyLock<Built> = LazyLock::new(|| {
+    let lights = format!("{LIGHTS}{PLACES}").replacen("import Int", "import Clocks\nimport Int", 1);
+    build_all(
+        &[("src/Clocks.fl", CLOCKS), ("src/Lights.fl", &lights)],
+        &[],
+    )
+});
 
 /// What the host says to `after` at a place of `Lights`.
 fn offered(
@@ -499,6 +518,34 @@ fn a_branch_of_zero_says_nothing_of_the_sign() {
     );
 }
 
+/// The release build of a module writes no other names for its importers.
+#[test]
+fn a_value_that_its_module_keeps_to_itself_is_not_named() {
+    let call = |name: &str| {
+        let mut call = part("said", &[0]);
+        let global = ExprKind::Global {
+            module: "Clocks".into(),
+            name: name.into(),
+            type_args: Vec::new(),
+        };
+        let clocks = BUILT.program.modules.iter().find(|ir| ir.name == "Clocks");
+        let ty = (clocks.expect("the module").items.iter()).find_map(|item| match &item.kind {
+            ItemKind::Value { name, body, .. } if name == "shown" => body.ty.clone(),
+            _ => None,
+        });
+        let arg = Expr::with_ty(ExprKind::Local("go".into()), call.span, call.ty.clone());
+        call.kind = ExprKind::App {
+            func: Box::new(Expr::with_ty(global, call.span, ty)),
+            arg: Box::new(arg),
+            stage: Stage::Pure,
+            arg_first: false,
+        };
+        offered(("said", &[0]), call, Offered::EveryCase)
+    };
+    assert_eq!(call("shown").map(|claims| claims.len()), Ok(1));
+    assert_eq!(refused(call("kept")), "`Clocks` does not export `kept`");
+}
+
 /// Else a plugin could not move what the compiler wrote.
 #[test]
 fn the_expressions_of_the_library_are_as_a_new_part_has_to_be() {
@@ -510,7 +557,7 @@ fn the_expressions_of_the_library_are_as_a_new_part_has_to_be() {
     for ir in modules {
         let mut check = |body: &Expr| {
             body.walk_preorder(&mut |e| {
-                let why = source.expression(e).err();
+                let why = source.expression(&ir.name, e).err();
                 // the compiler leaves a type out of code that it makes up itself
                 let why = why.filter(|why| !why.ends_with("has no type"));
                 assert_eq!(why, None, "{}", ir.name);

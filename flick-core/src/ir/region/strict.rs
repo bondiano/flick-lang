@@ -31,14 +31,15 @@ impl Source<'_> {
         let mut found = Ok(());
         part.walk_preorder(&mut |e| {
             if found.is_ok() {
-                found = self.expression(e);
+                found = self.expression(taken.module, e);
             }
         });
         (found.and_then(|()| names(new, (old, whole), part))).map_err(Stale::Form)
     }
 
-    /// Whether `e` says what it is, as its parts do for themselves.
-    pub(super) fn expression(&self, e: &Expr) -> Result<(), String> {
+    /// Whether `e` of the module `own` says what it is, as its parts do for
+    /// themselves.
+    pub(super) fn expression(&self, own: &str, e: &Expr) -> Result<(), String> {
         // the type of these two is the one of the literal and of the binder
         if e.ty.is_none() && !matches!(e.kind, ExprKind::Lit(_) | ExprKind::Local(_)) {
             return Err("an expression has no type".into());
@@ -46,6 +47,7 @@ impl Source<'_> {
         match &e.kind {
             ExprKind::Lit(literal) => number(literal),
             ExprKind::Con(constructor) => self.declared(constructor),
+            ExprKind::Global { module, name, .. } if module != own => self.shown(own, module, name),
             ExprKind::Tuple(items) => tuple(items.len()),
             ExprKind::Lambda { params, .. } if params.is_empty() => {
                 Err("a function takes no argument".into())
@@ -67,6 +69,28 @@ impl Source<'_> {
             } => self.binders(pat, None, binder_types),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the module `own` may name `name` of `module`: it is exported, or
+    /// the compiler named it in `own` before, as it does with a helper of
+    /// derived code. A release build writes no export for the rest.
+    fn shown(&self, own: &str, module: &str, name: &str) -> Result<(), String> {
+        let modules = self.modules.iter();
+        let mut exported =
+            (modules.clone().filter(|ir| ir.name == module)).flat_map(|ir| &ir.exports.values);
+        if exported.any(|value| value.name == name) {
+            return Ok(());
+        }
+        let mut named = false;
+        for item in (modules.filter(|ir| ir.name == own)).flat_map(|ir| &ir.items) {
+            item.each_body(&mut |body| {
+                body.walk_preorder(&mut |e| {
+                    named |= matches!(&e.kind, ExprKind::Global { module: m, name: n, .. }
+                        if m == module && n == name);
+                });
+            });
+        }
+        (named.then_some(())).ok_or_else(|| format!("`{module}` does not export `{name}`"))
     }
 
     fn arms(&self, arms: &[Arm]) -> Result<(), String> {
