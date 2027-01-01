@@ -1,6 +1,6 @@
 /// A running program that the reader follows: where it answers, its machines,
 /// and which of them the simulator goes through.
-module Running exposing (follower, now)
+module Running exposing (entry, follower, now)
 
 import Act exposing (Handle)
 import Bits exposing (box, given, toggle)
@@ -23,8 +23,8 @@ let act label click =
 
 type alias Entry = { id : String; label : String; value : String; of : InputType }
 
-entry : Handle -> Entry -> (String -> Follow -> Follow) -> Ui
-let entry handle { id; label; value; of } change =
+entry : Entry -> (String -> Action) -> Ui
+let entry { id; label; value; of } change =
   box "fc-field" [
     Ui.tag "label" [("for", id)] [Ui.text label],
     Ui.with_host
@@ -32,7 +32,7 @@ let entry handle { id; label; value; of } change =
       (Ui.input {
         value
         placeholder = ""
-        on_input = fun one -> Act.set_follow handle (change one.value)
+        on_input = (change _.value)
       }),
   ]
 
@@ -155,8 +155,8 @@ let follower handle m =
         }
         let key = { id = "fc-w-key"; label = tr ru "Key" "Ключ"; value = f.key; of = PasswordInput }
         [
-          entry handle address Follow.at,
-          entry handle key Follow.reach,
+          entry address (fun text -> Act.set_follow handle (Follow.at text)),
+          entry key (fun text -> Act.set_follow handle (Follow.reach text)),
           box "fc-moves" [
             act (tr ru "Follow" "Следить") (Act.follow handle true),
             act (tr ru "Close" "Закрыть") (Act.set_follow handle (Follow.shown false)),

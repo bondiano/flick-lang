@@ -397,11 +397,18 @@ fn run_in(
         failed,
         checked.exported,
         &loader.modules,
+        loader.own_package.as_deref(),
     );
     let fresh = loader.finish_packages(
         &mut compiled,
         !check_only || environment_preflight && !checked.clear,
         saved.is_some() && !failed,
+    );
+    debug_assert!(
+        (compiled.iter()).all(|c| {
+            c.ir.package() == (c.package.as_deref()).or(loader.own_package.as_deref())
+        }),
+        "a module has another package than its IR"
     );
     finish_exports(&mut compiled, &loader.privates);
     let mut diagnostics = loader.reported();

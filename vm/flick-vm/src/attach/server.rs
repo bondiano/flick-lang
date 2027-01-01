@@ -6,7 +6,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -20,9 +20,9 @@ use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path};
 #[cfg(unix)]
 use super::auth::{allocate_auto_unix_path, bind_owner_only_unix};
 use super::config::{AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink};
-use super::server_conn::spawn_tcp_accept_loop;
 #[cfg(unix)]
 use super::server_conn::spawn_unix_accept_loop;
+use super::server_conn::{Connections, ProcessInterrupt, asked_to_end, spawn_tcp_accept_loop};
 
 /// Concrete bound endpoint of a running [`AttachServer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,14 +67,26 @@ impl BoundAttachEndpoint {
 
 pub(super) type SharedFrameWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
+/// The work a connection queues when its client has left. No client can ask
+/// for it: the connection lets only the methods of the protocol through.
+pub(super) const CLIENT_LEFT: &str = "$clientLeft";
+
 pub(super) struct QueuedAttachWork {
     pub(super) id: Value,
     pub(super) method: String,
     pub(super) params: Value,
     pub(super) writer: SharedFrameWriter,
+    /// The client takes no replies any more.
+    pub(super) gone: Arc<AtomicBool>,
 }
 
 impl QueuedAttachWork {
+    /// Whether it is worth its time: a client that is gone may have left a
+    /// long queue.
+    fn wanted(&self) -> bool {
+        self.method == CLIENT_LEFT || !self.gone.load(Ordering::Acquire)
+    }
+
     pub(super) fn reply_ok(&self, result: &Value) {
         let msg = json!({
             "jsonrpc": "2.0",
@@ -107,6 +119,8 @@ pub struct AttachServer {
     config: AttachConfig,
     work_rx: Receiver<QueuedAttachWork>,
     eval_interrupt: Arc<AtomicBool>,
+    process_interrupt: ProcessInterrupt,
+    control: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     listener_thread: Option<JoinHandle<()>>,
     _cleanup: CleanupGuard,
@@ -131,7 +145,17 @@ impl AttachServer {
         crate::ensure_host_installed();
         let (work_tx, work_rx) = mpsc::channel();
         let eval_interrupt = Arc::new(AtomicBool::new(false));
+        let process_interrupt = ProcessInterrupt::default();
         let shutdown = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(AtomicBool::new(config.control));
+        let connections = Connections {
+            work_tx,
+            eval_interrupt: Arc::clone(&eval_interrupt),
+            process_interrupt: Arc::clone(&process_interrupt),
+            shutdown: Arc::clone(&shutdown),
+            diagnostics: Arc::clone(&config.diagnostics),
+            active: Arc::default(),
+        };
 
         match &config.address {
             #[cfg(unix)]
@@ -152,16 +176,15 @@ impl AttachServer {
                     listener,
                     #[cfg(any(target_os = "linux", target_os = "android"))]
                     config.allowed_uid.unwrap_or_else(current_euid),
-                    work_tx,
-                    Arc::clone(&eval_interrupt),
-                    Arc::clone(&shutdown),
-                    Arc::clone(&config.diagnostics),
+                    connections,
                 )?;
                 Ok(Self {
                     endpoint,
                     config,
                     work_rx,
                     eval_interrupt,
+                    process_interrupt,
+                    control,
                     shutdown,
                     listener_thread: Some(handle),
                     _cleanup: cleanup,
@@ -198,19 +221,14 @@ impl AttachServer {
                     addr: local_addr,
                     token_file: token_path,
                 };
-                let handle = spawn_tcp_accept_loop(
-                    listener,
-                    token,
-                    work_tx,
-                    Arc::clone(&eval_interrupt),
-                    Arc::clone(&shutdown),
-                    Arc::clone(&config.diagnostics),
-                )?;
+                let handle = spawn_tcp_accept_loop(listener, token, connections)?;
                 Ok(Self {
                     endpoint,
                     config,
                     work_rx,
                     eval_interrupt,
+                    process_interrupt,
+                    control,
                     shutdown,
                     listener_thread: Some(handle),
                     _cleanup: cleanup,
@@ -231,6 +249,26 @@ impl AttachServer {
         &self.config
     }
 
+    /// Whether a client may control `main`. Any thread of the host may change
+    /// it: `false` also ends the control a client has, and `main` runs on.
+    #[must_use]
+    pub fn control_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.control)
+    }
+
+    pub(super) fn control_allowed(&self) -> bool {
+        self.control.load(Ordering::Acquire)
+    }
+
+    /// The process that runs `main` tells with `flag` that it is asked to end.
+    pub(super) fn heed_process_interrupt(&self, flag: Option<Arc<AtomicBool>>) {
+        *(self.process_interrupt.lock()).unwrap_or_else(PoisonError::into_inner) = flag;
+    }
+
+    pub(super) fn asked_to_end(&self) -> bool {
+        asked_to_end(&self.process_interrupt)
+    }
+
     pub(super) fn eval_interrupt(&self) -> &Arc<AtomicBool> {
         &self.eval_interrupt
     }
@@ -240,11 +278,12 @@ impl AttachServer {
     }
 
     pub(super) fn try_recv_work(&self) -> Option<QueuedAttachWork> {
-        self.work_rx.try_recv().ok()
+        self.work_rx.try_iter().find(QueuedAttachWork::wanted)
     }
 
     pub(super) fn recv_work_timeout(&self, timeout: Duration) -> Option<QueuedAttachWork> {
-        self.work_rx.recv_timeout(timeout).ok()
+        let work = self.work_rx.recv_timeout(timeout).ok();
+        work.filter(QueuedAttachWork::wanted)
     }
 }
 

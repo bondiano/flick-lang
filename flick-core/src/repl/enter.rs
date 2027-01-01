@@ -7,7 +7,7 @@ use super::check::PhraseOwn;
 use super::errors::collect_def_spans;
 use super::let_bang::has_top_let_bang;
 use super::phrase_log::classify_declaration_kind;
-use super::render::{Space, is_expression_phrase};
+use super::render::Space;
 use super::{Accepted, Session, SessionPhraseKind};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::source::FileId;
@@ -102,7 +102,7 @@ impl Session {
         if has_top_let_bang(&parsed.tree) {
             return self.enter_parsed_let_bang(module, &path, file, input, &parsed);
         }
-        let expression = is_expression_phrase(&parsed, input, file);
+        let expression = self.scope.is_expression_phrase(&parsed, input, file);
         let signed_decl =
             !expression && parsed.tree.nodes().any(|n| n.kind == SyntaxKind::Signature);
         if !signed_decl
