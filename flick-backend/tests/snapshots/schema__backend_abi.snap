@@ -316,11 +316,15 @@ interface types {
   record javascript-file {
     module: string,
     output: string,
-    source-paths: u32,
+  }
+
+  variant javascript-source {
+    from-output(string),
+    named(string),
   }
 
   record javascript-source-paths {
-    tables: list<list<string>>,
+    paths: list<javascript-source>,
   }
 
   record javascript-projection {

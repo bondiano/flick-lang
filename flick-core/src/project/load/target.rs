@@ -125,10 +125,11 @@ pub(super) fn validate_official_exports(
     let own: Vec<&IrModule> = compilation
         .modules
         .iter()
-        .filter(|m| m.package.is_none() && compilation.module_available(&m.name))
+        .filter(|m| m.package.is_none() && !m.ir.exports().host.is_empty())
+        .filter(|m| compilation.module_available(&m.name))
         .map(|m| &*m.ir)
         .collect();
-    if own.iter().all(|m| m.exports.host.is_empty()) {
+    if own.is_empty() {
         return;
     }
     match backend_id {

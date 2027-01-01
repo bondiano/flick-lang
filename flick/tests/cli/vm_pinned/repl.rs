@@ -211,7 +211,7 @@ fn a_pin_that_cannot_load_stops_the_replay_before_any_step() {
     let store = ContentStore::new(DirectoryHost::new(&store_dir));
     let hit = (store.resolve_action(image_key("code", group))).expect("a recorded image");
     let image = hit.outputs["image.fvm"].payload().expect("a payload");
-    let image = VmImage::decode(&image).expect("an image");
+    let image = VmImage::decode(image).expect("an image");
     let outputs = [
         (
             "image.fvm".to_owned(),
@@ -264,7 +264,7 @@ fn two_hosts_on_one_pin_keep_their_own_heap_and_lazy_values() {
     let store = ContentStore::new(DirectoryHost::new(&store_dir));
     let hit = (store.resolve_action(image_key("code", group))).expect("a recorded image");
     let image = hit.outputs["image.fvm"].payload().expect("a payload");
-    let image = VmImage::decode(&image).expect("an image");
+    let image = VmImage::decode(image).expect("an image");
     let names = ["basket", "total", "quote"].map(|name| Name::new("App.Cart", name));
     let load = || {
         let mut host = ReplHost::new();

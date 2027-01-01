@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use super::super::checking::omitting;
 use super::super::{Compiled, Mode, ModuleCache, analyze, run};
@@ -421,7 +420,7 @@ fn a_reused_parent_keeps_what_its_first_run_moved() {
     let mut cache = ModuleCache::default();
     let first = built(Some(&mut cache), 0);
     let again = built(Some(&mut cache), 0);
-    let reused = |name: &str| Arc::ptr_eq(&first[name].declarations, &again[name].declarations);
+    let reused = |name: &str| first[name].declarations.ptr_eq(&again[name].declarations);
     assert!(reused("App.Parent"), "the second run reuses the parent");
     assert_eq!(broken(&again["App.Parent"]), []);
     used(&again);

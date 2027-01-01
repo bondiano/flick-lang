@@ -296,7 +296,7 @@ fn an_image_that_breaks_the_pinned_contract_or_vm_is_refused_and_instances_stay_
         .resolve_action(image_key("code", group))
         .expect("a recorded image");
     let image =
-        VmImage::decode(&hit.outputs["image.fvm"].payload().expect("a payload")).expect("an image");
+        VmImage::decode(hit.outputs["image.fvm"].payload().expect("a payload")).expect("an image");
     let program = hit.outputs["program"].clone();
     let record = |image: &VmImage| {
         let outputs = [
@@ -369,7 +369,7 @@ fn an_image_that_breaks_the_pinned_contract_or_vm_is_refused_and_instances_stay_
         .resolve_action(image_key("program", root))
         .expect("an image");
     let payload = other_hit.outputs["image.fvm"].payload().expect("a payload");
-    record(&VmImage::decode(&payload).expect("an image"));
+    record(&VmImage::decode(payload).expect("an image"));
     refused(
         call(&dir, &store_dir, answer, &["1"]),
         "the VM image's contract of `Main.answer` differs from the one its program pins",

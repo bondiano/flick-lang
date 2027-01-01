@@ -16,9 +16,7 @@ pub struct ModuleChecker<'p> {
 
 impl<'p> ModuleChecker<'p> {
     pub fn new(program: &'p ProgramView<'p>, external: &dyn Fn(&str) -> bool) -> Self {
-        let modules: BTreeSet<_> = (program.modules.iter())
-            .map(|m| m.module.name.as_str())
-            .collect();
+        let modules: BTreeSet<_> = (program.modules.iter()).map(|m| m.module.name()).collect();
         let mut types = TypeIndex::build_view(program);
         // a host that keeps its built-in modules outside the program names them
         // external, and a module of the program's own by that name shadows it
@@ -39,7 +37,7 @@ impl<'p> ModuleChecker<'p> {
         files: &BTreeSet<FileId>,
     ) -> Vec<String> {
         let view = &self.program.modules[at];
-        let module = view.module;
+        let module = view.module.read();
         let mut v = Validator {
             modules: &self.modules,
             external,

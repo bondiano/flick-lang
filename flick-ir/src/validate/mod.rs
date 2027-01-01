@@ -53,7 +53,7 @@ pub fn validate_view(
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
     for (at, view) in program.modules.iter().enumerate() {
-        let name = view.module.name.as_str();
+        let name = view.module.name();
         if !seen.insert(name) {
             problems.push(format!("module `{name}` is there twice"));
         }

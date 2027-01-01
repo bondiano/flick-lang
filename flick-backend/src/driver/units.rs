@@ -236,7 +236,8 @@ impl Units<'_> {
                 || {
                     let inputs = self.split.inputs(unit).map_err(protocol)?;
                     check(unit, &inputs).map_err(protocol)?;
-                    self.call(|backend| backend.summarize(&unit.request, &mut inputs.clone()))
+                    let request = unit.call(self.program);
+                    self.call(|backend| backend.summarize(request, &mut inputs.clone()))
                         .map(|outline| Outline::new(&outline))
                 },
             )
@@ -351,9 +352,9 @@ impl Units<'_> {
         let Answered { value, ran } = self.answer(&unit.name, &key, holds, || {
             let reader = Reader::new(offers);
             let inputs = (self.split.inputs(unit).map_err(protocol)?).offering(reader.clone());
-            let emit = |backend: &dyn BackendUnits| {
-                backend.emit(&unit.request, facts, &mut inputs.clone())
-            };
+            let request = unit.call(self.program);
+            let emit =
+                |backend: &dyn BackendUnits| backend.emit(request, facts, &mut inputs.clone());
             let unit = self.call(emit)?;
             let reads = reader.reads();
             Ok(Traced { reads, unit })

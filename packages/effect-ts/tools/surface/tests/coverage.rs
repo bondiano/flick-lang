@@ -10,7 +10,6 @@ use std::io;
 #[cfg(feature = "ide")]
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 #[cfg(feature = "ide")]
 use std::sync::OnceLock;
 #[cfg(feature = "ide")]
@@ -134,7 +133,7 @@ fn official_interfaces() -> &'static [Interface] {
             let (_, compilation) = project::compile(&Fs, &mut sources, None, &roots);
             for compiled in compilation.modules {
                 if !all.iter().any(|i| i.module == compiled.name) {
-                    all.push(Arc::unwrap_or_clone(compiled.interface));
+                    all.push(compiled.interface.into_owned());
                 }
             }
         }

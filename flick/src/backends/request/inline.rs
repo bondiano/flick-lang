@@ -7,7 +7,10 @@ use flick_ir::ProgramView;
 pub(crate) fn collect_inline_foreign(program: &ProgramView<'_>) -> Vec<InlineForeign> {
     let mut out = Vec::new();
     for view in &program.modules {
-        let module = view.module;
+        if !view.module.has_foreign() {
+            continue;
+        }
+        let module = view.module.read();
         for preamble in &module.preambles {
             let mapped = view.files.map_span(preamble.span);
             out.push(InlineForeign {
