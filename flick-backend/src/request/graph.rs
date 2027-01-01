@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::ProgramView;
 
-use crate::validate::{Limits, path};
+use crate::validate::Limits;
+use crate::validate::path::Paths;
 use crate::{BuildRequest, InputKind, ModuleInput, ModuleRole};
 
 pub(super) fn modules<'r>(
@@ -14,12 +15,12 @@ pub(super) fn modules<'r>(
     limits: Limits,
 ) -> Result<BTreeMap<&'r str, &'r ModuleInput>, String> {
     let mut modules = BTreeMap::new();
-    let mut paths = BTreeSet::new();
+    let mut paths = Paths::default();
     for module in &request.modules {
         if modules.insert(module.name.as_str(), module).is_some() {
             return Err("duplicate module metadata".into());
         }
-        path::insert(&module.output, &mut paths, limits)?;
+        paths.insert(&module.output, limits)?;
         if let Some(interface) = &module.interface
             && manifest.get(interface.as_str()) != Some(&InputKind::Interface)
         {

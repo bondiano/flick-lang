@@ -1,14 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::{Limits, Policy, id, path, runtime_dependency, string};
+use super::path::{Paths, check_unowned};
+use super::{Limits, Policy, id, runtime_dependency, string};
 use crate::{
     ArtifactKind, BuildRequest, BuildResult, InputRef, LaunchKind, Mode, ModuleRole, Toolchain,
 };
 
-fn validate_mode_and_unowned(
-    request: &BuildRequest,
-    limits: Limits,
-) -> Result<BTreeSet<String>, String> {
+fn validate_mode_and_unowned(request: &BuildRequest, limits: Limits) -> Result<Paths, String> {
     match (&request.target.mode, &request.module_root) {
         (Mode::WholeProgram, None) => {}
         (Mode::PerModule, Some(root))
@@ -28,14 +26,14 @@ fn validate_mode_and_unowned(
             ));
         }
     }
-    let mut unowned = BTreeSet::new();
+    let mut unowned = Paths::default();
     for module in &request.modules {
         let is_unowned = module.role == ModuleRole::External
             || (request.target.mode == Mode::PerModule
                 && module.role == ModuleRole::Own
                 && request.module_root.as_deref() != Some(module.name.as_str()));
         if is_unowned {
-            path::insert(&module.output, &mut unowned, limits)?;
+            unowned.insert(&module.output, limits)?;
         }
     }
     Ok(unowned)
@@ -76,7 +74,7 @@ pub(super) fn validate(
         return Err("backend file count exceeds its limit".into());
     }
     let mut ids = BTreeSet::new();
-    let mut paths = BTreeSet::new();
+    let mut paths = Paths::default();
     let mut artifacts = BTreeMap::new();
     let mut steps = BTreeMap::new();
     let mut sources = BTreeSet::new();
@@ -85,12 +83,12 @@ pub(super) fn validate(
         sources.insert(input.id.as_str());
     }
     for reserved in policy.reserved_paths {
-        path::insert(reserved, &mut paths, limits)?;
+        paths.insert(reserved, limits)?;
     }
     for artifact in &result.artifacts {
         id(&artifact.id, &mut ids, limits)?;
-        path::insert(&artifact.path, &mut paths, limits)?;
-        path::check_unowned(&artifact.path, &unowned, limits)?;
+        paths.insert(&artifact.path, limits)?;
+        check_unowned(&artifact.path, &unowned, limits)?;
         if artifact.bytes.len() > limits.artifact_bytes {
             return Err(format!(
                 "backend artifact `{}` exceeds its limit",
@@ -105,8 +103,8 @@ pub(super) fn validate(
         tool(&step.toolchain, request, policy)?;
         for output in &step.outputs {
             id(&output.id, &mut ids, limits)?;
-            path::insert(&output.path, &mut paths, limits)?;
-            path::check_unowned(&output.path, &unowned, limits)?;
+            paths.insert(&output.path, limits)?;
+            check_unowned(&output.path, &unowned, limits)?;
             artifacts.insert(output.id.as_str(), (Some(i), output.kind));
         }
         let mut env_names = BTreeSet::new();

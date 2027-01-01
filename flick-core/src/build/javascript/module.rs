@@ -103,7 +103,7 @@ pub(super) fn compiled_module(
     #[cfg(feature = "native-project")]
     out.push(Artifact {
         path: format!("{}.iface", module.name.replace('.', "/")),
-        contents: iface::write(built)?,
+        contents: iface::write_compact(built)?,
     });
     Ok((imports, optimized))
 }

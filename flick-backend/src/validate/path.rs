@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
+use std::iter::successors;
 
 #[cfg(feature = "portable-unicode-paths")]
 use caseless::Caseless;
@@ -127,62 +128,67 @@ fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
     Ok(path.to_ascii_lowercase())
 }
 
-fn collides_with_file_prefix(key: &str, paths: &BTreeSet<String>) -> bool {
-    let mut prefix = String::new();
-    for part in key.split('/') {
-        if !prefix.is_empty() {
-            if paths.contains(&prefix) {
-                return true;
-            }
-            prefix.push('/');
+/// The output paths of a build, by their collision keys.
+#[derive(Default)]
+pub(crate) struct Paths {
+    files: HashSet<String>,
+    /// The directories that hold them.
+    dirs: HashSet<String>,
+}
+
+/// The directories around `key`, from the inner ones.
+fn dirs(key: &str) -> impl Iterator<Item = &str> {
+    successors(Some(key), |path| path.rsplit_once('/').map(|(dir, _)| dir)).skip(1)
+}
+
+impl Paths {
+    fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Whether `key` lies under one of the files.
+    fn under_file(&self, key: &str) -> bool {
+        // a directory that is known is no file, nor is one around it
+        (dirs(key).take_while(|dir| !self.dirs.contains(*dir))).any(|dir| self.files.contains(dir))
+    }
+
+    fn taken(&self, key: &str) -> bool {
+        self.files.contains(key) || self.dirs.contains(key)
+    }
+
+    /// A portable relative path, with no aliases on Windows or normalization
+    /// aliases on macOS. Directory/file collisions are rejected as well.
+    pub(crate) fn insert(&mut self, path: &str, limits: Limits) -> Result<(), String> {
+        let key = canonical_key(path, limits)?;
+        if self.under_file(&key) {
+            return Err(format!(
+                "backend output path collides with a file: `{path}`"
+            ));
         }
-        prefix.push_str(part);
+        if self.taken(&key) {
+            return Err(format!(
+                "duplicate or colliding backend output path `{path}`"
+            ));
+        }
+        for dir in dirs(&key) {
+            if self.dirs.contains(dir) {
+                break;
+            }
+            self.dirs.insert(dir.to_owned());
+        }
+        self.files.insert(key);
+        Ok(())
     }
-    false
-}
-
-fn collides_with_entry_or_dir(key: &str, paths: &BTreeSet<String>) -> bool {
-    paths.contains(key)
-        || paths
-            .range(format!("{key}/")..)
-            .next()
-            .is_some_and(|p| p.starts_with(&format!("{key}/")))
-}
-
-/// A portable relative path, with no aliases on Windows or normalization
-/// aliases on macOS. Directory/file collisions are rejected as well.
-pub(crate) fn insert(
-    path: &str,
-    paths: &mut BTreeSet<String>,
-    limits: Limits,
-) -> Result<(), String> {
-    let key = canonical_key(path, limits)?;
-    if collides_with_file_prefix(&key, paths) {
-        return Err(format!(
-            "backend output path collides with a file: `{path}`"
-        ));
-    }
-    if collides_with_entry_or_dir(&key, paths) {
-        return Err(format!(
-            "duplicate or colliding backend output path `{path}`"
-        ));
-    }
-    paths.insert(key);
-    Ok(())
 }
 
 /// Reject an output path that equals, aliases, or collides as a file/directory
 /// prefix with an unowned module's declared layout path.
-pub(crate) fn check_unowned(
-    path: &str,
-    unowned: &BTreeSet<String>,
-    limits: Limits,
-) -> Result<(), String> {
+pub(crate) fn check_unowned(path: &str, unowned: &Paths, limits: Limits) -> Result<(), String> {
     if unowned.is_empty() {
         return Ok(());
     }
     let key = canonical_key(path, limits)?;
-    if collides_with_file_prefix(&key, unowned) || collides_with_entry_or_dir(&key, unowned) {
+    if unowned.under_file(&key) || unowned.taken(&key) {
         return Err(format!(
             "backend output path `{path}` violates declared module layout ownership"
         ));

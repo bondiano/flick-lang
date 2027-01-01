@@ -276,7 +276,7 @@ impl Prepared {
         let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
         let own: Vec<usize> = (0..compilation.modules.len()).collect();
         let texts = parallel(&own, |at| {
-            iface::write(&interfaces[compilation.modules[at].name.as_str()])
+            iface::write_compact(&interfaces[compilation.modules[at].name.as_str()])
         });
         for (module, text) in compilation.modules.iter().zip(texts) {
             let text = text?;

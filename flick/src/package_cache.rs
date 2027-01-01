@@ -21,6 +21,8 @@ use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
 use crate::{builtins, fetch, saved, timings, toolchain};
+pub(crate) use graphs::Objects;
+
 use graphs::Graphs;
 
 mod graphs;

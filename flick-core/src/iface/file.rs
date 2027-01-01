@@ -14,15 +14,27 @@ struct File<I> {
     interface: I,
 }
 
-/// The file contents: pretty JSON with a trailing newline.
+/// The file contents for people: pretty JSON with a trailing newline.
 pub fn write(interface: &Interface) -> Result<String, String> {
+    written(interface, serde_json::to_string_pretty)
+}
+
+/// The file contents as a build writes them: the same JSON in one line, a
+/// third of the size.
+pub fn write_compact(interface: &Interface) -> Result<String, String> {
+    written(interface, serde_json::to_string)
+}
+
+fn written<'a>(
+    interface: &'a Interface,
+    json: impl FnOnce(&File<&'a Interface>) -> serde_json::Result<String>,
+) -> Result<String, String> {
     let file = File {
         iface_version: IFACE_VERSION,
         compiler: crate::VERSION.to_owned(),
         interface,
     };
-    let mut json = serde_json::to_string_pretty(&file)
-        .map_err(|error| publication_error(interface, &error))?;
+    let mut json = json(&file).map_err(|error| publication_error(interface, &error))?;
     json.push('\n');
     Ok(json)
 }

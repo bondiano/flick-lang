@@ -138,7 +138,7 @@ pub(crate) fn resolve(dir: &Path, code: CodeRef, release: bool) -> Result<Resolv
             ))
         })?;
     let image_id = hit.outputs[IMAGE].id();
-    let image = VmImage::decode(&output(IMAGE)?)
+    let image = VmImage::decode(output(IMAGE)?)
         .map_err(|error| failed(format!("code group {group}: invalid VM image: {error}")))?;
     check_contract(&closure, code, module, name, &image)?;
     let modules = (closure.manifest.modules.iter())

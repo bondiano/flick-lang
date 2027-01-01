@@ -12,8 +12,9 @@ use flick_core::ir::identity::{
     ArtifactHash, ContentId, ContentStore, DirectoryHost, SemanticRef, VerifiedObject,
 };
 use flick_core::project::{ModuleCache, ModuleStore, Values, graphs_of};
-use tracing::{Level, debug, enabled};
+use tracing::debug;
 
+use super::Saved;
 use crate::cache::verified;
 use crate::saved;
 
@@ -32,9 +33,26 @@ const KEPT: usize = 64;
 /// The size of the objects the cache keeps.
 const OBJECTS: u64 = 2 << 30;
 
-struct Objects {
+pub(crate) struct Objects {
     store: ContentStore<DirectoryHost>,
     traffic: Arc<Traffic>,
+}
+
+impl Objects {
+    fn under(root: &Path, traffic: Arc<Traffic>) -> Self {
+        let store = ContentStore::new(DirectoryHost::new(root));
+        Self { store, traffic }
+    }
+
+    /// The objects of the user's cache.
+    pub(crate) fn open() -> Option<Self> {
+        Some(Self::under(&Saved::new()?.root, Arc::default()))
+    }
+
+    /// Adds to the counters of `--timings` what went through this.
+    pub(crate) fn tell(&self) {
+        self.traffic.tell();
+    }
 }
 
 /// What a run read from the store and gave it, in objects and bytes.
@@ -76,11 +94,10 @@ impl Values for Objects {
 
     fn save(&self, bytes: &[u8]) -> Option<[u8; 32]> {
         let id = ArtifactHash::from_payload(bytes);
-        let object = VerifiedObject::from_payload(id.into(), bytes).ok()?;
-        // an object that is there is not written again
-        let new = enabled!(Level::DEBUG) && !self.store.contains(id.into()).unwrap_or(true);
-        self.store.put(&object).ok()?;
-        if new {
+        // the first read of a damaged one sets it aside
+        if !self.store.contains(id.into()).ok()? {
+            let object = VerifiedObject::from_payload(id.into(), bytes).ok()?;
+            self.store.put(&object).ok()?;
             count(&self.traffic.written, bytes);
         }
         Some(*id.as_bytes())
@@ -131,10 +148,7 @@ impl Graphs {
                 let mut pending = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 pending.insert(name.to_owned(), bytes.to_vec());
             }),
-            values: Box::new(Objects {
-                store: ContentStore::new(DirectoryHost::new(&self.root)),
-                traffic: Arc::clone(&self.traffic),
-            }),
+            values: Box::new(Objects::under(&self.root, Arc::clone(&self.traffic))),
         })
     }
 

@@ -27,7 +27,7 @@ mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
 use file::publication_error;
-pub use file::{read, write};
+pub use file::{read, write, write_compact};
 pub use invariant::{CheckOf, Invariant};
 #[cfg(feature = "machines")]
 pub use machine::MachineModel;
