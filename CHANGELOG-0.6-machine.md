@@ -45,3 +45,6 @@ and the tools for state machines.
   [a proof of an invariant](docs/src/content/docs/reference/machine-spec.md#proving-it-for-every-run):
   of runs of any length and of all numbers, with no `event_domain`. It uses the
   prover of `flick prove`.
+- `examples/traced-upload` checks
+  [every run of a program that follows a machine](docs/src/content/docs/reference/machine-spec.md#every-run-of-a-program-that-follows-a-machine),
+  not only a recorded one, and names what it assumes of the disk.

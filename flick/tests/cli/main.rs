@@ -107,6 +107,7 @@ pub mod spec_command;
 pub mod spec_export;
 pub mod spec_policy;
 pub mod spec_proof;
+pub mod spec_simulation;
 pub mod spec_system;
 #[cfg(unix)]
 pub mod spec_tlc;

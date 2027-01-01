@@ -1,0 +1,96 @@
+/// The uploader of this project keeps to the machine, on the promise that
+/// `Fencing` in `Shop.Model` names. Each of the other specs is of one that does
+/// not, and shows the first step without a match.
+module Shop.Rules exposing (
+  AnyAnswer,
+  EarlyAnswer,
+  HastyCommand,
+  LateRename,
+  SilentRetry,
+  TwoEnds,
+  UploadRules,
+  UploaderFollows,
+  WrongName,
+)
+
+import Machine.Spec exposing (plugin spec)
+import Shop.Related as Related exposing (Why(..))
+import Shop.Upload as Upload exposing (Phase(..))
+
+/// The machine alone, for every run: `flick spec verify --backend proof`.
+spec UploadRules for Upload {
+  // a proof starts from any state that the conditions allow
+  invariant "never fewer than none" on state = state.bytes >= 0
+  invariant "at most four bytes" on state = state.bytes <= 4
+  invariant "what is published has bytes" on state =
+    state.phase == Writing || state.bytes > 0
+
+  // for a search; the proof is for all of them
+  explore bounded {
+    event_domain Append.count = [1, 2, 3, 4, 5]
+  }
+}
+
+spec UploaderFollows for Upload {
+  adapter Related.right
+
+  invariant "every step has a match" on state = state.why == Matched
+  invariant "what is hidden comes to an end" on state = state.quiet < 6
+
+  temporal "an answer or none" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+  temporal "it finds out" = phase Uncertain leads_to (phase Sealed or phase Published)
+
+  // the clock goes on, and the program asks
+  fairness weak Timeout
+  fairness weak Look
+}
+
+spec LateRename for Upload {
+  adapter Related.late_rename
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec EarlyAnswer for Upload {
+  adapter Related.early_answer
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec AnyAnswer for Upload {
+  adapter Related.any_answer
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec WrongName for Upload {
+  adapter Related.wrong_name
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec HastyCommand for Upload {
+  adapter Related.hasty_command
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+spec TwoEnds for Upload {
+  adapter Related.two_ends
+
+  invariant "every step has a match" on state = state.why == Matched
+}
+
+/// Every step has a match here, and no finite record shows the fault.
+spec SilentRetry for Upload {
+  adapter Related.silent_retry
+
+  invariant "every step has a match" on state = state.why == Matched
+  invariant "what is hidden comes to an end" on state = state.quiet < 6
+
+  temporal "an answer or none" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+
+  fairness weak Timeout
+}

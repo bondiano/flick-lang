@@ -1520,6 +1520,33 @@ records a real upload: a rename that times out, a look at the disk, a second
 attempt and the late answer to the first. A program may also tell its lines
 [while it runs](../machine/#following-a-running-program).
 
+### Every run of a program that follows a machine
+
+A record is one run. To ask about all of them, write the steps of the program
+down as a [system](#a-machine-among-others), without effects, and let each step
+carry what others see of it: what was asked and decided, the commands in order,
+whose answer was taken. Beside it keep the state of the machine. A step that is
+seen has to be one of the machine that shows the same; any other changes nothing
+there. Then the spec is short:
+
+```text
+invariant "every step has a match" on state = state.why == Matched
+invariant "what is hidden comes to an end" on state = state.quiet < 6
+```
+
+`why` is the reason of the first step without a match, and the counterexample is
+the way to it. The second condition counts hidden steps in a row. A program that
+tries again for ever without a word has a match for every step, and no finite
+record shows its fault. So what a `temporal` condition promises of the machine
+is a promise of the program only where hidden steps come to an end, and with
+`fairness` of the program itself.
+
+`Shop.Model`, `Shop.Related` and `Shop.Rules` of the same example do this, with
+seven wrong programs and disks beside the right one. The model was written by
+hand from the program, so a check of it is no check of the program.
+[Adapter simulation](https://github.com/bondiano/flick-lang/blob/main/docs/formal/adapter-simulation.md)
+lists what was proved, what was only tried and what is assumed of the disk.
+
 ## In an editor
 
 Completion offers the words that may stand at a place, and after `complete` the

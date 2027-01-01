@@ -5,7 +5,7 @@ expression: "check(&dir, &more, &[], 1)"
 Shop.Upload as traced-upload 1 recorded it
   FAIL      run.trace
         line 3, turn 2: the decision
-        rule:     src/Shop/Upload.fl:27:3: Writing+Append
+        rule:     src/Shop/Upload.fl:31:3: Writing+Append
         recorded: rejected
         machine:  accepted
         1. Append { count = 2 }: Writing { bytes = 0 } -> Writing { bytes = 2 }

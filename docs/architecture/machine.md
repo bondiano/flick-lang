@@ -244,6 +244,9 @@ only in it would be one to a search.
 - `examples/traced-upload`: an uploader with rules of its own, a real file, a
   rename that times out and its late answer. It records the same run on the VM,
   JS and Go.
+- `flick/tests/cli/spec_simulation.rs`: a model of that uploader beside the
+  machine, with one fault at a time, and three faulty records
+  ([adapter-simulation.md](../formal/adapter-simulation.md)).
 - `flick-core/tests/compiler/systems.rs`: the client of `examples/verified-upload`
   against a transcription of the TLA+ module of #2429, state by state and step
   by step, for the client that is right and the one that is not; a channel with
