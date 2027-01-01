@@ -181,7 +181,14 @@ impl SyncCandidate {
 /// The candidates of `module` on `rt`: the functions of Flick, which run what
 /// they call themselves, and the runtime's own `ForeignMode::Sync` bindings.
 pub fn sync_candidates(module: &Module, resolved: &[Resolved]) -> Vec<SyncCandidate> {
-    let candidate = |item: &Item| match &item.kind {
+    (module.items.iter())
+        .filter_map(|item| sync_candidate(&module.name, item, resolved))
+        .collect()
+}
+
+/// What `item` of `module` is a candidate as.
+pub fn sync_candidate(module: &str, item: &Item, resolved: &[Resolved]) -> Option<SyncCandidate> {
+    match &item.kind {
         ItemKind::Value {
             name, dicts, body, ..
         } => {
@@ -209,7 +216,7 @@ pub fn sync_candidates(module: &Module, resolved: &[Resolved]) -> Vec<SyncCandid
                 Binding::Module { from, name } => {
                     let spec = resolved
                         .iter()
-                        .find(|r| r.module == module.name && r.spec == *from)
+                        .find(|r| r.module == module && r.spec == *from)
                         .map_or_else(|| runtime_specifier(true, from), |r| r.specifier.clone());
                     if !belongs_to(&spec, bindings::OWNED_PREFIX)
                         || belongs_to(&spec, bindings::ADAPTER_PREFIX)
@@ -228,8 +235,7 @@ pub fn sync_candidates(module: &Module, resolved: &[Resolved]) -> Vec<SyncCandid
             })
         }
         _ => None,
-    };
-    module.items.iter().filter_map(candidate).collect()
+    }
 }
 
 /// The functions of `modules` whose full call at a Sync stage, without an

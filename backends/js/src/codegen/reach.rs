@@ -16,12 +16,16 @@ pub struct ReachedBuiltins {
 impl ReachedBuiltins {
     /// What `module`, at the index `at`, keeps: its items, and the names other
     /// modules use.
-    pub fn of_module(&self, at: usize, module: &Module) -> (Vec<usize>, BTreeSet<String>) {
-        let items = (0..module.items.len())
+    pub fn of_module(
+        &self,
+        at: usize,
+        module: &impl ReachModule,
+    ) -> (Vec<usize>, BTreeSet<String>) {
+        let items = (0..module.items())
             .filter(|item| self.items.contains(&(at, *item)))
             .collect();
         let named = (self.external_refs.iter())
-            .filter(|(owner, _)| *owner == module.name)
+            .filter(|(owner, _)| owner == module.name())
             .map(|(_, name)| name.clone())
             .collect();
         (items, named)
@@ -34,6 +38,11 @@ impl ReachedBuiltins {
         for item in &module.items {
             reach::uses(item, &mut named);
         }
+        self.without(named)
+    }
+
+    /// The functions of `named` that are not among the items.
+    pub fn without(&self, mut named: Vec<reach::Key>) -> Vec<reach::Key> {
         named.retain(|key| (self.defined.get(key)).is_some_and(|at| !self.items.contains(at)));
         named
     }

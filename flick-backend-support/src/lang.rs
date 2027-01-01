@@ -18,6 +18,8 @@ use flick_ir::LangItem;
 pub struct Known<'a> {
     items: Vec<Option<(&'a str, &'a str)>>,
     own: BTreeSet<String>,
+    /// Tells it of the modules the two above do not name.
+    is_own: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
 }
 
 impl<'a> Known<'a> {
@@ -40,7 +42,20 @@ impl<'a> Known<'a> {
                 items[lang as usize] = Some((item.module.as_str(), item.name.as_str()));
             }
         }
-        Known { items, own }
+        Known {
+            items,
+            own,
+            is_own: None,
+        }
+    }
+
+    /// The same where only `is_own` tells all of the program's own modules.
+    #[must_use]
+    pub fn asking(self, is_own: &'a (dyn Fn(&str) -> bool + Sync)) -> Known<'a> {
+        Known {
+            is_own: Some(is_own),
+            ..self
+        }
     }
 
     /// The declared entity of a known role, when present in the program.
@@ -57,7 +72,7 @@ impl<'a> Known<'a> {
     /// function code generation knows by its module and name is that
     /// function only here.
     pub fn builtin(&self, module: &str) -> bool {
-        !self.own.contains(module)
+        !self.own.contains(module) && !self.is_own.is_some_and(|is_own| is_own(module))
     }
 }
 

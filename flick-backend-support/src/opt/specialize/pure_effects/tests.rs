@@ -171,7 +171,7 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     let main = module
         .items
@@ -267,7 +267,7 @@ fn specializes_recursive_map_with_pure_callback() {
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     let main = module
         .items
@@ -344,7 +344,7 @@ fn does_not_specialize_callee_with_perform() {
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     assert!(
         !module
@@ -389,7 +389,7 @@ fn settled(body: Expr) -> Expr {
         },
         span: sp(),
     }]);
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
     let ItemKind::Value { body, .. } = module.items.remove(0).kind else {
         panic!("a value");
     };

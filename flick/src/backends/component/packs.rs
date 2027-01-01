@@ -78,7 +78,8 @@ impl Packs {
             let earlier = self.earlier.as_ref().and_then(|e| e.outputs.get(&name(at)));
             if let Some(object) = earlier
                 && kept.len() == loaded.len()
-                && kept.keys().all(|key| loaded.contains_key(key))
+                // an emission that read another offer has a new answer for its key
+                && kept.iter().all(|(key, answer)| loaded.get(key) == Some(answer))
             {
                 outputs.insert(name(at), object.clone());
                 continue;
