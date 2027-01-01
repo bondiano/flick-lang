@@ -388,18 +388,20 @@ impl Loader<'_> {
     }
 
     /// What to save of the modules of source packages in `compiled`, when
-    /// `save`; a build or environment preflight also compiles the saved modules it used.
+    /// `save`; a build or environment preflight also compiles the saved modules
+    /// it used, and when all are `clear` only looks at their files.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn finish_packages(
         &mut self,
         compiled: &mut Vec<Compiled>,
         keep_saved_ir: bool,
+        clear: bool,
         save: bool,
     ) -> Vec<Fresh> {
         // without a project of packages nothing is saved: the browser build
         // carries none of the serialization of the IR
         #[cfg(not(feature = "native-project"))]
-        let _ = (compiled, keep_saved_ir, save);
+        let _ = (compiled, keep_saved_ir, clear, save);
         #[cfg(not(feature = "native-project"))]
         return Vec::new();
         #[cfg(feature = "native-project")]
@@ -425,7 +427,11 @@ impl Loader<'_> {
             };
             // A build or selected target/environment checks reachable uses in
             // package bodies, including bodies reused from an earlier check.
-            if keep_saved_ir {
+            if keep_saved_ir && clear {
+                for name in mem::take(&mut self.precompiled.used) {
+                    self.saved_file(&name);
+                }
+            } else if keep_saved_ir {
                 let saved = self.saved_compiled();
                 compiled.extend(saved);
             }
@@ -436,6 +442,33 @@ impl Loader<'_> {
         }
     }
 
+    /// The file of a saved module, which has to be the text that it was
+    /// checked from; adds what is wrong with it to the diagnostics.
+    #[cfg(feature = "native-project")]
+    fn saved_file(&mut self, name: &str) -> Option<(PathBuf, FileId)> {
+        let (package, module) = &self.precompiled.saved[name];
+        let dir = &self.precompiled.packages[package].1;
+        let path = dir.join(&module.path);
+        let bytes = match (self.host.read(&path), &module.source_text) {
+            (Ok(bytes), _) => bytes,
+            (Err(err), Some(text)) if err.kind() == ErrorKind::NotFound => text.clone().into(),
+            (Err(err), _) => {
+                let message = format!("cannot read `{}`: {err}", self.host.display(&path));
+                self.diagnostics
+                    .push(Diagnostic::new(codes::P001, Severity::Error, message));
+                return None;
+            }
+        };
+        let (file, _) = self.sources.add_bytes(self.host.display(&path), bytes);
+        // spans into another text would point past it
+        if hash(&self.sources.get(file).text) != module.source {
+            self.diagnostics
+                .push(package_changed(&self.host.display(&path)));
+            return None;
+        }
+        Some((path, file))
+    }
+
     #[cfg(feature = "native-project")]
     /// The saved modules the run used, compiled: each in its file again,
     /// which a source map points into.
@@ -443,37 +476,10 @@ impl Loader<'_> {
         let used = mem::take(&mut self.precompiled.used);
         let mut out = Vec::new();
         for name in used {
-            let (package, module) = &self.precompiled.saved[&name];
-            let dir = &self.precompiled.packages[package].1;
-            let path = dir.join(&module.path);
-            let bytes = match self.host.read(&path) {
-                Ok(bytes) => bytes,
-                Err(err) if err.kind() == ErrorKind::NotFound && module.source_text.is_some() => {
-                    module
-                        .source_text
-                        .as_ref()
-                        .expect("saved source")
-                        .as_bytes()
-                        .to_vec()
-                }
-                Err(err) => {
-                    let message = format!("cannot read `{}`: {err}", self.host.display(&path));
-                    self.diagnostics
-                        .push(Diagnostic::new(codes::P001, Severity::Error, message));
-                    continue;
-                }
-            };
-            let (file, _) = self.sources.add_bytes(self.host.display(&path), bytes);
-            // spans into another text would point past it
-            if hash(&self.sources.get(file).text) != module.source {
-                let message = format!(
-                    "`{}` changed since its package was checked: `flick install` restores the package store",
-                    self.host.display(&path)
-                );
-                self.diagnostics
-                    .push(Diagnostic::new(codes::P034, Severity::Error, message));
+            let Some((path, file)) = self.saved_file(&name) else {
                 continue;
-            }
+            };
+            let (package, module) = &self.precompiled.saved[&name];
             let mut ir = module.ir.clone();
             ir.each_span_mut(&mut |span| span.file = file);
             out.push(Compiled {
