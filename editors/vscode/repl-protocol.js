@@ -256,6 +256,18 @@ class ReplConnection {
     this._attachChild(child);
   }
 
+  /** Connects to `endpoint` and to nothing else. */
+  async open(endpoint, token) {
+    this.closed = false;
+    const socket = await tryConnectStream(endpoint);
+    if (this.closed) {
+      socket.destroy();
+      throw new Error("the connection was closed before it opened");
+    }
+    this._attachSocket(socket, endpoint.path ? "unix" : "tcp");
+    if (token) await this.request("auth", { token });
+  }
+
   _attachSocket(socket, kind) {
     this.socket = socket;
     this.writer = socket;
@@ -309,6 +321,9 @@ class ReplConnection {
             entry.resolve(msg.result);
           }
         }
+      } else if (msg?.error) {
+        // the server refuses the connection itself
+        this._handleClose(new Error(msg.error.message || "REPL connection refused"));
       } else if (msg && typeof msg.method === "string") {
         for (const listener of [...this.notificationListeners]) {
           listener({ method: msg.method, params: msg.params ?? {} });

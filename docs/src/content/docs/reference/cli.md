@@ -53,7 +53,7 @@ and [Contributed commands](../commands/)).
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
 | `doctor [--target <name>]` | checks the compiler, package store, git, plugins, and the selected target backend's environment and package checks |
-| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
+| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|deps\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit deps` prints [what the last check of the module read](#dependencies-of-a-module) and what reads it, as JSON, and checks nothing; `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
 | `agent context <target> [--symbol <name>] [--depth <n>] [--limit <n>]` | the signatures, types, effects and direct dependencies of a module or of one declaration, for [coding agents](../agents/) |
 | `agent init [--claude] [--dry-run]` | creates or refreshes the Flick section in the `AGENTS.md` of the workspace or the project, and changes nothing else in it; `--claude` also adds the MCP server and a hook that [fixes each edited file](../agents/#in-claude-code) to the project's settings of Claude Code; `--dry-run` prints the diffs and writes nothing (see [the section](../agents/#the-section-in-agentsmd)) |
 | `agent fix <file> [--preview]`, `agent fix --hook` | applies the [safe fixes](../agents/#safe-fixes-after-an-edit) of one file, all or none, and checks it again; `--preview` prints the diff and writes nothing; `--hook` reads the file from the JSON of a Claude Code hook on stdin and answers in its form |
@@ -553,6 +553,93 @@ twenty; with `--diagnostics json` the event has `module-cache`, each entry a
 its value. `cache-misses` explains why a whole build was not taken from the
 build cache; these reasons explain the checking of each module.
 
+#### What a check did
+
+A check is a set of questions: the text of a module, its check, what it
+exports, what another module sees of it. Each answer is kept with what it was
+made from, and a later run asks again only what changed. The human report sums
+this up:
+
+```text
+Inputs: 1 new or changed of 744
+Queries: 5 ran, 2 of them gave the answer of before; 531 confirmed, 0 returned to an earlier answer; 62 values loaded
+  interface of App.Base: +added ~changed -removed
+```
+
+With `--diagnostics json` the event has `checks`, one for each check of a
+project in the run, with three lists in the order of names:
+
+- `queries`: for each kind of question its name `query`, whether it is an
+  `input` (it reads a file or a setting, so every run asks it), and the counts
+  `ran`, `same` (it ran and gave the answer of before, so nothing ran because
+  of it), `confirmed` (what it was made from is the same, so it did not run),
+  `returned` (an earlier answer came back, as after an undone edit) and
+  `loaded` (values read from the store).
+- `renewed`: each question whose answer of before did not stand: `query`, `of`
+  (a module or a setting), `by` when the answer is for one module alone,
+  `because` (the first thing it read that changed, absent for an input) and
+  `gave`: `changed`, `same` or `returned`.
+- `interfaces`: each `module` that others see otherwise, with the names of the
+  values `added`, `changed` and `removed`, and `types` when a type, a class or
+  an instance changed.
+
+`counters` tells what the checks read from the store of the user cache and
+wrote to it: `store: objects read`, `store: bytes read`, `store: objects
+written`, `store: bytes written`. Bytes are those of the values, without the
+frame of a file. An object that is there already is not written again. The step
+cache of a toolchain and the remote store have counters and messages of their
+own.
+
+`status` is `completed`, `failed` (the command found an error; the report has
+what it did until then) or `canceled` (a signal ended it). A zero was counted.
+What was not counted is not there: `checks` is empty when the build cache
+answered the whole build, or when modules import each other in a circle. The
+report has no path of the machine, no text and no value of a setting. It
+changes neither what the command makes nor its exit code.
+
+`schema-version` stays the same while fields are only added, so skip those you
+do not know. It grows when one is removed or means something else.
+
+#### Dependencies of a module
+
+`flick inspect App.Base --emit deps` prints what the last check of the project
+recorded about a module. It reads the user cache, checks nothing and writes
+nothing. If the text changed since, run `flick check` first.
+
+```json
+{
+  "schema-version": 1,
+  "module": "App.Base",
+  "reads": [
+    {
+      "id": "module App.Base",
+      "of": "App.Base",
+      "query": "module",
+      "edges": ["source App.Base", "setting config", "…"]
+    }
+  ],
+  "read-by": [
+    { "id": "module App.Base", "of": "App.Base", "query": "module",
+      "edges": ["exported App.Base", "said App.Base"] },
+    { "id": "exported App.Base", "of": "App.Base", "query": "exported",
+      "edges": ["values App.Base"] },
+    { "id": "values App.Base", "of": "App.Base", "query": "values",
+      "edges": ["named App.Base by App.Main"] }
+  ],
+  "truncated": false
+}
+```
+
+`reads` goes from the module to what its check stands on, `read-by` to
+everything that stands on the module; the nearest come first, and a question
+that several others lead to is there once. `edges` names the next questions by
+their `id`: in `reads` in the order they were read, in `read-by` by name. The
+`query` at the end of an edge says what was read: `source` is the text,
+`exported` the whole interface, `named … by …` the values that one module names
+in another. `absent` marks a look for a module that is not there: one of that
+name would change the answer. Each list ends after 2000 questions, and
+`truncated` says so.
+
 Every saved build, module and file of the built-in modules carries a
 checksum over its kind, its key and its bytes, and so does every kept
 result of a plugin, descriptor of a backend, answer of a backend about
@@ -743,7 +830,7 @@ For `--exe`, a nonempty `FLICK_VM_BIN` specifies the exact file. Otherwise the C
 - **Interactive REPL (`repl`)**: runs persistent REPL sessions in process (`flick repl`), automatically discovering and loading the current Flick project (or `--project <path>`) and its dependencies for the VM target with exported names available through open imports (and starting an empty std session outside a project), supporting `:load <file>` to check and load `.fl` files or replay stashed transcripts, `:module <M>` (or `-`/`Repl` to reset) to focus a loaded module's non-exported names read-only for privacy checks with a `flick[M]> ` prompt marker, `:reload`/`:reload!` to incrementally re-check only changed modules via `ModuleCache` and hot-swap type-compatible definitions into the live `VmSession` through `#990` (so pre-existing closures calling reloaded functions immediately observe the new body, while incompatible type/shape changes report the affected definitions and dependent `<repl:N>` phrases and keep previous definitions active until a confirmed full reload replays accepted declarations, handlers, layers, and `let!` values under `#1016`'s replay-effects policy), `--watch` to automatically hot-swap edited project/`.fl` files on save and print concise one-line summaries via `ExternalPrinter` without breaking the active input line (keeping the last working version on compile errors and reporting each broken state once per change), live in-place hot-swapping from the REPL via `:redef <decl>` (updating existing closures and running `:bg` tasks on their next call when `σ_new ≤ σ_old` via `check_scheme_subsumes`, refusing incompatible type changes cleanly with old/new types and all dependent `<repl:N>` phrases/project modules, while plain `let` redefinitions default to shadowing), toggleable `:set redef-mode <shadow|hotswap>` (aliased as `:set redef <off|on>`, displaying a `flick[redef]> ` prompt marker when active), and atomic typed state migrations over live `Ref`/value cells via `:redef type ... with <Old -> New>` and `:migrate <cell> <fn>` (enforcing pure `Old -> New` via `check_migration_scheme`, converting each live cell once, and rolling back atomically on any failure), `Host.live` ambient services, auto-awaiting `Eff` tasks, REPL-only `let! <pattern> = <expr>` effectful bindings, `SIGINT` interruption with LIFO scope finalization, `<repl:N>` input-mapped diagnostics with cross-phrase definition labels (honoring TTY, `--color`, and `NO_COLOR`, collapsing repeated identical notes without truncation), expression-position typed holes (`_`) reporting `found hole : T` with ranked in-scope fits (locals, earlier phrases, open imports) without evaluating, `:fix`/`:fix!` safe-fix diff preview and resubmission (never auto-applying unsafe fixes), panic recovery on a dedicated session worker (reporting the phrase, panic message, and `RUST_BACKTRACE=1` hint while restarting and restoring previously accepted declarations), bounded value printing (`:set print-depth <N>`, `:set print-width <N|auto>` with live terminal resize reflow, and a 64 KiB value byte cap), bounded phrase stdout capped at 10,000 lines with temp-file spilling inspected via `:output` (cleaned on exit), per-phrase `:set timeout <dur|off>` (default off interactively, `60s` for `--eval`) that interrupts the VM and runs `Scope` finalizers once, interactive TTY line editing via `reedline` (semantic-token highlighting with lexical fallback and distinct `:` command styling, live-session `Tab` / `Shift-Tab` IDE completion menu showing each candidate's kind badge, formatted signature, and first doc-comment line for earlier phrases, `let!` bindings, open imports, project modules, `Module.` paths, record fields, constructors, service operations, locals, `:` commands and arguments such as `:set`, `:backend`, `:browse`, `:doc`, `:i`, `:k`, `:t`, and project-relative `.fl` file paths after `:load` — reusing checked session interfaces without re-checking earlier phrases and returning stale/pending results rather than blocking typing, syntax-driven multi-line editing where Enter continues with auto-indent, a blank continuation line submits, and Alt-Enter forces submission, per-line Home/End and buffer-first Up/Down navigation, deduplicated per-project history with `Ctrl-R` search, inline hints, and corrupt-file quarantine, live-switchable persistent `:set editmode <emacs|vi>` modes, and `:paste` raw block input terminated by `Ctrl-D`/EOF or `:end`), non-interactive repeatable `--eval <phrase>` and piped stdin reading using the same multi-line validator with zero ANSI escape codes (stopping with exit code `1` on error, or continuing through remaining phrases with `--keep-going` while still exiting `1`), non-evaluating inspection commands (`:t <expr>`, `:k <type>`, `:i <name>`, `:browse [Module]`, `:doc <name>`, `:search [--all] <type|name>` — type-directed search across std, project modules, dependencies, and earlier phrases with variable instantiation, argument permutation, constraint/effect-row/capture subsumption, fuzzy name fallback, and per-interface-hash caching), code-view commands (`:js`, `:go`, `:ir [--opt]`, and `:bc`, each accepting `--all`, `--debug`, and `--release` — printing only the phrase's generated code with session/runtime preludes folded behind `… N lines of session code`, marking fused instructions and native-region candidates in `:bc`, reporting clean target diagnostics such as `FLICK-P012` on unsupported phrases, and syntax-highlighting output only on a TTY), and session commands `:handle <expr>`, `:provide <expr>`, `:bg <expr>`, `:jobs`, `:kill <n>`, `:time [--runs <n>] <expr>` (zero-cost-when-off Engine dispatch, frame, and native-region entry counts plus wall time and median/IQR), `:alloc [--check-leaks] <expr>` (exact Reference allocations, frees, FBIP reuse, RC inc/dec, peak live objects, and leak checks), `:profile [--interval <n>] [--folded <file>] <expr>` (deterministic fixed-interval VM frame stack profiler with `<repl:N>:line` / stdlib source locations and flamegraph folded stacks), `:save <file.fl> [Module]`, `:stash <file>`, `:edit [n]`, `:image save|load <file.fvm>` (persisting live VM heap, bytecode, and closed interfaces without re-running `let!` effects, marking host resources lost on load, and verifying compiler/IR hashes), and `:quit`/`:q`.
 - **Sandboxing and verification**: VM sessions and `.fvm` image loading support explicit host capability sets (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`; pure computation and console output are always allowed) and host resource limits (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`) that unwind cleanly with LIFO scope finalizers and zero leaks while leaving the session intact. Untrusted `.fvm` images and Engine bytecode pass structural verification before loading or execution (container compiler/IR hashes are compatibility checks only, not a security boundary).
 - **Hot swap and migrations**: live `VmSession` instances support safe-point hot swaps (`swap_definitions`, `swap_with_migration`) and atomic typed state-cell migrations (`declare_state_cell`, `migrate_state_cells`) matching `flick-model::hotswap` and `formal/Formal/HotSwap.lean`. Replacement schemes must subsume the previous scheme (`flick_core::types::hot_swap::check_scheme_subsumes`: generalization and effect narrowing are accepted; narrowing schemes, widening effect rows, or narrowing contravariant capture/region qualifiers are refused atomically with the full list of transitively dependent bindings). Replacement bytecode passes structural verification before commit, active frames, running handlers, parked fibers, and pre-swap closures keep their captured code while subsequent global reads enter the swapped code, cached fused Engine bytecode, dictionary pools, newly introduced helper globals, and per-task handler caches are invalidated or extended monotonically alongside pluggable `RegionInvalidator` hooks including `NativeRegionCache` (evicting compiled native pure regions whenever any transitively referenced binding changes, rolls back, or unloads), and pure `Old -> New` migrations over declared `Ref` or value state cells enforce transitive purity and duplicate-cell rejection, committing atomically with two-version `Ref` preservation or rolling back on any failure, disallowed side effect, or fuel exhaustion with zero heap leaks.
-- **REPL attach (`--attach`)**: disabled by default across all profiles (no release default opens a socket). Passing `--attach [addr]` to `flick run --target vm` (or binding `flick_vm::attach::AttachServer` with `VmSession::run_main_with_attach`) opens a single-session `Content-Length` framed `flick-attach/0.1` listener — an owner-only `0600` Unix domain socket verifying peer UID by default, or an explicit `tcp://host:port` endpoint authenticated with a startup-generated 256-bit token written to an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` compiles phrases locally against the interfaces reported by the process, verifies bytecode, and runs evaluations at VM safe points under sandbox capabilities and bounded fuel limits (`Ctrl-C` cancels only the attach task, never the process; `:redef` and `:migrate` hot-swap live definitions and server callbacks in place; connections, refusals, and swaps are logged without tokens or runtime values).
+- **REPL attach (`--attach`)**: disabled by default across all profiles (no release default opens a socket). Passing `--attach [addr]` to `flick run --target vm` (or binding `flick_vm::attach::AttachServer` with `VmSession::run_main_with_attach`) opens a single-session `Content-Length` framed `flick-attach/0.1` listener — an owner-only `0600` Unix domain socket verifying peer UID by default, or an explicit `tcp://host:port` endpoint authenticated with a startup-generated 256-bit token written to an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` compiles phrases locally against the interfaces reported by the process, verifies bytecode, and runs evaluations at VM safe points under sandbox capabilities and bounded fuel limits (`Ctrl-C` cancels only the attach task, never the process; `:redef` and `:migrate` hot-swap live definitions and server callbacks in place; [debugger commands](../repl/#stopping-a-running-program) stop the program and let it run on; connections, refusals, and swaps are logged without tokens or runtime values).
 - **Current scope**: `flick dev --target vm` and `flick inspect --emit output --target vm` are not supported yet and exit with `FLICK-P012`.
 - **Environment checks (`doctor`)**: reports the built-in VM availability and the default tier without checking Node.js or Go.
 - **Cargo feature**: enabled by default in `flick` (`vm` feature); builds compiled with `--no-default-features` exclude the VM and report `FLICK-P013` when `--target vm` is selected.

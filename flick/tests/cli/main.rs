@@ -53,6 +53,7 @@ pub mod first_slice;
 pub mod fmt_command;
 pub mod forwarding_timing;
 pub mod help_command;
+pub mod incremental_report;
 pub mod lsp_command;
 pub mod mcp_command;
 pub mod migrate_command;
