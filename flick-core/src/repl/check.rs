@@ -425,8 +425,12 @@ impl Session {
         // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
         if expression && self.has_pure_init_error(path, &diagnostics) {
             let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
-            (layout, diagnostics, compilation) =
-                self.check_and_sign_with(path, task_layout, target_override, external_cache);
+            (layout, diagnostics, compilation) = self.check_and_sign_with(
+                path,
+                task_layout,
+                target_override,
+                external_cache.as_deref_mut(),
+            );
         }
         let mut placed = self.place_with_extras(diagnostics, path, &layout, &extras, file);
         self.attach_definition_labels(&mut placed, input, file, expression);
@@ -435,9 +439,35 @@ impl Session {
             for extra in &extras {
                 self.files.remove(&normalize(&extra.path));
             }
+            let again = self.defined_again(&placed, own);
+            if !again.is_empty() {
+                let own = own.iter().cloned().chain(again).collect();
+                return self.check_phrase_inner(
+                    module,
+                    path,
+                    file,
+                    input,
+                    expression,
+                    imports,
+                    &own,
+                    target_override,
+                    external_cache,
+                );
+            }
             return Err(placed);
         }
         Ok((layout, extras, placed, compilation))
+    }
+
+    /// The names of earlier phrases that the code of a plugin's block defines
+    /// again. Only its expansion knows them, so a check finds them.
+    fn defined_again(&self, placed: &[Diagnostic], own: &BTreeSet<Name>) -> Vec<Name> {
+        (placed.iter())
+            .filter(|d| d.code == codes::R009)
+            .filter_map(|d| d.message.split('`').nth(1))
+            .flat_map(|name| [Space::Value, Space::Con].map(|space| (space, name.to_owned())))
+            .filter(|name| self.scope.names.contains_key(name) && !own.contains(name))
+            .collect()
     }
 
     fn scrub_repl_module_names(&self, diag: &mut Diagnostic, extras: &[ExtractedInline]) {

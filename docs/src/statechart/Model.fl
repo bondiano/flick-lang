@@ -9,6 +9,8 @@ module Model exposing (
   answer,
   at_cursor,
   choose,
+  control,
+  debug,
   drawing,
   edited,
   fed,
@@ -17,6 +19,9 @@ module Model exposing (
   follow,
   goes_on,
   grown,
+  halted,
+  is_controlled,
+  knows_rules,
   item_box,
   key,
   lead,
@@ -31,12 +36,15 @@ module Model exposing (
   ran,
   reading,
   search,
+  simulate,
   stale,
   step,
+  step_rule,
   troubles,
 )
 
 import Chart exposing (Arrow, Card, Chart, Label, Reading, Row)
+import Control exposing (Control)
 import Follow exposing (Follow)
 import Graph exposing (Drawing, Place, Range, Reply, Rule, Target(..))
 import Layout exposing (Box)
@@ -79,6 +87,8 @@ type alias Model = {
   sim : Sim
   /// The running program that the reader follows, whatever file they look at.
   follow : Follow
+  /// The program that the reader stops at the steps of a machine.
+  control : Control
 }
 
 first : Bool -> Model
@@ -101,6 +111,7 @@ let first ru = {
   chart = None
   sim = Sim.first
   follow = Follow.first
+  control = Control.first true
 }
 
 key : Drawing -> String
@@ -167,6 +178,7 @@ let edited file current m =
       near = m.near
       sim = Sim.toggle m.sim.on Sim.first
       follow = m.follow
+      control = m.control
     }
 
 /// The answer of the compiler about `text`, which the editor may not have any
@@ -212,6 +224,18 @@ let choose chosen m =
 /// Changes the run that the reader leads.
 lead : (Sim -> Sim) -> Model -> Model
 let lead change m = { ...m; sim = change m.sim }
+
+/// Changes the program that the reader controls.
+control : (Control -> Control) -> Model -> Model
+let control change m = { ...m; control = change m.control }
+
+/// Opens or closes the simulator, which has the place of the debugger.
+simulate : Bool -> Model -> Model
+let simulate on m = control (Control.shown (m.control.on && not on)) (lead (Sim.toggle on) m)
+
+/// Opens or closes the debugger, which has the place of the simulator.
+debug : Bool -> Model -> Model
+let debug on m = control (Control.shown on) (lead (Sim.toggle (m.sim.on && not on)) m)
 
 /// Changes what is followed.
 follow : (Follow -> Follow) -> Model -> Model
@@ -353,6 +377,48 @@ let at_cursor text place m =
     match at rules states place with
     | Nobody -> seen
     | picked -> if picked == m.picked then seen else pick picked seen
+
+/// Whether the picture is of the machine that the program stops at.
+is_controlled : Model -> Bool
+let is_controlled m = drawing m |> Option.exists (_.module_name == m.control.machine)
+
+/// Whether the rules of the picture are those of the program.
+knows_rules : Model -> Bool
+let knows_rules m =
+  let c = m.control
+  is_controlled m && c.same && not (stale m) && m.text == c.text
+
+/// The rule of the picture that a step is at. The picture of another text than
+/// that of the program has none for it. A rule for several states has an id
+/// for each, and the step is in one of them.
+step_rule : Model -> Control.Step -> Option String
+let step_rule m step =
+  match (step.rule, reading m) with
+  | (Some span, Some seen) when knows_rules m ->
+    let place = Control.place_at m.text span.start
+    let (rules, _) = places m
+    let has (_, range) = before range.start place && before place range.end
+    let there = List.filter has rules |> List.map (fun (id, _) -> id)
+    let phase = Option.map .path step.state |> Option.with_default ""
+    let states = List.append (Chart.around phase) [phase]
+    let own id = rule_of seen id |> Option.exists (List.contains _.state states)
+    Option.or_else (List.head there) (List.find own there)
+  | _ -> None
+
+/// The active states where the controlled program stopped, and the rule that
+/// decided.
+halted : Model -> (List String, List String)
+let halted m =
+  match m.control.step with
+  | Some step when is_controlled m ->
+    let phase = Option.or_else step.state (Option.bind .state step.decision) |> Option.map .path
+    (
+      phase
+        |> Option.map (fun name -> List.append (Chart.around name) [name])
+        |> Option.with_default [],
+      step_rule m step |> Option.map ([_]) |> Option.with_default [],
+    )
+  | _ -> ([], [])
 
 /// Where the picked state or rule is in the text of the editor.
 place_of : Model -> Picked -> Option Range
