@@ -19,8 +19,19 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
             .iter()
             .any(|cap| cap.name == name && cap.version == STORAGE_CAPABILITY_VERSION)
     };
+    let wasm_native = data.request.backend.identity.id == "flick/native"
+        && data
+            .request
+            .target
+            .environment
+            .platform
+            .starts_with("wasm32");
     for (name, site) in location_requirements_view(&data.request, &data.program.as_view()) {
-        if !advertised(name) {
+        // the native backend has a linear memory in one of its environments
+        let elsewhere = name == "memory.linear"
+            && data.request.backend.identity.id == "flick/native"
+            && !wasm_native;
+        if !advertised(name) || elsewhere {
             let span = Span::new(data.files[site.file.index() as usize], site.start, site.end);
             data.diagnostics.push(Diagnostic::error(
                 codes::T133,
@@ -33,13 +44,6 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
         }
     }
     let requirements = storage_requirements_view(&data.request, &data.program.as_view());
-    let wasm_native = data.request.backend.identity.id == "flick/native"
-        && data
-            .request
-            .target
-            .environment
-            .platform
-            .starts_with("wasm32");
     let missing_host_stack = (requirements.get(HOST_STACK_CAPABILITY).copied())
         .filter(|_| !advertised(HOST_STACK_CAPABILITY) || wasm_native);
     for (name, site) in requirements {

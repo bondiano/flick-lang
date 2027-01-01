@@ -115,7 +115,7 @@ pub fn packaged(
         .expect("a project");
     let cache = PackageCache {
         salt: "one",
-        identity: &|dir, _| Some(dir.display().to_string()),
+        identity: &|_, dir, _| Some(dir.display().to_string()),
         saved: &|key| saved.get(key).cloned(),
     };
     let roots: Vec<_> = (app.iter()).map(|(name, _)| module(name).into()).collect();

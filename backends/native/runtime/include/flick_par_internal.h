@@ -7,6 +7,7 @@
 
 #ifndef __wasm__
 #include <pthread.h>
+#include "flick_storage.h"
 
 enum {
     FLICK_ST_RANGE = 0u,
@@ -108,26 +109,9 @@ int32_t flick_dyn_try_run_inherited(
 int32_t flick_par_unint_delta(int32_t delta);
 void *flick_par_scope_open_detached(void);
 void flick_par_scope_close_detached(void *scope_ptr, void *exit_obj);
-void flick_par_scope_add_post_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr);
 int32_t flick_par_scope_add_child(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr);
 void flick_dyn_discard_signal(uint64_t bits, uint32_t flags);
 void *flick_par_cause_join_body_fin(const void *body_ptr, const void *fin_ptr);
-
-typedef struct arena_slot { uint64_t bits; uint32_t is_ptr; } arena_slot_t;
-
-typedef struct flick_par_arena {
-    flick_header_t header;
-    pthread_mutex_t mu;
-    arena_slot_t *slots;
-    uint32_t len, cap;
-    int32_t closed;
-    uint8_t *block;
-    int64_t budget;
-    int64_t offset;
-    int64_t requests;
-} flick_par_arena_t;
-
-void *flick_par_arena_make_detached(void);
 
 typedef struct flick_cause_reason {
     flick_header_t header;

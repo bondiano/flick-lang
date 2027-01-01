@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{self, Name, Program};
@@ -33,6 +34,60 @@ use super::wire::{
 
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_EXECUTION: i64 = -32010;
+
+/// How many requests are answered before `main` goes on, or the end of a pause
+/// is looked for: a client may send them faster than that.
+const REQUESTS_AT_ONCE: usize = 64;
+/// How long a program that has ended waits for its controller to ask.
+const LAST_ANSWER: Duration = Duration::from_millis(250);
+
+impl VmSession {
+    /// Services the queued [`AttachServer`] requests at the current VM safe
+    /// point, up to a limit that leaves time for others.
+    pub fn service_attach_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+    ) -> usize {
+        self.serve_pending(server, entry_module, None)
+    }
+
+    pub(super) fn serve_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+        mut control: Option<&mut Control<'_>>,
+    ) -> usize {
+        let mut count = 0;
+        while count < REQUESTS_AT_ONCE
+            && !server.asked_to_end()
+            && let Some(work) = server.try_recv_work()
+        {
+            dispatch_safe_point_work(self, &work, entry_module, server, control.as_deref_mut());
+            count += 1;
+        }
+        count
+    }
+
+    /// Answers what is asked as the program ends. Its controller learns of the
+    /// end from its next answer, and not from a connection that is cut.
+    pub(super) fn serve_last(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+        control: &mut Control<'_>,
+    ) {
+        let until = Instant::now() + LAST_ANSWER;
+        while control.has_news() && Instant::now() < until {
+            let left = until.saturating_duration_since(Instant::now());
+            let Some(work) = server.recv_work_timeout(left) else {
+                break;
+            };
+            dispatch_safe_point_work(self, &work, entry_module, server, Some(control));
+        }
+        let _ = self.serve_pending(server, entry_module, Some(control));
+    }
+}
 
 pub(super) fn dispatch_safe_point_work(
     session: &mut VmSession,

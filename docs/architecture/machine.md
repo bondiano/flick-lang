@@ -289,6 +289,11 @@ only in it would be one to a search.
   followed over HTTP while they run: two at once, a conflict, a failed commit, a
   second attempt and a late answer. The record is the same on the VM, JS and Go
   and in a release build, and `flick spec trace` accepts it.
+- `flick/tests/cli/spec_closing.rs`: the close of a `scope` in
+  `examples/closing-scope`. It ends as long as six promises are kept, and has a
+  run without an end when one is missing; three closes that look at what is left
+  in a wrong way fail. Recorded closes of the JS runtimes and Go conform, and
+  spoiled ones do not.
 - `tests/run/machine/live.fl`: a reader that is late, falls behind, has a wrong
   key and is locked out, on every target.
 - `editors/vscode/scripts/open-result.test.mjs`: which file and module the command

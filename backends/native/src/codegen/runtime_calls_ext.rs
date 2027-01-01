@@ -41,6 +41,15 @@ impl RuntimeEmitter {
         );
     }
 
+    /// Scopes of a freestanding module, which has no fibers to link them with.
+    pub fn require_wasm_scope(&mut self, mw: &mut ModuleWriter) {
+        self.require_wasm_err(mw);
+        self.usage.mark_storage();
+        for &(sym, decl) in super::runtime_decls::WASM_SCOPE_DECLS {
+            mw.declare_extern(sym, decl);
+        }
+    }
+
     pub fn require_wit_cabi(&mut self, mw: &mut ModuleWriter) {
         self.require_rc(mw);
         self.usage.mark_wasm_cabi();

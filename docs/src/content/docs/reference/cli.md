@@ -53,7 +53,7 @@ and [Contributed commands](../commands/)).
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
 | `doctor [--target <name>]` | checks the compiler, package store, git, plugins, and the selected target backend's environment and package checks |
-| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
+| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|deps\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit deps` prints [what the last check of the module read](#dependencies-of-a-module) and what reads it, as JSON, and checks nothing; `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
 | `agent context <target> [--symbol <name>] [--depth <n>] [--limit <n>]` | the signatures, types, effects and direct dependencies of a module or of one declaration, for [coding agents](../agents/) |
 | `agent init [--claude] [--dry-run]` | creates or refreshes the Flick section in the `AGENTS.md` of the workspace or the project, and changes nothing else in it; `--claude` also adds the MCP server and a hook that [fixes each edited file](../agents/#in-claude-code) to the project's settings of Claude Code; `--dry-run` prints the diffs and writes nothing (see [the section](../agents/#the-section-in-agentsmd)) |
 | `agent fix <file> [--preview]`, `agent fix --hook` | applies the [safe fixes](../agents/#safe-fixes-after-an-edit) of one file, all or none, and checks it again; `--preview` prints the diff and writes nothing; `--hook` reads the file from the JSON of a Claude Code hook on stdin and answers in its form |
@@ -553,6 +553,93 @@ twenty; with `--diagnostics json` the event has `module-cache`, each entry a
 its value. `cache-misses` explains why a whole build was not taken from the
 build cache; these reasons explain the checking of each module.
 
+#### What a check did
+
+A check is a set of questions: the text of a module, its check, what it
+exports, what another module sees of it. Each answer is kept with what it was
+made from, and a later run asks again only what changed. The human report sums
+this up:
+
+```text
+Inputs: 1 new or changed of 744
+Queries: 5 ran, 2 of them gave the answer of before; 531 confirmed, 0 returned to an earlier answer; 62 values loaded
+  interface of App.Base: +added ~changed -removed
+```
+
+With `--diagnostics json` the event has `checks`, one for each check of a
+project in the run, with three lists in the order of names:
+
+- `queries`: for each kind of question its name `query`, whether it is an
+  `input` (it reads a file or a setting, so every run asks it), and the counts
+  `ran`, `same` (it ran and gave the answer of before, so nothing ran because
+  of it), `confirmed` (what it was made from is the same, so it did not run),
+  `returned` (an earlier answer came back, as after an undone edit) and
+  `loaded` (values read from the store).
+- `renewed`: each question whose answer of before did not stand: `query`, `of`
+  (a module or a setting), `by` when the answer is for one module alone,
+  `because` (the first thing it read that changed, absent for an input) and
+  `gave`: `changed`, `same` or `returned`.
+- `interfaces`: each `module` that others see otherwise, with the names of the
+  values `added`, `changed` and `removed`, and `types` when a type, a class or
+  an instance changed.
+
+`counters` tells what the checks read from the store of the user cache and
+wrote to it: `store: objects read`, `store: bytes read`, `store: objects
+written`, `store: bytes written`. Bytes are those of the values, without the
+frame of a file. An object that is there already is not written again. The step
+cache of a toolchain and the remote store have counters and messages of their
+own.
+
+`status` is `completed`, `failed` (the command found an error; the report has
+what it did until then) or `canceled` (a signal ended it). A zero was counted.
+What was not counted is not there: `checks` is empty when the build cache
+answered the whole build, or when modules import each other in a circle. The
+report has no path of the machine, no text and no value of a setting. It
+changes neither what the command makes nor its exit code.
+
+`schema-version` stays the same while fields are only added, so skip those you
+do not know. It grows when one is removed or means something else.
+
+#### Dependencies of a module
+
+`flick inspect App.Base --emit deps` prints what the last check of the project
+recorded about a module. It reads the user cache, checks nothing and writes
+nothing. If the text changed since, run `flick check` first.
+
+```json
+{
+  "schema-version": 1,
+  "module": "App.Base",
+  "reads": [
+    {
+      "id": "module App.Base",
+      "of": "App.Base",
+      "query": "module",
+      "edges": ["source App.Base", "setting config", "…"]
+    }
+  ],
+  "read-by": [
+    { "id": "module App.Base", "of": "App.Base", "query": "module",
+      "edges": ["exported App.Base", "said App.Base"] },
+    { "id": "exported App.Base", "of": "App.Base", "query": "exported",
+      "edges": ["values App.Base"] },
+    { "id": "values App.Base", "of": "App.Base", "query": "values",
+      "edges": ["named App.Base by App.Main"] }
+  ],
+  "truncated": false
+}
+```
+
+`reads` goes from the module to what its check stands on, `read-by` to
+everything that stands on the module; the nearest come first, and a question
+that several others lead to is there once. `edges` names the next questions by
+their `id`: in `reads` in the order they were read, in `read-by` by name. The
+`query` at the end of an edge says what was read: `source` is the text,
+`exported` the whole interface, `named … by …` the values that one module names
+in another. `absent` marks a look for a module that is not there: one of that
+name would change the answer. Each list ends after 2000 questions, and
+`truncated` says so.
+
 Every saved build, module and file of the built-in modules carries a
 checksum over its kind, its key and its bytes, and so does every kept
 result of a plugin, descriptor of a backend, answer of a backend about
@@ -736,7 +823,7 @@ The embedded VM applies the selection to source, `.fvm` images and tests. For pr
 For `--exe`, a nonempty `FLICK_VM_BIN` specifies the exact file. Otherwise the CLI looks for `runtimes/<runtime>/flick-vm` relative to the directory containing `flick`. Only if that file is absent does it try the adjacent `flick-vm`. Both names take the `.exe` suffix on Windows. The CLI works offline. A missing binary produces `FLICK-P013`. A distribution, platform, ABI, format, compiler or IR mismatch produces `FLICK-P012`. Even a pure application requires a `dev` binary when the setting is omitted. The cache key includes the distribution and the SHA-256 digest of the entire binary. Use `flick-vm --runtime-info` to print the inventory as JSON without running an application.
 
 - **Options (`[target.vm]`)**: `--tier <tier>` (`build`, `run`, `test`; accepts `reference` or `engine`, defaulting to `engine`, with `--vm-tier <tier>` also accepted on `run`, `test`, and `repl` where `repl` defaults to `reference`; a value from before the rename fails with `FLICK-P058` naming its replacement: `0`/`tier0` → `reference`, `1`/`tier1` → `engine --native off`, `2`/`tier2` → `engine`), `--native <on|off>` (`build`, `run`, `test`; whether the Engine also runs native code, on by default when `native-regions` is enabled outside `mobile` and off otherwise; Reference ignores it), `--exe` (`build`, boolean, default `false`), `--capabilities <all|pure|untrusted>` (`build`, `run`, `test`, default `all`), repeatable `--allow-capability <cap>` and `--deny-capability <cap>` (`build`, `run`, `test`; `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`; `run` and `test` check them before code starts, including on `.fvm` images), `--fuel <n>` (`build`), `--heap-bytes <n>` (`build`), `--wall-time <dur>` (`build`; `500ms`, `5s`, `2m`, or milliseconds), `--max-stack-depth <n>` (`build`), `--record-profile <path>` (`run`; writes a deterministic, privacy-safe CBOR `flick.vm-profile` v1 profile without raw values or private paths for opt-in AOT guidance via `--vm-profile`), and `--profile-label <label>` (`run`; optional sanitized provenance label stored in the recorded profile header, default `vm-run`). Every option is also configurable under `[target.vm]` in `flick.toml` (`exe = true`, `tier = "engine"`, `native = false`, `capabilities = "pure"`, `allow-capability = ["env"]`, `deny-capability = ["net"]`, `fuel = "100000"`, `heap-bytes = "16777216"`, `wall-time = "5s"`, `max-stack-depth = "256"`).
-- **Building (`build`)**: compiles a project or standalone `.fl` file into `.fvm` VM images in `out-dir` (`flick build --target vm`, supporting `--profile debug` and `--profile release`), or with `--exe` packs each application entry into a self-contained native executable `flick-<entry>` (`flick-<entry>.exe` on Windows) by appending the serialized sandbox policy, `.fvm` image, and 136-byte `FLKQ` Quickbin trailer onto the verified `flick-vm` binary. The version 2 `FLKM` image contains closed module interfaces, memory IR, service requirements, compiler and IR hashes and optional Engine preparation metadata.
+- **Building (`build`)**: compiles a project or standalone `.fl` file into `.fvm` VM images in `out-dir` (`flick build --target vm`, supporting `--profile debug` and `--profile release`), or with `--exe` packs each application entry into a self-contained native executable `flick-<entry>` (`flick-<entry>.exe` on Windows) by appending the serialized sandbox policy, `.fvm` image, and 136-byte `FLKQ` Quickbin trailer onto the verified `flick-vm` binary. The version 2 `FLKM` image contains closed module interfaces, memory IR, service requirements, compiler and IR hashes and the digest of the code.
 - **Standalone runtime (`flick-vm`)**: release archives install `flick-vm` beside `flick` without compiler, parser, checker, or backend components (`http`, `graphics`, `window`, `ffi`, and `native-regions` Cargo features are selected when building `flick-vm`). `flick-vm run [--vm-tier <tier>] [--native <on|off>] [--entry <Module>] <app.fvm> [-- <args>…]` executes an `.fvm` image with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing mismatched compiler or memory-IR hashes with both 64-hex digests on stderr. Invoking a Quickbin executable produced by `flick build --target vm --exe` runs the appended image directly (forwarding `argv[1..]` to `Platform.args ()`) and enforces the capability set and resource limits embedded at build time.
 - **Running (`run`)**: executes a project entry (`flick run --target vm`), a standalone source file (`flick run --target vm path/to/file.fl`), or a built VM image (`flick run --target vm path/to/main.fvm`) in process on the Engine, the register bytecode VM (default), with Cranelift-compiled native code (default on native builds with `native-regions`) or interpreted only (`--native off`), or on Reference, the executable specification and oracle (`--vm-tier reference`), supporting `--profile debug` and `--profile release`. With native code the Engine compiles eligible 32-bit integer `while` loops (with period unrolling for literal divisors `2..=8` and exact `numeric-policy` semantics) and eligible pure regions into `wasmparser`-validated standalone core WebAssembly importing only from `"flick_vm"`, compiled once per prepared program through `wasmtime` + Cranelift with zero `unsafe`, native locals, direct calls, a typed closure table, curried application devirtualization, direct closed-record slot loads, 1-word nominal wrappers, and objects read and made in the VM heap itself; any guard failure, trap, alias, active scheduler state, or fuel boundary bails out cleanly without leaking objects and replays on the interpreted Engine with the original unmodified inputs. The Engine applies six guarded preparation-time bytecode optimizations (closed dictionary pooling with interned labels, closure capture/dictionary specialization, short pure application splicing and tail forwarding, owned projection elision and cell retagging, scalar integer `OpClass::Tail` register handlers, and fused `try` calls with per-installation pure `Unit` tail-arm memoization, each falling back cleanly to base bytecode on guard miss) and executes synchronous code, standard-library intrinsics (schemas, codecs, JSON, `DateTime`, `Duration`, `TimeZone`, `Decimal`, `BigInt`, `Arbitrary`, `Host.Process.spawn`, native `Http.Server` / `Http.Router`, and `Cli` commands, argument parsing, help, and Bash/Zsh/Fish/PowerShell completions) via the shared VM stdlib, deep one-shot algebraic effect handlers (`tail`, `abort`, `control`), typed `try` recovery, sequences and generators, tasks, cooperative single-threaded fibers and structured concurrency (`spawn`, `Deferred`, `FiberGroup`, `race_first`, `race_success`, `timeout`, `par_map`, `par_zip`, `all`, `TestClock`), dynamic layers and contexts (`Host.live` rooted execution), arenas, and full C0–C6 scope closing; any reachable operation outside that subset (such as `ForeignCall`) fails with `FLICK-P012` naming the operation and its source span (no silent fallback to Reference).
 - **Testing (`test`)**: executes project test suites (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process on the Engine by default, with native code on native builds (`flick test --target vm`, `--native off` for interpreted bytecode only, or `--vm-tier reference` for the Reference oracle), verifying zero leaked heap slots and zero leaked host handles after every suite and supporting `--filter`, `--list`, `--forbid-only`, `--timeout`, `--seed`, `--reporter human|json`, and `--profile`.

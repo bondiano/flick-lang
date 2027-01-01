@@ -6,6 +6,7 @@
 //! The host stores the bytes as one object, so a process reads the graph of
 //! one revision whole or none; bytes that do not decode are no graph.
 
+use std::mem;
 use std::sync::{Arc, Condvar, Mutex};
 
 use super::Fingerprint;
@@ -23,9 +24,17 @@ impl Graph {
     /// The answers another process can start from: none of another
     /// provider, or that read one left out.
     pub(crate) fn save(&self) -> Vec<u8> {
+        self.save_of(|_, _| true)
+    }
+
+    /// The same of the queries that are `wanted`, by name and key, with all
+    /// that they read.
+    pub(crate) fn save_of(&self, wanted: impl Fn(&str, &str) -> bool) -> Vec<u8> {
         let state = self.lock();
         let idle = |answer: &Answer| {
-            if answer.verified == self.revision {
+            if self.revision == 0 {
+                answer.idle
+            } else if answer.verified == self.revision {
                 0
             } else {
                 answer.idle + 1
@@ -48,8 +57,20 @@ impl Graph {
                 break;
             }
         }
+        let mut asked: Vec<usize> = (state.nodes.iter().enumerate())
+            .filter(|(_, node)| wanted(&state.kinds[usize::from(node.kind)].0, &node.key))
+            .map(|(at, _)| at)
+            .collect();
+        let mut reached = vec![false; state.nodes.len()];
+        while let Some(at) = asked.pop() {
+            if !mem::replace(&mut reached[at], true) {
+                let node = &state.nodes[at];
+                let reads = (node.answer.iter().chain(&node.older)).flat_map(|a| a.reads.iter());
+                asked.extend(reads.map(|read| read.node as usize));
+            }
+        }
         for (at, node) in state.nodes.iter().enumerate() {
-            if let Some(answer) = node.answer.as_ref().filter(|_| !left[at]) {
+            if let Some(answer) = (node.answer.as_ref()).filter(|_| reached[at] && !left[at]) {
                 place[at] = Some(u32::try_from(kept.len()).expect("fewer than 2^32 queries"));
                 kept.push((node, answer));
             }
@@ -104,7 +125,47 @@ impl Graph {
             state: Mutex::new(state),
             settled: Condvar::new(),
             revision: 0,
+            explains: false,
         })
+    }
+}
+
+/// The answers of a graph and what they read, for a look from outside.
+pub(crate) struct Edges {
+    pub(crate) nodes: Vec<Answered>,
+}
+
+pub(crate) struct Answered {
+    pub(crate) query: String,
+    pub(crate) key: String,
+    pub(crate) fingerprint: Fingerprint,
+    /// The encoded value, of a query whose values the graph itself holds.
+    pub(crate) inline: Option<Vec<u8>>,
+    /// The places of its reads in [`Edges::nodes`], in order.
+    pub(crate) reads: Vec<usize>,
+}
+
+impl Graph {
+    /// The last answers of a graph that was saved, in which each node has one.
+    pub(crate) fn edges(&self) -> Edges {
+        let state = self.lock();
+        let nodes = (0..).zip(&state.nodes).filter_map(|(id, node)| {
+            let (query, key) = state.name(id);
+            let answer = node.answer.as_ref()?;
+            Some(Answered {
+                query,
+                key,
+                fingerprint: answer.fingerprint,
+                inline: match &answer.kept {
+                    Some(Kept::Inline(bytes)) => Some(bytes.to_vec()),
+                    _ => None,
+                },
+                reads: answer.reads.iter().map(|r| r.node as usize).collect(),
+            })
+        });
+        Edges {
+            nodes: nodes.collect(),
+        }
     }
 }
 

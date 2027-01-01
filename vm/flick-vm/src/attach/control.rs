@@ -248,6 +248,11 @@ impl<'a> Control<'a> {
         }
     }
 
+    /// Whether the client has yet to hear why it lost control.
+    pub(super) const fn has_news(&self) -> bool {
+        self.lost.is_some()
+    }
+
     /// The client has left; the next one starts without its messages.
     pub(super) fn client_left(&mut self, session: &mut VmSession) {
         self.release(session, "its client left");

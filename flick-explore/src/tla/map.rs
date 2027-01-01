@@ -48,6 +48,8 @@ pub struct Map {
     /// The steps that the states furthest from the start are away, when they
     /// got no input.
     pub max_depth: Option<usize>,
+    /// The variables that each state of a run has.
+    pub variables: Vec<String>,
     /// The fields that got some values of their type.
     pub sampled: Vec<Sample>,
     /// The inputs that no state got.

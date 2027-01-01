@@ -44,6 +44,7 @@ mod precompiled;
 #[cfg(feature = "native-project")]
 mod provenance;
 mod runner;
+mod saved_packages;
 mod shared;
 #[cfg(feature = "native-project")]
 mod sidecar;
@@ -53,11 +54,14 @@ mod unknown;
 
 use checking::Kept;
 pub use checking::ModuleCache;
-#[cfg(feature = "native-project")]
-pub use checking::ModuleStore;
 pub(crate) use checking::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use checking::prove_file;
+#[cfg(feature = "native-project")]
+pub use checking::{
+    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, PACKAGE_GRAPH, QueryCount,
+    Question, Renewed, dependencies, graphs_of,
+};
 #[cfg(feature = "contracts")]
 pub use definitions::{Definitions, definitions};
 pub use entry::{MainKind, host_services, main_kind};
@@ -70,7 +74,8 @@ pub use ide::{
     analyze_rt_editor_with, analyze_rt_with, analyze_with,
 };
 pub use output::{Compilation, Compiled};
-pub use precompiled::{CachedModule, Fresh, PackageCache};
+pub use precompiled::CachedModule;
+pub use saved_packages::{Fresh, PackageCache};
 #[cfg(feature = "native-project")]
 pub use sidecar::{SidecarMetadataMode, SidecarOptions};
 pub use target::stages_by_class;
@@ -271,7 +276,7 @@ fn run_in(
         == Some("library");
     #[cfg(not(feature = "native-project"))]
     let library_target = false;
-    // a check lowers the modules of source packages only to save them;
+    // a check lowers the modules of fetched packages only to save them;
     // a selected target or environment also needs IR for reachable-use preflight
     let check_only = matches!(mode, Mode::Check | Mode::Prove);
     #[cfg(feature = "ide")]
