@@ -4,6 +4,7 @@ use flick_ir::{BinOp, Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
 use super::lazy_scope::has_standard_shape;
+use super::std_schema_rt::rt;
 use super::{Code, Expr, ExprKind, Local, Lower, LowerError, Pat, Span, Stmt};
 
 const REPORTERS_KEY: &str = "effect/ErrorReporter/CurrentErrorReporters";
@@ -150,19 +151,13 @@ fn events_listen_template(b: &ExprBuilder) -> Expr {
     )
 }
 
+/// What is added is removed, also when the fiber is interrupted in `add`.
 fn events_attach_template(b: &ExprBuilder) -> Expr {
+    let add = b.task(b.app(b.loc("add"), b.loc("l")));
+    let remove = b.lam(&["_a"], b.app(b.loc("rem"), b.loc("l")));
     b.lam(
         &["l", "add", "rem"],
-        b.block(
-            vec![
-                Stmt::Expr(b.app(b.loc("add"), b.loc("l"))),
-                Stmt::Expr(b.app(
-                    b.global("Scope", "add_finalizer"),
-                    b.task(b.app(b.loc("rem"), b.loc("l"))),
-                )),
-            ],
-            b.unit(),
-        ),
+        b.app2(rt(b, "AcquireRelease"), add, remove),
     )
 }
 

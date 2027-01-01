@@ -9,6 +9,8 @@ pub mod cache;
 #[cfg(all(feature = "contracts", feature = "native-project"))]
 pub mod comparison;
 pub mod config;
+#[cfg(feature = "native-project")]
+mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
