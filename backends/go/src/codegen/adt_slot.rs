@@ -3,6 +3,7 @@
 
 use flick_backend_support::Known;
 use flick_ir::{IrType, Lang};
+use serde::{Deserialize, Serialize};
 
 use super::adt::AdtShape;
 use super::arith::Native;
@@ -12,7 +13,7 @@ use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
 
 /// A payload slot inside a closed ADT struct (`A_...` or `*AR_...`), allowing
 /// `flickrt.Value` alongside unboxed scalars, records, tuples, lists, and ADTs.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum AdtSlot {
     Value,
     Scalar(Native),

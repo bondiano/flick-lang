@@ -70,6 +70,7 @@ required-features = ["record-shapes"]
 ciborium = "0.2.2"
 flick-backend = { path = "../../flick-backend", optional = true }
 flick-core = { path = "../../flick-core", default-features = false }
+flick-vm-alloc = { path = "../alloc" }
 flick-vm-core = { path = "../core" }
 flick-vm-engine = { path = "../engine" }
 flick-vm-reference = { path = "../reference" }

@@ -11,6 +11,7 @@ mod optimize;
 mod packages;
 mod session;
 mod templates;
+mod units;
 mod value_abi;
 
 use std::iter;
@@ -194,7 +195,9 @@ impl Backend for Go {
             }],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
-            capabilities: storage_capabilities(),
+            capabilities: (storage_capabilities().into_iter())
+                .chain([units::capability()])
+                .collect(),
             options: go_options(),
             launch_runtimes: vec![],
             host_tools: vec!["go".into()],

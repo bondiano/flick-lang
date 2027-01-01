@@ -59,4 +59,5 @@ fn report(counts: UnitCounts) {
     count("emission plans made", usize::from(counts.planned));
     count("emission units", counts.units);
     count("emission units emitted", counts.emitted);
+    count("emission conclusions made", usize::from(counts.concluded));
 }

@@ -1,6 +1,8 @@
 //! Static representation of closed JSON `Schema` plans (`SchemaPlan`) and
 //! their requested Go codegen helpers (`SchemaJsonOps`).
 
+use serde::{Deserialize, Serialize};
+
 use super::adt::AdtShape;
 use super::arith::Native;
 use super::go_type::{GoType, OptRepr};
@@ -8,7 +10,7 @@ use super::record::RecordShape;
 use super::tuple::TupleShape;
 
 /// On-demand compiled JSON codec helpers requested for a [`SchemaPlan`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct SchemaJsonOps(u8);
 
 impl SchemaJsonOps {
@@ -29,14 +31,14 @@ impl SchemaJsonOps {
 }
 
 /// One variant of a compiled closed by-value ADT JSON schema plan.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) struct AdtPlanVariant {
     pub(super) name: String,
     pub(super) fields: Vec<SchemaPlan>,
 }
 
 /// Static structure of a closed JSON `Schema` paired with its Go representation.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum SchemaPlan {
     Number,
     Float32,

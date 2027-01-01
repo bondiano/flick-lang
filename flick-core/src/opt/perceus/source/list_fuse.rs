@@ -14,7 +14,6 @@ use flick_backend_support::opt::fuse_list::{self, FusionReport};
 use flick_ir::{Dict, Expr, ExprKind, Item, ItemKind, Lang, LangItem, Module};
 
 use crate::ir::builtins::builtin_module_of;
-use crate::ir::lang_items;
 use crate::ir::memory::Name;
 
 const FUSED_ROLES: &[Lang] = &[
@@ -41,37 +40,39 @@ const FUSED_ROLES: &[Lang] = &[
     Lang::SeqCollect,
 ];
 
-/// Context for fusing canonical stdlib pipelines during Perceus lowering.
-pub(super) struct ListFuseContext {
-    lang_table: Vec<LangItem>,
-    own: Vec<String>,
-    fresh: usize,
+/// Context for fusing canonical stdlib pipelines in one definition.
+pub(super) struct ListFuseContext<'a> {
+    known: &'a Known<'a>,
+    pub(super) fresh: usize,
     report: Option<FusionReport>,
 }
 
-impl ListFuseContext {
-    /// Builds a fusion context from the lowered module set, treating any
-    /// non-canonical, external, or user-overridden module as an `own` module
-    /// so its lang roles and stdlib helpers are never trusted for fusion.
-    pub(super) fn new(
-        module_vec: &[&Module],
-        external_globals: &BTreeSet<Name>,
-        collect_report: bool,
-    ) -> Self {
-        let mut own = Vec::new();
-        for &module in module_vec {
-            let has_external = external_globals.iter().any(|g| g.module == module.name);
-            let canonical = !has_external
-                && (module.package.is_none() || module.package.as_deref() == Some("std"))
-                && builtin_module_of(&module.name, false)
-                    .is_some_and(|b| module_matches_builtin(module, &b.module));
-            if !canonical {
-                own.push(module.name.clone());
-            }
+/// What fusion may trust of the lowered modules: any non-canonical, external,
+/// or user-overridden one is an `own` module, whose lang roles and stdlib
+/// helpers are none.
+pub(super) fn trusted<'a>(
+    lang_table: &'a [LangItem],
+    module_vec: &[&Module],
+    external_globals: &BTreeSet<Name>,
+) -> Known<'a> {
+    let mut own = Vec::new();
+    for &module in module_vec {
+        let has_external = external_globals.iter().any(|g| g.module == module.name);
+        let canonical = !has_external
+            && (module.package.is_none() || module.package.as_deref() == Some("std"))
+            && builtin_module_of(&module.name, false)
+                .is_some_and(|b| module_matches_builtin(module, &b.module));
+        if !canonical {
+            own.push(module.name.as_str());
         }
+    }
+    Known::of_program(lang_table, &own)
+}
+
+impl<'a> ListFuseContext<'a> {
+    pub(super) fn new(known: &'a Known<'a>, collect_report: bool) -> Self {
         Self {
-            lang_table: lang_items(),
-            own,
+            known,
             fresh: 0,
             report: collect_report.then(FusionReport::default),
         }
@@ -82,9 +83,16 @@ impl ListFuseContext {
         self.report.unwrap_or_default()
     }
 
+    /// Adds what the context of a definition lowered on its own reports.
+    pub(super) fn add_report(&mut self, definition: Self) {
+        if let (Some(all), Some(report)) = (&mut self.report, definition.report) {
+            all.merge(report);
+        }
+    }
+
     /// Whether `module` matched the canonical built-in stdlib module (not shadowed).
     pub(super) fn is_canonical_builtin(&self, module: &str) -> bool {
-        !self.own.iter().any(|m| m == module)
+        self.known.builtin(module)
     }
 
     /// Fuses eligible pipelines inside `expr` when owned by a non-stdlib
@@ -93,16 +101,14 @@ impl ListFuseContext {
         if is_fused_stdlib_module(&owner.module) {
             return None;
         }
-        let own_refs: Vec<&str> = self.own.iter().map(String::as_str).collect();
-        let known = Known::of_program(&self.lang_table, &own_refs);
-        if !mentions_pipeline_combinator(expr, &known) {
+        if !mentions_pipeline_combinator(expr, self.known) {
             return None;
         }
         let mut cloned = expr.clone();
         if fuse_list::fuse_with_report(
             &mut cloned,
             &mut self.fresh,
-            &known,
+            self.known,
             fuse_list::FuseMode::MultiStepRange,
             self.report.as_mut(),
         ) {

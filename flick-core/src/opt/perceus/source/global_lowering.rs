@@ -34,7 +34,7 @@ impl Lower<'_> {
             params: spanned.params.clone(),
             body: spanned.body.block.clone(),
         };
-        let function = if self.enable_reuse && self.optimize_body() {
+        let function = if self.cx.enable_reuse && self.optimize_body() {
             insert_fbip_with_hints(&raw, hints)
         } else {
             insert_without_reuse(&raw)
@@ -109,8 +109,12 @@ impl Lower<'_> {
         if name.module == "$transient" {
             return self.synth_transient_global(name, span);
         }
-        let Some(&item) = self.sources.get(name) else {
-            if self.external_globals.contains(name) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(definition) = self.apart.remove(name) {
+            return self.link(definition);
+        }
+        let Some(&item) = self.cx.sources.get(name) else {
+            if self.cx.external_globals.contains(name) {
                 return Ok(());
             }
             return Err(LowerError::UnknownGlobal {
@@ -144,11 +148,11 @@ impl Lower<'_> {
             if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));
         let saved_owner = self.enter_debug_owner(name, entry);
         let prev_in_fallback = self.current_in_fallback;
-        self.current_in_fallback = self
+        self.current_in_fallback = self.cx
             .aggregates
             .is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
-            ItemKind::Value { dicts, body, .. } if self.direct.demands(name) => {
+            ItemKind::Value { dicts, body, .. } if self.cx.demands.contains_key(name) => {
                 self.curried_entry(name, dicts, body, &mut block)
             }
             ItemKind::Value { dicts, body, .. } => {
@@ -287,7 +291,7 @@ impl Lower<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let is_embed_host = |f: &str| f == "host" || f.starts_with("host:");
         #[cfg(not(target_arch = "wasm32"))]
-        let is_native_c_candidate = self.allow_native_c_ffi
+        let is_native_c_candidate = self.cx.allow_native_c_ffi
             && from.is_some_and(|from| {
                 !from.starts_with("flick:")
                     && !from.starts_with("plugin:")
@@ -301,16 +305,16 @@ impl Lower<'_> {
                 return true;
             }
             from.starts_with("plugin:")
-        }) || (self.allow_foreign_bridge
-            && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
+        }) || (self.cx.allow_foreign_bridge
+            && (!self.cx.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
         let kind = match foreign_intrinsic(value) {
             #[cfg(not(target_arch = "wasm32"))]
             None if is_native_c_candidate => {
                 let c_abi = c_abi::build_c_call_abi(
                     value,
-                    &self.c_catalog,
-                    self.declarations.as_ref(),
-                    &self.module_dirs,
+                    &self.cx.c_catalog,
+                    self.cx.declarations.as_ref(),
+                    &self.cx.module_dirs,
                     span,
                 )?;
                 return self.foreign_bridge_with_c_abi(value, name, span, Some(c_abi), block);
