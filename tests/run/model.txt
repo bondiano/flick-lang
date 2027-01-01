@@ -210,6 +210,7 @@ codegen/private_recursion
 codegen/library_loops
 machine/channel
 machine/clock
+machine/fused_chart
 machine/journal
 machine/mapped
 machine/nested_upload

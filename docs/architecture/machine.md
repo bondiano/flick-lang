@@ -389,6 +389,40 @@ What stays a call, and why:
 | The VM | It gets the program as it is written, without the release optimizer. |
 | `List.map` over the commands of an unknown event | How many there are is known only when it runs. |
 
+### A step of a chart
+
+The `Editor` of `tests/run/machine/editor.fl` in a release build, on 2027-01-02 (x86-64
+Linux on a busy machine, median of 3, both versions in turn). "Before" joined the events
+that wait and the events of the rule at each internal step, and counted them anew:
+
+| | Before | Now | By hand |
+| - | - | - | - |
+| JS, an event with two internal ones | 180 ns | 110 ns | 8 ns |
+| JS, `Refresh`: out of a state and into it | 16 ns | 16 ns | |
+| JS, `Close { force = true }` | 13 ns | 13 ns | |
+| Go, an event with two internal ones | 308 ns, 23 allocations | 281 ns, 24 allocations | |
+| Go, `Refresh` | 41 ns | 41 ns | |
+| Go, `Close { force = true }` | 39 ns | 40 ns | |
+
+The times of Go vary by a tenth, so its first line is no gain. A third of what is
+left of the JS time is one join of two short lists (#2938).
+
+The search from the innermost state outwards and the work on leaving and entering are
+written out by the plugin for each rule. The queue and the count of steps stay in the
+program. An arm for each known chain of internal events was tried on the emitted code:
+58 ns with calls of the rules, 28 ns with the rules put in. It is left for later (#2939),
+since every block would carry the loop a second time.
+
+| Question | Answer |
+| - | - |
+| How a release build is compared with the block | The profile [`machine-step`](../formal/rewrites.md#8-evidence-and-answers) runs the code before and after in every state, to the place where the chart comes to rest: `flick-core/tests/compiler/steps/charts.rs`. Queue, order, limits and faults are inside the run, so an answer that came too early or from a shorter queue is another value. |
+| What must not pass | The rule of the state around first, a lost exit, events in another order, commands of half a step, a lost refusal, a fault taken for an answer, another value in an event that waits. `tests/run/machine/fused_chart.fl` has the same for each target. |
+| What the comparison leaves out | Single internal steps, whether a machine gets somewhere, and effects around it |
+| Breakpoints | The debugger runs the code as it is written. Nothing is put into a call there, so `:break machine` stops at a call that names its event as well. |
+| The single rules of a step | `Machine.Inspect.explain` asks the functions of the `chart` and runs the queue itself. It tells what the rules give for this state and input, and is no record of the build that ran. |
+| Source map | A rule that is a part of `step` has its own line. Code put into a caller has the line of the call, and the loop over the events that wait has the lines of the package. In a debug build the rules keep their lines everywhere. |
+| Without the release optimizer | The VM and a debug build |
+
 ## Reference model and Lean
 
 Unaffected. A block expands to data types, functions and `match` before type

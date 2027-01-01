@@ -131,3 +131,44 @@ let settles state = match try_step state (Close {{ force = false }}) with
         );
     }
 }
+
+/// The same innermost state with as many events waiting, which differ only in
+/// what they carry.
+const KEEPER: &str = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Keeper {
+  limits { queue = 2; microsteps = 3 }
+  data { last : Bool }
+  initial Run { last = false }
+  event Put Bool
+  internal Keep Bool
+  command Told Bool
+  state Run {
+    initial Down
+    state Down
+    on Down + Keep value when value -> stay { last = value } emit Told value
+  }
+  on Run + Put value -> stay raise Keep value raise Keep (not value)
+  on Run + Keep value -> stay { last = value }
+  otherwise reject
+}
+
+kept : State -> Bool -> Machine.Decision State Command Reason
+let kept state value = step state (Put value)
+
+/// What waits has the other value.
+exchanged : State -> Bool -> Machine.Decision State Command Reason
+let exchanged state value = step state (Put (not value))
+";
+
+#[test]
+fn what_an_event_that_waits_carries_is_a_part_of_the_run() {
+    let keeper = Built::new(KEEPER);
+    let claims = keeper
+        .ask("kept", &keeper.optimized("kept"))
+        .expect("the same");
+    assert_eq!(claims[0].basis, Basis::Steps(4));
+    insta::assert_snapshot!(keeper.stands("kept", "exchanged"));
+}

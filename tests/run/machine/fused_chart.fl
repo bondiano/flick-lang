@@ -1,0 +1,98 @@
+/// A chart whose events are known where it is called, which a release build
+/// puts into the call, against the same step with an event it does not know.
+/// What is wrong on purpose has to differ from it on every target.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), plugin machine)
+import Platform
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save | Notify
+  command Stop | Flush | Start | Saved | Notified
+
+  state Open {
+    initial Dirty
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh -> reenter Dirty emit Flush
+  }
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay emit Saved
+  on Open + Notify -> stay emit Notified
+  otherwise reject
+}
+
+type alias Answer = Decision State Command Reason
+
+@inline never
+reference : Event -> State -> Answer
+let reference event state = step state event
+
+refreshed : State -> Answer
+let refreshed = step _ Refresh
+
+closed : State -> Answer
+let closed = step _ (Close { force = true })
+
+saved : State -> Answer
+let saved = step _ (Close { force = false })
+
+no_exit : State -> Answer
+let no_exit state =
+  match step state Refresh with
+  | Accepted next [Stop, ...commands] -> Accepted next commands
+  | other -> other
+
+last_first : State -> Answer
+let last_first state =
+  match step state (Close { force = false }) with
+  | Accepted next [Saved, Notified] -> Accepted next [Notified, Saved]
+  | other -> other
+
+early : State -> Answer
+let early state =
+  match step state (Close { force = false }) with
+  | Accepted next [Saved, ..._] -> Accepted next [Saved]
+  | other -> other
+
+no_refusal : State -> Answer
+let no_refusal state =
+  match step state Refresh with
+  | Rejected _ -> Accepted state []
+  | other -> other
+
+/// Every state that the machine comes to.
+states : List State
+let states =
+  match step start.state (Close { force = true }) with
+  | Accepted last _ -> [start.state, last]
+  | Rejected _ -> [start.state]
+
+differences : Event -> (State -> Answer) -> Int
+let differences event candidate =
+  states
+    |> List.filter (fun state -> candidate state != reference event state)
+    |> List.length
+
+line : String -> Event -> (State -> Answer) ->{Host.Console} Unit
+let line name event candidate =
+  Platform.stdout_line "\{name}: \{show (differences event candidate)}"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  line "refreshed" Refresh refreshed
+  line "closed" (Close { force = true }) closed
+  line "saved" (Close { force = false }) saved
+  line "outer first" (Close { force = true }) saved
+  line "no exit" Refresh no_exit
+  line "last first" (Close { force = false }) last_first
+  line "early" (Close { force = false }) early
+  line "no refusal" Refresh no_refusal
