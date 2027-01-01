@@ -359,10 +359,9 @@ fn an_unchanged_tool_is_pinned_from_the_store() {
 
 #[test]
 fn corrupt_artifact_cache_rebuilds_the_clean_output() {
-    let source = MAIN.replace("hi", "CACHE_TEST_MARKER");
     let dir = project(
         "build_corrupt_entry",
-        &[("flick.toml", APP), ("src/App/Main.fl", &source)],
+        &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
     );
     let cold = flick_in(&dir, &["--silent", "build"]);
     assert!(cold.status.success(), "{cold:?}");
@@ -376,12 +375,12 @@ fn corrupt_artifact_cache_rebuilds_the_clean_output() {
         .path();
     let original = fs::read(&entry).expect("clean entry");
     let mut changed = original.clone();
-    let marker = b"CACHE_TEST_MARKER";
+    let marker = b"App/Main.js";
     // Preserve the serialized structure and string length while changing its value.
     let at = changed
         .windows(marker.len())
         .position(|s| s == marker)
-        .expect("JS literal");
+        .expect("the path of the module");
     changed[at] = b'X';
     for damaged in [&changed[..], &original[..original.len() / 2]] {
         fs::write(&entry, damaged).expect("damaged entry");

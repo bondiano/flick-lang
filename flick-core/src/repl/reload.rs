@@ -367,7 +367,7 @@ pub fn format_incompatible_report(
 }
 
 pub(super) fn module_unchanged(old: &LoadedModuleState, new: &Compiled) -> bool {
-    if old.interface != *new.interface || old.declarations != new.declarations {
+    if old.interface != *new.interface || *old.declarations != *new.declarations {
         return false;
     }
     if old.file == new.file {

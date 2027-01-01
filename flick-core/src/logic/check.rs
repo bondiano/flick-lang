@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::defs::{Admitted, Program, admit};
 use super::eval::{Env, Machine, Nf, STEPS, Stop, Value, distinct};
 use super::show::show;
-use super::term::{Pat, Refused, TUPLES, Term};
+use super::term::{LISTS, Pat, Refused, TUPLES, Term};
 #[cfg(not(slim))]
 use super::trace::{ProofStep, Trace};
 use super::{Arg, Cert, Data, Equation, Failure, Goal, Lemma, Rule, Statement, Ty};
@@ -15,6 +15,7 @@ use super::{LemmaAliases, ProofSearchRequest, ProofSearchResult, ProofSearchStat
 use crate::source::Span;
 
 mod cases;
+mod induction;
 #[cfg(not(slim))]
 mod search;
 #[cfg(not(slim))]
@@ -28,8 +29,11 @@ struct Checker<'a> {
     lemmas: &'a [Lemma],
     /// Whether definitions unfold in normal forms.
     unfold: bool,
-    /// The variables in scope and their types.
+    /// The variables in scope and their types, the statement's first.
     vars: Vec<(Rc<str>, Ty)>,
+    /// How many of them the statement has.
+    params: usize,
+    induction: induction::Induction,
     /// What case analysis knows of variables.
     refined: Vec<(Rc<str>, Value)>,
     /// The equations premises and `let`s name.
@@ -113,6 +117,8 @@ pub(super) fn prove(
         lemmas,
         unfold: true,
         vars: Vec::new(),
+        params: 0,
+        induction: induction::Induction::default(),
         refined: Vec::new(),
         facts: Vec::new(),
         steps: STEPS,
@@ -169,6 +175,8 @@ pub(super) fn probe(
         lemmas,
         unfold: true,
         vars: Vec::new(),
+        params: 0,
+        induction: induction::Induction::default(),
         refined: refined.to_vec(),
         facts: Vec::new(),
         steps: *remaining,
@@ -233,6 +241,7 @@ impl Checker<'_> {
             self.admit(ty, statement.span)?;
             self.vars.push((x.clone(), ty.clone()));
         }
+        self.params = self.vars.len();
         for (h, eq) in &statement.premises {
             self.admit_equation(eq, statement.span)?;
             self.facts.push((h.clone(), eq.clone()));
@@ -301,6 +310,8 @@ pub(super) fn observe(
         lemmas,
         unfold: false,
         vars: statement.params.clone(),
+        params: statement.params.len(),
+        induction: induction::Induction::default(),
         refined: Vec::new(),
         facts: statement.premises.clone(),
         steps: STEPS,
@@ -343,6 +354,8 @@ pub(super) fn search_proof(
         lemmas,
         unfold,
         vars: statement.params.clone(),
+        params: statement.params.len(),
+        induction: induction::Induction::default(),
         refined: Vec::new(),
         facts: statement.premises.clone(),
         steps: STEPS,
@@ -445,14 +458,15 @@ impl Checker<'_> {
     }
 
     fn admit_data(&self, module: &str, name: &str, span: Span) -> Result<(), Failure> {
-        // a tuple is data of its elements, whose types are admitted apart
-        if module == TUPLES {
+        // a tuple and a list are data of their elements, whose types are
+        // admitted apart
+        if module == TUPLES || module == LISTS {
             return Ok(());
         }
         match self.data.get(&(module.to_owned(), name.to_owned())) {
             Some(d) if d.recursive => refused(
                 span,
-                format!("`{name}` is recursive; v1 proofs are about non-recursive types"),
+                format!("`{name}` is recursive: of such types, a proof reads only lists"),
             ),
             Some(_) => Ok(()),
             None => refused(span, format!("the type `{name}` is outside the domain")),
@@ -805,6 +819,9 @@ impl Checker<'_> {
                 format!("`{name}` is no proof checked before this one"),
             );
         };
+        if lemma.own {
+            self.hypothesis(lemma, args, span)?;
+        }
         let Goal::Equal(conclusion) = &lemma.statement.goal else {
             return invalid(
                 span,

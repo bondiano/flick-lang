@@ -552,6 +552,7 @@ fn a_qualified_suggestion_instantiates_and_checks_lemma_premises() {
     let lemma = super::Lemma {
         statement: proved.clone(),
         order: vec![("x".into(), false), ("y".into(), false), ("p".into(), true)],
+        own: false,
     };
     let aliases = super::LemmaAliases::from([("Module.earlier".into(), vec!["M.earlier".into()])]);
     let mut draft = proved;
@@ -623,6 +624,7 @@ fn a_checked_lemma_for_equal_definitions_keeps_its_exact_subject() {
     let lemmas = [super::Lemma {
         statement: earlier,
         order: Vec::new(),
+        own: false,
     }];
     let aliases = super::LemmaAliases::new();
     assert_eq!(

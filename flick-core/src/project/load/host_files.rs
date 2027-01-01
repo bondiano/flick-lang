@@ -31,7 +31,7 @@ impl HostFiles {
                 ItemKind::Foreign(foreign) => foreign.binding.from(),
                 _ => None,
             });
-            let template = module.interface.template.as_ref();
+            let template = module.interface.outline().template.as_ref();
             for path in bound.chain(template.into_iter().flat_map(|t| paths_in(&t.source))) {
                 if relative(path) {
                     files

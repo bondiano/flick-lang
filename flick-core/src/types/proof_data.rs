@@ -48,6 +48,9 @@ impl Checker<'_> {
                     return Ty::Int;
                 }
                 let (head, args) = t.spine();
+                if head.is_lang(Lang::List) {
+                    return list_of(args.iter().map(|a| self.logic_of(a, data)).collect());
+                }
                 if let Type::Skolem(s) = head
                     && self.cx.law.contains(s)
                 {
@@ -266,6 +269,10 @@ impl Checker<'_> {
                     return Ty::Refused("an applied type variable is outside the domain".into());
                 };
                 let (module, name) = (*module, *name);
+                if !contracts && head.is_lang(Lang::List) {
+                    let args = args.iter().map(|a| self.logic_field_with(a, data, false));
+                    return list_of(args.collect());
+                }
                 if contracts {
                     if t.is_lang(Lang::Unit) {
                         self.declare_data_with(&module, &name, data, true);
@@ -323,6 +330,15 @@ impl Checker<'_> {
         for (module, ty) in named {
             self.declare_data_with(&module, &ty, data, contracts);
         }
+    }
+}
+
+/// The type of lists of `args`, its one argument.
+fn list_of(args: Vec<Ty>) -> Ty {
+    Ty::Data {
+        module: logic::LISTS.into(),
+        name: "List".into(),
+        args,
     }
 }
 

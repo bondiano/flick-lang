@@ -22,6 +22,10 @@ entries there.
   your proofs again: one that is refused now proved nothing. `.iface` is
   version 62. A split of a tuple, `match p with | (x, y) -> …`, no longer stops
   the compiler.
+- A [proof](docs/src/content/docs/reference/proofs.md#lists-and-induction) can be
+  about every list: after `match xs with | [] -> … | [x, ...rest] -> …` it may use
+  itself at `rest`, and it unfolds functions that call themselves there, such
+  as your own `map` or `append`.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or

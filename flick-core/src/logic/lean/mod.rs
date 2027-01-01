@@ -11,6 +11,7 @@
 //! `match` becomes a tree of `case` and `split`, first arm first.
 
 mod emit;
+mod lists;
 mod types;
 
 pub use emit::lean_replay;
@@ -19,8 +20,9 @@ use std::rc::Rc;
 
 use flick_ir::Lit;
 
-use super::term::{Arm, Ctor, Def, Pat, Term};
+use super::term::{Arm, CONS, Ctor, Def, LISTS, Pat, Term, nil};
 use super::{Data, TUPLES, Ty};
+use lists::{Known, Own, Recursion, cell};
 use types::{
     Branch, Ctors, Global, N, T, arrow, collect_metas, fields_of, inject, instantiate, product, sum,
 };
@@ -32,6 +34,11 @@ struct Tx<'a> {
     globals: Vec<Global>,
     /// The type variables of the statement being read, by name.
     rigid: Vec<String>,
+    /// The definition being read, when it calls itself.
+    recursion: Option<Recursion>,
+    /// The proof being read, and the type of the equation it is of.
+    own: Option<Own>,
+    goal: Option<T>,
 }
 
 impl<'a> Tx<'a> {
@@ -42,6 +49,9 @@ impl<'a> Tx<'a> {
             names: 0,
             globals: Vec::new(),
             rigid: Vec::new(),
+            recursion: None,
+            own: None,
+            goal: None,
         }
     }
 
@@ -65,6 +75,7 @@ impl<'a> Tx<'a> {
             T::Prod(a, b) => T::Prod(Box::new(self.zonk(a)), Box::new(self.zonk(b))),
             T::Sum(a, b) => T::Sum(Box::new(self.zonk(a)), Box::new(self.zonk(b))),
             T::Arrow(a, b) => arrow(self.zonk(a), self.zonk(b)),
+            T::List(a) => T::List(Box::new(self.zonk(a))),
         }
     }
 
@@ -75,6 +86,7 @@ impl<'a> Tx<'a> {
             T::Prod(a, b) | T::Sum(a, b) | T::Arrow(a, b) => {
                 self.occurs(m, &a) || self.occurs(m, &b)
             }
+            T::List(a) => self.occurs(m, &a),
         }
     }
 
@@ -96,6 +108,7 @@ impl<'a> Tx<'a> {
                 self.unify(&a, &c)?;
                 self.unify(&b, &d)
             }
+            (T::List(a), T::List(b)) => self.unify(&a, &b),
             (a, b) => Err(format!("{a:?} is not {b:?}")),
         }
     }
@@ -119,7 +132,7 @@ impl<'a> Tx<'a> {
                     .map(|a| self.ty_in(a, params, args))
                     .collect::<Result<_, _>>()?;
                 let ctors = self.ctors(module, name, &own)?;
-                sum(&fields_of(&ctors))
+                data_type(module, &ctors)
             }
             Ty::Refused(why) => return Err(why.clone()),
         })
@@ -142,6 +155,13 @@ impl<'a> Tx<'a> {
         if module == TUPLES {
             return Ok(vec![("(,)".into(), args.to_vec())]);
         }
+        if let (LISTS, [elem]) = (module, args) {
+            let list = T::List(Box::new(elem.clone()));
+            return Ok(vec![
+                (nil().name.clone(), Vec::new()),
+                (CONS.into(), vec![elem.clone(), list]),
+            ]);
+        }
         let key = (module.to_owned(), name.to_owned());
         let decl = (self.data.get(&key))
             .ok_or_else(|| format!("the data type `{name}` is not among the proof's"))?
@@ -161,6 +181,8 @@ impl<'a> Tx<'a> {
     fn ctor(&mut self, c: &Ctor) -> Result<(usize, Ctors, T), String> {
         let params = if c.module == TUPLES {
             c.arity
+        } else if c.module == LISTS {
+            1
         } else {
             let key = (c.module.clone(), c.ty.clone());
             (self.data.get(&key))
@@ -173,7 +195,7 @@ impl<'a> Tx<'a> {
         let index = (ctors.iter())
             .position(|(n, _)| *n == c.name)
             .ok_or_else(|| format!("`{}` has no constructor `{}`", c.ty, c.name))?;
-        let ty = sum(&fields_of(&ctors));
+        let ty = data_type(&c.module, &ctors);
         Ok((index, ctors, ty))
     }
 
@@ -237,6 +259,9 @@ impl<'a> Tx<'a> {
             head = f;
         }
         args.reverse();
+        if self.is_itself(head) {
+            return self.shorter(&args, env);
+        }
         let Term::Con(c) = head else {
             let Term::App(f, x) = applied else {
                 unreachable!("a constructor is the other head")
@@ -263,7 +288,11 @@ impl<'a> Tx<'a> {
             .map(|ft| (self.fresh(), ft.clone()))
             .collect();
         fields.extend(missing.iter().map(|(n, _)| N::Var(n.clone())));
-        let mut out = inject(index, fields, &ctors);
+        let mut out = match (&c.module[..], &mut fields[..]) {
+            (LISTS, [first, rest]) => cell(first.clone(), rest.clone()),
+            (LISTS, _) => N::Nil(ctors[1][0].clone()),
+            _ => inject(index, fields, &ctors),
+        };
         let mut out_ty = ty;
         for (n, ft) in missing.into_iter().rev() {
             out = N::Lam(n, ft.clone(), Box::new(out));
@@ -289,6 +318,7 @@ impl<'a> Tx<'a> {
             })
             .collect();
         env.push((x.clone(), ts.clone()));
+        self.also_known(&x, &ns);
         let body = self.compile(&[(x.clone(), ts)], &rows, &result, env);
         env.pop();
         Ok((N::Let(x, Box::new(ns), Box::new(body?)), result))
@@ -348,8 +378,17 @@ impl<'a> Tx<'a> {
             self.unify(&sum(&[Vec::new(), Vec::new()]), &cols[j].1)?;
             vec![("false".into(), Vec::new()), ("true".into(), Vec::new())]
         };
+        let list = matches!(&first.pats[j], Pat::Con(c, _) if c.module == LISTS);
+        let known = self.known(&cols[j].0);
         let mut branches = Vec::new();
         for (i, (name, fields)) in ctors.iter().enumerate() {
+            // one constructor is there, and the other branch is never run
+            if known
+                .as_ref()
+                .is_some_and(|k| matches!(k, Known::Empty) != (i == 0))
+            {
+                continue;
+            }
             let names: Vec<(Rc<str>, T)> =
                 fields.iter().map(|f| (self.fresh(), f.clone())).collect();
             let mut sub = Vec::new();
@@ -366,6 +405,20 @@ impl<'a> Tx<'a> {
             let tree = self.compile(&sub_cols, &sub, result, env);
             env.truncate(mark);
             branches.push((names, tree?));
+        }
+        if let Some(known) = known {
+            let (names, body) = branches.remove(0);
+            let parts = match known {
+                Known::Empty => Vec::new(),
+                Known::Cell(first, rest) => vec![first, rest],
+            };
+            let parts = names.into_iter().zip(parts).rev();
+            return Ok(parts.fold(body, |body, ((x, _), part)| {
+                N::Let(x, Box::new(N::Var(part)), Box::new(body))
+            }));
+        }
+        if list {
+            return self.cells(N::Var(cols[j].0.clone()), branches, result);
         }
         Ok(self.destruct(N::Var(cols[j].0.clone()), branches))
     }
@@ -406,9 +459,12 @@ impl<'a> Tx<'a> {
     }
 
     /// A definition as the next global, its scheme its type generalized.
-    fn global(&mut self, def: Rc<Def>, body: &Term) -> Result<(), String> {
+    fn global(&mut self, def: Rc<Def>, body: &Term, by: Option<usize>) -> Result<(), String> {
         self.rigid.clear();
-        let (n, t) = self.term(body, &mut Vec::new())?;
+        let (n, t) = match by {
+            Some(list) => self.recursive(&def, body, list)?,
+            None => self.term(body, &mut Vec::new())?,
+        };
         let t = self.zonk(&t);
         let mut vars = Vec::new();
         collect_metas(&t, &mut vars);
@@ -423,6 +479,14 @@ impl<'a> Tx<'a> {
             vars: vars.len(),
         });
         Ok(())
+    }
+}
+
+/// The type of the data type of `module` with the constructors `ctors`.
+fn data_type(module: &str, ctors: &Ctors) -> T {
+    match &ctors[..] {
+        [_, (_, cell)] if module == LISTS => cell[1].clone(),
+        _ => sum(&fields_of(ctors)),
     }
 }
 

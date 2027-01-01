@@ -161,14 +161,9 @@ pub fn std_root_handlers(
 /// Whether only the Effect adapter implements `foreign`.
 pub(crate) fn needs_adapter(foreign: &Foreign) -> bool {
     (foreign.binding.module_export()).is_some_and(|(from, export)| {
-        needs_adapter_of(from, export, foreign.mode == ForeignMode::Effect)
+        let native = effects::rt_specifier(from).unwrap_or_else(|| effects::effect_specifier(from));
+        effects::requires_adapter(&native, export, foreign.mode == ForeignMode::Effect)
     })
-}
-
-/// [`needs_adapter`] of a binding to `export` of `from`, an `Eff` when `effect`.
-pub(super) fn needs_adapter_of(from: &str, export: &str, effect: bool) -> bool {
-    let native = effects::rt_specifier(from).unwrap_or_else(|| effects::effect_specifier(from));
-    effects::requires_adapter(&native, export, effect)
 }
 
 pub(super) fn scan_item_gated_services(

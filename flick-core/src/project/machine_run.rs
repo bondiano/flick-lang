@@ -63,7 +63,7 @@ pub fn replayed(
         return Replayed::default();
     };
     let hides = |module: &str, ty: &str| {
-        module != "Prelude" && module != viewed.ir.name && !code.shows(module, ty)
+        module != "Prelude" && module != viewed.ir.name() && !code.shows(module, ty)
     };
     let machines = code.machines();
     // most runs are of a machine alone

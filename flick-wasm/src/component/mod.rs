@@ -20,8 +20,8 @@ use std::path::Path;
 use flick_backend::{
     Abi, BuildRequest, Capability, Entry, Environment, ForeignBinding, InputKind,
     JAVASCRIPT_SOURCE_PATHS, JavascriptEntry, JavascriptFile, JavascriptProjection,
-    JavascriptSourcePaths, Mode, ModuleInput, ModuleRole, OptionValue, Profile, Projection, Source,
-    Symbol, TargetRequest, storage_requirements,
+    JavascriptSource, JavascriptSourcePaths, Mode, ModuleInput, ModuleRole, OptionValue, Profile,
+    Projection, Source, Symbol, TargetRequest, storage_requirements,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend::{DeclaredInputs, Limits, validate_request};
@@ -239,17 +239,16 @@ pub(crate) fn prepare(
     }
 
     // Attach flick.javascript@0.2.0 projections for every module (own + builtins).
-    // Here a file's source path does not depend on the output's directory, so
-    // every output shares the one table.
-    let source_paths: Vec<String> = files
+    // A file's source path does not depend on the output's directory here.
+    let paths: Vec<JavascriptSource> = files
         .iter()
         .map(|&f| {
             let displayed = &sources.get(f).path;
-            if displayed == DISPLAYED {
+            JavascriptSource::Named(if displayed == DISPLAYED {
                 format!("file://{}", path().display())
             } else {
                 displayed.clone()
-            }
+            })
         })
         .collect();
     for meta in request.modules.clone() {
@@ -296,7 +295,6 @@ pub(crate) fn prepare(
                     JavascriptFile {
                         module: module_name,
                         output,
-                        source_paths: 0,
                     }
                 })
                 .collect(),
@@ -320,13 +318,8 @@ pub(crate) fn prepare(
         });
     }
     let mut bytes = Vec::new();
-    ciborium::into_writer(
-        &JavascriptSourcePaths {
-            tables: vec![source_paths],
-        },
-        &mut bytes,
-    )
-    .expect("plain JS source paths serialize");
+    ciborium::into_writer(&JavascriptSourcePaths { paths }, &mut bytes)
+        .expect("plain JS source paths serialize");
     declare_input(
         &mut request.inputs,
         &mut input_bytes,

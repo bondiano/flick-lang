@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use super::gated::needs_adapter_of;
+use super::gated::needs_adapter;
 use super::refs::{Reference, collect_item_references};
-use crate::ir::{ForeignMode, ItemKind, Module, reach};
+use crate::ir::{ItemKind, Module, reach};
 use crate::source::Span;
 use crate::types::ConName;
 
@@ -32,12 +32,12 @@ struct BuiltinItem {
     uses: Box<[BuiltinUse]>,
 }
 
-/// A foreign binding: the name it shows, and the export it binds.
+/// A foreign binding: the name it shows, and whether only the Effect adapter
+/// implements it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BuiltinForeign {
     shown: ConName,
-    export: Option<(ConName, ConName)>,
-    effect: bool,
+    adapter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ enum BuiltinUse {
     Module { module: ConName, symbol: ConName },
 }
 
-pub(super) fn shared(key: &reach::Key) -> (ConName, ConName) {
+fn shared(key: &reach::Key) -> (ConName, ConName) {
     (key.0.as_str().into(), key.1.as_str().into())
 }
 
@@ -61,9 +61,7 @@ impl BuiltinPreflight {
                 let foreign = match &item.kind {
                     ItemKind::Foreign(f) => Some(BuiltinForeign {
                         shown: f.source_name.as_ref().unwrap_or(&f.name).as_str().into(),
-                        export: (f.binding.module_export())
-                            .map(|(from, export)| (from.into(), export.into())),
-                        effect: f.mode == ForeignMode::Effect,
+                        adapter: needs_adapter(f),
                     }),
                     _ => None,
                 };
@@ -139,11 +137,9 @@ impl BuiltinPreflight {
     }
 
     /// Whether item `at` is a foreign binding only the Effect adapter
-    /// implements, with the UI renderer `ui`.
+    /// implements.
     pub(super) fn needs_adapter(&self, at: usize) -> bool {
-        let foreign = self.items[at].foreign.as_ref();
-        (foreign.and_then(|f| Some((f.export.as_ref()?, f.effect))))
-            .is_some_and(|((from, export), effect)| needs_adapter_of(from, export, effect))
+        self.items[at].foreign.as_ref().is_some_and(|f| f.adapter)
     }
 
     /// The items of the modules that are not `unavailable`.
@@ -153,9 +149,9 @@ impl BuiltinPreflight {
     }
 
     /// The names item `at` defines.
-    pub(super) fn defined(&self, at: usize) -> impl Iterator<Item = reach::Key> {
+    pub(super) fn names(&self, at: usize) -> impl Iterator<Item = (ConName, ConName)> {
         let item = &self.items[at];
-        (item.names.iter()).map(|name| (item.module.into(), (*name).into()))
+        item.names.iter().map(|&name| (item.module, name))
     }
 
     /// Whether item `at` uses an `unavailable` module or a `tainted` name.

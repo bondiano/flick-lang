@@ -296,6 +296,6 @@ fn a_call_site_in_a_blocks_code_names_the_definition_the_block_gives() {
         diagnostics.iter().all(|d| d.severity != Severity::Error),
         "{diagnostics:?}"
     );
-    let ir = serde_json::to_string(&compiled.modules[0].ir).expect("IR as JSON");
+    let ir = serde_json::to_string(&*compiled.modules[0].ir).expect("IR as JSON");
     assert!(ir.contains("\"definition\":\"App.Main.shown\""), "{ir}");
 }

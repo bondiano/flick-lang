@@ -33,7 +33,7 @@ impl Preflight<'_> {
             .filter(|m| m.package.is_none() && !m.test)
             .filter(|m| self.module_unavailable(&m.name).is_none())
             .flat_map(|m| {
-                m.ir.exports
+                m.ir.exports()
                     .host
                     .iter()
                     .map(|e| (m.name.clone(), e.name.clone(), e.span))
@@ -56,7 +56,7 @@ impl Preflight<'_> {
             .compilation
             .modules
             .iter()
-            .filter(|m| m.test && m.interface.exports_value("tests"))
+            .filter(|m| m.test && m.interface.outline().exports_value("tests"))
             .filter(|m| test_paths.is_empty() || test_paths.contains(&m.path))
             .filter_map(|m| {
                 if self.module_unavailable(&m.name).is_some() {
@@ -104,7 +104,7 @@ impl Preflight<'_> {
                 continue;
             }
             self.mark_loaded(entry_mod, root_node);
-            if let Some(export) = compiled.interface.find(Namespace::Value, "main") {
+            if let Some(export) = compiled.interface.outline().find(Namespace::Value, "main") {
                 let target_mod = export.entity.module.clone();
                 let target_name = export.entity.name.clone();
                 let via = export.via.clone();
@@ -157,7 +157,7 @@ impl Preflight<'_> {
                 .modules
                 .iter()
                 .find(|m| m.name == runner.module)
-                .map(|m| &*m.interface)
+                .map(|m| m.interface.outline())
                 .or_else(|| {
                     builtins_of(by_class)
                         .iter()
@@ -206,7 +206,7 @@ impl Preflight<'_> {
             .modules
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.package.is_none() && !m.interface.private && !m.test)
+            .filter(|(_, m)| m.package.is_none() && !m.interface.outline().private && !m.test)
             .filter(|(_, m)| self.module_unavailable(&m.name).is_none())
             .map(|(idx, _)| idx)
             .collect();
@@ -249,7 +249,9 @@ impl Preflight<'_> {
                     let m = &self.compilation.modules[idx];
                     reach::defined(item)
                         .into_iter()
-                        .filter(move |name| m.interface.exports_value(name) || is_instance)
+                        .filter(move |name| {
+                            m.interface.outline().exports_value(name) || is_instance
+                        })
                         .map(|name| (name, item.span))
                 })
                 .collect();

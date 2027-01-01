@@ -53,19 +53,24 @@ impl Dice {
 
 /// What a request for the label of a file says. Where files read each other
 /// in a circle only that is compared: which of them closes it depends on
-/// where the request came in.
+/// where the request came in. With `ahead` every label is settled before.
 fn said(
     graph: &mut Graph,
     shelf: Option<&Shelf>,
     all: Providers<Files>,
     files: &Files,
     key: &str,
+    ahead: bool,
 ) -> (String, i64) {
     let engine = graph.begin(all);
     let engine = match shelf {
         Some(shelf) => engine.keep_in(shelf),
         None => engine,
     };
+    if ahead {
+        let all: Vec<String> = (0..7).map(|n| format!("f{n}")).collect();
+        engine.settle::<Label>(files, all.iter().map(String::as_str));
+    }
     let reads = engine.ask(files, None);
     let circle = |stopped| match stopped {
         Stopped::Cycle(_) => "a circle".to_owned(),
@@ -108,8 +113,9 @@ fn differs(steps: &[Step], all: fn() -> Providers<Files>) -> Option<(usize, Stri
         // that does not ask leaves its answer as it is
         for n in (0..7).filter(|n| *n != 6 || at % 3 == 0) {
             let key = format!("f{n}");
-            let kept = said(&mut graph, Some(&shelf), all(), &next, &key);
-            let new = said(&mut Graph::default(), None, all(), &next, &key);
+            let ahead = (at + n) % 2 == 0;
+            let kept = said(&mut graph, Some(&shelf), all(), &next, &key, ahead);
+            let new = said(&mut Graph::default(), None, all(), &next, &key, false);
             if kept != new {
                 return Some((
                     at,

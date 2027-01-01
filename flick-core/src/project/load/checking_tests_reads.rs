@@ -43,7 +43,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
         assert_eq!(body, Some(&ir::ExprKind::Lit(ir::Lit::Int(value))));
         let reader = warm.1["A.Use"].1.as_ref().expect("lowered reader");
         let reader_reason = if let Some(kept) = previous.as_ref() {
-            assert!(Arc::ptr_eq(kept, reader), "the importer retained its IR");
+            assert!(reader.ptr_eq(kept), "the importer retained its IR");
             "reused"
         } else {
             "no earlier entry"
@@ -55,7 +55,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
                 ("A.Use".into(), reader_reason.into())
             ]
         );
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 
@@ -149,7 +149,7 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
         {
             assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
         }
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 
@@ -293,6 +293,25 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         assert!(modules.contains(&selected.to_owned()), "{modules:?}");
         let inactive = if selected == "A" { "B" } else { "A" };
         assert!(!modules.contains(&inactive.to_owned()), "{modules:?}");
+    }
+}
+
+/// A proof in a module inside another one reads the code of a third as any
+/// proof does.
+#[test]
+fn a_proof_of_an_inline_module_follows_the_code_it_unfolds() {
+    const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nmodule Laws =\n  proof returns_true where equal (truth true) true = refl\n";
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let mut cache = ModuleCache::default();
+    for (parameter, body, proves) in [("v", "v", true), ("_", "false", false), ("v", "v", true)] {
+        let base = format!(
+            "module A.Base exposing (truth)\ntruth : Bool -> Bool\nlet truth {parameter} = {body}\n"
+        );
+        let host = with_use(&base, PROOF);
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        assert_eq!(clean.0.is_empty(), proves, "{:?}", clean.0);
+        assert_eq!(warm, clean);
     }
 }
 
