@@ -1,0 +1,13 @@
+// The lemmas of another module take values of the types they state.
+module App.Uses exposing (..)
+
+import App.Facts as Facts exposing (One(..))
+
+proof swapped (x : Bool) (y : Bool) (h : equal x y) where equal y x = Facts.same y x (symm h)
+
+proof absurd where equal true false =
+  let h = trans One (Facts.one true) (symm (Facts.one false))
+//                             ^^^^ FLICK-T003 expected `One`, found `Bool`
+//                                                    ^^^^^ FLICK-T003 expected `One`, found `Bool`
+  Facts.same true false h
+//                      ^ FLICK-T003 expected `Proof Bool`, found `Proof One`

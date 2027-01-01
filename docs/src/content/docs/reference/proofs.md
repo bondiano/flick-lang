@@ -130,10 +130,12 @@ where equal (flat_map pure v) v =
 ```
 
 A proof checked before is a lemma of the later ones, and a proof module's
-proofs are lemmas of the modules that import it, as `M.name`. A lemma proves
-its goal about exactly the definitions it names: `unfolded identity x`
-proves `twice identity x = identity (identity x)`, not `twice identity x = x`,
-so `trans` adds the step that unfolds `identity`.
+proofs are lemmas of the modules that import it, as `M.name`. A lemma takes a
+value of its type for each parameter and a proof of each premise; an argument
+of another type is refused with `FLICK-T003`. A lemma proves its goal about
+exactly the definitions it names: `unfolded identity x` proves
+`twice identity x = identity (identity x)`, not `twice identity x = x`, so
+`trans` adds the step that unfolds `identity`.
 
 ## The domain
 
