@@ -22,6 +22,7 @@ use flick_spec::{Reader, machine};
 use crate::machines::compiled;
 use crate::simulations::UPLOAD;
 
+mod charts;
 mod frozen;
 
 /// Steps with an event that the code names, and what may not stand for them.
@@ -456,49 +457,4 @@ fn a_state_from_elsewhere_ends_the_argument() {
     set(&mut built.program, "sealed", &ahead);
     let why = states(&built).expect_err("a state that is not reached");
     assert_eq!(why, "`App.Upload.sealed` may make another state");
-}
-
-/// A chart without an input that has no end: what it does to settle is inside
-/// one run.
-const EDITOR: &str = "module App.Upload exposing (..)
-
-import Machine exposing (plugin machine)
-
-machine Editor {
-  limits { queue = 2; microsteps = 3 }
-  initial Open
-  terminal Closed
-  event Close { force : Bool } | Refresh
-  internal Save
-  command Stop | Start | Saved
-
-  state Open {
-    initial Dirty
-    state Dirty {
-      entry emit Start
-      exit emit Stop
-    }
-    on Dirty + Close { force } when force -> Closed
-    on Dirty + Refresh -> reenter Dirty
-  }
-  on Open + Close { force = _ } -> stay raise Save
-  on Open + Save -> stay emit Saved
-  otherwise reject
-}
-
-closed : State -> Bool -> Machine.Decision State Command Reason
-let closed state force = step state (Close { force })
-
-closed_early : State -> Bool -> Machine.Decision State Command Reason
-let closed_early state force = match step state (Close { force }) with
-  | Machine.Accepted next [Saved] -> Machine.Accepted next []
-  | other -> other
-";
-
-#[test]
-fn a_chart_is_checked_where_it_comes_to_rest() {
-    let editor = Built::new(EDITOR);
-    let claims = editor.ask("closed", &editor.optimized("closed"));
-    assert_eq!(claims.expect("the same")[0].basis, Basis::Steps(4));
-    insta::assert_snapshot!(editor.stands("closed", "closed_early"));
 }

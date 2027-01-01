@@ -268,29 +268,59 @@ let settle inside = fun
   | Passed refusal -> Ok refusal
   | Moved decision [] -> Ok decision
   | Moved (Accepted next commands) raised ->
-    drain inside (inside.microsteps - 1) next commands raised
+    let room = less inside.queue raised
+    if room < 0 then
+      Err QueueFull
+    else
+      drain inside (inside.microsteps - 1) room next commands raised []
   | Moved refused _ -> Ok refused
 
+/// `later` are the events that `waiting` led to. They come after all of it, and
+/// are kept apart so that no list is copied for an event that raises none. There
+/// is room for `room` events more.
 drain :
   Inside state event command reason ->
+  Int ->
   Int ->
   state ->
   List command ->
   List event ->
+  List event ->
   Result Fault (Decision state command reason)
-let rec drain inside left state asked waiting =
+let rec drain inside left room state asked waiting later =
   match waiting with
-  | [] -> Ok (Accepted state asked)
+  | [] ->
+    match later with
+    | [] -> Ok (Accepted state asked)
+    | _ -> drain inside left room state asked later []
   | [event, ...rest] ->
-    if crowded inside.queue waiting then
-      Err QueueFull
-    else if left == 0 then
+    if left == 0 then
       Err StepsExceeded
     else
       match inside.tell state event with
+      | Moved (Accepted next commands) [] ->
+        drain inside (left - 1) (room + 1) next (joined asked commands) rest later
       | Moved (Accepted next commands) raised ->
-        drain inside (left - 1) next (asked ++ commands) (rest ++ raised)
+        let room = less (room + 1) raised
+        if room < 0 then
+          Err QueueFull
+        else
+          drain inside (left - 1) room next (joined asked commands) rest (joined later raised)
       | _ -> Err EventRefused
+
+/// The room that `events` leave, below zero when there is not enough.
+less : Int -> List event -> Int
+let rec less room = fun
+  | [] -> room
+  | [_, ...rest] -> less (room - 1) rest
+
+joined : List a -> List a -> List a
+let joined first = fun
+  | [] -> first
+  | second ->
+    match first with
+    | [] -> second
+    | _ -> first ++ second
 
 /// Whether more events wait than there is room for.
 crowded : Int -> List event -> Bool
