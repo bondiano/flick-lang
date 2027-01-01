@@ -7,12 +7,13 @@
 
 pub(super) mod code;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use flick_ir::{Expr, ItemKind, Module};
 use sha2::{Digest, Sha256};
 
+use super::after::After;
 use super::replace::{Kept, Offer, claim};
 use super::{NotTaken, Source, Stale, Taken, keeps_ownership, part_mut};
 use crate::ir::identity::{
@@ -208,13 +209,15 @@ impl Source<'_> {
     /// modules of this revision are as they were. Nothing here says that the
     /// IR is valid.
     ///
-    /// Each change is checked against this revision. A part that was replaced
-    /// by its equal leaves every definition with the values it had, so what is
-    /// shown of another part still holds.
+    /// Each change is checked against this revision, and then the program with
+    /// all of them: no new part may reach the function that it stands in. So
+    /// every definition keeps its values, and what is shown of one part still
+    /// holds with the others.
     ///
     /// # Errors
     ///
-    /// When one change has no evidence that holds. Then nothing is replaced.
+    /// When one change has no evidence that holds, or the program may not end
+    /// with it. Then nothing is replaced.
     pub fn accept(
         &self,
         (given, input): (&[Module], &[u8]),
@@ -251,6 +254,23 @@ impl Source<'_> {
             return Err(Denied::Unclaimed {
                 module: String::new(),
             });
+        }
+        let after = After::new(self.modules, &expected);
+        let mut started = BTreeSet::new();
+        for claim in &claims {
+            let ir = expected.iter().find(|ir| ir.name == claim.module);
+            let part = ir.and_then(|ir| part(ir, &claim.function, &claim.path));
+            let held = part.ok_or(Stale::Region).and_then(|part| {
+                after.allows((&claim.module, &claim.function), part)?;
+                if started.insert(&claim.module) {
+                    after.starts(&claim.module)?;
+                }
+                Ok(())
+            });
+            held.map_err(|why| Denied::Evidence {
+                function: format!("{}.{}", claim.module, claim.function),
+                why: Box::new(Kept::Stale(why)),
+            })?;
         }
         for (before, after) in given.iter().zip(&expected) {
             if !written.contains(after) {
@@ -308,9 +328,8 @@ impl Source<'_> {
             assumes: &assumes,
             evidence: change.evidence.evidence(),
         };
-        let (_, basis) = (self.replace(&taken, &task, &offer, terms.book)).map_err(evidence)?;
-        let checked = self.candidate(&taken, candidate);
-        let checked = checked.ok_or_else(|| evidence(Kept::Stale(Stale::Candidate)))?;
+        let judged = self.judge(&taken, &task, &offer, terms.book);
+        let (checked, basis) = judged.map_err(evidence)?;
         let claim = Claim {
             module: change.module.clone(),
             function: change.function.clone(),

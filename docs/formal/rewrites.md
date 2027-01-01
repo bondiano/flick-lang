@@ -354,12 +354,15 @@ The host takes all of it or nothing. It looks, in this order, at:
 3. each change: the region at its place, taken from the program of the host, and
    the evidence for what stands there now, as in §8;
 4. the rest of the program: the input with exactly these parts replaced has to be
-   the program of the plugin, down to the types and the spans, and it says the
-   same about who owns a value.
+   the program of the plugin, down to the types and the spans, it says the same
+   about who owns a value, and no new part reaches the function that it stands in.
 
-Each change is checked against the program before all of them. That is enough:
-when a part is replaced by its equal, every definition keeps its values, so what was
-shown of another part still holds. No two changes may lie inside one another.
+Each change is checked against the program before all of them. That alone is not
+enough: with equal bodies, `a x` may become `b x` and `b x` become `a x`, and neither
+ends. So the host puts all changes in place first, and then refuses a new part that
+reaches the function it stands in, as in §6. What the other parts reach lies below
+their functions, so every definition keeps its values, and what was shown of one part
+still holds with the others. No two changes may lie inside one another.
 
 A result has no field for a profile, a rule or a registry. The kind of evidence
 decides the profile, and the host says which profiles and rules it takes.

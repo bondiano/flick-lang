@@ -611,7 +611,9 @@ value as before. Flick checks the evidence, and takes the program only if all of
 holds. The note `FLICK-P048` then names the functions, and says whether an earlier
 plugin rewrote the program without evidence. If a part has no evidence that holds,
 or if the program differs in a part that the plugin did not name, the build warns
-with `FLICK-P047` and goes on with the program it had.
+with `FLICK-P047` and goes on with the program it had. The same happens when a new
+part calls the function that it stands in, directly or through other functions: the
+new program might never end.
 
 The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
 computation with numbers, or asks Flick to try every case. The bytes are described in

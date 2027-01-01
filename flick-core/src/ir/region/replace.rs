@@ -101,14 +101,29 @@ impl Source<'_> {
     ///
     /// # Errors
     ///
-    /// When nothing shows that they are equal. The program is as it was.
-    pub fn replace<'b>(
+    /// When nothing shows that they are equal, or the new program may not end.
+    /// The program is as it was.
+    pub fn replace(
+        &self,
+        taken: &Taken,
+        task: &RewriteTask,
+        offer: &Offer<'_>,
+        book: Rulebook<'_>,
+    ) -> Result<(Module, Basis), Kept> {
+        let (checked, basis) = self.judge(taken, task, offer, book)?;
+        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
+        Ok((module, basis))
+    }
+
+    /// That the candidate is equal to `taken` in this program, and the address
+    /// that it was checked under. The program with it is another question.
+    pub(super) fn judge<'b>(
         &self,
         taken: &Taken,
         task: &'b RewriteTask,
         offer: &Offer<'_>,
         book: Rulebook<'b>,
-    ) -> Result<(Module, Basis), Kept> {
+    ) -> Result<(RewriteTerm, Basis), Kept> {
         let names = (self as &dyn Program, self.lang);
         let (checked, decided) = if (&*task.profile.0, task.profile.1)
             == (NUMBERS.name, NUMBERS.version)
@@ -127,12 +142,10 @@ impl Source<'_> {
             let decided = region.decide(asking.candidate, offer.evidence, &asking.asked, names);
             (asking.checked, decided)
         };
-        let basis = match decided.map_err(Kept::Undecided)? {
-            Verdict::Equal(basis) => basis,
-            Verdict::Different(witness) => return Err(Kept::Different(witness)),
-        };
-        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
-        Ok((module, basis))
+        match decided.map_err(Kept::Undecided)? {
+            Verdict::Equal(basis) => Ok((checked, basis)),
+            Verdict::Different(witness) => Err(Kept::Different(witness)),
+        }
     }
 
     /// A proof to offer for what a pass of the optimizer made of `taken`, by
