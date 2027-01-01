@@ -1,0 +1,56 @@
+// A group made in a finalizer comes too late for the closing hooks (C1), so it
+// is closed from the start: its child does not run, as nobody would stop it
+// (§3.6, R3).
+module App.Main exposing (main)
+
+import Host
+import Deferred
+import FiberSet
+import Effect
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+ping : Deferred.Deferred none Unit ->{State} Unit
+let ping d = ignore (Deferred.succeed () d)
+
+/// A group with a child that waits to be stopped; says whether the child got to
+/// start.
+late_group : String ->{IO, Scope s, Async} Unit
+let late_group name =
+  let set : FiberSet.FiberSet s none Unit = FiberSet.make ()
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let fiber =
+    FiberSet.run
+      { propagateInterruption = false; startImmediately = true }
+      (task {
+        Effect.ensuring
+          (task { say (name ++ " stopped") })
+          (task {
+            ping started
+            Effect.never ()
+          })
+      })
+      set
+  let ran =
+    race_first
+      (task {
+        Deferred.await_ started
+        true
+      })
+      (task {
+        ignore (Fiber.await_ fiber)
+        false
+      })
+  say (name ++ " started: " ++ show ran)
+
+main : Unit ->{IO, Async; AppError} Unit
+let main () =
+  scope owner {
+    Scope.add_finalizer (task { say "first finalizer" })
+    Scope.add_finalizer (task { late_group "group of a finalizer" })
+    say "body"
+  }
+  say "closed"

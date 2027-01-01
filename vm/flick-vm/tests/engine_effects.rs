@@ -314,6 +314,64 @@ let main () = scope s {
 
 /// Both branches of an `if` number their locals from the same one, so what one
 /// of them binds says nothing about the other.
+/// The interruption waits for the acquisition, and then for the promise to
+/// release: `acquire_release` and `bracket` release what they have acquired.
+#[test]
+fn a_resource_acquired_as_its_fiber_is_interrupted_is_released() {
+    let src = "module App.Main exposing (main)
+
+import Deferred
+import Fiber
+import Resource
+
+type alias Flag = Deferred.Deferred none Unit
+
+flag : Unit ->{State} Flag
+let flag () = Deferred.make ()
+
+set : Flag ->{State} Unit
+let set one = ignore (Deferred.succeed () one)
+
+/// Interrupts the child while it acquires, and says whether it then used and
+/// released what it got.
+told : Bool ->{State, Async} String
+let told bracketed =
+  let begun = flag ()
+  let go = flag ()
+  let used = flag ()
+  let released = flag ()
+  scope owner {
+    let child =
+      Fiber.spawn
+        owner
+        (fun _ -> ())
+        (task {
+          let acquire = task {
+            set begun
+            Deferred.await_ go
+          }
+          if bracketed then
+            Resource.bracket acquire (fun _ -> set used) (fun _ -> set released)
+          else
+            Resource.acquire_release acquire (fun _ -> set released)
+            set used
+        })
+    Deferred.await_ begun
+    let _ = Fiber.spawn owner (fun _ -> ()) (task { set go })
+    Fiber.interrupt child
+  }
+  show (Deferred.is_done used, Deferred.is_done released)
+
+main : Unit ->{State, Async} String
+let main () = told true ++ told false
+";
+    assert_source_returns_string_matching_reference(
+        src,
+        "\"(false, true)(false, true)\"",
+        1_000_000,
+    );
+}
+
 #[test]
 fn the_operations_of_two_branches_have_their_own_arms() {
     let source = "\

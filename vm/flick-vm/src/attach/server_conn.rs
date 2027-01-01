@@ -1,10 +1,11 @@
 //! Accept loops, peer authentication handshakes, and frame pumping for [`super::AttachServer`].
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,8 @@ const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const SESSION_POLL_TIMEOUT: Duration = Duration::from_millis(100);
 /// How long a client may take none of a reply. The program waits for it.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-/// How many TCP peers are heard at a time, the client included.
+/// How many TCP peers are heard at a time, the client included. As many more
+/// may be on their way out.
 const MAX_PEERS: usize = 16;
 const SESSION_ACTIVE: &str = "attach session already active";
 
@@ -197,20 +199,33 @@ pub(super) fn spawn_tcp_accept_loop(
     token: AuthToken,
     connections: Connections,
 ) -> io::Result<JoinHandle<()>> {
-    let serve = move |(mut stream, peer): (TcpStream, SocketAddr), others, all: &Connections| {
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        let peer = peer.to_string();
-        if others >= MAX_PEERS {
-            let reason = "too many connections";
-            all.refused(&peer, reason);
-            let _ = write_refusal(&mut stream, reason);
-            return None;
-        }
-        let (token, all) = (token.clone(), all.clone());
-        session_thread(move || handle_tcp_client(stream, &peer, &token, &all))
-    };
+    // The peers that have not said their token, from the oldest.
+    let mut silent: VecDeque<Weak<AtomicBool>> = VecDeque::new();
+    let mut serve =
+        move |(mut stream, peer): (TcpStream, SocketAddr), others, all: &Connections| {
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+            let peer = peer.to_string();
+            silent.retain(|peer| peer.strong_count() > 0);
+            if others >= MAX_PEERS {
+                // One that says nothing keeps nobody out: the oldest leaves.
+                let oldest = (others < 2 * MAX_PEERS)
+                    .then(|| silent.pop_front())
+                    .flatten();
+                let Some(leaves) = oldest.and_then(|peer| peer.upgrade()) else {
+                    let reason = "too many connections";
+                    all.refused(&peer, reason);
+                    let _ = write_refusal(&mut stream, reason);
+                    return None;
+                };
+                leaves.store(true, Ordering::Release);
+            }
+            let leaves = Arc::new(AtomicBool::new(false));
+            silent.push_back(Arc::downgrade(&leaves));
+            let (token, all) = (token.clone(), all.clone());
+            session_thread(move || handle_tcp_client(stream, &peer, &token, leaves, &all))
+        };
     thread::Builder::new()
         .name("flick-attach-tcp".to_owned())
         .spawn(move || {
@@ -225,6 +240,7 @@ fn handle_tcp_client(
     stream: TcpStream,
     peer: &str,
     expected_token: &AuthToken,
+    leaves: Arc<AtomicBool>,
     connections: &Connections,
 ) {
     let Ok(mut writer) = stream.try_clone() else {
@@ -233,7 +249,8 @@ fn handle_tcp_client(
     let _ = stream.set_read_timeout(Some(SESSION_POLL_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let deadline = Instant::now() + PRE_AUTH_TIMEOUT;
-    let late = || connections.ended() || Instant::now() >= deadline;
+    let late =
+        || connections.ended() || leaves.load(Ordering::Acquire) || Instant::now() >= deadline;
     let first_msg: Option<Value> = loop {
         if late() {
             break None;
@@ -249,6 +266,7 @@ fn handle_tcp_client(
         let _ = write_refusal(&mut writer, "authentication required");
         return;
     };
+    drop(leaves);
     let req_id = msg.get("id").cloned().unwrap_or(Value::Null);
     let auth_ok = msg.get("method").and_then(Value::as_str) == Some("auth")
         && msg
@@ -298,9 +316,11 @@ impl Connections {
         gone: &Arc<AtomicBool>,
     ) {
         let (work_tx, eval_interrupt) = (&self.work_tx, &self.eval_interrupt);
-        let over = || self.ended() || gone.load(Ordering::Acquire);
-        while !over() {
+        let over = || {
             self.pass_process_interrupt();
+            self.ended() || gone.load(Ordering::Acquire)
+        };
+        while !over() {
             let frame: Value = match read_json_frame_until(reader, &over) {
                 Ok(Some(v)) => v,
                 Err(err) if waits(&err) => continue,
@@ -346,6 +366,7 @@ impl Connections {
             }
         }
         eval_interrupt.store(true, Ordering::Release);
+        gone.store(true, Ordering::Release);
         // Before another client is let in, so its requests come after this.
         let _ = work_tx.send(QueuedAttachWork {
             id: Value::Null,

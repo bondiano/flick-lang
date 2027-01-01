@@ -120,16 +120,14 @@ impl FnLower<'_> {
             }
 
             ("flick:rt", "arenaMake") if evaled.len() <= 1 => {
-                self.ensure_posix_par(whole.span)?;
-                self.require_effect_decls();
+                self.require_arena_slot_decls();
                 let out = self.fw.fresh_reg("ar.mk");
                 self.fw
                     .emit(&format!("{out} = call ptr @flick_par_arena_make(ptr null)"));
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, out)))
             }
             ("flick:rt", "arenaAlloc") if evaled.len() == 2 => {
-                self.ensure_posix_par(whole.span)?;
-                self.require_effect_decls();
+                self.require_arena_slot_decls();
                 let (bits, is_ptr) =
                     pack_to_i64(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 let out = self.fw.fresh_reg("ar.al");
@@ -140,8 +138,7 @@ impl FnLower<'_> {
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, out)))
             }
             ("flick:rt", "arenaGet") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
-                self.require_effect_decls();
+                self.require_arena_slot_decls();
                 let bits = self.fw.fresh_reg("ar.gt");
                 self.fw.emit(&format!(
                     "{bits} = call i64 @flick_par_arena_get(ptr {})",

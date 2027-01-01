@@ -1,0 +1,266 @@
+/// The trace of a runtime (`FLICK_TRACE`, its lines are described in
+/// `runtime-go/flickrt/trace.go`) as a record for `flick spec trace`. It counts
+/// what the lines say of the first `scope` of the program, and never asks the
+/// machine.
+module Scope.Recorded exposing (record)
+
+import Codec
+import Json
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Said(..))
+import Result
+import Schema
+import Scope.Owner exposing (Child(..), Ended(..), Slot(..))
+
+/// A line of the trace, as far as it is read here: its name, its owner, a word
+/// (the kind of an owner, a phase, how a child ended) and a number (a child, the
+/// place of a finalizer, a call).
+type alias Entry = { name : String; owner : Int; word : String; number : Int }
+
+/// What a line of any kind may have. A number that it does not have is 0.
+type alias Fields = {
+  e : String
+  o : Int
+  k : String
+  c : String
+  x : String
+  f : Int
+  i : Int
+  t : Int
+} deriving Schema
+
+fields : PureCodec Json Fields
+let fields =
+  codec Fields.schema {
+    e = field "e" String.json
+    o = field "o" Int.json |> on_missing (fun () -> 0)
+    k = field "k" String.json |> on_missing (fun () -> "")
+    c = field "c" String.json |> on_missing (fun () -> "")
+    x = field "x" String.json |> on_missing (fun () -> "")
+    f = field "f" Int.json |> on_missing (fun () -> 0)
+    i = field "i" Int.json |> on_missing (fun () -> 0)
+    t = field "t" Int.json |> on_missing (fun () -> 0)
+  }
+  |> ignore_extra_fields
+
+entry : String -> Option Entry
+let entry line =
+  Json.parse line
+  |> Result.bind (Codec.decode_result fields)
+  |> Result.map (fun one -> {
+    name = one.e
+    owner = one.o
+    word = one.k ++ one.c ++ one.x
+    number = one.f + one.i + one.t
+  })
+  |> Result.to_option
+
+/// What there is after a line, as `observe` of the machine gives it.
+type alias View = {
+  phase : String
+  children : { first : Child; second : Child }
+  calls : { first : Bool; second : Bool }
+  hooks : Int
+  stack : Int
+  late : Int
+}
+
+/// What the lines said so far.
+type alias Seen = {
+  /// The scope, once it has opened.
+  owner : Option Int
+  view : View
+  /// The numbers of the children and calls in the two places, 0 for none.
+  children : { first : Int; second : Int }
+  calls : { first : Int; second : Int }
+  turns : Int
+  /// The lines of the record after the first.
+  lines : List Trace.Line
+}
+
+nothing : Seen
+let nothing = {
+  owner = None
+  view = {
+    phase = "Before Open"
+    children = { first = Gone; second = Gone }
+    calls = { first = false; second = false }
+    hooks = 0
+    stack = 0
+    late = 0
+  }
+  children = { first = 0; second = 0 }
+  calls = { first = 0; second = 0 }
+  turns = 0
+  lines = []
+}
+
+shown : View -> Said
+let shown view =
+  Shown
+    "{ phase = \{view.phase}; children = \{show view.children}; calls = \{show view.calls}; hooks = \{view.hooks}; stack = \{view.stack}; late = \{view.late} }"
+
+with_line : Trace.Line -> Seen -> Seen
+let with_line line seen = { ...seen; lines = List.append seen.lines [line] }
+
+/// The program has taken this step, and `view` is what there is after it.
+took : String -> View -> Seen -> Seen
+let took event view seen =
+  let turn = seen.turns + 1
+  let decided = Took { view = shown view; commands = [] }
+  with_line (Trace.Turn { turn; input = Event (Shown event); decided }) {
+    ...seen
+    view
+    turns = turn
+  }
+
+/// The record cannot say what comes next.
+gap : String -> Seen -> Seen
+let gap why seen = with_line (Trace.Gap why) seen
+
+place : Int -> { first : Int; second : Int } -> Option Slot
+let place number places =
+  if places.first == number then
+    Some First
+  else if places.second == number then
+    Some Second
+  else
+    None
+
+put : Slot -> Int -> { first : Int; second : Int } -> { first : Int; second : Int }
+let put slot number places =
+  match slot with
+  | First -> { ...places; first = number }
+  | Second -> { ...places; second = number }
+
+with_child : Slot -> Child -> View -> View
+let with_child slot child view =
+  match slot with
+  | First -> { ...view; children = { ...view.children; first = child } }
+  | Second -> { ...view; children = { ...view.children; second = child } }
+
+with_call : Slot -> Bool -> View -> View
+let with_call slot open view =
+  match slot with
+  | First -> { ...view; calls = { ...view.calls; first = open } }
+  | Second -> { ...view; calls = { ...view.calls; second = open } }
+
+spawned : Int -> Seen -> Seen
+let spawned number seen =
+  match place 0 seen.children with
+  | None -> gap "a third child" seen
+  | Some slot ->
+    took "Spawn \{show slot}" (with_child slot Running seen.view) {
+      ...seen
+      children = put slot number seen.children
+    }
+
+/// What a line says of a child that has a place.
+child : Int -> (Slot -> (String, Child)) -> Seen -> Seen
+let child number says seen =
+  match place number seen.children with
+  | None -> gap "a child that was not seen to start" seen
+  | Some slot ->
+    let (event, next) = says slot
+    took event (with_child slot next seen.view) seen
+
+ended : Entry -> Seen -> Seen
+let ended line =
+  let how = if line.word == "ok" then Done else Failed
+  child line.number (fun slot -> ("End \{show slot} \{show how}", Over how))
+
+watched : Int -> Seen -> Seen
+let watched number seen =
+  let after = child number (fun slot -> ("Watch \{show slot}", Gone)) seen
+  match place number seen.children with
+  | Some slot -> { ...after; children = put slot 0 after.children }
+  | None -> after
+
+tracked : Int -> Seen -> Seen
+let tracked number seen =
+  match place 0 seen.calls with
+  | None -> gap "a third call at a time" seen
+  | Some slot ->
+    took "Track \{show slot}" (with_call slot true seen.view) {
+      ...seen
+      calls = put slot number seen.calls
+    }
+
+settled : Int -> Seen -> Seen
+let settled number seen =
+  match place number seen.calls with
+  | None -> gap "a call that was not seen to start" seen
+  | Some slot ->
+    took "Settle \{show slot}" (with_call slot false seen.view) {
+      ...seen
+      calls = put slot 0 seen.calls
+    }
+
+/// C1 and C4 have no step of their own: they are what the others wait for.
+phase : String -> Seen -> Seen
+let phase name seen =
+  let to event phase = took event { ...seen.view; phase } seen
+  match name with
+  | "C0" -> to "Close" "Before Hooks"
+  | "C2" -> to "Stop" "Before Stopping"
+  | "C3" -> to "Stopped" "Before Settling"
+  | "C5" -> to "Finalize" "Finalizing"
+  | "C6" -> to "Finish" "Closed"
+  | _ -> seen
+
+finalizer : Entry -> Seen -> Seen
+let finalizer line seen =
+  let view = seen.view
+  match line.name with
+  | "fin" -> took "AddFinalizer" { ...view; stack = view.stack + 1 } seen
+  | "now" -> took "AddLate" { ...view; late = view.late + 1 } seen
+  | _ when view.late > 0 -> took "RunLate" { ...view; late = view.late - 1 } seen
+  | _ -> took "RunFinalizer \{line.number}" { ...view; stack = view.stack - 1 } seen
+
+/// What a line says of a child, a call or a hook.
+around : Entry -> Seen -> Seen
+let around line seen =
+  let hooks = seen.view.hooks
+  match line.name with
+  | "spawn" -> spawned line.number seen
+  | "end" -> ended line seen
+  | "sup" -> child line.number (fun slot -> ("Supervise \{show slot}", Supervised)) seen
+  | "watched" -> watched line.number seen
+  | "track" -> tracked line.number seen
+  | "settle" -> settled line.number seen
+  | "hook" -> took "AddHook" { ...seen.view; hooks = hooks + 1 } seen
+  | "hooked" -> took "RunHook" { ...seen.view; hooks = hooks - 1 } seen
+  | other -> gap "a line `\{other}`" seen
+
+/// What a line says of the scope.
+step : Entry -> Seen -> Seen
+let step line seen =
+  match line.name with
+  | "phase" -> phase line.word seen
+  | "fin" | "now" | "run" -> finalizer line seen
+  // which child gets a request in C2 depends on which have ended by then
+  | "interrupt" -> seen
+  | _ -> around line seen
+
+read : Seen -> String -> Seen
+let read seen line =
+  match (entry line, seen.owner) with
+  | (None, _) -> gap "a line that is none" seen
+  | (Some { name = "open"; word = "scope"; owner }, None) -> { ...seen; owner = Some owner }
+  // the whole program has ended, and nothing of the scope comes any more
+  | (Some { name = "exit" }, Some _) ->
+    with_line (Trace.End { turns = seen.turns; lines = List.length seen.lines }) seen
+  | (Some line, Some owner) when line.owner == owner -> step line seen
+  | _ -> seen
+
+/// The lines of the record. `digest` is what `flick inspect --emit machine
+/// Scope.Owner` gives, and `runtime` names the one that wrote the trace.
+record : { digest : String; runtime : String } -> String -> List String
+let record given trace =
+  let said = String.split "\n" trace |> List.filter (!= "")
+  let seen = List.fold_left read nothing said
+  let start =
+    Trace.start { name = "Scope.Owner"; digest = given.digest } {
+      name = given.runtime
+      version = "1"
+    }
+  List.append [start] (List.map Trace.line seen.lines)

@@ -49,9 +49,9 @@ const scripted = async (t, answers) => {
         if (head < 0) return;
         const end = head + 4 + Number(/Content-Length: (\d+)/i.exec(held.subarray(0, head).toString())[1]);
         if (held.length < end) return;
-        const { id, method } = JSON.parse(held.subarray(head + 4, end).toString());
+        const { id, method, params } = JSON.parse(held.subarray(head + 4, end).toString());
         held = held.subarray(end);
-        const body = JSON.stringify({ jsonrpc: "2.0", id, ...answers[method]?.() ?? { result: {} } });
+        const body = JSON.stringify({ jsonrpc: "2.0", id, ...answers[method]?.(params) ?? { result: {} } });
         socket.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
       }
     });
@@ -72,6 +72,61 @@ test("a program that ends is told from one that took the control back", async (t
     const drive = createAttachControl().drive({ what: "start", module: "Shop.Upload", source: "module Main", address, key: token });
     await (wanted instanceof RegExp ? assert.rejects(drive, wanted) : drive.then((reply) => assert.deepEqual(reply, wanted)));
   }
+});
+
+/** A program of `states`, one for each question, that hears `commands`. */
+const controlledBy = async (t, states, onLost) => {
+  const token = path.join(temporary(t), "a.token");
+  fs.writeFileSync(token, "0a".repeat(32));
+  const commands = [];
+  const { connections, address } = await scripted(t, {
+    "debug/claim": () => ({ result: { machines: [{ module: "Main" }] } }),
+    "debug/command": ({ command }) => { commands.push(command); return states.refuse?.(command) ?? { result: {} }; },
+    "debug/state": () => states.shift() ?? { result: { state: "Running" } },
+  });
+  const control = createAttachControl(onLost);
+  t.after(() => control.leave());
+  const start = () => control.drive({ what: "start", module: "Main", source: "", address, key: token });
+  return { commands, connections, control, start };
+};
+
+const paused = { result: { state: { Paused: { report: "stopped", step: null } } } };
+const revoked = { error: { code: -32011, message: "the control of the program ended: its time is over" } };
+
+test("the page learns that a program it holds runs on without it", async (t) => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { control, start } = await controlledBy(t, [paused, paused, revoked], resolve);
+  assert.equal((await start()).at, "stopped");
+  assert.match(await promise, /its time is over/);
+  await assert.rejects(control.drive({ what: "go" }), /not controlled any more/);
+});
+
+test("a pause is kept until the program is claimed, and one refused ends the wait", async (t) => {
+  const early = await controlledBy(t, []);
+  const first = early.start();
+  await early.control.drive({ what: "pause" });
+  for (let turn = 0; early.commands.length < 2 && turn < 100; turn++) await sleep(20);
+  assert.deepEqual(early.commands.map((one) => Object.keys(one)[0] === "Break" ? "Break" : one), ["Break", "Pause"]);
+  early.control.leave();
+  await assert.rejects(first);
+
+  const states = [];
+  const late = await controlledBy(t, states);
+  const second = late.start();
+  for (let turn = 0; late.commands.length < 1 && turn < 100; turn++) await sleep(20);
+  await sleep(50);
+  states.refuse = () => revoked;
+  await late.control.drive({ what: "pause" });
+  await assert.rejects(second, /its time is over/);
+});
+
+test("a connection that is cut does not say that the program has ended", async (t) => {
+  const { commands, connections, start } = await controlledBy(t, []);
+  const drive = start();
+  for (let turn = 0; commands.length < 1 && turn < 100; turn++) await sleep(20);
+  await sleep(50);
+  for (const one of connections) one.destroy();
+  await assert.rejects(drive, /connection to the program is lost/);
 });
 
 test("a panel that is closed while it connects leaves no connection", async (t) => {

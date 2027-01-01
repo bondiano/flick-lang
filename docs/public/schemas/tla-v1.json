@@ -14,6 +14,7 @@
     "config",
     "table",
     "max_depth",
+    "variables",
     "sampled",
     "untried",
     "inputs",
@@ -54,6 +55,11 @@
     "max_depth": {
       "description": "How many steps from the start the states are that got no input, null when each state got all. A module of rules has the limit of the spec here, also when no state is so far.",
       "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
+    },
+    "variables": {
+      "description": "The variables that each state of a run has.",
+      "type": "array",
+      "items": { "type": "string" }
     },
     "sampled": {
       "description": "The fields that got some values of their type.",

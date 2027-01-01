@@ -28,6 +28,7 @@ pub(super) struct WasmErrHandler {
     pub var_depth: usize,
     pub arena_depth: usize,
     pub region_depth: usize,
+    pub scope_depth: usize,
     pub temp_depth: usize,
     pub reachable: bool,
 }
@@ -66,14 +67,22 @@ impl FnLower<'_> {
                 h.var_depth,
                 h.arena_depth,
                 h.region_depth,
+                h.scope_depth,
                 h.temp_depth,
             )
         });
-        let (unwind_lbl, outer_owned, var_depth, arena_depth, region_depth, temp_depth) =
-            match target {
-                Some((lbl, oo, vd, ad, rd, td)) => (Some(lbl), oo, vd, ad, rd, td),
-                None => (None, BTreeSet::new(), 0, 0, 0, 0),
-            };
+        let (
+            unwind_lbl,
+            outer_owned,
+            var_depth,
+            arena_depth,
+            region_depth,
+            scope_depth,
+            temp_depth,
+        ) = match target {
+            Some((lbl, oo, vd, ad, rd, sd, td)) => (Some(lbl), oo, vd, ad, rd, sd, td),
+            None => (None, BTreeSet::new(), 0, 0, 0, 0, 0),
+        };
 
         // 1. Release in-flight temporary operands evaluated before the failing call.
         let temps: Vec<LlvmVal> = self.wasm_err_temps[temp_depth..].to_vec();
@@ -116,7 +125,13 @@ impl FnLower<'_> {
             }
         }
 
-        // 6. Transfer control to enclosing `try.err` or unwind to caller.
+        // 6. Put back the scope that was current outside the unwinding scope.
+        if let Some(outer) = self.wasm_scope_swaps.get(scope_depth) {
+            self.fw
+                .emit(&format!("call ptr @flick_par_scope_swap(ptr {outer})"));
+        }
+
+        // 7. Transfer control to enclosing `try.err` or unwind to caller.
         if let Some(lbl) = unwind_lbl {
             self.fw.emit_term(&format!("br label %{lbl}"));
         } else {
@@ -208,6 +223,7 @@ impl FnLower<'_> {
             var_depth: self.var_scopes.len(),
             arena_depth: self.active_arenas.len(),
             region_depth: self.local_region_depth,
+            scope_depth: self.wasm_scope_swaps.len(),
             temp_depth: self.wasm_err_temps.len(),
             reachable: false,
         });

@@ -115,7 +115,8 @@ fn the_machine_makes_the_runs_of_tlc_again() {
 
 type Edit<'a> = &'a dyn Fn(&mut Value);
 
-/// Gives a variable another value in state `n`, everywhere in the file.
+/// Gives a variable another value in state `n`, or none for null, everywhere in
+/// the file.
 fn write(run: &mut Value, n: usize, name: &str, to: &Value) {
     let steps = run["action"].as_array_mut().expect("steps");
     let ends = steps.iter_mut().flat_map(|step| {
@@ -124,11 +125,15 @@ fn write(run: &mut Value, n: usize, name: &str, to: &Value) {
         };
         [from, to]
     });
-    let states = ends.collect::<Vec<_>>();
-    for state in states.into_iter().filter(|state| state[0] == n) {
-        state[1][name] = to.clone();
-    }
-    run["state"][n - 1][1][name] = to.clone();
+    let given = |state: &mut Value| {
+        let variables = state[1].as_object_mut().expect("variables");
+        match to {
+            Value::Null => variables.remove(name),
+            to => variables.insert(name.into(), to.clone()),
+        };
+    };
+    ends.filter(|state| state[0] == n).for_each(given);
+    given(&mut run["state"][n - 1]);
 }
 
 /// The parts of a file in another order are the same run. A run of something
@@ -150,7 +155,7 @@ fn a_run_that_the_machine_does_not_make_is_refused() {
     let shown = json!({ "phase": ["Loud"] });
     let set =
         |n: usize, name: &'static str, to: Value| move |run: &mut Value| write(run, n, name, &to);
-    let edits: [(&str, &str, Edit<'_>); 13] = [
+    let edits: [(&str, &str, Edit<'_>); 16] = [
         (
             "it has no list `counterexample.action`",
             INVARIANT,
@@ -188,7 +193,21 @@ fn a_run_that_the_machine_does_not_make_is_refused() {
         ("`Do_Left` has no input 2", INVARIANT, &|run| {
             run["action"][0][1]["context"]["i"] = json!(2);
         }),
+        // what a program keeps to itself is in no message
+        ("one of its actions has no two states", INVARIANT, &|run| {
+            run["action"][0] = json!(["secret"]);
+        }),
         // what only counts is of the same run
+        (
+            "in state 1, `at` is not 1",
+            INVARIANT,
+            &set(1, "at", Value::Null),
+        ),
+        (
+            "in state 2, `turn` is not 1",
+            STEP,
+            &set(2, "turn", Value::Null),
+        ),
         (
             "in state 2, `at` is not 2",
             INVARIANT,
@@ -243,7 +262,7 @@ type MapEdit<'a> = &'a dyn Fn(&mut Map);
 /// The numbers of a run mean nothing without the map that they are of.
 #[test]
 fn a_run_of_another_module_is_refused() {
-    let edits: [(&str, MapEdit<'_>); 3] = [
+    let edits: [(&str, MapEdit<'_>); 4] = [
         ("its map is no `flick-tla` 1", &|map| map.version = 2),
         ("its map is no `flick-tla` 1", &|map| {
             map.format = "flick-system".into();
@@ -252,6 +271,10 @@ fn a_run_of_another_module_is_refused() {
             "it is of another system than the spec is checked on now",
             &|map| map.system = "0".repeat(64),
         ),
+        // its actions would take other inputs
+        ("it is of another module than the spec has now", &|map| {
+            map.inputs.reverse();
+        }),
     ];
     for (why, edit) in edits {
         let found = found_with(BROKEN, &[(INVARIANT, 0)], edit);

@@ -133,7 +133,7 @@ fn write_module(
         _ => false,
     });
     let about = about(of, (found.is_some(), depth), &given);
-    let head = head(steps, (&name, &about), &actions, &fairness, last);
+    let (head, variables) = head(steps, (&name, &about), &actions, &fairness, last);
     let module = format!("{head}{}====\n", writer.body);
     let text = |of: &str| format!("{:x}", Sha256::digest(of.as_bytes()));
     Ok(Exported {
@@ -151,6 +151,7 @@ fn write_module(
                 graph: found.reached.digest.clone(),
             }),
             max_depth: depth,
+            variables,
             sampled: (given.given.iter())
                 .filter(|given| !given.complete)
                 .map(|given| Sample {
@@ -242,14 +243,15 @@ fn actions(inputs: &[(Channel, Term)], names: &dyn Fn(&Term) -> String) -> Vec<A
 }
 
 /// The steps and what a run of them is. `last`, the step before, is kept only
-/// for a condition that asks of it, as it makes one state several.
+/// for a condition that asks of it, as it makes one state several. With the
+/// names of the variables.
 fn head(
     steps: Steps,
     (name, about): (&str, &str),
     actions: &[Action],
     fairness: &str,
     last: bool,
-) -> String {
+) -> (String, Vec<String>) {
     let mut kept = steps.kept;
     let names = |kept: &[(&str, String, String)]| -> String {
         let names: Vec<&str> = kept.iter().map(|(name, ..)| *name).collect();
@@ -274,7 +276,7 @@ fn head(
     if next.is_empty() {
         next = format!(" FALSE /\\ UNCHANGED <<{}>>", names(&kept));
     }
-    format!(
+    let module = format!(
         "---- MODULE {name} ----
 {about}EXTENDS Integers, Sequences, TLC
 
@@ -299,7 +301,9 @@ Spec == Init /\\ [][Next]_{}{fairness}
         steps.take,
         lines(&|(name, _, next)| format!("{name}' = {next}")),
         if last { "<<changes, last>>" } else { "changes" },
-    )
+    );
+    let variables = kept.iter().map(|(name, ..)| (*name).to_owned());
+    (module, variables.collect())
 }
 
 #[cfg(test)]

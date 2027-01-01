@@ -36,7 +36,9 @@ pub enum InputKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineState {
     pub phase: String,
-    /// The name of the phase with those around it, `Active.Writing`.
+    /// The name of the phase with those around it, `Active.Writing`. The VM
+    /// does not know the states: what one holds may be named after them, so
+    /// `Waiting (Some 1)` is `Waiting.Some`.
     pub path: String,
     /// The shared data, in a machine that has such.
     #[serde(default, skip_serializing_if = "Option::is_none")]

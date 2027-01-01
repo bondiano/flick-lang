@@ -1,0 +1,16 @@
+---
+source: flick/tests/cli/spec_closing.rs
+expression: "found.join(\"\\n\")"
+---
+CloseKeeps: only steps of the contract: finite-graph 0
+CloseKeeps: the stack runs once, the last one first: finite-graph 0
+CloseKeeps: a close ends: finite-graph 0
+Starved: a close ends: lasso 6
+LateStays: a close ends: lasso 11
+ChildStays: a close ends: lasso 6
+SupervisorStays: a close ends: lasso 7
+CallStays: a close ends: lasso 9
+CallsForEver: a close ends: lasso 11, again from 10
+Hasty: only steps of the contract: counterexample 12
+Torn: only steps of the contract: counterexample 13
+Early: only steps of the contract: counterexample 6

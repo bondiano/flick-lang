@@ -1,14 +1,16 @@
-//! The checked and lowered modules of source packages, saved in the user's
+//! The checked and lowered modules of fetched packages, saved in the user's
 //! cache directory: a check or build takes those of a library whose
-//! sources, dependencies, compiler and project configuration are unchanged
-//! instead of checking the library again. What the checks of the project's
-//! own modules read and gave is saved there too.
+//! checksum, dependencies, compiler and project configuration are unchanged
+//! instead of checking the library again. What the checks of all other
+//! modules read and gave is saved there too: of the project and of packages
+//! in other directories.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::project::{
     self, CachedModule, Compilation, Fresh, Host, ModuleCache, PackageCache, Project,
     TargetOverride, store,
@@ -18,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
-use crate::{builtins, fetch, saved, toolchain};
+use crate::{builtins, fetch, saved, timings, toolchain};
 use graphs::Graphs;
 
 mod graphs;
@@ -92,16 +94,42 @@ pub(crate) fn compile_at(
     current: Option<&dyn Fn() -> bool>,
 ) -> (Vec<Diagnostic>, Compilation) {
     with_modules_at(kept, current, |kept| {
-        with_saved_from(
-            |path| host.read(path),
-            current,
-            |saved| {
-                let (diagnostics, compilation, fresh) =
-                    project::compile_for(host, sources, project, roots, saved, target, kept);
-                ((diagnostics, compilation), fresh)
-            },
-        )
+        compile(host, sources, project, roots, target, kept, current)
     })
+}
+
+/// Compiles modules of which some are no files of the project: what is found
+/// is not kept among what its checks found, except for fetched packages.
+pub(crate) fn compile_overlaid(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    target: &TargetOverride,
+) -> (Vec<Diagnostic>, Compilation) {
+    with_modules_at(None, Some(&|| false), |kept| {
+        compile(host, sources, project, roots, Some(target), kept, None)
+    })
+}
+
+fn compile(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    target: Option<&TargetOverride>,
+    kept: Option<&mut ModuleCache>,
+    current: Option<&dyn Fn() -> bool>,
+) -> (Vec<Diagnostic>, Compilation) {
+    with_saved_from(
+        |path| host.read(path),
+        current,
+        |saved| {
+            let (diagnostics, compilation, fresh) =
+                project::compile_for(host, sources, project, roots, saved, target, kept);
+            ((diagnostics, compilation), fresh)
+        },
+    )
 }
 
 /// `run` with `kept`, the cache of a command that runs again; else with a
@@ -140,11 +168,20 @@ fn with_modules_at<R>(
     result
 }
 
+/// What the last run on the project at `root` recorded of its checks.
+pub fn last_graph(root: &Path) -> Option<Vec<u8>> {
+    let saved = Saved::new()?;
+    Graphs::new(&saved.root, &saved.fingerprint).last_of(root)
+}
+
 /// Says for `--timings` what the run did with each module of the project;
 /// a cache records that only while someone listens.
 fn explain(cache: &ModuleCache) {
     for (module, reason) in cache.reasons() {
         debug!(module = %module, reason = %reason, "module cache");
+    }
+    if let Some(report) = cache.report() {
+        timings::check(report.clone());
     }
 }
 
@@ -189,7 +226,7 @@ impl Saved {
         };
         f(&PackageCache {
             salt: &self.salt,
-            identity: &|dir, checksum| identity(dir, checksum, &read),
+            identity: &|name, dir, checksum| identity(name, dir, checksum, &read),
             saved: &saved,
         })
     }
@@ -214,15 +251,21 @@ impl Saved {
 }
 
 /// A fetched package by the checksum `flick.lock` pins, which names its
-/// directory in the package store, where it never changes; a path package
-/// by the names and texts of the modules under its source directory `dir`.
+/// directory in the package store, where it never changes; an official one,
+/// which any of them may use, by the names and texts of the modules under its
+/// source directory `dir`. The modules of another package may change one by
+/// one.
 fn identity(
+    name: &str,
     dir: &Path,
     checksum: Option<&str>,
     read: &dyn Fn(&Path) -> io::Result<Vec<u8>>,
 ) -> Option<String> {
     if let Some(checksum) = checksum {
         return Some(checksum.to_owned());
+    }
+    if !is_official_package(name) {
+        return None;
     }
     let mut files = Vec::new();
     files_under(dir, &mut files);
