@@ -1,12 +1,34 @@
 //! Reach of a private cell through checked values. A type annotation may hide
 //! a representation, but it does not change the environment of the value.
 
+use super::names::each_storage_region;
 use super::{Checker, K, Lang, Node, Span, Type};
 use crate::diagnostics::Severity;
 use crate::types::records::braced_record_entry;
 use crate::types::ty::Norm;
 
 impl Checker<'_> {
+    /// A callback gets a handle of a block that is not its own. The region is
+    /// private storage to it too, so a closure or a value that reaches the
+    /// handle keeps it in its type.
+    pub(in crate::types) fn open_handles(
+        &mut self,
+        skolems: &[(String, Type)],
+        body: &Type,
+        at: Span,
+    ) {
+        let regions = &mut self.cx.regions;
+        each_storage_region(body, &mut |region| {
+            if let Type::Skolem(id) = region
+                && skolems.iter().any(|(_, skolem)| skolem == region)
+                && !regions.callback_regions.contains(id)
+            {
+                regions.callback_regions.push(*id);
+                regions.storage_blocks.push((*id, at));
+            }
+        });
+    }
+
     /// An implicit local value bound may mention private storage. A written
     /// capture qualifier still constrains the value. Its destination is
     /// checked independently at a store, an effectful call or a region exit.
