@@ -27,6 +27,8 @@ pub struct LangTypes {
     pub bigint: (String, String),
     pub string: (String, String),
     pub unit: (String, String),
+    /// The numbers of another width than `Int` and `Float`.
+    pub widths: [(String, String); 8],
     pub eq_class: (String, String),
     pub ord_class: (String, String),
     pub numeric_class: (String, String),

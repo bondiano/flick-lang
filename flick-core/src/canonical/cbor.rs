@@ -42,7 +42,7 @@ mod value;
 mod verify;
 
 pub use decode::{decode_canonical, decode_frame};
-pub(super) use encode::stream_bytes_frame;
+pub(crate) use encode::stream_bytes_frame;
 pub use encode::{encode_canonical, encode_canonical_into, encode_frame};
 pub use error::{CborError, DecodeLimits, DecodedFrame, FrameError, LimitKind};
 pub use semantic::{
@@ -51,8 +51,8 @@ pub use semantic::{
 };
 pub use value::{CanonicalKey, CborValue};
 #[cfg(all(test, feature = "native-project"))]
-pub(super) use verify::verify_canonical;
-pub(super) use verify::{byte_payload, verify_frame};
+pub(crate) use verify::verify_canonical;
+pub(crate) use verify::{byte_payload, verify_frame};
 
 const MAJOR_UNSIGNED: u8 = 0;
 const MAJOR_NEGATIVE: u8 = 1;

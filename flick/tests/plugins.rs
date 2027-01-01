@@ -102,6 +102,7 @@ mod wasm {
 
     mod authoring;
     mod block_derive;
+    mod certified;
     mod commands;
     mod compiled;
     mod damaged;

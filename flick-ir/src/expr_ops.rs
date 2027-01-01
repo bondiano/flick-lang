@@ -1,6 +1,46 @@
-//! Helper methods on [`Pat`] and [`Lit`].
+//! Helper methods on [`Pat`] and [`Lit`], and the names an [`Expr`] binds.
 
-use super::{Lit, Pat};
+use super::{Expr, ExprKind, Lit, Pat, Stmt};
+
+impl Expr {
+    /// Calls `f` on each name that the expression binds at any depth: of a local,
+    /// of a variable and of a loop. Names of dictionaries are not among them.
+    pub fn each_binder<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
+        let mut names: Vec<&str> = Vec::new();
+        self.walk_preorder(&mut |node| {
+            match &node.kind {
+                ExprKind::ControlLoop { id, .. } => names.push(id),
+                ExprKind::Lambda { params, .. } => {
+                    for param in params {
+                        param.pat.binders(&mut names);
+                    }
+                }
+                ExprKind::Block(stmts, _) => {
+                    for stmt in stmts {
+                        match stmt {
+                            Stmt::Let { pat, .. } => pat.binders(&mut names),
+                            Stmt::Var { name, .. } | Stmt::Fun { name, .. } => names.push(name),
+                            Stmt::Assign(..) | Stmt::Expr(_) => {}
+                        }
+                    }
+                }
+                ExprKind::Match(_, arms) => {
+                    for arm in arms {
+                        arm.pat.binders(&mut names);
+                    }
+                }
+                ExprKind::Handle(h) => {
+                    for arm in &h.errors {
+                        arm.pat.binders(&mut names);
+                    }
+                }
+                ExprKind::Each { pat, .. } => pat.binders(&mut names),
+                _ => {}
+            }
+            names.drain(..).for_each(&mut *f);
+        });
+    }
+}
 
 impl Pat {
     /// Names the pattern binds, in order.

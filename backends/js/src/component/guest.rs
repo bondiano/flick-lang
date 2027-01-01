@@ -3,6 +3,7 @@
 use super::Javascript;
 use flick_backend::bindings::{Guest, export_component, flick::backend::inputs};
 use flick_backend::command::Dependency;
+use flick_backend::spans::{Caller, Spans};
 use flick_backend::{
     Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, InputError, Inputs, OptionValue,
     Packages, ProjectFile, TargetSupport,
@@ -12,6 +13,10 @@ struct Imports;
 impl Inputs for Imports {
     fn read(&mut self, id: &str) -> Result<Vec<u8>, InputError> {
         inputs::read(id)
+    }
+
+    fn spans(&self) -> &'static dyn Spans {
+        &Caller
     }
 }
 struct Component;

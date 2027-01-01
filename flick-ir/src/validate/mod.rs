@@ -27,7 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::{
-    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt, TypeRef,
+    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt,
+    TypeRef, is_name,
 };
 pub use checker::ModuleChecker;
 use decls::TypeIndex;
@@ -119,6 +120,20 @@ impl Validator<'_> {
     }
 
     fn push_local(&mut self, name: String, ty: Option<TypeRef>, type_params: Vec<String>) {
+        self.check_name(&name);
+        self.push_known(name, ty, type_params);
+    }
+
+    fn check_name(&mut self, name: &str) {
+        if !is_name(name) {
+            let module = self.module;
+            self.problems
+                .push(format!("`{module}` binds `{name}`, which is no name"));
+        }
+    }
+
+    /// Also for a dictionary, whose name is its constraint.
+    fn push_known(&mut self, name: String, ty: Option<TypeRef>, type_params: Vec<String>) {
         self.scope.push(name.clone());
         self.local_types.push(LocalBinding {
             name,
@@ -142,7 +157,7 @@ impl Validator<'_> {
     fn within(&mut self, names: &[String], body: &Expr) {
         let mark = self.scope.len();
         for name in names {
-            self.push_local(name.clone(), None, Vec::new());
+            self.push_known(name.clone(), None, Vec::new());
         }
         self.expr(body);
         self.scope.truncate(mark);
@@ -253,6 +268,11 @@ impl Validator<'_> {
             }
             ExprKind::Abstract(names, inner) => self.within(names, inner),
             ExprKind::Lambda { params, body } => {
+                if params.is_empty() {
+                    let module = self.module;
+                    self.problems
+                        .push(format!("`{module}` has a function that takes no argument"));
+                }
                 for p in params {
                     if let Some(ty) = &p.ty {
                         self.check_type_wf(ty, None);

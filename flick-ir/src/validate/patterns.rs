@@ -50,6 +50,7 @@ impl Validator<'_> {
                 }
             }
             Pat::Lit(lit) => {
+                self.check_digits(lit);
                 if let Some(exp) = expected {
                     self.check_lit_type(lit, exp, "literal pattern");
                 }
@@ -131,6 +132,7 @@ impl Validator<'_> {
                 for alt in alts {
                     self.check_pat_structure(alt, expected, bmap);
                 }
+                self.check_dropped_names(pat, alts);
             }
             Pat::As(inner, name) => {
                 self.check_pat_structure(inner, expected, bmap);
@@ -138,6 +140,20 @@ impl Validator<'_> {
                     self.expect_agree(exp, actual, &format!("pattern binder `{name}`"));
                 }
             }
+        }
+    }
+
+    /// A name that only some of `alts` bind is in no scope, and a backend may
+    /// still print it.
+    fn check_dropped_names(&mut self, pat: &Pat, alts: &[Pat]) {
+        let mut common = Vec::new();
+        bind(pat, &mut common);
+        let mut names = Vec::new();
+        for alt in alts {
+            bind(alt, &mut names);
+        }
+        for name in names.iter().filter(|name| !common.contains(name)) {
+            self.check_name(name);
         }
     }
 
