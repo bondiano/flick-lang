@@ -8,7 +8,7 @@
 //! ```
 
 use super::{Certified, Change, Offered};
-use crate::ir::identity::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
+use crate::ir::identity::{CborValue, DecodeLimits, decode_frame, encode_frame};
 use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
 
@@ -116,17 +116,12 @@ impl Certified {
     ///
     /// Bytes past the limits, or a part of another form.
     pub fn read(bytes: &[u8]) -> Option<Result<Self, String>> {
-        let frame = match decode_frame(bytes, DOMAIN, 1, LIMITS) {
-            Ok(frame) => frame,
-            Err(FrameError::InvalidStructure | FrameError::UnknownDomain { .. }) => return None,
-            Err(why) => {
-                let named = bytes
-                    .get(2..)
-                    .is_some_and(|rest| rest.starts_with(DOMAIN.as_bytes()));
-                return named.then(|| Err(why.to_string()));
-            }
-        };
+        // after the heads of the frame and of its domain, a byte each
+        if !bytes.get(2..)?.starts_with(DOMAIN.as_bytes()) {
+            return None;
+        }
         let read = || {
+            let frame = decode_frame(bytes, DOMAIN, 1, LIMITS).map_err(|why| why.to_string())?;
             let [input, program, changes] = rows(&frame.payload, "the result")?;
             let (CborValue::Bytes(input), CborValue::Bytes(program)) = (input, program) else {
                 return Err("the digest and the program are bytes".into());

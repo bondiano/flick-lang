@@ -1600,7 +1600,9 @@ version = "0.1.0"
 name = "flick-test-meta"
 version = "0.1.0"
 dependencies = [
+ "flick-ir",
  "flick-plugin",
+ "sha2",
 ]
 
 [[package]]

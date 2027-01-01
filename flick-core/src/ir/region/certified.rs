@@ -99,7 +99,7 @@ pub enum Denied {
         name: &'static str,
     },
     /// The evidence does not show that the two parts are equal.
-    Evidence { function: String, why: Kept },
+    Evidence { function: String, why: Box<Kept> },
 }
 
 /// The digest of a program as a plugin gets it.
@@ -234,7 +234,7 @@ impl Source<'_> {
             {
                 return Err(Denied::Evidence {
                     function: format!("{}.{}", claim.module, claim.function),
-                    why: Kept::Stale(Stale::Ownership),
+                    why: Box::new(Kept::Stale(Stale::Ownership)),
                 });
             }
         }
@@ -255,7 +255,7 @@ impl Source<'_> {
         };
         let evidence = |why| Denied::Evidence {
             function: function(),
-            why,
+            why: Box::new(why),
         };
         let profile = change.evidence.profile();
         if !terms.profiles.contains(profile) {

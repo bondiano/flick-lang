@@ -51,6 +51,11 @@ fn rules() -> Rules {
     Rules::new(Span::new(FileId::new(0), 0, 0))
 }
 
+fn body(function: &str) -> ExprKind {
+    let taken = BUILT.source().lights((function, &[0])).expect("a region");
+    taken.region().body.kind.clone()
+}
+
 impl Plugin {
     fn new() -> Self {
         Self::of(BUILT.program.clone())
@@ -82,7 +87,7 @@ impl Plugin {
     }
 
     fn linear(self, after: &str) -> Self {
-        let body = self.body(after);
+        let body = body(after);
         self.change(("one_more", &[0]), body, Offered::Linear)
     }
 
@@ -96,11 +101,6 @@ impl Plugin {
         let proof = source.certify(&taken, &terms.task(&taken, &PURE_VALUE), after, terms.book);
         let proof = Offered::Proof(proof.expect("a proof"));
         self.change(("called", &[0]), after.kind.clone(), proof)
-    }
-
-    fn body(&self, function: &str) -> ExprKind {
-        let taken = BUILT.source().lights((function, &[0])).expect("a region");
-        taken.region().body.kind.clone()
     }
 
     fn change(mut self, at: (&str, &[u32]), after: ExprKind, evidence: Offered) -> Self {
@@ -148,7 +148,7 @@ fn taken(plugin: Plugin) -> Result<Vec<Claim>, Denied> {
 /// What the evidence of a refused result says.
 fn evidence(found: Result<Vec<Claim>, Denied>) -> Kept {
     match found {
-        Err(Denied::Evidence { why, .. }) => why,
+        Err(Denied::Evidence { why, .. }) => *why,
         other => panic!("{other:?}"),
     }
 }
@@ -208,7 +208,7 @@ fn one_change_without_evidence_that_holds_refuses_all_of_them() {
     // the proof of one pair of parts says nothing about another pair
     let inlined = Plugin::new().inline();
     let proof = inlined.changes[0].evidence.clone();
-    let next = inlined.body("one_more_after");
+    let next = body("one_more_after");
     let moved = Plugin::new().change(("one_more", &[0]), next, proof);
     assert!(matches!(evidence(taken(moved)), Kept::Undecided(_)));
 
@@ -337,7 +337,9 @@ fn the_chain_says_who_changed_what_in_which_order() {
     let legacy = step("legacy", None);
     let chain = |steps: &[&Step]| {
         let mut chain = Chain::new(ArtifactHash::from_payload(b"input"));
-        steps.iter().for_each(|step| chain.push((*step).clone()));
+        for step in steps {
+            chain.push((*step).clone());
+        }
         chain
     };
     let chains = [
