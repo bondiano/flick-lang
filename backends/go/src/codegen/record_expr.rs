@@ -118,7 +118,7 @@ impl<'a> Gen<'a> {
         let items = places
             .into_iter()
             .zip(go)
-            .map(|(place, v)| docvec![a, "f", place, ": ", v.doc]);
+            .map(|(place, v)| docvec![a, "F", place, ": ", v.doc]);
         Typed {
             code: list(a, docvec![a, ty, "{"], items, "}").into(),
             ty: Some(GoType::Record(shape)),
@@ -198,7 +198,7 @@ impl<'a> Gen<'a> {
                 }
             }
             for (place, v) in places.into_iter().zip(vals) {
-                self.emit(docvec![a, base_code, ".f", place, " = ", v]);
+                self.emit(docvec![a, base_code, ".F", place, " = ", v]);
             }
             return Typed {
                 code: base_code,
@@ -210,7 +210,7 @@ impl<'a> Gen<'a> {
         self.emit(docvec![a, "var ", t, " ", ty, " = ", base_code]);
         self.emit_guard(t);
         for (place, v) in places.into_iter().zip(go) {
-            self.emit(docvec![a, t, ".f", place, " = ", v]);
+            self.emit(docvec![a, t, ".F", place, " = ", v]);
         }
         Typed {
             code: self.code(t),
@@ -281,7 +281,7 @@ impl<'a> Gen<'a> {
             };
             selected[operand] = true;
             let code = Code {
-                doc: docvec![a, values[operand].doc, ".f", position],
+                doc: docvec![a, values[operand].doc, ".F", position],
                 atomic: true,
                 call_stmt: false,
             };
@@ -292,7 +292,7 @@ impl<'a> Gen<'a> {
                 },
                 result.field_go_type(index).as_ref(),
             );
-            fields.push(docvec![a, "f", index, ": ", value.doc]);
+            fields.push(docvec![a, "F", index, ": ", value.doc]);
         }
         // Even a fully overwritten operand must run; consume its saved value explicitly.
         for (operand, value) in values.iter().enumerate() {
@@ -323,7 +323,7 @@ impl<'a> Gen<'a> {
             };
             return Typed {
                 code: Code {
-                    doc: docvec![a, recv, ".f", place],
+                    doc: docvec![a, recv, ".F", place],
                     atomic: r.code.atomic,
                     call_stmt: false,
                 },
@@ -340,7 +340,7 @@ impl<'a> Gen<'a> {
             let recv = shape.unbox_doc(a, r.code.doc);
             return Typed {
                 code: Code {
-                    doc: docvec![a, recv, ".f", place],
+                    doc: docvec![a, recv, ".F", place],
                     atomic: false,
                     call_stmt: false,
                 },

@@ -94,7 +94,7 @@ impl<'a> Gen<'a> {
                 if let Some(shape) = shape {
                     self.register_tuple(&shape);
                     for (i, item) in items.iter().enumerate() {
-                        let field = docvec![a, subject, ".f", i];
+                        let field = docvec![a, subject, ".F", i];
                         self.test(item, field, shape.field_go_type(i), t);
                     }
                 } else {
@@ -115,7 +115,7 @@ impl<'a> Gen<'a> {
                     if let Some(ref shape) = shape
                         && let Some(place) = shape.index_of(label)
                     {
-                        let field = docvec![a, subject, ".f", place];
+                        let field = docvec![a, subject, ".F", place];
                         self.test(p, field, shape.field_go_type(place), t);
                     } else {
                         let field = call(a, "flickrt.Field", [subject, self.string(label)]);
@@ -233,7 +233,7 @@ impl<'a> Gen<'a> {
                 }
                 for (i, arg) in args.iter().enumerate() {
                     let path = match shape.slot_index(vi, i) {
-                        Some(p) => docvec![a, subject, ".f", p],
+                        Some(p) => docvec![a, subject, ".F", p],
                         None => self.unit().doc,
                     };
                     self.test(arg, path, shape.field_go_type(vi, i), t);
@@ -260,16 +260,16 @@ impl<'a> Gen<'a> {
                 return;
             }
             let ty = a.alloc_str(&ty);
-            let field = |i: usize| docvec![a, subject, ".(*", ty, ").f[", i, "]"];
+            let field = |i: usize| docvec![a, subject, ".(*", ty, ").F[", i, "]"];
             match (held, args) {
                 (own::Held::Record(shape), [arg]) => {
                     self.register_shape(&shape);
-                    let record = docvec![a, subject, ".(*", ty, ").rec"];
+                    let record = docvec![a, subject, ".(*", ty, ").Rec"];
                     self.test(arg, record, Some(GoType::Record(shape)), t);
                 }
                 (own::Held::Fields(slots), args) if slots.iter().any(Option::is_some) => {
                     for (i, arg) in args.iter().enumerate() {
-                        let path = docvec![a, subject, ".(*", ty, ").f", i];
+                        let path = docvec![a, subject, ".(*", ty, ").F", i];
                         self.test(arg, path, slots[i].map(GoType::Scalar), t);
                     }
                 }

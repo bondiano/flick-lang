@@ -110,7 +110,7 @@ let main () =
 
     let adts = file(&out, "adt_types.go");
     assert!(
-        adts.contains("type A_ByteSize__ByteUnit struct {\n\ttag uint8\n}"),
+        adts.contains("type A_ByteSize__ByteUnit struct {\n\tTag uint8\n}"),
         "{adts}"
     );
 
@@ -121,8 +121,8 @@ let main () =
         "ByteSize.place must not call flickrt.IsTag:\n{place}"
     );
     assert!(
-        place.contains(".tag"),
-        "ByteSize.place must switch/compare on integer .tag:\n{place}"
+        place.contains(".Tag"),
+        "ByteSize.place must switch/compare on integer .Tag:\n{place}"
     );
 
     let stdout = run_emitted("bytesize", &out);

@@ -169,7 +169,7 @@ impl<'a> Gen<'a> {
         self.register_adt(shape);
         let subject = self.place(w, place);
         Some(SwitchPlan::ExprSwitch {
-            expr: docvec![a, subject, ".tag"],
+            expr: docvec![a, subject, ".Tag"],
             cases: planned,
         })
     }

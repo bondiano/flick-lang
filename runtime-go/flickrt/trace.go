@@ -120,11 +120,11 @@ func (o *Owner) tracePhase(phase string) {
 // traceCaller, as the `//line` directives of the generated code name it;
 // "" when that is not Flick code, as in the standard library.
 func traceCaller() string {
-	_, file, line, ok := runtime.Caller(2)
+	pc, file, line, ok := runtime.Caller(2)
 	if !ok || !strings.HasSuffix(file, ".fl") {
 		return ""
 	}
-	return flickSource(file) + ":" + strconv.Itoa(line)
+	return flickSource(runtime.FuncForPC(pc).Name(), file) + ":" + strconv.Itoa(line)
 }
 
 // traceSite is the site of what `fb` acquires: the Flick line of the last

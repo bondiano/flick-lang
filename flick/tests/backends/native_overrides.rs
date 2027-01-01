@@ -122,8 +122,8 @@ let main () =
         "go build failed: {}",
         String::from_utf8_lossy(&go_build.stderr)
     );
-    let emitted_go: String = fs::read_dir(go_root.join("dist/go/main"))
-        .expect("dist/go/main")
+    let emitted_go: String = fs::read_dir(go_root.join("dist/go/main/m_App__own"))
+        .expect("the package of the module")
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("go"))

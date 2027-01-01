@@ -344,7 +344,7 @@ impl AdtShape {
             }
             AdtRepr::Value | AdtRepr::PtrTagged { .. } => self
                 .has_discriminant()
-                .then(|| docvec![a, "(", subject, ".tag == ", vi, ")"]),
+                .then(|| docvec![a, "(", subject, ".Tag == ", vi, ")"]),
         }
     }
 
@@ -369,7 +369,7 @@ impl AdtShape {
             ]),
             AdtRepr::Value | AdtRepr::PtrTagged { .. } => self
                 .has_discriminant()
-                .then(|| docvec![a, "(", lhs, ".tag", cmp, rhs, ".tag)"]),
+                .then(|| docvec![a, "(", lhs, ".Tag", cmp, rhs, ".Tag)"]),
         }
     }
 

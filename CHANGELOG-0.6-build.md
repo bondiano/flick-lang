@@ -13,6 +13,14 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   project of 22,000 lines it takes 0.2 to 0.3 s for JS, not 0.9, and 0.9 to
   1.6 s for Go, not 1.5 to 2.6, most of it `go build`. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
+- A build for Go writes each Flick module as a Go package of its own, so
+  `go build` compiles and keeps them apart. In a program that uses all of its
+  22,000 lines an edit of one function takes 1.0 s in debug, not 3.3, and 2.5 s
+  in release, not 4.8. Programs are as fast and as large as they were. The files
+  are in `go/main/m_App_Main/`, no longer beside `main.go`;
+  [`--sources-only`](docs/src/content/docs/reference/codegen.md#go-target) keeps
+  the one package. Fields of the structs in generated code are exported now:
+  `F0`, not `f0`.
 - A release build for JS does so too, with the code it copies between modules:
   after the same edit it takes 0.4 s, not 1.1. A build of everything is no
   slower. Release builds for Go still emit the whole program.

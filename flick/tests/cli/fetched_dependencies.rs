@@ -622,7 +622,8 @@ fn a_fetched_library_runs_with_its_foreign_module_on_go() {
     for (i, source) in sources.iter().enumerate() {
         let app = built_with_foreign(&format!("foreign-go-{i}"), source, &store, "go");
         // the file is named by its package, not by where the store is
-        assert!(app.join("dist/go/main/ffi_lib_Lib_greet.go").is_file());
+        let file = "dist/go/main/m_Lib_Greet/ffi_lib_Lib_greet.go";
+        assert!(app.join(file).is_file());
         let ran = Command::new(app.join("dist").join(executable("main")))
             .output()
             .expect("the program runs");

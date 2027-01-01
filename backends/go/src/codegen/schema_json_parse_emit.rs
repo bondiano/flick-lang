@@ -183,7 +183,7 @@ fn emit_parse_tuple(go: &mut String, typed: bool, items: &[SchemaPlan]) -> fmt::
         }
         emit_parse_expr(go, "\t", item, &format!("v{i}"), "return out, false")?;
         if typed {
-            writeln!(go, "\tout.f{i} = v{i}")?;
+            writeln!(go, "\tout.F{i} = v{i}")?;
         } else {
             writeln!(go, "\txs[{i}] = {}", box_plan_expr(&format!("v{i}"), item))?;
         }
@@ -219,7 +219,7 @@ fn emit_parse_record(go: &mut String, fields: &[(String, SchemaPlan)]) -> fmt::R
         )?;
         writeln!(go, "\t\t\t\tseen |= uint64(1) << {i}")?;
         emit_parse_expr(go, "\t\t\t\t", fp, "v", "return out, false")?;
-        writeln!(go, "\t\t\t\tout.f{i} = v")?;
+        writeln!(go, "\t\t\t\tout.F{i} = v")?;
     }
     writeln!(go, "\t\t\tdefault:")?;
     writeln!(go, "\t\t\t\treturn out, false")?;
@@ -251,7 +251,7 @@ fn emit_parse_adt(go: &mut String, shape: &AdtShape, variants: &[AdtPlanVariant]
     for (vi, (v_plan, v_shape)) in variants.iter().zip(shape.variants.iter()).enumerate() {
         writeln!(go, "\tcase {}:", names::string(&v_plan.name))?;
         if disc {
-            writeln!(go, "\t\tout.tag = {vi}")?;
+            writeln!(go, "\t\tout.Tag = {vi}")?;
         }
         if v_plan.fields.is_empty() {
             writeln!(go, "\t\tif !r.ConsumeByte('}}') {{ return out, false }}")?;
@@ -275,7 +275,7 @@ fn emit_parse_adt(go: &mut String, shape: &AdtShape, variants: &[AdtPlanVariant]
             writeln!(go, "\t\t\t\tseen |= uint64(1) << {fi}")?;
             if let Some(pool) = af.pool {
                 emit_parse_expr(go, "\t\t\t\t", fp, "v", "return out, false")?;
-                writeln!(go, "\t\t\t\tout.f{pool} = v")?;
+                writeln!(go, "\t\t\t\tout.F{pool} = v")?;
             } else {
                 writeln!(go, "\t\t\t\tif !r.ReadNull() {{ return out, false }}")?;
             }
@@ -314,9 +314,9 @@ fn emit_parse_result(
     writeln!(go, "\t\tif !r.ConsumeByte('}}') {{ return out, false }}")?;
     if let Some(s) = shape {
         let ok_vi = s.variants.iter().position(|v| v.name == "Ok").unwrap_or(0);
-        writeln!(go, "\t\tout.tag = {ok_vi}")?;
+        writeln!(go, "\t\tout.Tag = {ok_vi}")?;
         if let Some(p) = s.variants[ok_vi].fields.first().and_then(|f| f.pool) {
-            writeln!(go, "\t\tout.f{p} = v")?;
+            writeln!(go, "\t\tout.F{p} = v")?;
         } else {
             writeln!(go, "\t\t_ = v")?;
         }
@@ -333,9 +333,9 @@ fn emit_parse_result(
     writeln!(go, "\t\tif !r.ConsumeByte('}}') {{ return out, false }}")?;
     if let Some(s) = shape {
         let err_vi = s.variants.iter().position(|v| v.name == "Err").unwrap_or(1);
-        writeln!(go, "\t\tout.tag = {err_vi}")?;
+        writeln!(go, "\t\tout.Tag = {err_vi}")?;
         if let Some(p) = s.variants[err_vi].fields.first().and_then(|f| f.pool) {
-            writeln!(go, "\t\tout.f{p} = v")?;
+            writeln!(go, "\t\tout.F{p} = v")?;
         } else {
             writeln!(go, "\t\t_ = v")?;
         }

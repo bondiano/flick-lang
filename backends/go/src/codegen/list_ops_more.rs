@@ -278,7 +278,7 @@ impl<'a> Gen<'a> {
         );
         let pt = pair_tup.go_type();
         let pair_fn = format!(
-            "func(x {}, y {}) {pt} {{ return {pt}{{f0: x, f1: y}} }}",
+            "func(x {}, y {}) {pt} {{ return {pt}{{F0: x, F1: y}} }}",
             ta.go_type(),
             tb.go_type()
         );
@@ -323,9 +323,9 @@ impl<'a> Gen<'a> {
             piped,
             &[Some(GoType::List(Box::new(GoType::Tuple(pair_tup))))],
         );
-        let f_left = format!("func(p {pt}) {ta} {{ return p.f0 }}");
-        let f_right = format!("func(p {pt}) {tb} {{ return p.f1 }}");
-        let f_pack = format!("func(xs []{ta}, ys []{tb}) {ot} {{ return {ot}{{f0: xs, f1: ys}} }}");
+        let f_left = format!("func(p {pt}) {ta} {{ return p.F0 }}");
+        let f_right = format!("func(p {pt}) {tb} {{ return p.F1 }}");
+        let f_pack = format!("func(xs []{ta}, ys []{tb}) {ot} {{ return {ot}{{F0: xs, F1: ys}} }}");
         Some(Typed {
             code: Code::call(call(
                 a,
@@ -366,7 +366,7 @@ impl<'a> Gen<'a> {
             piped,
             &[Some(GoType::Scalar(Native::Int)), Some(GoType::List(elem))],
         );
-        let f_pack = format!("func(l, r []{et}) {ot} {{ return {ot}{{f0: l, f1: r}} }}");
+        let f_pack = format!("func(l, r []{et}) {ot} {{ return {ot}{{F0: l, F1: r}} }}");
         Some(Typed {
             code: Code::call(call(
                 a,
@@ -479,10 +479,10 @@ impl<'a> Gen<'a> {
         let mapped_ty_name = elem_b.go_type();
         let pair_ty_name = out_tup.go_type();
         let f_unpack = format!(
-            "func(p {step_ty_name}) ({state_ty_name}, {mapped_ty_name}) {{ return p.f0, p.f1 }}"
+            "func(p {step_ty_name}) ({state_ty_name}, {mapped_ty_name}) {{ return p.F0, p.F1 }}"
         );
         let f_pack = format!(
-            "func(s {state_ty_name}, ys []{mapped_ty_name}) {pair_ty_name} {{ return {pair_ty_name}{{f0: s, f1: ys}} }}"
+            "func(s {state_ty_name}, ys []{mapped_ty_name}) {pair_ty_name} {{ return {pair_ty_name}{{F0: s, F1: ys}} }}"
         );
         Some(Typed {
             code: Code::call(call(

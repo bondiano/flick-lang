@@ -161,7 +161,7 @@ impl<'a> Gen<'a> {
             && shape.field_go_type(idx) == Some(opt_int)
         {
             let spilled = self.spill_typed(t);
-            let field = self.a.alloc_str(&format!(".f{idx}"));
+            let field = self.a.alloc_str(&format!(".F{idx}"));
             return Code::from(docvec![self.a, spilled.code.doc, field]);
         }
         let val = self.to_value(t);
@@ -183,7 +183,7 @@ impl<'a> Gen<'a> {
             && shape.field_go_type(idx) == Some(opt_float)
         {
             let spilled = self.spill_typed(t);
-            let field = self.a.alloc_str(&format!(".f{idx}"));
+            let field = self.a.alloc_str(&format!(".F{idx}"));
             return Code::from(docvec![self.a, spilled.code.doc, field]);
         }
         let val = self.to_value(t);

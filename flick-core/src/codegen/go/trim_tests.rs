@@ -35,7 +35,7 @@ func F_App__main(fb *flickrt.Fiber) flickrt.Value {
         .iter()
         .find(|(name, _)| name == "main.go")
         .expect("main.go");
-    assert!(!main_go.contains("init_App()"), "{main_go}");
+    assert!(!main_go.contains("Init_App()"), "{main_go}");
 }
 
 #[test]

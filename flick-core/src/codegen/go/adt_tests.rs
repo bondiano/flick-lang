@@ -154,12 +154,12 @@ fn closed_adt_and_concrete_result_stay_by_value_across_calls_aggregates_and_modu
 
     // Dedicated Go value structs declared once in adt_types.go.
     assert!(
-        adts_go.contains("type A_Types__Status struct {\n\tf0 string\n\tf1 int32\n\ttag uint8\n}"),
+        adts_go.contains("type A_Types__Status struct {\n\tF0 string\n\tF1 int32\n\tTag uint8\n}"),
         "{adts_go}"
     );
     assert!(
         adts_go
-            .contains("type A_Types__Shape struct {\n\tf0 float64\n\tf1 float64\n\ttag uint8\n}"),
+            .contains("type A_Types__Shape struct {\n\tF0 float64\n\tF1 float64\n\tTag uint8\n}"),
         "{adts_go}"
     );
     assert!(adts_go.contains("type AI_Prelude__Result__"), "{adts_go}");
@@ -199,7 +199,7 @@ fn closed_adt_and_concrete_result_stay_by_value_across_calls_aggregates_and_modu
 
     // Matching checks `.tag` and reads typed fields directly; comparable ADTs use `==`, float ADTs use `Eq_A_`.
     assert!(
-        fn_body(worker_go, "F_Worker__score_job").contains(".tag =="),
+        fn_body(worker_go, "F_Worker__score_job").contains(".Tag =="),
         "{worker_go}"
     );
     assert!(
@@ -309,7 +309,7 @@ let main () =
 
     // Result Hash matches Instances.fl (`Ok a -> hash a`, `Err e -> 1 + hash e`).
     assert!(
-        adts.contains("return int32(1) + flickrt.HashString(v.f0)"),
+        adts.contains("return int32(1) + flickrt.HashString(v.F0)"),
         "{adts}"
     );
 
@@ -399,7 +399,7 @@ let main () =
     });
     assert!(rel_out.diagnostics.is_empty(), "{:?}", rel_out.diagnostics);
     let rel_go = file(&rel_out.files, "m_App.go");
-    assert!(rel_go.contains("A_App__Shape{tag: 1,"), "{rel_go}");
+    assert!(rel_go.contains("A_App__Shape{Tag: 1,"), "{rel_go}");
     assert!(
         rel_go.contains("func F_App__area(fb *flickrt.Fiber, l_s A_App__Shape) float64"),
         "{rel_go}"

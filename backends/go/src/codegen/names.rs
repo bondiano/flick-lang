@@ -1,5 +1,6 @@
-//! Go identifiers of what the IR names. Every program is one package, so a
-//! top-level name carries its module; a local is unique in its definition.
+//! Go identifiers of what the IR names. A program is one package, or several
+//! that see each other's names without a qualifier, so a top-level name carries
+//! its module and is exported; a local is unique in its definition.
 
 use std::fmt::Write;
 
@@ -16,12 +17,13 @@ fn mangle(name: &str) -> String {
     out
 }
 
+/// What the names of a module's code and of its file have of its name.
+pub fn stem(module: &str) -> String {
+    mangle(&module.replace('.', "_"))
+}
+
 fn top(prefix: &str, module: &str, name: &str) -> String {
-    format!(
-        "{prefix}_{}__{}",
-        mangle(&module.replace('.', "_")),
-        mangle(name)
-    )
+    format!("{prefix}_{}__{}", stem(module), mangle(name))
 }
 
 /// The variable of a top-level value that is not a function.
@@ -67,7 +69,7 @@ pub fn once(module: &str, index: usize) -> String {
 
 /// The function that initializes the top-level values of a module.
 pub fn init(module: &str) -> String {
-    format!("init_{}", mangle(&module.replace('.', "_")))
+    format!("Init_{}", stem(module))
 }
 
 /// The initializer of one reached top-level item.
@@ -80,7 +82,7 @@ pub fn item_init(module: &str, index: usize) -> String {
 /// `_linux` or `_386` as a platform, so such a name ends in `-`, which no
 /// mangled name has: a test companion `App.Users$test`, or `App.Users_linux`.
 pub fn file(module: &str) -> String {
-    let stem = mangle(&module.replace('.', "_"));
+    let stem = stem(module);
     let last = stem.rsplit('_').next().unwrap_or_default();
     let constraint =
         !last.is_empty() && (last.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
