@@ -1,0 +1,158 @@
+module Ranges exposing (views, copies, placements, caught, rounds, bytes)
+
+import Arena exposing (Placed)
+import Buffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (BufferPool)
+import List
+
+type error Stop = Stop Int
+
+eight : Buffer.Size 8
+let eight = Buffer.double (Buffer.double (Buffer.double Buffer.one))
+
+placed : Int ->{Scope s} Option (Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Result.to_option (Arena.make_in source limit)
+  | _ -> None
+
+total : Range u Int ->{mut u} Int
+let total range = List.sum (Range.to_list range)
+
+// The part of a loaned buffer that starts at `start`; -1 when it does not fit.
+@export "views"
+views : Int ->{State} Int
+let views start = scope {
+  match placed 100 with
+  | None -> -9
+  | Some arena ->
+    match Arena.buffer_in arena { element = Arena.i32; align = 4; capacity = eight } 1 with
+    | Err _ -> -8
+    | Ok b ->
+      match Buffer.fin eight 7 with
+      | Some i -> Arena.write i 100 b
+      | None -> ()
+      match Arena.lend b start 3 (total _) with
+      | Ok sum -> sum
+      | Err _ -> -1
+}
+
+pool : Placed s Buffer.Managed ->{State, Scope s} Option (BufferPool s Buffer.Managed 8 Int)
+let pool arena =
+  Result.to_option
+    (BufferPool.make_in arena { element = Arena.i32; align = 4; capacity = eight } 1 0)
+
+numbered : Writer u Int -> Int ->{mut u} Unit
+let numbered writer i = if Range.set writer i (i + 1) then numbered writer (i + 1)
+
+overwrite : Int -> Writer u Int ->{mut u} Int
+let overwrite start writer =
+  numbered writer 0
+  match Range.slice 0 4 (Range.view writer) with
+  | Err _ -> -6
+  | Ok first ->
+    match Range.read_into first writer start with
+    | Ok () -> total (Range.view writer)
+    | Err _ -> -5
+
+// Copies the first four elements to `start`; -5 when the ranges overlap.
+@export "copies"
+copies : Int ->{State} Int
+let copies start = scope {
+  match placed 100 with
+  | None -> -9
+  | Some arena ->
+    match pool arena with
+    | None -> -8
+    | Some slots ->
+      match BufferPool.acquire slots with
+      | Err _ -> -7
+      | Ok lease ->
+        let sum =
+          BufferPool.borrow lease (fun slot ->
+            Result.with_default (-4) (BufferPool.lend_writer slot 0 8 (overwrite start _))
+          )
+        BufferPool.release lease
+        sum
+}
+
+// Strong values in an arena: they live until the scope closes.
+@export "placements"
+placements : Int ->{State} Int
+let placements n = scope {
+  match placed 64 with
+  | None -> -9
+  | Some arena ->
+    let values = Arena.make ()
+    let list = Arena.alloc values (List.initialize n (+ 1))
+    match Arena.place arena (List.initialize n (* 2)) with
+    | Err _ -> -8
+    | Ok view -> List.sum (Arena.get list) * 100 + List.sum (Arena.get view)
+}
+
+inner : BufferPool s Buffer.Managed 8 Int -> Int ->{State; Stop} Int
+let inner slots n = scope {
+  match BufferPool.acquire slots with
+  | Err _ -> -3
+  | Ok lease ->
+    if n > 0 then Fail.fail (Stop n)
+    BufferPool.release lease
+    0
+}
+
+// The handler lies inside the outer scope: after it, storage goes to that scope.
+@export "caught"
+caught : Int ->{State} Int
+let caught n = scope {
+  match placed 200 with
+  | None -> -9
+  | Some arena ->
+    match pool arena with
+    | None -> -8
+    | Some slots ->
+      let got =
+        try inner slots n with
+        | Stop k -> k
+      match BufferPool.acquire slots with
+      | Err _ -> -7
+      | Ok lease ->
+        BufferPool.release lease
+        got * 10 + BufferPool.free slots
+}
+
+turn : BufferPool s Buffer.Managed 8 Int -> Int -> Int ->{State, Scope s} Int
+let rec turn slots n sum =
+  if n == 0 then
+    sum
+  else
+    match BufferPool.acquire slots with
+    | Err _ -> -7
+    | Ok lease ->
+      let seen =
+        BufferPool.borrow lease (fun slot ->
+          BufferPool.fill n slot
+          List.sum (BufferPool.copy_out slot)
+        )
+      BufferPool.release lease
+      turn slots (n - 1) (sum + seen % 7)
+
+@export "rounds"
+rounds : Int ->{State} Int
+let rounds n = scope {
+  match placed 100 with
+  | None -> -9
+  | Some arena ->
+    match pool arena with
+    | None -> -8
+    | Some slots -> turn slots n 0
+}
+
+// How many bytes the memory of the instance can still reserve at once.
+@export "bytes"
+bytes : Int ->{State} Int
+let bytes n = scope {
+  match placed n with
+  | None -> 0
+  | Some arena -> Arena.remaining arena
+}
