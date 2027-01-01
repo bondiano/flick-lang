@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flick_backend::BuildRequest;
+use flick_backend::{BuildRequest, Symbol};
 use flick_backend_support::opt::CALLED_BY_REWRITES;
 use flick_backend_support::reach::{self, Key};
 use flick_core::project::Compiled;
@@ -15,7 +15,7 @@ use super::Prepared;
 use super::program::PreparedProgram;
 use crate::backends::options::{OFFICIAL_JS, OFFICIAL_NATIVE};
 use crate::commands::build::BuildPlan;
-use crate::static_areas::{self, StaticAreas};
+use crate::static_areas::{self, LIBRARY, StaticAreas};
 
 impl Prepared {
     /// Leaves the items of built-in modules no root reaches out of the
@@ -28,8 +28,8 @@ impl Prepared {
         }
     }
 
-    /// The static areas each entry reaches: a program that is linked holds no
-    /// other one. JavaScript loads whole modules, with the areas nothing uses,
+    /// The static areas each entry reaches, or the exports of a library: a
+    /// program that is linked holds no other one. JavaScript loads whole modules, with the areas nothing uses,
     /// so its entries have all of them.
     pub(in crate::backends) fn static_areas(&self, compiled: &[Compiled]) -> StaticAreas {
         let loads = self.request.backend.identity.id.as_str() == OFFICIAL_JS;
@@ -43,15 +43,20 @@ impl Prepared {
             let index = reach::index(&modules);
             (modules, index)
         };
-        let entries = self.request.entries.iter().map(|entry| {
-            let main = (entry.symbol.module.clone(), entry.symbol.name.clone());
-            let kept = reach::reachable(&modules, &index, &[main]).0;
+        let key = |symbol: &Symbol| (symbol.module.clone(), symbol.name.clone());
+        let entries = (self.request.entries.iter())
+            .map(|entry| (entry.name.as_str(), vec![key(&entry.symbol)]));
+        let exports = &self.request.exports;
+        let library = (self.request.entries.is_empty() && !exports.is_empty())
+            .then(|| (LIBRARY, exports.iter().map(|it| key(&it.symbol)).collect()));
+        let programs = entries.chain(library).map(|(name, roots): (_, Vec<Key>)| {
+            let kept = reach::reachable(&modules, &index, &roots).0;
             let areas = (declared.iter())
                 .filter(|(name, _)| loads || index.get(name).is_some_and(|at| kept.contains(at)))
                 .map(|((module, name), bytes)| (format!("{module}.{name}"), *bytes));
-            (entry.name.clone(), areas.collect())
+            (name.to_owned(), areas.collect())
         });
-        entries.collect()
+        programs.collect()
     }
 
     pub(super) fn drop_unreached_items(&mut self) {
