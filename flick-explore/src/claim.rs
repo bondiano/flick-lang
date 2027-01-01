@@ -5,7 +5,7 @@ use flick_spec::{Given, Reader, SEMANTICS, Term};
 use serde::{Deserialize, Serialize};
 
 use crate::record::digest;
-use crate::spec::{Property, Rule, Spec, Where};
+use crate::spec::{Fair, Property, Rule, Spec, Where};
 
 /// What the evidence is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +51,19 @@ pub struct Fairness {
     pub strong: bool,
     /// Of what it says of an input.
     pub digest: Option<String>,
+}
+
+impl Fairness {
+    /// The clauses of `spec`, which `of` names.
+    pub fn all(of: &Subject, spec: &Spec, reader: &mut Reader<'_>) -> Vec<Fairness> {
+        let mut clause = |fair: &Fair| Fairness {
+            action: fair.name.clone(),
+            strong: fair.strong,
+            digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)]))
+                .or_else(|| of.digest.clone()),
+        };
+        spec.fairness.iter().map(&mut clause).collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,14 +115,7 @@ impl Claim {
         };
         let mut fairness = Vec::new();
         if matches!(property.rule, Rule::Eventually(_) | Rule::LeadsTo(..)) {
-            fairness.extend(spec.fairness.iter().map(|fair| {
-                Fairness {
-                    action: fair.name.clone(),
-                    strong: fair.strong,
-                    digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)]))
-                        .or_else(|| of.digest.clone()),
-                }
-            }));
+            fairness = Fairness::all(of, spec, reader);
         }
         Claim {
             machine,

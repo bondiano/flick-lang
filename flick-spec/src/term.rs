@@ -63,7 +63,12 @@ pub enum Term {
     /// The fields in the order of their labels.
     Record(Vec<(String, Term)>),
     Field(Box<Term>, String),
+    /// Of a tuple, or of a list known to have so many.
     Item(Box<Term>, usize),
+    /// A list without its first items.
+    Rest(Box<Term>, usize),
+    /// How many items a list has, as a whole number of one type.
+    Length(Num, Box<Term>),
     /// The field of a value known to have the constructor.
     Part(Box<Term>, Con, usize),
     /// Whether a value has the constructor.
@@ -104,7 +109,7 @@ impl Term {
     }
 
     /// Reads one part of a value, of each branch of a conditional one.
-    fn read(self, part: &impl Fn(Term) -> Term) -> Term {
+    pub(crate) fn read(self, part: &impl Fn(Term) -> Term) -> Term {
         match self {
             Term::If(test, yes, no) => Term::choose(*test, (*yes).read(part), (*no).read(part)),
             unknown @ Term::Unsupported(_) => unknown,
@@ -126,7 +131,10 @@ impl Term {
     #[must_use]
     pub fn item(self, index: usize) -> Term {
         self.read(&|value| match value {
-            Term::Tuple(mut items) if index < items.len() => items.swap_remove(index),
+            Term::Tuple(mut items) | Term::List(mut items) if index < items.len() => {
+                items.swap_remove(index)
+            }
+            Term::Rest(list, before) => Term::Item(list, before + index),
             value => Term::Item(Box::new(value), index),
         })
     }
@@ -175,6 +183,9 @@ impl Term {
     }
 
     pub fn binary(op: BinOp, left: Term, right: Term) -> Term {
+        if let Some(known) = Term::counted(op, &left, &right) {
+            return known;
+        }
         match (op, left.as_bool(), right.as_bool()) {
             (BinOp::And, Some(true), _) | (BinOp::Or, Some(false), _) => return right,
             (BinOp::And, _, Some(true)) | (BinOp::Or, _, Some(false)) => return left,
@@ -249,7 +260,7 @@ impl Term {
             (Term::Is(value, con), Term::Is(of, known)) if holds && value == of => {
                 Some(Term::bool(con == known))
             }
-            _ => None,
+            (term, test) => term.of_length(test, holds),
         })
     }
 
@@ -349,6 +360,8 @@ impl Term {
             ),
             Term::Field(value, label) => value.rebuilt(change).field(&label),
             Term::Item(value, index) => value.rebuilt(change).item(index),
+            Term::Rest(value, n) => value.rebuilt(change).rest(n),
+            Term::Length(num, value) => value.rebuilt(change).length(num),
             Term::Part(value, con, index) => value.rebuilt(change).part(&con, index),
             Term::Is(value, con) => value.rebuilt(change).is(&con),
             Term::Binary(op, left, right) => {
@@ -375,6 +388,8 @@ impl Term {
             Term::Record(fields) => fields.iter().map(|(_, value)| value).collect(),
             Term::Field(value, _)
             | Term::Item(value, _)
+            | Term::Rest(value, _)
+            | Term::Length(_, value)
             | Term::Part(value, ..)
             | Term::Is(value, _)
             | Term::Not(value)
@@ -400,6 +415,7 @@ impl Term {
     pub fn unbounded(self) -> Term {
         self.rebuilt(&mut |term| match term {
             Term::Lit(lit) => Some(Term::Lit(literal::unbounded(lit))),
+            Term::Length(_, list) => Some(list.clone().unbounded().length(Num::BigInt)),
             _ => None,
         })
     }

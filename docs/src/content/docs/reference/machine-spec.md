@@ -1029,6 +1029,7 @@ the machine has added past the largest `Int`.
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
 | `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so and is enough to pass |
+| `flick spec export [names] --out <dir>` | writes each spec as [a module of TLA+](#checking-a-spec-with-tlc), with `--symbolic` one of [rules](#rules-in-place-of-states) |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -1142,6 +1143,151 @@ flick spec replay evidence.json --policy spec-policy.toml
 
 `replay` and `trace` run nothing of the program, and neither do the other
 commands.
+
+## Checking a spec with TLC
+
+`flick spec verify` needs nothing but Flick. To have its answers checked by a
+program written apart from it, export the spec to
+[TLA+](https://lamport.azurewebsites.net/tla/tla.html) and run TLC, its model
+checker:
+
+```sh
+flick spec export UploadSafety --out tla
+cd tla
+java -cp tla2tools.jar tlc2.TLC UploadSafety
+```
+
+TLC needs Java and a file of
+[its release](https://github.com/tlaplus/tlaplus/releases). Flick does
+not install them. The command writes four files for each spec:
+
+| File | Holds |
+| - | - |
+| `UploadSafety.tla` | the states, the steps between them and what the spec asks of them |
+| `UploadSafety.cfg` | which of the definitions TLC checks |
+| `UploadSafety.map.json` | which input each action of the module is, and which condition each `Asked_1` |
+| `UploadSafety.system.json` | what the spec is checked on: the first state, the inputs, the services that the code calls, the conditions and their places in the source |
+
+Flick goes through the states and writes down the graph. So TLC finds a mistake
+in how the conditions and `fairness` are checked. It does not find one in how
+the states were made: it gets them ready.
+
+- An action has the name of the event or of the choice of a model, as
+  `Do_Publish` or `Do_Wire_Deliver`, and TLC prints it at each step. Its
+  parameter is the number of the input in the map.
+- `state` has everything that later steps depend on, `shown` what a condition
+  sees, and `at` the number of the state. Two inputs that lead to the same state
+  are two steps. A step that leaves the state as it is and gives commands is a
+  step for `fairness` too.
+- A condition is a formula that TLC computes. Where TLA+ has no word for a part
+  of it, as for a remainder or a fraction, the module lists the states that Flick
+  found it to hold for, and the map says why under `listed`. So it does for an
+  order of texts and for a sum beyond 32 bits, at which TLC stops.
+- What a module cannot ask is under `left` in the map, and the command prints it: a
+  condition that Flick cannot decide, one that is `vacuous`, one that needs the
+  runs after `max_depth`, and `no deadlock` or a condition with `fairness` where an
+  input was not tried. `internal events settle` is there too, since a module has
+  the steps of a machine and not the rules inside one.
+- A search that stopped at `max_depth`, gave only some values of a field, or gave an
+  event none, makes a module of a part of the runs. `max_depth`, `sampled` and
+  `untried` in the map say which part, and so do the head of the module and the
+  command. TLC knows nothing of the rest, so its "no error" is not of these runs.
+- A spec has no module when the search stops at `max_states`, when code of the
+  machine cannot be checked, when a value has a fraction, a letter outside ASCII or
+  a number beyond 32 bits, when a label begins with `_`, and when there are more
+  than 100,000 steps. The command says so, removes the files of an earlier export
+  and has the exit code 1.
+- The module has the name of the spec. One that is a word of TLA+ or a module of its
+  library gets `Spec_` before it.
+
+`flick inspect App.Rules --emit system` prints a list with the description of each
+spec of a module, or its name and what is `unsupported`. The digest changes with the
+machine, the client, the models and the conditions, and stays when the source is
+only laid out anew. JSON Schemas describe [the map](https://flick-lang.dev/schemas/tla-v1.json) and
+[the description](https://flick-lang.dev/schemas/system-v1.json).
+
+### Rules in place of states
+
+With `--symbolic` a module has the rules of the program instead of its states, and
+TLC finds the states itself. Flick searches nothing for it:
+
+```sh
+flick spec export UploadSafety --symbolic --out tla
+```
+
+| | The states, by default | The rules, `--symbolic` |
+| - | - | - |
+| Who finds the states | Flick | TLC |
+| A mistake that TLC finds | in how the conditions and `fairness` are checked | also in how Flick takes one step after another |
+| The size depends on | how many states and steps there are | the code of the machine, the models and the number of inputs |
+| Ends at | `max_states` and 100,000 steps | the memory and the time that TLC gets |
+| Code without a formula | Flick computes it | TLC stops there, and `stops` in the map says why |
+| A condition without a formula | its states are listed | is under `left` |
+
+The code of the machine is read once for both, so neither module shows a mistake
+in that. Use the states when the graph is small, or when `stops` or `left` name
+what you need. Use the rules when the graph is too large for a module, or to have
+the search itself checked. For `UploadSafety` with 5,000 attempts in place of three
+there are 49,996 states. Listed they are a module of 17 MB, for which 2 GB of memory
+are not enough for TLC. The rules are 6.5 KB, and TLC checks them in 3 seconds.
+
+- `Decide_3(s)` is what the machine makes of the input 3 in the state `s`:
+  `Accepted` with the next state and the commands, or `Rejected` with the reason.
+- An `Int` wraps around beyond 32 bits, as in the program. At a product beyond
+  them TLC stops with an error.
+- There is no formula for division and remainder, the sized types such as `UInt8`, a
+  `Float`, joined texts and their order, a letter outside ASCII, and a list of more
+  than 8 items, or of 4 or 3 where the code takes a list apart in many ways. The
+  command prints each place. When TLC comes to one, it ends with an error and not
+  with "no error".
+- With `max_depth` run TLC with `-workers 1`. Several workers may give a state a
+  larger depth than it has and leave out runs.
+- TLC does not say that a condition is `vacuous`, as nothing was searched. Ask
+  `flick spec verify` for that.
+
+### Asking TLC in one command
+
+`flick spec verify --backend tlc` does all of this for each condition and gives
+the report, exit codes and [policy](#what-ci-needs-to-pass) of a search of Flick:
+
+```sh
+flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
+```
+
+| Option | Means |
+| - | - |
+| `--tlc <file>` | the `tla2tools.jar` of TLC 1.8.0, by default the file that `FLICK_TLC` names. Java is `java` of `PATH`, or that of `JAVA_HOME` |
+| `--timeout <seconds>` | how long TLC may take for one condition, by default 300 |
+| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`); without it they are deleted. Files of an earlier run for the spec are replaced, and files of yours are not: Flick stops at an `UploadSafety.tla` that it did not write |
+
+- A run that TLC finds is not shown as TLC wrote it. The machine makes it again
+  from its inputs, and each state has to be the one that TLC has. The commands are
+  those of the machine, as TLC does not write them down. Then Flick asks the
+  condition itself. If anything differs, the answer is an `error` that names the
+  first difference.
+- A run may repeat a state for ever: TLC gives the state where nothing happens
+  any more, or the step that leads back. Flick checks that `fairness` permits it.
+- No answer in time is `unknown` (`inconclusive` in JSON), and so is a condition
+  that the module cannot ask. An answer that Flick has a run against is an
+  `error`. None of them passes.
+- What Flick says of `internal events settle` stays, as TLC is not asked.
+- `--json` names the program under `checker`: its version, the SHA-256 of its
+  file, the version of Java and the options. What TLC answered can be replayed
+  without Java: `flick spec replay found.json`.
+
+The file of release 1.8.0 is built anew from time to time under the same name,
+so record the SHA-256 of the one you use. In CI:
+
+```yaml
+- uses: actions/setup-java@v5
+  with: { distribution: temurin, java-version: 21 }
+- run: |
+    curl -fsSLo tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+    flick spec verify --backend tlc --tlc tla2tools.jar --out tla --json > evidence.json
+- if: always()
+  uses: actions/upload-artifact@v7
+  with: { name: tlc, path: "tla\nevidence.json" }
+```
 
 ## Comparing a recorded run
 

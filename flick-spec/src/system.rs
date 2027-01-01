@@ -7,11 +7,14 @@ use flick_ir::{Span, TypeDecl, TypeRef};
 use crate::decide::{Decision, known};
 use crate::machine::reached;
 use crate::read::Reader;
-use crate::term::{Place, Term, Unsupported};
+use crate::term::{Given, Place, Term, Unsupported};
 
 pub struct System {
+    pub state: TypeRef,
     /// The type of what may happen.
     pub action: TypeRef,
+    pub command: TypeRef,
+    pub view: TypeRef,
     /// The declarations of the types of its values, as those of a machine.
     pub types: Vec<(String, TypeDecl)>,
     pub initial: Term,
@@ -35,8 +38,12 @@ impl System {
         at: Span,
     ) -> Result<Self, Unsupported> {
         let [initial, step, observe, asked] = model.model();
+        let [state, action, command, _, view] = types.map(TypeRef::clone);
         Ok(System {
-            action: types[1].clone(),
+            state,
+            action,
+            command,
+            view,
             types: reached(reader, &types),
             initial: known(initial, Place(Some(at)))?,
             asked,
@@ -45,6 +52,12 @@ impl System {
             done,
             at,
         })
+    }
+
+    /// What the system makes of an action in a state that is not known.
+    pub fn rule_for(&self, reader: &mut Reader<'_>, action: &Term) -> Term {
+        let given = vec![Term::Given(Given::State), action.clone()];
+        reader.value(&self.step, given, self.at)
     }
 
     /// What the system shows of a state.
@@ -83,6 +96,11 @@ impl System {
             what: "a step that is no decision".into(),
             at: Place(Some(self.at)),
         })
+    }
+
+    /// What the system shows of a state that is not known.
+    pub fn shown(&self, reader: &mut Reader<'_>) -> Term {
+        reader.value(&self.observe, vec![Term::Given(Given::State)], self.at)
     }
 
     /// Whether nothing more has to happen in a state, as a term.

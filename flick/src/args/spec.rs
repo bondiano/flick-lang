@@ -15,6 +15,9 @@ pub enum SpecCommand {
     /// Search the machines for a state that breaks an `invariant` or a run that
     /// breaks a `temporal` condition.
     Verify(VerifyArguments),
+    /// Write the specs as modules of TLA+, each with what TLC needs to check it
+    /// and a map of the names and numbers in it.
+    Export(ExportArguments),
     /// Check what a program recorded of its own run against its machine.
     Trace(TraceArguments),
     /// Check that what `--json` wrote is still so, and that it is enough for
@@ -42,6 +45,32 @@ pub struct VerifyArguments {
     /// Print what was found as JSON, for `flick spec replay` and other tools.
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub checker: CheckerArguments,
+}
+
+#[derive(Args)]
+pub struct CheckerArguments {
+    /// What answers whether a condition holds: Flick itself, or TLC, a program
+    /// for Java that Flick neither has nor installs.
+    #[arg(long, value_enum, default_value_t = Backend::Flick)]
+    pub backend: Backend,
+    /// The `tla2tools.jar` of TLC 1.8.0. By default the file that `FLICK_TLC`
+    /// names.
+    #[arg(long, value_name = "FILE")]
+    pub tlc: Option<PathBuf>,
+    /// How many seconds TLC has for each condition, 300 when not said.
+    #[arg(long, value_name = "SECONDS")]
+    pub timeout: Option<u64>,
+    /// Keep the modules, what TLC said and the runs it found in this directory.
+    #[arg(long, value_name = "DIR")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Backend {
+    Flick,
+    Tlc,
 }
 
 #[derive(Args)]
@@ -53,6 +82,19 @@ pub struct NeedArguments {
     /// it names need: `resolution = "finite"`. All of them have to be checked.
     #[arg(long, value_name = "FILE")]
     pub policy: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct ExportArguments {
+    #[command(flatten)]
+    pub specs: SpecArguments,
+    /// The directory for the files.
+    #[arg(long, value_name = "DIR")]
+    pub out: PathBuf,
+    /// Write the rules of the program in place of the states that it reaches:
+    /// TLC finds these itself.
+    #[arg(long)]
+    pub symbolic: bool,
 }
 
 #[derive(Args)]
