@@ -48,7 +48,11 @@ function* stop(self: FiberSet): Run {
 export const flickMake = (): FiberSet => {
   const owner = currentCtx().owner;
   const self = new FiberSet(owner);
-  owner?.closing.add(() => stop(self));
+  // in a finalizer of its owner it is closed from the start
+  if (owner?.onClose(() => stop(self)) === false) {
+    self.closed = true;
+    end(self, succeeded(undefined));
+  }
   return self;
 };
 

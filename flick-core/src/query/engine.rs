@@ -1,11 +1,13 @@
 //! Answering queries of one revision, from any number of threads.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
-use super::graph::{Answer, Graph, Kept, Read, State, Value};
+#[cfg(feature = "native-project")]
+use super::graph::Past;
+use super::graph::{Answer, Gave, Graph, Kept, Read, State, Value};
 use super::{Fingerprint, Kind, Query, Stopped, Values};
 
 /// The providers of a program, by the names of their queries.
@@ -77,6 +79,12 @@ impl<C: ?Sized> Providers<C> {
         self
     }
 
+    /// Whether `query` reads the world outside, so every run asks it.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn is_input(&self, query: &str) -> bool {
+        (self.0.iter()).any(|p| p.name == query && p.kind == Kind::Input)
+    }
+
     /// The provider of each kind of `state`, which learns those it has not.
     pub(super) fn adopt(&self, state: &mut State) -> Vec<Option<usize>> {
         let known: Vec<u16> = self
@@ -107,6 +115,8 @@ pub(crate) struct Reads<'e, C: ?Sized> {
     pub(crate) context: &'e C,
     engine: &'e Engine<'e, C>,
     stop: Option<&'e AtomicBool>,
+    /// Set once the provider is past where a stop may cancel what it asks.
+    begun: Cell<bool>,
     /// Runs no provider but those of inputs.
     standing: bool,
     /// The node whose provider reads; none for a request from outside.
@@ -165,6 +175,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             context,
             engine: self,
             stop,
+            begun: Cell::new(false),
             standing: false,
             of: None,
             seen: RefCell::default(),
@@ -180,7 +191,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     fn current(&self, reads: &Reads<'_, C>, id: u32, want: bool) -> Result<Current, Stopped> {
         let mut state = self.graph.lock();
         loop {
-            if reads.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            if (reads.stop()).is_some_and(|stop| stop.load(Ordering::Relaxed)) {
                 return Err(Stopped::Cancelled);
             }
             let node = &state.nodes[id as usize];
@@ -220,7 +231,8 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         let within = Reads {
             context: reads.context,
             engine: self,
-            stop: reads.stop,
+            stop: reads.stop(),
+            begun: Cell::new(false),
             standing: reads.standing,
             of: Some(id),
             seen: RefCell::default(),
@@ -254,10 +266,14 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                 });
             let value = value.filter(|_| same).or_else(|| {
                 let kept = answer.kept.as_ref().filter(|_| same && want)?;
-                (provider.decode)(within.context, key, &self.load(kept)?)
+                self.decoded(within.context, id, key, kept)
             });
             if same && (!want || value.is_some()) {
                 let mut state = self.graph.lock();
+                #[cfg(feature = "native-project")]
+                if answer.verified != revision {
+                    state.stands(kind, |stood| &mut stood.confirmed);
+                }
                 let node = &mut state.nodes[id as usize];
                 node.value.clone_from(&value);
                 let answer = node.answer.as_mut().expect("the answer of before");
@@ -270,7 +286,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             }
         }
         if because.is_some()
-            && let Some(current) = self.earlier(within, id, provider, key, want)?
+            && let Some(current) = self.earlier(within, id, key, because, want)?
         {
             return Ok(current);
         }
@@ -279,6 +295,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         }
         // what validating read says nothing of what the provider reads now
         let own = Reads {
+            begun: Cell::new(false),
             seen: RefCell::default(),
             ..*within
         };
@@ -287,7 +304,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         let fingerprint = match made.told {
             Told::By(fingerprint) => fingerprint,
             Told::ByReads => self.of_reads(provider, key, &seen),
-            Told::ByComparing => (before.zip(old))
+            Told::ByComparing => (before.zip(old.as_ref()))
                 .filter(|(_, old)| (provider.same)(old, &made.value))
                 .map_or_else(
                     || Fingerprint::of_parts([key.as_bytes(), &revision.to_le_bytes()]),
@@ -314,7 +331,15 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             }
         };
         let mut state = self.graph.lock();
-        state.ran.push((id, because, before.is_some()));
+        let gave = Gave::after(before, fingerprint);
+        #[cfg(feature = "native-project")]
+        if self.graph.explains
+            && gave == Gave::Changed
+            && let Some(kept) = before.map(|answer| answer.kept.clone())
+        {
+            state.replaced.push((id, Past { value: old, kept }));
+        }
+        state.ran(id, because, gave);
         let answer = Answer {
             fingerprint,
             reads: seen.into(),
@@ -340,8 +365,8 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         &self,
         within: &Reads<'_, C>,
         id: u32,
-        provider: &Provider<C>,
         key: &str,
+        because: Option<u32>,
         want: bool,
     ) -> Result<Option<Current>, Stopped> {
         let older = self.graph.lock().nodes[id as usize].older.clone();
@@ -350,14 +375,26 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                 continue;
             }
             let value = (answer.kept.as_ref().filter(|_| want))
-                .and_then(|kept| (provider.decode)(within.context, key, &self.load(kept)?));
+                .and_then(|kept| self.decoded(within.context, id, key, kept));
             if want && value.is_none() {
                 return Ok(None);
             }
             let revision = self.graph.revision;
             (answer.verified, answer.changed, answer.idle) = (revision, revision, 0);
             let fingerprint = answer.fingerprint;
-            self.graph.lock().nodes[id as usize].replace(answer, value.clone(), true);
+            let mut state = self.graph.lock();
+            #[cfg(feature = "native-project")]
+            if self.graph.explains {
+                let node = &state.nodes[id as usize];
+                let was = Past {
+                    value: node.value.clone(),
+                    kept: node.answer.as_ref().and_then(|answer| answer.kept.clone()),
+                };
+                state.replaced.push((id, was));
+            }
+            state.ran(id, because, Gave::Returned);
+            state.nodes[id as usize].replace(answer, value.clone(), true);
+            drop(state);
             return Ok(Some(Current { fingerprint, value }));
         }
         Ok(None)
@@ -375,6 +412,15 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         })))
     }
 
+    /// The value an earlier process left as `kept`.
+    fn decoded(&self, context: &C, id: u32, key: &str, kept: &Kept) -> Option<Value> {
+        let kind = self.graph.lock().nodes[id as usize].kind;
+        let value = (self.provider(kind)?.decode)(context, key, &self.load(kept)?)?;
+        #[cfg(feature = "native-project")]
+        (self.graph.lock()).stands(kind, |stood| &mut stood.loaded);
+        Some(value)
+    }
+
     fn load(&self, kept: &Kept) -> Option<Vec<u8>> {
         match kept {
             Kept::Inline(bytes) => Some(bytes.to_vec()),
@@ -383,13 +429,24 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     }
 }
 
-impl<C: ?Sized> Reads<'_, C> {
+impl<'e, C: ?Sized> Reads<'e, C> {
     /// The same request for an answer that stands as an earlier revision left
     /// it, which costs a look at its inputs. Any other ends it with
     /// [`Stopped::Unsettled`].
     pub(crate) fn standing(mut self) -> Self {
         self.standing = true;
         self
+    }
+
+    /// From here on a stop cancels nothing that this provider asks: for one
+    /// that runs to its end with or without the answers.
+    pub(crate) fn run_to_end(&self) {
+        self.begun.set(true);
+    }
+
+    /// What cancels the next request.
+    fn stop(&self) -> Option<&'e AtomicBool> {
+        self.stop.filter(|_| !self.begun.get())
     }
 
     pub(crate) fn get<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
@@ -403,7 +460,7 @@ impl<C: ?Sized> Reads<'_, C> {
     pub(crate) fn peek<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
         let asked = Reads {
             standing: self.standing,
-            ..self.engine.ask(self.context, self.stop)
+            ..self.engine.ask(self.context, self.stop())
         };
         asked.get::<Q>(key)
     }
