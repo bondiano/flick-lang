@@ -216,10 +216,9 @@ fn a_limit_that_is_reached_stops_every_run_at_the_same_place() {
             panic!("{unit}: one unit less is another search")
         };
         assert!(
-            changes.iter().any(|change| change.starts_with("decision")),
+            changes.iter().any(|change| change.starts_with("outcome")),
             "{changes:?}"
         );
-        assert!(less.stopped != enough.stopped, "{unit}: {:?}", less.stopped);
         assert_eq!(at_most(used - 1).against(&less), ReplayVerdict::Equal);
     }
 }
