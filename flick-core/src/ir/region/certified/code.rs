@@ -1,0 +1,164 @@
+//! The bytes of a result with evidence, `"flick:certified-ir:v1"`:
+//!
+//! ```text
+//! [input, program, [[module, function, [step, ...], [fact, ...], evidence], ...]]
+//! input = the SHA-256 of the bytes that the plugin got
+//! program = the bytes of a `Program` of the IR
+//! evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
+//! ```
+
+use super::{Certified, Change, Offered};
+use crate::ir::identity::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
+use crate::logic::rewrite::numbers::Folds;
+use crate::logic::rewrite::proof::Proof;
+
+const DOMAIN: &str = "flick:certified-ir:v1";
+
+const LIMITS: DecodeLimits = DecodeLimits {
+    max_bytes: 256 * 1024 * 1024,
+    max_depth: 8,
+    max_items: 262_144,
+};
+
+/// Why bytes are no result with evidence.
+type Unread = String;
+
+fn rows<'a, const N: usize>(
+    value: &'a CborValue,
+    what: &str,
+) -> Result<&'a [CborValue; N], Unread> {
+    let CborValue::Array(rows) = value else {
+        return Err(format!("{what} is no list"));
+    };
+    (rows.as_slice().try_into()).map_err(|_| format!("{what} has another number of parts"))
+}
+
+fn each<T>(
+    value: &CborValue,
+    what: &str,
+    read: impl Fn(&CborValue) -> Result<T, Unread>,
+) -> Result<Vec<T>, Unread> {
+    match value {
+        CborValue::Array(rows) => rows.iter().map(read).collect(),
+        _ => Err(format!("{what} is no list")),
+    }
+}
+
+fn text(value: &CborValue) -> Result<String, Unread> {
+    match value {
+        CborValue::Text(text) => Ok(text.clone()),
+        _ => Err("a name is no text".into()),
+    }
+}
+
+fn step(value: &CborValue) -> Result<u32, Unread> {
+    match value {
+        CborValue::Unsigned(n) => u32::try_from(*n).ok(),
+        _ => None,
+    }
+    .ok_or_else(|| "a step of a way is no number".into())
+}
+
+fn evidence(value: &CborValue) -> Result<Offered, Unread> {
+    let CborValue::Array(rows) = value else {
+        return Err("the evidence is no list".into());
+    };
+    let [CborValue::Text(kind), rest @ ..] = rows.as_slice() else {
+        return Err("the evidence has no kind".into());
+    };
+    match (kind.as_str(), rest) {
+        ("proof", [CborValue::Bytes(bytes)]) => match Proof::decode(bytes) {
+            Ok(proof) => Ok(Offered::Proof(proof)),
+            Err(why) => Err(why.to_string()),
+        },
+        ("every-case", []) => Ok(Offered::EveryCase),
+        ("folds", [CborValue::Bytes(bytes)]) => match Folds::decode(bytes) {
+            Ok(folds) => Ok(Offered::Folds(folds)),
+            Err(why) => Err(why.to_string()),
+        },
+        ("linear", []) => Ok(Offered::Linear),
+        _ => Err(format!("there is no evidence `{kind}` of this form")),
+    }
+}
+
+fn change(value: &CborValue) -> Result<Change, Unread> {
+    let [module, function, path, assumes, offered] = rows(value, "a change")?;
+    Ok(Change {
+        module: text(module)?,
+        function: text(function)?,
+        path: each(path, "a way", step)?,
+        assumes: each(assumes, "the facts", text)?,
+        evidence: evidence(offered)?,
+    })
+}
+
+impl Offered {
+    fn encode(&self) -> Option<CborValue> {
+        Some(CborValue::Array(match self {
+            Self::Proof(proof) => {
+                vec![
+                    "proof".into(),
+                    CborValue::Bytes(proof.graph().encode().ok()?),
+                ]
+            }
+            Self::EveryCase => vec!["every-case".into()],
+            Self::Folds(folds) => vec!["folds".into(), CborValue::Bytes(folds.encode()?)],
+            Self::Linear => vec!["linear".into()],
+        }))
+    }
+}
+
+impl Certified {
+    /// The result of a plugin, when `bytes` say that they are one. Other bytes
+    /// are a program without evidence.
+    ///
+    /// # Errors
+    ///
+    /// Bytes past the limits, or a part of another form.
+    pub fn read(bytes: &[u8]) -> Option<Result<Self, String>> {
+        let frame = match decode_frame(bytes, DOMAIN, 1, LIMITS) {
+            Ok(frame) => frame,
+            Err(FrameError::InvalidStructure | FrameError::UnknownDomain { .. }) => return None,
+            Err(why) => {
+                let named = bytes
+                    .get(2..)
+                    .is_some_and(|rest| rest.starts_with(DOMAIN.as_bytes()));
+                return named.then(|| Err(why.to_string()));
+            }
+        };
+        let read = || {
+            let [input, program, changes] = rows(&frame.payload, "the result")?;
+            let (CborValue::Bytes(input), CborValue::Bytes(program)) = (input, program) else {
+                return Err("the digest and the program are bytes".into());
+            };
+            let digest = input.as_slice().try_into();
+            Ok(Self {
+                input: digest.map_err(|_| "the digest has another length")?,
+                program: program.clone(),
+                changes: each(changes, "the changes", change)?,
+            })
+        };
+        Some(read())
+    }
+
+    /// The bytes that [`Self::read`] takes, or `None` for a proof or a literal
+    /// that has none.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        let changes = self.changes.iter().map(|change| {
+            let texts = |all: &[String]| all.iter().map(|text| text.as_str().into()).collect();
+            Some(CborValue::Array(vec![
+                change.module.as_str().into(),
+                change.function.as_str().into(),
+                CborValue::Array(change.path.iter().map(|step| (*step).into()).collect()),
+                CborValue::Array(texts(&change.assumes)),
+                change.evidence.encode()?,
+            ]))
+        });
+        let payload = CborValue::Array(vec![
+            CborValue::Bytes(self.input.to_vec()),
+            CborValue::Bytes(self.program.clone()),
+            CborValue::Array(changes.collect::<Option<_>>()?),
+        ]);
+        encode_frame(DOMAIN, 1, &payload).ok()
+    }
+}

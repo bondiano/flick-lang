@@ -20,6 +20,8 @@ use crate::logic::contract::{
 use crate::logic::eval::Nf;
 use crate::logic::{Data, Literal, Program, Refused, Term, Ty};
 
+mod code;
+
 /// An operator of literals is the literal that it gives.
 pub const LITERALS: Variant = Variant {
     name: "RW-N01/literal",

@@ -4,13 +4,18 @@
 //! gets the files `flick build` writes and gives what it writes instead.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
 use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::ir::identity::ArtifactHash;
 use flick_core::ir::lang_items_of;
+use flick_core::ir::region::certified::{Certified, Claim, Terms};
+use flick_core::ir::region::chain::{Chain, Step};
+use flick_core::logic::rewrite::Rules;
 use flick_core::plugin::Failure;
 use flick_core::project::{self, Compilation, Project};
-use flick_core::source::SourceMap;
+use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types;
 use flick_ir::{Module, Program, VERSION, validate};
 
@@ -21,7 +26,9 @@ use crate::{plugins, toolchain};
 
 /// The IR of `compilation` as each plugin whose package says `hooks =
 /// ["ir"]` gives it, after the checks of effects pass it; IR that does not
-/// hold together is `FLICK-P047`, and a rewrite is the note `FLICK-P048`.
+/// hold together is `FLICK-P047`, and a rewrite is the note `FLICK-P048`. A
+/// result with evidence is taken only if all of it holds, and the build goes on
+/// with the program it had if not.
 pub(crate) fn ir(
     project: Option<&Project>,
     compilation: &mut Compilation,
@@ -42,6 +49,8 @@ pub(crate) fn ir(
     }
     let builtin = |m: &str| types::builtin_sources().iter().any(|(name, _)| *name == m);
     let error = |code, message: String| Diagnostic::new(code, Severity::Error, message);
+    let rules = Rules::new(Span::new(FileId::new(0), 0, 0));
+    let mut chain: Option<Chain> = None;
     for (package, component) in hooked {
         let plugin = match plugins::plugin(&package, component.as_deref()) {
             Ok(plugin) => plugin,
@@ -62,7 +71,8 @@ pub(crate) fn ir(
                 .collect(),
             lang: lang_items_of(compilation.modules.iter().map(|m| m.name.as_str())),
         };
-        let written = match plugin.transform(&given.to_cbor()) {
+        let input = given.to_cbor();
+        let written = match plugin.transform(&input) {
             Ok(written) => written,
             Err(Failure::Refused(found)) => {
                 let said = found
@@ -77,41 +87,107 @@ pub(crate) fn ir(
                 return;
             }
         };
-        let mut problems = match Program::from_cbor(&written) {
-            Ok(program) => {
-                let mut problems = validate(&program, &builtin, &files);
-                check_contract(&given, &program, &mut problems);
-                if problems.is_empty() {
-                    let mut by_name: HashMap<String, Module> = (program.modules.into_iter())
-                        .map(|m| (m.name.clone(), m))
-                        .collect();
-                    for m in &mut compilation.modules {
-                        if let Some(rewritten) = by_name.remove(&m.ir.name) {
-                            m.ir = Arc::new(rewritten);
-                        }
+        let read = |written: &[u8]| {
+            let program =
+                Program::from_cbor(written).map_err(|e| format!("it does not read: {e}"))?;
+            let mut problems = validate(&program, &builtin, &files);
+            check_contract(&given, &program, &mut problems);
+            match problems.as_slice() {
+                [] => Ok(program),
+                [only] => Err(only.clone()),
+                [first, more @ ..] => Err(format!("{first}, and {} more", more.len())),
+            }
+        };
+        let (program, output, claims) = match Certified::read(&written) {
+            None => match read(&written) {
+                Ok(program) => (program, written, None),
+                Err(why) => {
+                    let message =
+                        format!("plugin `{package}` gave IR that does not hold together: {why}");
+                    diagnostics.push(error(codes::P047, message));
+                    return;
+                }
+            },
+            Some(result) => {
+                let checked = result.and_then(|result| {
+                    let program = read(&result.program)?;
+                    let terms = Terms::of_build(&rules, toolchain::COMPILER);
+                    let claims = compilation
+                        .accept((&given, &input), (&result, &program.modules), &terms)
+                        .map_err(|why| why.to_string())?;
+                    Ok((program, result.program, claims))
+                });
+                match checked {
+                    // nothing changed
+                    Ok((.., claims)) if claims.is_empty() => continue,
+                    Ok((program, output, claims)) => (program, output, Some(claims)),
+                    Err(why) => {
+                        let message = format!(
+                            "plugin `{package}` gave a result with evidence, and it is not used: {why}"
+                        );
+                        diagnostics.push(Diagnostic::new(codes::P047, Severity::Warning, message));
+                        continue;
                     }
                 }
-                problems
             }
-            Err(e) => vec![format!("it does not read: {e}")],
         };
-        if !problems.is_empty() {
-            let more = problems.len() - 1;
-            let first = problems.swap_remove(0);
-            let also = if more > 0 {
-                format!(", and {more} more")
-            } else {
-                String::new()
-            };
-            let message =
-                format!("plugin `{package}` gave IR that does not hold together: {first}{also}");
-            diagnostics.push(error(codes::P047, message));
-            return;
-        }
-        let message = format!(
-            "plugin `{package}` rewrote the IR of this build: what the program does is its plugin's to answer for, outside the checks of Flick"
-        );
+        let chain = chain.get_or_insert_with(|| Chain::new(ArtifactHash::from_payload(&input)));
+        let parts = claims.as_deref().map(replaced);
+        let component = component.and_then(|path| fs::read(path).ok());
+        chain.push(Step {
+            component: ArtifactHash::from_payload(&component.unwrap_or_default()),
+            output: ArtifactHash::from_payload(&output),
+            claims,
+            plugin: package.clone(),
+        });
+        publish(program, compilation);
+        let message = match parts {
+            None => format!(
+                "plugin `{package}` rewrote the IR of this build: what the program does is its plugin's to answer for, outside the checks of Flick"
+            ),
+            Some(parts) => {
+                let after = if chain.certified().len() == chain.steps().len() {
+                    "since the source"
+                } else {
+                    "since the last plugin without evidence"
+                };
+                let chain: String = (chain.digest().as_bytes()[..8].iter())
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                format!(
+                    "plugin `{package}` replaced {parts} in the IR of this build by equal parts, as Flick checked: {after}, chain {chain}"
+                )
+            }
+        };
         diagnostics.push(Diagnostic::new(codes::P048, Severity::Note, message));
+    }
+}
+
+/// The functions in which a certified plugin replaced something.
+fn replaced(claims: &[Claim]) -> String {
+    let functions: BTreeSet<String> = (claims.iter())
+        .map(|claim| format!("`{}.{}`", claim.module, claim.function))
+        .collect();
+    let named: Vec<&str> = functions.iter().take(3).map(String::as_str).collect();
+    let more = functions.len() - named.len();
+    let named = named.join(", ");
+    let parts = claims.len();
+    if more == 0 {
+        format!("{parts} part(s) of {named}")
+    } else {
+        format!("{parts} part(s) of {named} and {more} more")
+    }
+}
+
+/// Puts the modules of `program` into the build, all at once.
+fn publish(program: Program, compilation: &mut Compilation) {
+    let mut by_name: HashMap<String, Module> = (program.modules.into_iter())
+        .map(|m| (m.name.clone(), m))
+        .collect();
+    for m in &mut compilation.modules {
+        if let Some(rewritten) = by_name.remove(&m.ir.name) {
+            m.ir = Arc::new(rewritten);
+        }
     }
 }
 

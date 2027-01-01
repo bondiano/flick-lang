@@ -19,6 +19,8 @@ use crate::logic::contract::LangTypes;
 use crate::logic::rewrite::{PURE_VALUE, Plan, Refusal};
 use crate::logic::{Cert, Ctor, Def, Pat, Rule, Term, prove, show_equation, term};
 
+#[path = "region_certified_tests.rs"]
+mod certified;
 #[path = "region_replace_tests.rs"]
 mod replace;
 

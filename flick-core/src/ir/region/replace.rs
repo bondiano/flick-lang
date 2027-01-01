@@ -1,11 +1,13 @@
 //! From a region and what a proposer offers for it to the new module, or to the
 //! reason why there is none.
 
+use std::fmt;
+
 use flick_ir::{Expr, Module};
 
 use super::{Source, Stale, Taken};
 use crate::ir::identity::{
-    Obligation, RewriteClaim, RewriteMode, RewriteTask, RewriteTerm, SemanticProfile,
+    ActionKey, Obligation, RewriteClaim, RewriteMode, RewriteTask, RewriteTerm, SemanticProfile,
 };
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::{
@@ -33,6 +35,30 @@ pub enum Kept {
     /// They are not.
     Different(Witness),
     Stale(Stale),
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Task(what) => write!(f, "the task differs in {what}"),
+            Self::Undecided(why) => why.fmt(f),
+            Self::Different(_) => f.write_str("the two parts give different values"),
+            Self::Stale(Stale::Region) => f.write_str("the program is another one now"),
+            Self::Stale(Stale::Candidate) => f.write_str("the new part has no address"),
+            Self::Stale(Stale::Ownership) => {
+                f.write_str("a caller may write to a value that is shared now")
+            }
+        }
+    }
+}
+
+/// The address of the question whether `checked` may stand for the region.
+pub(super) fn claim(task: &RewriteTask, checked: &RewriteTerm) -> Result<ActionKey, Kept> {
+    let claim = task.hash().and_then(|task| {
+        let candidate = checked.clone();
+        RewriteClaim { task, candidate }.key()
+    });
+    claim.map_err(|_| Kept::Task("a part that has no frame"))
 }
 
 /// Whether `task` asks for a region equal to `taken`.
@@ -163,12 +189,8 @@ impl Source<'_> {
         book: Rulebook<'b>,
     ) -> Result<(RewriteTerm, Asked<'b>), Kept> {
         let checked = (self.candidate(taken, candidate)).ok_or(Kept::Stale(Stale::Candidate))?;
-        let claim = task.hash().and_then(|task| {
-            let candidate = checked.clone();
-            RewriteClaim { task, candidate }.key()
-        });
         let asked = Asked {
-            claim: claim.map_err(|_| Kept::Task("a part of it has no frame"))?,
+            claim: claim(task, &checked)?,
             registry: task.registry,
             rules: &task.rules,
             book,

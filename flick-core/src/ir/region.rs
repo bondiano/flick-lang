@@ -24,6 +24,8 @@ use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
 pub use replace::{Kept, Offer};
 
+pub mod certified;
+pub mod chain;
 mod replace;
 #[cfg(test)]
 #[path = "region_tests.rs"]
@@ -227,30 +229,37 @@ impl<'a> Source<'a> {
         if self.candidate(taken, candidate).as_ref() != Some(checked) {
             return Err(Stale::Candidate);
         }
-        let before = ModuleOwnershipPlan::for_module(module, &|_, _| None);
-        let mut module = module.clone();
-        let body = (module.items.iter_mut()).find_map(|item| match &mut item.kind {
-            ItemKind::Value { name, body, .. } if name == taken.function => Some(body),
-            _ => None,
-        });
-        let place = (taken.place.path.iter()).try_fold(body.ok_or(Stale::Region)?, |at, &step| {
-            let mut children = Vec::new();
-            at.each_child_mut(&mut |child| children.push(child));
-            children.into_iter().nth(usize::try_from(step).ok()?)
-        });
-        let place = place.ok_or(Stale::Region)?;
-        *place = taken.typed(candidate);
-        let after = ModuleOwnershipPlan::for_module(&module, &|_, _| None);
-        let mut summaries = before.summaries.iter();
-        if summaries
-            .all(|(name, old)| (after.summaries.get(name)).is_some_and(|new| says(new, old)))
-            && (before.evidence.iter()).all(|claim| after.evidence.contains(claim))
-        {
-            Ok(module)
+        let mut changed = module.clone();
+        let part = part_mut(&mut changed, taken.function, &taken.place.path);
+        *part.ok_or(Stale::Region)? = taken.typed(candidate);
+        if keeps_ownership(module, &changed) {
+            Ok(changed)
         } else {
             Err(Stale::Ownership)
         }
     }
+}
+
+/// The part of `function` in `module` at `path`.
+fn part_mut<'m>(module: &'m mut Module, function: &str, path: &[u32]) -> Option<&'m mut Expr> {
+    let body = (module.items.iter_mut()).find_map(|item| match &mut item.kind {
+        ItemKind::Value { name, body, .. } if name == function => Some(body),
+        _ => None,
+    });
+    path.iter().try_fold(body?, |at, &step| {
+        let mut children = Vec::new();
+        at.each_child_mut(&mut |child| children.push(child));
+        children.into_iter().nth(usize::try_from(step).ok()?)
+    })
+}
+
+/// Whether what `before` says about who owns its values holds of `after` too.
+fn keeps_ownership(before: &Module, after: &Module) -> bool {
+    let [before, after] =
+        [before, after].map(|module| ModuleOwnershipPlan::for_module(module, &|_, _| None));
+    let mut summaries = before.summaries.iter();
+    summaries.all(|(name, old)| (after.summaries.get(name)).is_some_and(|new| says(new, old)))
+        && (before.evidence.iter()).all(|claim| after.evidence.contains(claim))
 }
 
 /// Whether a caller may still believe `old` of a function that `new` is about.

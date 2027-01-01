@@ -4,6 +4,7 @@
 //! far each one is. Nothing there allows an application. Only an entry of
 //! [`REGISTRY`] does, for one version of one variant in one [`Mode`].
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use super::Profile;
@@ -141,6 +142,18 @@ impl Registry {
     pub fn at(self, version: u32) -> Result<Self, Denied> {
         let list = usize::try_from(version).ok().and_then(|n| self.0.get(..n));
         list.map(Self).ok_or(Denied::Registry { version })
+    }
+
+    /// What a new proof may apply in `mode`, each in its last version.
+    pub fn admitted(self, mode: Mode) -> BTreeMap<String, u32> {
+        let listed = self.0.iter().filter_map(|change| match change {
+            Change::Admit(variant, _) => Some(variant),
+            Change::Revoke { .. } => None,
+        });
+        listed
+            .filter(|rule| self.permit(rule.name, rule.version, mode).is_ok())
+            .map(|rule| (rule.name.to_owned(), rule.version))
+            .collect()
     }
 
     /// Whether a new proof may apply `name` of `version` in `mode`.

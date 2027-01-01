@@ -5,8 +5,8 @@
 //! find a difference.
 
 use std::collections::BTreeMap;
-use std::iter;
 use std::rc::Rc;
+use std::{fmt, iter};
 
 use flick_ir::Lit;
 
@@ -110,6 +110,29 @@ pub enum Undecided {
     Exhausted,
     /// So many samples gave no difference.
     Tested(usize),
+}
+
+impl fmt::Display for Undecided {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) => why.fmt(f),
+            Self::Invalid(Rejected::Question(what)) => {
+                write!(f, "the proof is about another {what}")
+            }
+            Self::Invalid(Rejected::Scope(at)) => {
+                write!(f, "scope {at} of the proof is no case of its local")
+            }
+            Self::Invalid(Rejected::Step { node, .. }) => {
+                write!(f, "step {node} of the proof does not follow")
+            }
+            Self::Invalid(Rejected::Exhausted) | Self::Exhausted => {
+                f.write_str("the work for one answer is done")
+            }
+            Self::Numbers(why) | Self::Unsupported(why) => f.write_str(why),
+            Self::Sample(local) => write!(f, "a sample has no value of `{local}`"),
+            Self::Tested(n) => write!(f, "{n} samples prove nothing"),
+        }
+    }
 }
 
 impl<'a> Asked<'a> {
