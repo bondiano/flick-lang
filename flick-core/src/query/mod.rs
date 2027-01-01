@@ -80,7 +80,7 @@ pub(crate) trait Query<C: ?Sized>: 'static {
         None
     }
 
-    fn decode(_context: &C, _key: &str, _bytes: &[u8]) -> Option<Self::Value> {
+    fn decode(_context: &C, _key: &str, _bytes: Vec<u8>) -> Option<Self::Value> {
         None
     }
 }

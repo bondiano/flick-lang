@@ -303,10 +303,10 @@ impl<'a> Query<Checking<'a>> for Said {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Report> {
+    fn decode(checking: &Checking<'a>, path: &str, bytes: Vec<u8>) -> Option<Report> {
         let file = checking.at(path).file;
         Some(Report {
-            diagnostics: stored::decode_warnings(file, bytes)?,
+            diagnostics: stored::decode_warnings(file, &bytes)?,
             kept: Some(file),
         })
     }
@@ -352,8 +352,8 @@ impl<'a> Query<Checking<'a>> for Exported {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Shared>> {
-        serde_json::from_slice::<Interface>(bytes)
+    fn decode(_: &Checking<'a>, _: &str, bytes: Vec<u8>) -> Option<Option<Shared>> {
+        serde_json::from_slice::<Interface>(&bytes)
             .ok()
             .map(|interface| Some(interface.into()))
     }
@@ -397,8 +397,8 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Arc<Interface>>> {
-        serde_json::from_slice(bytes).ok().map(Some)
+    fn decode(_: &Checking<'a>, _: &str, bytes: Vec<u8>) -> Option<Option<Arc<Interface>>> {
+        serde_json::from_slice(&bytes).ok().map(Some)
     }
 }
 
@@ -562,7 +562,7 @@ impl<'a> Query<Checking<'a>> for Lowering {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Body> {
+    fn decode(checking: &Checking<'a>, path: &str, bytes: Vec<u8>) -> Option<Body> {
         stored::decode_body(checking.at(path).file, bytes)
     }
 }

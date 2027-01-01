@@ -69,7 +69,7 @@ impl Values for Objects {
         let bytes = (self.store)
             .get(ContentId::from(ArtifactHash::try_from(id).ok()?))
             .ok()??
-            .payload()?;
+            .into_payload()?;
         count(&self.traffic.read, &bytes);
         Some(bytes)
     }

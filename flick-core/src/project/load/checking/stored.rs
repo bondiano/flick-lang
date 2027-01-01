@@ -121,14 +121,14 @@ pub(super) fn encode_body(body: &Body) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub(super) fn decode_body(file: FileId, bytes: &[u8]) -> Option<Body> {
+pub(super) fn decode_body(file: FileId, bytes: Vec<u8>) -> Option<Body> {
     let (length, rest) = bytes.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (saved, ir) = rest.split_at_checked(length)?;
     let saved: SavedBody<Arc<Interface>> = serde_json::from_slice(saved).ok()?;
-    let ir = match ir {
-        [] => None,
-        ir => Some(module_ir::decode(ir, file)?),
+    let ir = match ir.len() {
+        0 => None,
+        length => Some(module_ir::decode(bytes, length, file)?),
     };
     Some(Body {
         file,

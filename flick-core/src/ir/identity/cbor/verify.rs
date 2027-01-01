@@ -89,6 +89,19 @@ pub(in crate::ir::identity) fn verify_frame(
     Ok(())
 }
 
+/// The payload of a verified frame `[domain, schema, payload]` when it is a
+/// byte string.
+pub(in crate::ir::identity) fn byte_payload(frame: &[u8]) -> Option<&[u8]> {
+    let mut frame = Decoder::new(frame, DecodeLimits::DEFAULT);
+    frame.head().ok()?;
+    let (_, domain) = frame.head().ok()?;
+    frame.read_slice(usize::try_from(domain).ok()?).ok()?;
+    frame.head().ok()?;
+    let (major, length) = frame.head().ok()?;
+    let payload = frame.read_slice(usize::try_from(length).ok()?).ok()?;
+    (major == MAJOR_BYTES).then_some(payload)
+}
+
 impl<'a> Decoder<'a> {
     /// The major type and argument of the next head.
     fn head(&mut self) -> Result<(u8, u64), CborError> {

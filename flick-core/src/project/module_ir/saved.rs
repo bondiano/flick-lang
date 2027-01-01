@@ -23,23 +23,29 @@ pub(super) struct Code {
     pub(super) package: Option<String>,
     pub(super) builtin: bool,
     pub(super) exports: Exports,
-    bytes: Box<[u8]>,
+    /// The bytes that [`decode`] took, whose last `length` are the code.
+    bytes: Vec<u8>,
+    length: usize,
     depth: usize,
     /// The file of the module, which its code leaves out.
     pub(super) file: FileId,
 }
 
 impl Code {
+    fn json(&self) -> &[u8] {
+        &self.bytes[self.bytes.len() - self.length..]
+    }
+
     pub(super) fn read(&self) -> Module {
         let mut module: Module =
-            from_json(&self.bytes, self.depth).expect("the code this compiler kept");
+            from_json(self.json(), self.depth).expect("the code this compiler kept");
         module.each_span_mut(&mut |span| span.file = self.file);
         module
     }
 
     /// Whether the text of the code has `name` in it.
     pub(super) fn mentions(&self, name: &str) -> bool {
-        str::from_utf8(&self.bytes).is_ok_and(|code| code.contains(name))
+        str::from_utf8(self.json()).is_ok_and(|code| code.contains(name))
     }
 }
 
@@ -117,10 +123,12 @@ impl ModuleIr {
     }
 }
 
-/// The module [`encode`] gave `bytes` of, now in `file`; `None` for other
-/// bytes, as nobody can answer for damaged code once it is read.
-pub(crate) fn decode(bytes: &[u8], file: FileId) -> Option<ModuleIr> {
-    let (length, rest) = bytes.split_first_chunk()?;
+/// The module that [`encode`] gave the last `length` of `bytes` for, now in
+/// `file`; `None` for other bytes, as nobody can answer for damaged code once
+/// it is read.
+pub(crate) fn decode(bytes: Vec<u8>, length: usize, file: FileId) -> Option<ModuleIr> {
+    let saved = &bytes[bytes.len().checked_sub(length)?..];
+    let (length, rest) = saved.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (head, code) = rest.split_at_checked(length)?;
     let mut head: Head = serde_json::from_slice(head).ok()?;
@@ -130,6 +138,7 @@ pub(crate) fn decode(bytes: &[u8], file: FileId) -> Option<ModuleIr> {
     for span in places(&mut head.exports) {
         span.file = file;
     }
+    let length = code.len();
     Some(ModuleIr(Arc::new(Shared {
         code: OnceLock::new(),
         saved: Some(Code {
@@ -137,7 +146,8 @@ pub(crate) fn decode(bytes: &[u8], file: FileId) -> Option<ModuleIr> {
             package: head.package,
             builtin: head.builtin,
             exports: head.exports,
-            bytes: code.into(),
+            bytes,
+            length,
             depth: head.depth,
             file,
         }),
