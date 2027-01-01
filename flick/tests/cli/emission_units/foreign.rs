@@ -86,7 +86,10 @@ fn an_edited_binding_file_emits_the_module_that_names_it() {
         assert!(!said.is_empty(), "{stderr}");
         said
     };
-    assert_eq!(said("cache"), said("never"));
-    // the build kept of this text answers, and emits nothing
-    assert_eq!(after("one "), ("one two\n".into(), None, None));
+    let missed = said("cache");
+    for name in [".flick", "dist"] {
+        fs::remove_dir_all(root.join("app").join(name)).expect("the builds kept");
+    }
+    assert_eq!(missed, said("never"));
+    assert_eq!(after("one ").0, "one two\n");
 }

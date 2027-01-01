@@ -131,6 +131,25 @@ fn an_edited_table_rebinds_a_cached_go_build() {
     run("AB");
     bind_to_upper_to_lower(&packages);
     run("ab");
+
+    // a table is one input of every module: a row that the program has no use
+    // of emits them all again, and the program is what it was
+    let table = std.join("src/go/values.txt");
+    let text = fs::read_to_string(&table).expect("std's values table");
+    let unused = text.replace("stripMargin StripMargin(", "stripMargin Trim(");
+    assert_ne!(unused, text, "the table binds `stripMargin`");
+    fs::write(&table, unused).expect("edit the table");
+    let args = ["build", "--profile", "debug", "--target", "go", "--timings"];
+    let out = flick_with_std(&app, &std, &args);
+    let said = String::from_utf8_lossy(&out.stderr);
+    let count = |label: &str| {
+        let line = said.lines().find(|line| line.ends_with(label));
+        line.and_then(|line| line.split_whitespace().next()?.parse::<u32>().ok())
+    };
+    let units = count(" emission units");
+    assert!(units.is_some_and(|units| units > 1), "{said}");
+    assert_eq!(count(" emission units emitted"), units, "{said}");
+    run("ab");
 }
 
 #[test]

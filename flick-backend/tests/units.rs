@@ -18,6 +18,9 @@ use flick_backend::{
 };
 use flick_ir::{FileId, ItemKind, Program};
 
+/// A mistake in a plan.
+type Misplan = fn(&mut EmissionPlan);
+
 /// Emits a module as its source after the names every module defines.
 #[derive(Default)]
 struct ByModule {
@@ -26,7 +29,7 @@ struct ByModule {
     /// Whether the last file is made from what the units reported.
     closes: bool,
     /// What is wrong with its plan.
-    misplans: Option<fn(&mut EmissionPlan)>,
+    misplans: Option<Misplan>,
     calls: AtomicU32,
 }
 
@@ -359,7 +362,7 @@ fn a_refused_unit_leaves_the_build_to_the_whole_program() {
 
 #[test]
 fn a_plan_that_names_no_module_or_one_twice_fails_before_a_file_is_written() {
-    let wrong: [(fn(&mut EmissionPlan), &str); 3] = [
+    let wrong: [(Misplan, &str); 3] = [
         (
             |p| p.units[1].module = "Missing".into(),
             "unknown or repeated",
