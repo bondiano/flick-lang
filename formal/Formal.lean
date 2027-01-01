@@ -120,6 +120,7 @@ import Formal.Proofs.Bundles
 import Formal.Proofs.BundleExamples
 import Formal.Omega.Range
 import Formal.Contract.Compute
+import Formal.Contract.Machine
 import Formal.Contract.Ranged
 import Formal.Contract.Session
 import Formal.Contract.Strict

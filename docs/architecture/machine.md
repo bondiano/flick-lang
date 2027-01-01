@@ -154,6 +154,13 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A turn that arrives late | It stays with the store after `Unacknowledged` and after the client ended, since a real request does. `find` with `None` therefore says nothing final, and the store takes one `id` once. | #2463 |
 | What outlasts the client | All of the store, by its type `Kept`, save who waits for an answer. The system drops its memory itself: only it knows what that is. | #2463 |
 | One step and a journal | The run in memory goes to `Publishing` with both commands at once. The run with a journal is the same only where no stored command is left to send. A crash is possible in between, so a proof about the first run is none about the second. | #2463, #2429 |
+| A proof for every run | `--backend proof` makes two functions of a machine, `first` and `step`, and the conditions of the spec are their contracts. The prover of `flick prove` looks for a certificate of each, and its checker reads it again. There is no second prover, and nothing to install. | #2436 |
+| Which conditions help each other | All conditions on a state are assumed before a step and shown after it. One without a proof is taken out and the others are tried again without it, so what is `proved` rests on conditions that are proved too. An answer names the one that was missing. No word for a lemma is needed: an invariant is one. | #2436 |
+| A step that breaks a condition | It is a reason for no proof and not a fault, since a run may never come to its state. The answer is `unproved`, with the state and the input. A search goes on beside it and tries that input as well. Only a run from the first state is a `FAIL`. | #2436 |
+| Numbers in a proof | A condition computes over the whole numbers and the program wraps around, so the prover has to show that no sum of a rule leaves the range of `Int`. Where it cannot, no condition is proved, as the state after that step is not the one that it computed. | #2436 |
+| What a proof does not look into | A text, a list or a function is a value without parts. Whether two of them are equal is a parameter more, with any value at each step. So the proof is of more runs than the program has, and never of fewer. | #2436 |
+| A proof in a file | The kind `inductive` with the names of the conditions that were proved together, and no certificate: `replay` looks for the proof anew. A certificate in a file would say what the project at hand has to show anyway. | #2436 |
+| A proof of a system | There is none. The state of a system has models with functions and lists in it, which the prover does not read. An invariant there needs a search that saw all. | #2436 |
 
 ## Expressions
 
@@ -261,6 +268,14 @@ only in it would be one to a search.
   generated machines. Every night the real TLC makes the same graph and answers of
   the rules as of the states, and a guard, a sum, a queue, a step to the same state
   and a promise that were changed by hand do not stay unseen.
+- `flick-core/tests/compiler/inductive.rs`: what has a proof and what has not, for
+  a machine with a budget and changes of its first state, a guard, a step and the
+  condition that helps the others; each rule as the prover reads it against the
+  machine, at many states and inputs.
+- `flick/tests/cli/spec_proof.rs`: `--backend proof`, a file with proofs and its
+  `replay`, and a run that the input of a failed step leads to.
+- `flick-core/src/project/machine_induction/tests/replay.rs`: the same questions and
+  certificates in Lean.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
   specs of what is not the machine of a block.
 - `flick/tests/cli/spec_system.rs`: the command on that example.
@@ -350,3 +365,6 @@ A line becomes text only when a reader asks for it.
 
 Unaffected. A block expands to data types, functions and `match` before type
 checking, so typing, effects and execution keep their rules.
+
+`formal/Formal/Contract/Machine.lean` shows what a proof of `--backend proof` says:
+[proofs.md](../formal/proofs.md), section 13.

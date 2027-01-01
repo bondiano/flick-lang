@@ -94,6 +94,10 @@ pub enum Evidence {
     /// The property holds: every input was given in every state that the
     /// machine can reach.
     FiniteGraph { graph: Graph },
+    /// It holds in every state of every run, of any length and with any
+    /// values: shown by induction, for which these other conditions hold in
+    /// every state as well.
+    Inductive { with: Vec<String> },
     /// It holds as far as the search went.
     BoundedSearch {
         graph: Graph,
@@ -145,6 +149,9 @@ pub enum Evidence {
     },
     /// Nothing is known, for this reason.
     Inconclusive { why: String },
+    /// The prover has no proof, for this reason. It is nothing against the
+    /// machine: a step that breaks the condition may start where no run comes.
+    Unproved { why: String },
     /// Code that no description says decides it.
     Unsupported { what: String },
     /// The spec asks what cannot be done.
@@ -217,7 +224,9 @@ impl Evidence {
                     })
                     .collect(),
             },
+            Finding::Proved(with) => Evidence::Inductive { with: with.clone() },
             Finding::Inconclusive(why) => Evidence::Inconclusive { why: why.clone() },
+            Finding::Unproved(why, _) => Evidence::Unproved { why: why.clone() },
             Finding::Unsupported(why) => Evidence::Unsupported {
                 what: why.what.clone(),
             },

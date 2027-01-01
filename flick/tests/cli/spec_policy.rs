@@ -20,9 +20,10 @@ pub fn spec(dir: &Path, args: &[&str], code: i32) -> [String; 2] {
 
 /// Every kind of evidence in version 1. A reader has to take them as long as it
 /// reads that version, so a file changes only when it gets another one.
-const ALL: [&str; 2] = [
+const ALL: [&str; 3] = [
     include_str!("evidence-v1.json"),
     include_str!("evidence-v1-charts.json"),
+    include_str!("evidence-v1-proofs.json"),
 ];
 
 pub fn described(file: &str) {

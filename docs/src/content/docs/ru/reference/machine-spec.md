@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "c4be475f53217b59"
+source_hash: "d3236ef38a7aa2ae"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -134,7 +134,8 @@ UploadRules in App.UploadRules
 | `error` | граница не имеет смысла, например `max_states 0` |
 
 `verified` и `bounded` проходят. С `--require finite` проходит только
-`verified`.
+`verified`. Инвариант можно и
+[доказать для любого прогона](#как-доказать-для-любого-прогона).
 
 `explore bounded` задаёт, как далеко искать:
 
@@ -1073,11 +1074,12 @@ UploadRules in App.UploadRules
 | - | - |
 | `finite-graph` | размер и отпечаток состояний и шагов; других состояний нет |
 | `bounded-search` | то же, `max-depth`, если поиск остановила эта граница, и значения, которые получили поля из `sampled` |
+| `inductive` | условия, которые [доказаны вместе](#как-доказать-для-любого-прогона) с этим |
 | `counterexample` | каждый шаг: номер, вход, переход, команды, состояние до и после |
 | `lasso` | шаги прогона, который нарушает условие `temporal`, номер первого из повторяющихся шагов в `again` и то, почему не нарушено каждое предложение `fairness` |
 | `unsettled` | шаги до состояния, вход, который там не доходит до ответа, каждое сработавшее правило и `Machine.Fault` или номер повторяющегося правила |
 | `vacuous` | размер поиска, который не нашёл состояния, где условие начинается |
-| `inconclusive`, `unsupported`, `error` | почему ничего не известно |
+| `inconclusive`, `unproved`, `unsupported`, `error` | почему ничего не известно |
 | `trace`, `partial-trace`, `divergence` | что показывает [записанный прогон](#как-сверить-записанный-прогон) и кто его записал |
 
 Поля «проверка прошла» нет: в файле может быть написано что угодно.
@@ -1099,8 +1101,8 @@ UploadRules in App.UploadRules
 
 ## Что требовать в CI
 
-Условие проходит с ответом `verified` или `bounded`. С `--require finite` годится
-только `verified`. `--policy` берёт файл, где это сказано для каждого условия
+Условие проходит с ответом `verified`, `bounded` или `proved`. С
+`--require finite` годятся `verified` и `proved`. `--policy` берёт файл, где это сказано для каждого условия
 спецификации:
 
 ```toml
@@ -1113,13 +1115,13 @@ resolution = "finite"
 | Требование | С чем условие проходит |
 | - | - |
 | `"bounded"` | поиск ничего не нашёл в своих границах или был полным |
-| `"finite"` | каждый вход был подан в каждом состоянии |
+| `"finite"` | каждый вход был подан в каждом состоянии, или есть доказательство |
 | `{ require = "finite", states = 26 }` | то же, и состояний не меньше 26. Если уменьшить `max_depth`, убрать значения из `event_domain` или действие системы, их станет меньше |
 
 Условию, которого в файле нет, нужно то, что сказано в `--require`. Условие из
 файла должно быть проверено. Если его больше нет или его спецификация не названа
 в команде, оно получает ответ `missing`, и команда завершается с ошибкой.
-`vacuous`, `unknown` и `error` не проходят никогда. С `--policy` или `--require`
+`vacuous`, `unknown`, `unproved` и `error` не проходят никогда. С `--policy` или `--require`
 не проходит и проект без спецификаций.
 
 Таблица относится к каждой спецификации с этим именем, и каждой нужны все её
@@ -1147,6 +1149,106 @@ flick spec replay evidence.json --policy spec-policy.toml
 ```
 
 Ни `replay`, ни `trace`, ни остальные команды ничего из программы не запускают.
+
+## Как доказать для любого прогона
+
+Поиск пробует значения из `event_domain` и не идёт дальше `max_depth`.
+`--backend proof` вместо этого ищет доказательство: оно верно для прогонов любой
+длины и для всех значений типов. Здесь квота принимает любые размеры, и
+перечислять их не нужно:
+
+```flick
+module App.Quota exposing (Event(..), Phase(..), model)
+
+import Machine exposing (plugin machine)
+
+machine Quota {
+  data { used : Int; free : Int }
+  initial Open { used = 0; free = 1000 }
+
+  event Take { size : Int } | Close
+
+  state Open | Closed
+
+  on Open + Take { size } when size > 0 && size <= data.free
+    -> stay { used = data.used + size; free = data.free - size }
+  on Open + Close -> Closed
+  otherwise reject
+}
+```
+
+```flick
+module App.QuotaRules exposing (QuotaRules)
+
+import App.Quota as Quota
+import Machine.Spec exposing (plugin spec)
+
+spec QuotaRules for Quota {
+  invariant "within the quota" on state = state.used <= 1000
+
+  invariant "all is counted" on state = state.used + state.free == 1000
+
+  invariant "nothing below zero" on state = state.free >= 0
+
+  invariant "nothing comes back" on before, event, after =
+    after.used >= before.used
+}
+```
+
+```text
+$ flick spec verify QuotaRules --backend proof
+QuotaRules in App.QuotaRules
+  proved    within the quota
+  proved    all is counted
+  proved    nothing below zero
+  proved    nothing comes back
+  proved together, for runs of any length and all values of the types
+
+4 passed, 0 failed
+```
+
+Это доказательство по индукции. Инварианты должны быть верны в начальном
+состоянии. Если они верны перед шагом, они должны быть верны и после него. Все
+инварианты на `state` берутся вместе, поэтому один помогает другому. Инвариант
+может быть верным и не иметь доказательства — например, первый без двух
+следующих:
+
+```text
+  unproved  within the quota
+        src/App/Quota.fl:13:3: no proof: from `Open { free = 2147482648; used = 1000 }` the input `Take { size = 2147482648 }` makes a number that is no `Int`. It is not known whether a run comes to that state
+```
+
+Ни один прогон не приходит в это состояние: 1000 и 2147482648 вместе больше
+квоты. Доказательству это неизвестно, пока об этом не скажут `all is counted` и
+`nothing below zero`. Состояние в ответе подсказывает, чего не хватает. Добавьте
+это отдельным инвариантом: он доказывается так же, как остальные.
+
+| Ответ | Что означает |
+| - | - |
+| `proved` | верно в любом прогоне |
+| `FAIL` | неверно в начальном состоянии, или поиск нашёл прогон, который нарушает условие |
+| `unproved` | доказательства нет, но и прогон против условия не найден. Такое условие не проходит |
+
+Если доказательства нет, Flick ищет так же, как без `--backend`, и пробует ещё
+те входы, которые помешали доказательству. Поэтому для неверного правила обычно
+находится прогон, который это показывает. Если поиск обошёл все состояния, его
+ответ `verified` остаётся: он говорит не меньше, чем доказательство.
+
+- Доказательство относится только к самому автомату. С
+  [`adapter`](#автомат-среди-других) инварианту нужен поиск, который обошёл все
+  состояния.
+- Условия `temporal`, `no deadlock` и `internal events settle` всегда проверяет
+  поиск.
+- Правила не должны выходить за границы `Int`, а инварианты считают в
+  [целых числах](#числа).
+- Числа можно складывать, вычитать и сравнивать, но не умножать и не делить.
+  Условие на содержимое строки или списка получит `unproved`.
+
+Доказательство находит та же программа, что и в [`flick prove`](../proofs/), а
+перед ответом его заново проходит небольшая проверяющая часть. `proved`
+подходит под [`finite`](#что-требовать-в-ci) с любым числом `states`.
+`flick spec replay` ищет доказательство заново, поэтому файл не может обещать
+больше, чем есть в коде.
 
 ## Как проверить спецификацию в TLC
 

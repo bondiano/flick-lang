@@ -51,8 +51,9 @@ pub struct VerifyArguments {
 
 #[derive(Args)]
 pub struct CheckerArguments {
-    /// What answers whether a condition holds: Flick itself, or TLC, a program
-    /// for Java that Flick neither has nor installs.
+    /// What answers whether a condition holds: a search of Flick, a proof by
+    /// its prover for runs of any length and all values, or TLC, a program for
+    /// Java that Flick neither has nor installs.
     #[arg(long, value_enum, default_value_t = Backend::Flick)]
     pub backend: Backend,
     /// The `tla2tools.jar` of TLC 1.8.0. By default the file that `FLICK_TLC`
@@ -70,6 +71,7 @@ pub struct CheckerArguments {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Backend {
     Flick,
+    Proof,
     Tlc,
 }
 

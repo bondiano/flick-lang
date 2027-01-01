@@ -13,7 +13,7 @@ use flick_spec::{Place, Reader};
 use super::export::failed;
 use super::policy::Policy;
 use super::tlc::Tlc;
-use super::{Report, whole};
+use super::{By, Report, whole};
 
 /// Reads a file. An error says why there is nothing in it to replay.
 pub fn read(file: &Path) -> Result<File, String> {
@@ -67,6 +67,7 @@ pub fn place(out: &Path) -> Result<PathBuf, String> {
 struct Known<'a> {
     spec: KnownSpec<'a>,
     found: Option<Search>,
+    proof: Option<Search>,
 }
 
 impl Report<'_> {
@@ -77,19 +78,24 @@ impl Report<'_> {
     ) -> Result<Known<'r>, String> {
         let read = self.read(reader, spec);
         let spec = read.map_err(|why| self.say(&why, &Place::default()))?;
-        Ok(Known { spec, found: None })
+        Ok(Known {
+            spec,
+            found: None,
+            proof: None,
+        })
     }
 
     /// Prints a record of each property. Whether all of them are what `policy`
     /// asks for.
-    pub fn record(&self, mut policy: Policy, tlc: Option<&Tlc>) -> bool {
+    pub fn record(&self, mut policy: Policy, by: &By) -> bool {
+        let tlc = by.tlc();
         let mut reader = self.code.reader();
         let mut records = Vec::new();
         let mut unread = Vec::new();
         let mut good = true;
         for spec in &self.specs {
             let known = (self.known(&mut reader, spec)).and_then(|known| {
-                let found = self.found(tlc, &known.spec, &mut reader)?;
+                let found = self.found(by, &known.spec, &mut reader)?;
                 Ok((known.spec, found))
             });
             let (known, found) = match known {
@@ -216,11 +222,22 @@ impl Known<'_> {
             return Ok(());
         };
         let model = Explored::of(known.machine, &known.spec);
-        let found = (self.found).get_or_insert_with(|| search(model, reader, &known.spec));
+        let proof = matches!(
+            record.evidence,
+            Evidence::Inductive { .. } | Evidence::Unproved { .. }
+        );
+        if !proof {
+            let found = (self.found).get_or_insert_with(|| search(model, reader, &known.spec));
+            if Evidence::new(model, reader, &known.spec, found, property) == record.evidence {
+                return Ok(());
+            }
+        }
+        // the search beside a proof tries more inputs
+        let found = self.proof.get_or_insert_with(|| known.proof(reader));
         if Evidence::new(model, reader, &known.spec, found, property) == record.evidence {
             Ok(())
         } else {
-            Err("the same search finds something else".into())
+            Err("the same check finds something else".into())
         }
     }
 }

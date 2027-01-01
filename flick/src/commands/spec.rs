@@ -3,6 +3,7 @@
 
 mod evidence;
 mod export;
+mod extent;
 mod policy;
 mod tlc;
 mod trace;
@@ -10,26 +11,32 @@ mod trace;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::project::machine_induction::on_deep_stack;
 use flick_core::project::{
     Compilation, Descriptions, FoundMachine, FoundSpec, KnownSpec, TargetOverride,
 };
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Evidence, Explored, Fair, Fault, Finding, How, Inner, Occurrence, Property, Rule, Run, Search,
-    Shown, Spec, Stop, Unread, Verdict, Wait, run, search,
+    Evidence, Explored, Fault, Finding, How, Inner, Occurrence, Property, Rule, Run, Search, Shown,
+    Unread, Verdict, Wait, run, search,
 };
-use flick_spec::{Channel, Machine, Place, Reader, Unsupported};
+use flick_spec::{Machine, Place, Reader, Unsupported};
 
+use self::extent::extent;
 use self::policy::Policy;
 use self::tlc::Tlc;
 use super::inspect::compile_on;
-use crate::args::{GlobalArguments, SpecCommand};
+use crate::args::{Backend, CheckerArguments, GlobalArguments, SpecCommand};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
 /// Runs the command; an error is why the project does not compile, or names
 /// no such spec.
 pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode, Outcome> {
+    on_deep_stack(|| answer(command, global))
+}
+
+fn answer(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode, Outcome> {
     // a clause for a target is only a promise to do what the body does
     let bodies = TargetOverride {
         disable_native_overrides: true,
@@ -64,15 +71,15 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         SpecCommand::Check(_) => Ok(report.check()),
         SpecCommand::Test(_) => Ok(report.test()),
         SpecCommand::Verify(options) => Policy::read(&options.needs).and_then(|policy| {
-            let tlc = Tlc::new(&options.checker)?;
-            if let Some(out) = tlc.as_ref().and_then(|tlc| tlc.out.as_deref()) {
+            let by = By::new(&options.checker)?;
+            if let Some(out) = by.tlc().and_then(|tlc| tlc.out.as_deref()) {
                 evidence::place(out)?;
                 report.ready(out)?;
             }
             Ok(if options.json {
-                report.record(policy, tlc.as_ref())
+                report.record(policy, &by)
             } else {
-                report.verify(policy, tlc.as_ref())
+                report.verify(policy, &by)
             })
         }),
         SpecCommand::Export(options) => report.export(&options.out, options.symbolic),
@@ -96,6 +103,30 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
 fn no_specs() -> bool {
     println!("no specs: no module has a `spec` block");
     true
+}
+
+/// What answers whether a condition holds.
+enum By {
+    Search,
+    Proof,
+    Tlc(Tlc),
+}
+
+impl By {
+    fn new(options: &CheckerArguments) -> Result<By, String> {
+        Ok(match Tlc::new(options)? {
+            Some(tlc) => By::Tlc(tlc),
+            None if options.backend == Backend::Proof => By::Proof,
+            None => By::Search,
+        })
+    }
+
+    const fn tlc(&self) -> Option<&Tlc> {
+        match self {
+            By::Tlc(tlc) => Some(tlc),
+            By::Search | By::Proof => None,
+        }
+    }
 }
 
 struct Report<'a> {
@@ -242,7 +273,8 @@ impl<'a> Report<'a> {
 
     /// Whether every property of the specs has the evidence that `policy`
     /// asks for.
-    fn verify(&self, mut policy: Policy, tlc: Option<&Tlc>) -> bool {
+    fn verify(&self, mut policy: Policy, by: &By) -> bool {
+        let tlc = by.tlc();
         if self.specs.is_empty() {
             no_specs();
         }
@@ -272,7 +304,7 @@ impl<'a> Report<'a> {
                 continue;
             }
             let model = Explored::of(known.machine, spec);
-            let found = match self.found(tlc, &known, &mut reader) {
+            let found = match self.found(by, &known, &mut reader) {
                 Ok(found) => found,
                 Err(why) => {
                     unread.push(without(of, why));
@@ -293,7 +325,7 @@ impl<'a> Report<'a> {
                 }
                 records.push(self.recorded(&known, property, evidence, &mut reader));
             }
-            extent(&found, spec);
+            extent(&found, known.machine, &known.spec);
         }
         failed += unread.len();
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
@@ -319,16 +351,17 @@ impl<'a> Report<'a> {
         failed == 0
     }
 
-    /// What a search finds of the spec, or what TLC does.
+    /// What a search finds of the spec, or what the prover or TLC does.
     fn found(
         &self,
-        tlc: Option<&Tlc>,
+        by: &By,
         known: &KnownSpec<'_>,
         reader: &mut Reader<'_>,
     ) -> Result<Search, String> {
-        match tlc {
-            Some(tlc) => self.asked(tlc, known, reader),
-            None => Ok(search(
+        match by {
+            By::Tlc(tlc) => self.asked(tlc, known, reader),
+            By::Proof => Ok(known.proof(reader)),
+            By::Search => Ok(search(
                 Explored::of(known.machine, &known.spec),
                 reader,
                 &known.spec,
@@ -339,9 +372,14 @@ impl<'a> Report<'a> {
     fn finding(&self, property: &Property, finding: &Finding) {
         let (word, why) = match finding {
             Finding::VerifiedFinite => ("verified", None),
+            Finding::Proved(_) => ("proved", None),
             Finding::CheckedWithinBounds => ("bounded", None),
             Finding::Inconclusive(why) => ("unknown", Some(why.clone())),
             Finding::Unsupported(why) => ("unknown", Some(self.say(why, &property.at))),
+            Finding::Unproved(why, at) => {
+                let place = self.place(at);
+                ("unproved", Some(format!("{place}no proof: {why}")))
+            }
             Finding::Error(why) => ("error", Some(why.clone())),
             Finding::Vacuous => {
                 let why = "no state that was reached is one that it starts in";
@@ -469,40 +507,4 @@ fn goes_on(wait: &Wait) {
             How::Never => println!("        `{action}` cannot happen in any of these states"),
         }
     }
-}
-
-/// How far a search went, what it did not try and what it takes as given.
-fn extent(found: &Search, spec: &Spec) {
-    println!(
-        "  {} states, {} steps, the furthest state {} from the start",
-        found.reached.states.len(),
-        found.reached.steps.len(),
-        found.reached.depth
-    );
-    if found.stop == Stop::Depth {
-        println!("  the search ended there, at `max_depth`");
-    }
-    for given in found.given.iter().filter(|given| !given.complete) {
-        if given.values.is_empty() {
-            println!("  `{}` had no value", given.field);
-            continue;
-        }
-        let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
-        println!("  `{}` was only {}", given.field, values.join(", "));
-    }
-    let mut inputs = found.reached.inputs.iter();
-    if spec.system.is_some() {
-        println!("  assumed: nothing happens but the actions of the system");
-    } else if inputs.any(|(channel, _)| *channel == Channel::Completion) {
-        println!("  assumed: any outcome of any command may come in any state");
-    }
-    if !spec.fairness.is_empty() {
-        let fair = spec.fairness.iter().map(fairness).collect::<Vec<_>>();
-        println!("  assumed: {}", fair.join(", "));
-    }
-}
-
-fn fairness(fair: &Fair) -> String {
-    let how = if fair.strong { "strong" } else { "weak" };
-    format!("`fairness {how} {}`", fair.name)
 }

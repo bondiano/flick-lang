@@ -1,0 +1,76 @@
+{
+ "format": "flick-evidence",
+ "version": 1,
+ "tool": {
+  "name": "flick",
+  "version": "0.5.0"
+ },
+ "unread": [],
+ "records": [
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Upload",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "within the budget",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "inductive",
+    "with": [
+     "all bytes are counted",
+     "nothing below zero"
+    ]
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 7,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Upload",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "nothing below zero",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "unproved",
+    "why": "it follows only with `all bytes are counted`, which has no proof"
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 11,
+    "column": 3
+   }
+  }
+ ]
+}

@@ -131,7 +131,8 @@ UploadRules in App.UploadRules
 | `unknown` | the search was not complete, or came to code that [cannot be checked](#what-cannot-be-checked) |
 | `error` | a limit makes no sense, as `max_states 0` |
 
-`verified` and `bounded` pass. With `--require finite` only `verified` does.
+`verified` and `bounded` pass. With `--require finite` only `verified` does. An
+invariant can also be [proved for every run](#proving-it-for-every-run).
 
 `explore bounded` says how far to search:
 
@@ -1068,11 +1069,12 @@ without `--json`. A record has two parts:
 | - | - |
 | `finite-graph` | the size and a digest of the states and steps, which are all there are |
 | `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
+| `inductive` | the conditions that were [proved together](#proving-it-for-every-run) with this one |
 | `counterexample` | each step with its number, input, transition, commands and the state before and after |
 | `lasso` | the steps of a run that breaks a `temporal` condition, `again` with the number of the first one that repeats, and why each `fairness` clause is kept |
 | `unsettled` | the steps to a state, the input that comes to no answer there, each rule it takes and the `Machine.Fault`, or the number of the rule that repeats |
 | `vacuous` | the size of the search that found no state where the condition starts |
-| `inconclusive`, `unsupported`, `error` | why nothing is known |
+| `inconclusive`, `unproved`, `unsupported`, `error` | why nothing is known |
 | `trace`, `partial-trace`, `divergence` | what a [recorded run](#comparing-a-recorded-run) shows, with who recorded it |
 
 No field says that a check passed, since a file can say anything.
@@ -1094,8 +1096,8 @@ the assumption is `actions-tell-all`.
 
 ## What CI needs to pass
 
-A condition passes when it is `verified` or `bounded`. `--require finite` takes
-only `verified`. `--policy` takes a file that says it for each condition of a
+A condition passes when it is `verified`, `bounded` or `proved`. `--require finite`
+takes `verified` and `proved`. `--policy` takes a file that says it for each condition of a
 spec:
 
 ```toml
@@ -1108,13 +1110,13 @@ resolution = "finite"
 | Needs | Passes with |
 | - | - |
 | `"bounded"` | a search that found nothing within its limits, or a complete one |
-| `"finite"` | a search that gave every input in every state |
+| `"finite"` | a search that gave every input in every state, or a proof |
 | `{ require = "finite", states = 26 }` | the same with 26 states or more. A lower `max_depth`, fewer values in `event_domain` or an action that was taken away reach fewer |
 
 A condition that the file does not name needs what `--require` says. One that it
 names has to be checked. If it is gone, or its spec is not among the names given
-to the command, it is `missing` and the command fails. `vacuous`, `unknown` and
-`error` never pass. With `--policy` or `--require`, a project without specs does
+to the command, it is `missing` and the command fails. `vacuous`, `unknown`,
+`unproved` and `error` never pass. With `--policy` or `--require`, a project without specs does
 not pass either.
 
 A table is for every spec of this name, and each of them needs all of its
@@ -1143,6 +1145,102 @@ flick spec replay evidence.json --policy spec-policy.toml
 
 `replay` and `trace` run nothing of the program, and neither do the other
 commands.
+
+## Proving it for every run
+
+A search tries the values of `event_domain`, up to `max_depth`. `--backend proof`
+looks for a proof instead, which is about runs of any length and every value of
+the types. Here a quota takes sizes of any kind, and nobody lists them:
+
+```flick
+module App.Quota exposing (Event(..), Phase(..), model)
+
+import Machine exposing (plugin machine)
+
+machine Quota {
+  data { used : Int; free : Int }
+  initial Open { used = 0; free = 1000 }
+
+  event Take { size : Int } | Close
+
+  state Open | Closed
+
+  on Open + Take { size } when size > 0 && size <= data.free
+    -> stay { used = data.used + size; free = data.free - size }
+  on Open + Close -> Closed
+  otherwise reject
+}
+```
+
+```flick
+module App.QuotaRules exposing (QuotaRules)
+
+import App.Quota as Quota
+import Machine.Spec exposing (plugin spec)
+
+spec QuotaRules for Quota {
+  invariant "within the quota" on state = state.used <= 1000
+
+  invariant "all is counted" on state = state.used + state.free == 1000
+
+  invariant "nothing below zero" on state = state.free >= 0
+
+  invariant "nothing comes back" on before, event, after =
+    after.used >= before.used
+}
+```
+
+```text
+$ flick spec verify QuotaRules --backend proof
+QuotaRules in App.QuotaRules
+  proved    within the quota
+  proved    all is counted
+  proved    nothing below zero
+  proved    nothing comes back
+  proved together, for runs of any length and all values of the types
+
+4 passed, 0 failed
+```
+
+The proof goes by induction. The first state has to be as the invariants say. So
+has the state after any step, when it was so before the step. All invariants on a
+`state` are taken together in this, so one can help another. An invariant may be
+true and have no proof, as the first one without the other two:
+
+```text
+  unproved  within the quota
+        src/App/Quota.fl:13:3: no proof: from `Open { free = 2147482648; used = 1000 }` the input `Take { size = 2147482648 }` makes a number that is no `Int`. It is not known whether a run comes to that state
+```
+
+No run comes to that state, since 1000 and 2147482648 are more than the quota has.
+The proof does not know this until `all is counted` and `nothing below zero` say
+so. The state in the answer shows what is left to say. Add it as an invariant of its
+own, and it is proved like the others.
+
+| Answer | Means |
+| - | - |
+| `proved` | it holds in every run |
+| `FAIL` | it does not hold in the first state, or a search found a run that breaks it |
+| `unproved` | there is no proof, and no run against it was found. It does not pass |
+
+Where there is no proof, Flick searches as without `--backend`, and also
+tries the inputs that stood in the way of the proof. So a wrong rule mostly gives a
+run that shows it. What that search says of all runs stays: `verified` is no less
+than a proof.
+
+- A proof is of a machine alone. With an [`adapter`](#a-machine-among-others) an
+  invariant needs a search that sees every state.
+- A `temporal` condition, `no deadlock` and `internal events settle` are always
+  for the search.
+- A rule has to stay within the range of `Int`, and an invariant computes with
+  [whole numbers](#numbers).
+- Numbers may be added, subtracted and compared, but not multiplied or divided.
+  A condition on what is in a text or a list is `unproved`.
+
+The proof is found by the prover of [`flick prove`](../proofs/), and a small
+checker goes through it again before the answer. `proved` passes with
+[`finite`](#what-ci-needs-to-pass) and any number of `states`. `flick spec replay`
+looks for the proof again, so a file with one cannot say more than the code does.
 
 ## Checking a spec with TLC
 

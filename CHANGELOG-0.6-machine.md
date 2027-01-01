@@ -41,3 +41,7 @@ and the tools for state machines.
   prints what a spec is checked on. **Flick: Open Result in Statechart** in VS Code
   [leads through what was found](docs/src/content/docs/reference/machine-spec.md#opening-what-was-found-on-the-chart)
   on the chart of the machine.
+- `flick spec verify --backend proof` looks for
+  [a proof of an invariant](docs/src/content/docs/reference/machine-spec.md#proving-it-for-every-run):
+  of runs of any length and of all numbers, with no `event_domain`. It uses the
+  prover of `flick prove`.
