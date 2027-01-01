@@ -113,7 +113,13 @@ impl Checker<'_> {
             bound,
             ..
         } = self.summary(hold);
-        if bound.tails.contains(&Type::Error) || actual.tails.contains(&Type::Error) {
+        // a type with a part that is unknown, which was reported, does not say
+        // what its values may hold
+        let mut unknown = false;
+        if let Some(expected) = &hold.expected {
+            (self.store.zonk(expected)).visit(&mut |t| unknown |= *t == Type::Error);
+        }
+        if unknown || bound.tails.contains(&Type::Error) || actual.tails.contains(&Type::Error) {
             return;
         }
         let lacking: Vec<Type> = actual

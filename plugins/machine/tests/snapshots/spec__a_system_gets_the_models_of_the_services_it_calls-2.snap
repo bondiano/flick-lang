@@ -1,0 +1,14 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: once.trim_start_matches(HEADER)
+---
+spec Rules for Door {
+  adapter House.empty
+  model Wire = Channel.bounded {
+    capacity = 2
+    attempts = 3
+  }
+  model Bell =
+    Bells.one
+  fairness weak Wire.deliver
+}

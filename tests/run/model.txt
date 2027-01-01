@@ -182,6 +182,7 @@ runtime/ref_legacy
 runtime/ref_migration
 effect/result_blocks
 effect/handled_pure
+effect/handled_state
 schema/prove
 schema/prove_imported
 codegen/bounded_eval
@@ -206,8 +207,12 @@ codegen/as_patterns
 codegen/compound_assign
 codegen/private_recursion
 codegen/library_loops
+machine/channel
+machine/clock
+machine/journal
 machine/nested_upload
 machine/order
+machine/service
 machine/upload
 ui/registry
 ui/store

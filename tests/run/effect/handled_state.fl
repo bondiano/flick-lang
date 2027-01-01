@@ -1,0 +1,66 @@
+/// Pure functions that answer the calls of code from local state: what was
+/// answered before decides what comes next.
+module Main exposing (main, shown)
+
+import Console
+import Host
+import List
+
+type error Lost = Lost Int
+
+service Wire =
+  send : Int -> Unit
+  receive : Unit -> Option Int
+
+type alias Held = { mut waiting : List Int; mut sent : Int; limit : Int }
+
+exchange : Int ->{Wire; Lost} Int
+let exchange n =
+  Wire.send n
+  Wire.send (n + 1)
+  match Wire.receive () with
+  | Some first -> first * 10 + Option.with_default 0 (Wire.receive ())
+  | None -> Fail.fail (Lost n)
+
+// what was sent stays after the error
+queued : Int -> Int -> Int
+let queued limit n = mut {
+  let held : Local s Held = { waiting = []; sent = 0; limit }
+  let got =
+    try exchange n with
+    | Wire.send packet ->
+      held.sent = held.sent + 1
+      if held.sent <= held.limit then held.waiting = held.waiting ++ [packet]
+    | Wire.receive () ->
+      match held.waiting with
+      | [] -> None
+      | [first, ...rest] ->
+        held.waiting = rest
+        Some first
+    | Lost n -> 0 - n
+  got * 10 + held.sent
+}
+
+// two records of one type are apart, and a function of the block writes its own
+apart : Int
+let apart = mut {
+  let left : Local s Held = { waiting = []; sent = 1; limit = 0 }
+  let right : Local s Held = { waiting = []; sent = 2; limit = 0 }
+  let add = fun n ->
+    left.sent = left.sent + n
+    left.sent
+  let sum = add right.sent + add 10
+  right.sent = sum
+  left.sent * 100 + right.sent
+}
+
+shown : List (String, Int)
+let shown = [
+  ("both", queued 2 5),
+  ("one", queued 1 5),
+  ("none", queued 0 5),
+  ("apart", apart),
+]
+
+main : Unit ->{Host.Console} Unit
+let main () = List.each (fun (name, n) -> Console.log "\{name} \{n}") shown

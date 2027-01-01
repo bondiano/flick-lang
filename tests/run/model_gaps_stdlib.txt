@@ -7,7 +7,7 @@ stdlib/cli/from_host # no native for `command` (flick:cli specCommand)
 stdlib/cli/prompt # no native for `chars` (flick:rt stringChars)
 stdlib/cli/surface # no native for `command` (flick:cli specCommand)
 stdlib/cli/trace # no native for `received` (../observability/receiver.mjs received)
-stdlib/cli/value # no native for `find` (flick:rt listFind)
+stdlib/cli/value # no native for `join` (flick:rt stringJoin)
 stdlib/collections # no native for `empty` (flick:rt hashSetEmpty)
 stdlib/core_more # no native for `suspend` (flick:rt trampolineSuspend)
 stdlib/decimals # no native for `from_integer` (flick:rt decimalFromInteger)
@@ -147,7 +147,7 @@ stdlib/observability/tracer # no native for `received` (./receiver.mjs received)
 stdlib/option_ap_strictness # no native for `unsafe_div` (flick:rt intUnsafeDiv)
 stdlib/process/child_process # no native for `node_of` (flick:FileSystem flickNode)
 stdlib/process/wait_large_output # no native for `make` (flick:ChildProcess flickMake)
-stdlib/reactivity/store # no native for `find` (flick:rt listFind)
+stdlib/reactivity/store # runs in the model; not in portable.txt
 stdlib/rpc/auth # the model's (⊆) rejects `App.Main.me`
 stdlib/rpc/local # the model's (⊆) rejects `App.Main.double`
 stdlib/rpc/middleware # the model's (⊆) rejects `App.Main.me`

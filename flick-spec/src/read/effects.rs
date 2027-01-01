@@ -1,6 +1,8 @@
 //! Reads calls of services and errors: a handler around the code answers a
 //! call, and an error leaves the code up to the arm that takes it.
 
+use std::mem;
+
 use flick_ir::{Arm, Handler, OpClass, Span};
 
 use super::{Env, Reader, with};
@@ -53,7 +55,9 @@ impl<'a> Reader<'a> {
         if self.left.is_some() {
             return gone(at);
         }
+        let around = mem::replace(&mut self.shared, self.functions.len());
         let term = read(self);
+        self.shared = around;
         match self.left.take() {
             Some(_) => self.noted(Term::unsupported(
                 "an error that only one branch raises",

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  model Wire = one\")"
+---
+refused `model Wire = one`: a `model` is for the system that `adapter` names
