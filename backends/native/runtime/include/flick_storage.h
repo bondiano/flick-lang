@@ -44,8 +44,8 @@ static inline void *memset(void *dst, int value, size_t n) {
     for (size_t i = 0u; i < n; ++i) ((uint8_t *)dst)[i] = (uint8_t)value;
     return dst;
 }
-/* A defect stops the instance: nothing can catch it here. */
-#define flick_effect_die(message) ((void)(message), __builtin_trap())
+/* A defect stops the instance: nothing here can catch it or read its message. */
+#define flick_defect_ascii(message) __builtin_trap()
 #else
 enum { FLICK_LINEAR_LOCATION = -1 };
 #include <pthread.h>

@@ -11,6 +11,9 @@ pub use declared::declared;
 /// say them.
 pub type StaticArea = (String, Option<u64>);
 
+/// The name of a library among the entries: what its exports reach.
+pub const LIBRARY: &str = "";
+
 /// The areas each entry of a build reserves, by the name of the entry.
 pub type StaticAreas = BTreeMap<String, Vec<StaticArea>>;
 
