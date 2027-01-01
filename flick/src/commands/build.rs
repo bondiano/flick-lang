@@ -296,7 +296,7 @@ impl BuildCommand {
             if let Some(((project, plan), initial)) = cache_project
                 .zip(cached_plan.as_ref())
                 .zip(initial_key.as_ref())
-                && self.key(host, project, &roots, plan) != *initial
+                && !self.fits(host, project, &roots, plan, initial)
             {
                 return Err(stale_inputs());
             }

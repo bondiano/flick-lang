@@ -42,6 +42,25 @@ impl BuildCommand {
         )
     }
 
+    /// Whether a build would still have the settings and the files `key` is of.
+    pub(super) fn fits(
+        &self,
+        host: &FsHost,
+        project: &Project,
+        roots: &[PathBuf],
+        output: &BuildPlan,
+        key: &cache::Signed,
+    ) -> bool {
+        let (settings, target_arg) = self.key_settings(host, project, output);
+        cache::same_files(
+            key,
+            project,
+            roots,
+            (&settings, target_arg),
+            &output.options,
+        )
+    }
+
     pub(super) fn trivia_key(
         &self,
         host: &FsHost,

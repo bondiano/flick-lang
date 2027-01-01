@@ -4,8 +4,8 @@
 //! info or line tables are emitted so DWARF output remains byte-for-byte
 //! identical to a clean build.
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{io, str};
 
 use flick_core::project::{self, Project};
@@ -89,13 +89,13 @@ pub(crate) fn key_trivia_free(
     target_override: Option<&str>,
     backend_options: &ResolvedOptions,
     preserve_lines: bool,
-    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+    read: impl Fn(&Path) -> io::Result<Vec<u8>> + Sync,
 ) -> Option<Signed> {
     if !project.config.plugins.is_empty() {
         return None;
     }
     let tagged_settings = format!("trivia-v1(lines={preserve_lines})\n{settings}");
-    let lex_failed = Cell::new(false);
+    let lex_failed = AtomicBool::new(false);
     let key = key_from(
         project,
         roots,
@@ -108,7 +108,7 @@ pub(crate) fn key_trivia_free(
                 if let Some(digest) = trivia_free_digest(&bytes, preserve_lines) {
                     Ok(digest)
                 } else {
-                    lex_failed.set(true);
+                    lex_failed.store(true, Ordering::Relaxed);
                     Ok(bytes)
                 }
             } else {
@@ -117,5 +117,5 @@ pub(crate) fn key_trivia_free(
         },
     );
     let _ = project::CONFIG_FILE;
-    (!lex_failed.get()).then_some(key)
+    (!lex_failed.into_inner()).then_some(key)
 }
