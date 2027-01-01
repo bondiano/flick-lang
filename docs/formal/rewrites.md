@@ -2,7 +2,8 @@
 
 Status: **contract** of the checker of optimizer rewrites. The admission of a
 region is implemented in `flick-core/src/logic/rewrite.rs`. Certificates and
-the rules that use them are not yet. [Changing the release
+the rules that use them are not yet: [the catalog](rewrite-catalog.md) lists the
+rules and says when a proof may apply one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
 this checker.
 

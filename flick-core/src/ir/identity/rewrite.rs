@@ -57,6 +57,9 @@ pub struct RewriteTask {
     /// What [`interfaces_hash`] gives for the program: a proof by cases reads
     /// the constructors of a type, which no body names all of.
     pub interfaces: FactHash,
+    /// The version of the registry that admits the rules
+    /// (`crate::logic::rewrite::registry`).
+    pub registry: u32,
     /// The rules a proof may use, each in one version.
     pub rules: BTreeMap<String, u32>,
     /// Which replacements the search may form.

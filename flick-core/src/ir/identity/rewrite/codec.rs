@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! task = [semantics, mode, [profile, version], obligation, place, term,
-//!         interfaces, rules, policy, policy, budget, target]
+//!         interfaces, registry, rules, policy, policy, budget, target]
 //! mode = 0 | 1
 //! obligation = null | contract
 //! place = [code, [step, ...]]
@@ -66,6 +66,7 @@ pub(super) fn encode_task(task: &RewriteTask) -> Result<Vec<u8>, ManifestError> 
         CborValue::Array(vec![code(task.place.owner), CborValue::Array(steps)]),
         term(&task.region),
         reference(task.interfaces),
+        number(task.registry),
         table(&task.rules, |version| number(*version))?,
         policy(&task.grammar)?,
         policy(&task.feasibility)?,
@@ -77,7 +78,7 @@ pub(super) fn encode_task(task: &RewriteTask) -> Result<Vec<u8>, ManifestError> 
 
 pub(super) fn decode_task(bytes: &[u8]) -> Result<RewriteTask, ManifestError> {
     let frame = decode_frame(bytes, REWRITE_TASK_DOMAIN, REWRITE_SCHEMA, REWRITE_LIMITS)?;
-    let shape = "expected a twelve-element rewrite task";
+    let shape = "expected a thirteen-element rewrite task";
     let [
         semantics,
         mode,
@@ -86,6 +87,7 @@ pub(super) fn decode_task(bytes: &[u8]) -> Result<RewriteTask, ManifestError> {
         place,
         region,
         interfaces,
+        registry,
         rules,
         grammar,
         feasibility,
@@ -110,6 +112,7 @@ pub(super) fn decode_task(bytes: &[u8]) -> Result<RewriteTask, ManifestError> {
         place: read_place(place)?,
         region: read_term(region)?,
         interfaces: typed(interfaces)?,
+        registry: read_number(registry)?,
         rules: read_table(rules, read_number)?,
         grammar: read_policy(grammar)?,
         feasibility: read_policy(feasibility)?,

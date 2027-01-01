@@ -120,6 +120,7 @@ impl Built {
             },
             region,
             interfaces: interfaces_hash(&self.sidecar.contracts.modules).expect("a digest"),
+            registry: 3,
             rules: BTreeMap::from([("beta".into(), 1), ("case-of-known".into(), 2)]),
             grammar: policy("terms"),
             feasibility: policy("smaller"),
@@ -219,7 +220,7 @@ fn a_constructor_that_no_body_names_changes_the_key() {
 #[test]
 fn everything_fixed_before_the_search_is_in_the_key() {
     let task = build(LIB).task("main");
-    let changes: [(&str, Change); 13] = [
+    let changes: [(&str, Change); 14] = [
         ("semantics", |t| t.semantics.interface += 1),
         ("mode", |t| t.mode = RewriteMode::Synthesize),
         ("profile", |t| t.profile.1 += 1),
@@ -227,6 +228,7 @@ fn everything_fixed_before_the_search_is_in_the_key() {
             t.obligation = Obligation::Meets(FactHash::from_payload(b"contract"));
         }),
         ("place", |t| t.place.path.push(1)),
+        ("registry", |t| t.registry += 1),
         ("rule", |t| *t.rules.get_mut("beta").expect("a rule") += 1),
         ("grammar", |t| t.grammar.name.push('2')),
         ("bounds", |t| {
@@ -289,7 +291,7 @@ fn a_reader_refuses_every_other_encoding() {
 
     // the rules in another order
     let mut shuffled = fields.clone();
-    let CborValue::Array(rows) = &mut shuffled[7] else {
+    let CborValue::Array(rows) = &mut shuffled[8] else {
         panic!("a table");
     };
     rows.reverse();

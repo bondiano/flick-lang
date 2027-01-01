@@ -2226,6 +2226,7 @@ they looked at. Two frames in `flick-core/src/ir/identity/rewrite.rs` do:
 | place | The code group of the definition, and the path to the region |
 | region | The expression, and the code it names |
 | interfaces | The digest of what each module of the program declares |
+| registry | The version of the [registry](../formal/rewrite-catalog.md) that admits the rules |
 | rules | Each rule a proof may use, in one version |
 | grammar, feasibility | Which replacements may be formed and which may be taken, each a name, a version and its numbers |
 | budget | How much logical work the search may do |

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::source::Span;
 
+pub mod registry;
 #[cfg(test)]
 mod tests;
 

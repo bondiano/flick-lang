@@ -178,6 +178,12 @@ test("non-site docs markdown checks fences via docs_examples without launching P
   assert.equal(scope.flags.run_lint_rust, false);
 });
 
+test("an edit of the rewrite catalog runs the unit test that reads it", () => {
+  const scope = computeScope({ changedFiles: ["docs/formal/rewrite-catalog.md"], isPr: true, graph });
+  assert.equal(scope.flags.run_unit_core, true);
+  assert.equal(scope.flags.run_unit_flick, false);
+});
+
 test("editor-only and top-level doc-only edits skip unrelated suites", () => {
   const emacs = computeScope({ changedFiles: ["editors/emacs/flick-repl.el"], isPr: true, graph });
   assert.equal(emacs.flags.run_emacs, true);
