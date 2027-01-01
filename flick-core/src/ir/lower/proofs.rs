@@ -339,6 +339,7 @@ pub fn observe_proofs(
     for proof in &proofs {
         let (lowered, info) = proof;
         let mut evidence = recording.begin(lowered, &lemmas);
+        let before = assume(lowered, info, &mut lemmas);
         let target = recording.request_for(lowered, diagnostics, &mut evidence);
         if let Some(request) = target {
             recording.search(lowered, info, &program, &lemmas, &mut evidence, request);
@@ -373,6 +374,7 @@ pub fn observe_proofs(
                 &recording.aliases,
                 &mut evidence,
             );
+            lemmas.truncate(before);
         } else {
             let checked = verify(
                 lowered,
@@ -382,7 +384,7 @@ pub fn observe_proofs(
                 Some((&mut evidence, &recording.aliases)),
                 None,
             );
-            save_lemma(checked, lowered, &mut lemmas);
+            save_lemma(checked, lowered, &mut lemmas, before);
         }
         recording.out.push(evidence);
     }
@@ -446,6 +448,7 @@ fn prove_each(
         }
         #[cfg(not(slim))]
         let mut evidence = recording.as_ref().map(|r| r.begin(lowered, lemmas));
+        let before = assume(lowered, info, lemmas);
         #[cfg(not(slim))]
         let target = recording
             .as_ref()
@@ -494,7 +497,7 @@ fn prove_each(
                 #[cfg(not(slim))]
                 lints.as_deref_mut().map(|lints| (lints, &mut out)),
             );
-            if let Some(failure) = save_lemma(checked, lowered, lemmas) {
+            if let Some(failure) = save_lemma(checked, lowered, lemmas, before) {
                 out.push(
                     failure
                         .with_related(lowered.span, format!("proof `{}`", info.name))
@@ -570,20 +573,41 @@ fn verify(
     checked
 }
 
+/// The proof `lowered` of `statement` as a lemma: of the later proofs, or of
+/// itself while it is checked.
+fn lemma(statement: logic::Statement, lowered: &LoweredProof, own: bool) -> logic::Lemma {
+    logic::Lemma {
+        statement,
+        order: (lowered.params.iter())
+            .zip(&lowered.premise)
+            .map(|(x, p)| (x.as_str().into(), *p))
+            .collect(),
+        own,
+    }
+}
+
+/// Adds the proof `lowered` to `lemmas` while it is checked, and gives their
+/// number before.
+fn assume(lowered: &LoweredProof, info: &ProofInfo, lemmas: &mut Vec<logic::Lemma>) -> usize {
+    let before = lemmas.len();
+    if matches!(info.goal, GoalType::Equal(_)) {
+        let statement = statement(lowered, info).ok();
+        lemmas.extend(statement.map(|s| lemma(s, lowered, true)));
+    }
+    before
+}
+
+/// Puts a proof that checked in the place of what it assumed of itself.
 fn save_lemma(
     checked: Result<logic::Statement, Failure>,
     lowered: &LoweredProof,
     lemmas: &mut Vec<logic::Lemma>,
+    before: usize,
 ) -> Option<Failure> {
+    lemmas.truncate(before);
     match checked {
         Ok(statement) => {
-            lemmas.push(logic::Lemma {
-                statement,
-                order: (lowered.params.iter())
-                    .zip(&lowered.premise)
-                    .map(|(x, p)| (x.as_str().into(), *p))
-                    .collect(),
-            });
+            lemmas.push(lemma(statement, lowered, false));
             None
         }
         Err(failure) => Some(failure),

@@ -1,4 +1,4 @@
-import Formal.Proofs.Reduce
+import Formal.Proofs.Normal
 
 /-!
 # The certificate checker of λPT and its soundness
@@ -12,10 +12,14 @@ certificate of a statement, with lemmas checked before it, and
 
 The rules are those of the compiler's kernel (`docs/formal/proofs.md` §4):
 `refl` compares normal forms without their annotations, `symm`, `trans`, `cong` of a context,
-`funext`, a split of a variable of a unit, product or sum type, a
+`funext`, a split of a variable of a unit, product, sum or list type, a
 premise, and a lemma at an instance of its type variables. A lemma
 with premises takes a fact of the statement for each (`lemmaF`), compared
 by normal forms, as a bundle applies a lemma to a law's own premises.
+
+A statement about a list is proved by induction on it (`induct`): inside,
+the statement itself is a lemma (`ih`) at any values of its variables whose
+list is the tail a split of that list gave, or the tail of such a tail.
 -/
 
 namespace Flick.PT
@@ -84,23 +88,118 @@ def Stmt.substBy (s : Stmt) (σ : Nat → Tm) (ctx' : List Ty) : Stmt where
   rhs := s.rhs.subst σ
   ty := s.ty
 
+/-! ## Induction on a list -/
+
+/-- The cells of a list value. -/
+def Tm.len : Tm → Nat
+  | .cons _ y => y.len + 1
+  | _ => 0
+
+/-- An induction in progress: the statement `of`, by the length of its
+variable `at_`. The variables `upto` are no longer than the list the
+induction began at, and those of `below` are shorter. -/
+structure Ind where
+  of : Stmt
+  at_ : Nat
+  upto : List Nat
+  below : List Nat
+  deriving Repr
+
+/-- The state in a context `k` variables longer. -/
+def Ind.shift (k : Nat) (I : Ind) : Ind :=
+  { I with upto := I.upto.map (· + k), below := I.below.map (· + k) }
+
+/-- The state in the case `cons` of a split of `x`, whose tail is the new
+variable `0`: shorter than `x`, so shorter than the list at the start. -/
+def Ind.tail (x : Nat) (I : Ind) : Ind :=
+  let I' := I.shift 2
+  if x ∈ I.upto ∨ x ∈ I.below then { I' with below := 0 :: I'.below } else I'
+
+/-- What the state claims at the values `γ`: some length bounds the
+variables it lists, and its statement holds at every shorter list. -/
+def Ind.Ok (P : Prog) (I : Ind) (γ : Nat → Tm) : Prop :=
+  I.of.Typed P.schemes ∧ ∃ n : Nat, (∀ i ∈ I.upto, (γ i).len ≤ n) ∧ (∀ i ∈ I.below, (γ i).len < n) ∧
+    ∀ θ δ, Vals P.bodies θ I.of.ctx δ → I.of.FactsHold P.bodies θ δ → (δ I.at_).len < n →
+      E P.bodies (I.of.ty.subst θ) (I.of.lhs.subst δ) (I.of.rhs.subst δ)
+
+/-- No induction claims nothing. -/
+def IndOk (P : Prog) (I : Option Ind) (γ : Nat → Tm) : Prop :=
+  ∀ i, I = some i → i.Ok P γ
+
+theorem Ind.Ok.shift {P : Prog} {I : Ind} {γ γ' : Nat → Tm} {k : Nat} (h : I.Ok P γ)
+    (hγ : ∀ i, γ' (i + k) = γ i) : (I.shift k).Ok P γ' := by
+  obtain ⟨ht, n, hu, hb, hs⟩ := h
+  refine ⟨ht, n, ?_, ?_, hs⟩
+  · intro i hi
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hi
+    exact hγ j ▸ hu j hj
+  · intro i hi
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hi
+    exact hγ j ▸ hb j hj
+
+theorem Ind.Ok.tail {P : Prog} {I : Ind} {γ : Nat → Tm} {x : Nat} {v w : Tm} (h : I.Ok P γ)
+    (hx : γ x = .cons v w) : (I.tail x).Ok P (scons w (scons v γ)) := by
+  have hs := h.shift (k := 2) (γ' := scons w (scons v γ)) fun _ => rfl
+  simp only [Ind.tail]
+  split
+  · rename_i hm
+    obtain ⟨_, n₀, hu₀, hb₀, hs₀⟩ := h
+    have hlen : w.len < n₀ := by
+      have : (γ x).len ≤ n₀ := by
+        rcases hm with hm | hm
+        · exact hu₀ x hm
+        · exact Nat.le_of_lt (hb₀ x hm)
+      rw [hx] at this
+      simp only [Tm.len] at this
+      omega
+    refine ⟨hs.1, n₀, ?_, ?_, hs₀⟩
+    · intro i hi
+      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hi
+      exact hu₀ j hj
+    · intro i hi
+      rcases List.mem_cons.mp hi with rfl | hi
+      · exact hlen
+      · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hi
+        exact hb₀ j hj
+  · exact hs
+
+theorem IndOk.shift {P : Prog} {I : Option Ind} {γ γ' : Nat → Tm} {k : Nat} (h : IndOk P I γ)
+    (hγ : ∀ i, γ' (i + k) = γ i) : IndOk P (I.map (·.shift k)) γ' := by
+  intro i hi
+  obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hi
+  exact (h j hj).shift hγ
+
+theorem IndOk.tail {P : Prog} {I : Option Ind} {γ : Nat → Tm} {x : Nat} {v w : Tm}
+    (h : IndOk P I γ) (hx : γ x = .cons v w) :
+    IndOk P (I.map (·.tail x)) (scons w (scons v γ)) := by
+  intro i hi
+  obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hi
+  exact (h j hj).tail hx
+
+/-- A statement holds wherever the induction in progress does. -/
+def Stmt.HoldsIn (P : Prog) (I : Option Ind) (s : Stmt) : Prop :=
+  ∀ θ γ, Vals P.bodies θ s.ctx γ → s.FactsHold P.bodies θ γ → IndOk P I γ →
+    E P.bodies (s.ty.subst θ) (s.lhs.subst γ) (s.rhs.subst γ)
+
 /-- A statement holds when each way its variables can be is a case it
 holds in: a substitution of the cases is related to every values. -/
 theorem Stmt.holds_of_cases {P : Prog} (hP : P.WF) {s : Stmt} (hs : s.Typed P.schemes)
-    {σ₁ σ₂ : Nat → Tm} {c₁ c₂ : List Ty}
-    (hcover : ∀ θ γ, Vals P.bodies θ s.ctx γ →
-      (∃ γ', Vals P.bodies θ c₁ γ' ∧ RS P.bodies θ s.ctx γ (fun i => (σ₁ i).subst γ')) ∨
-      (∃ γ', Vals P.bodies θ c₂ γ' ∧ RS P.bodies θ s.ctx γ (fun i => (σ₂ i).subst γ')))
-    (h₁ : (s.substBy σ₁ c₁).Holds P.bodies) (h₂ : (s.substBy σ₂ c₂).Holds P.bodies) :
-    s.Holds P.bodies := by
+    {σ₁ σ₂ : Nat → Tm} {c₁ c₂ : List Ty} {I I₁ I₂ : Option Ind}
+    (hcover : ∀ θ γ, Vals P.bodies θ s.ctx γ → IndOk P I γ →
+      (∃ γ', Vals P.bodies θ c₁ γ' ∧ IndOk P I₁ γ' ∧
+        RS P.bodies θ s.ctx γ (fun i => (σ₁ i).subst γ')) ∨
+      (∃ γ', Vals P.bodies θ c₂ γ' ∧ IndOk P I₂ γ' ∧
+        RS P.bodies θ s.ctx γ (fun i => (σ₂ i).subst γ')))
+    (h₁ : (s.substBy σ₁ c₁).HoldsIn P I₁) (h₂ : (s.substBy σ₂ c₂).HoldsIn P I₂) :
+    s.HoldsIn P I := by
   have hG := hP.globOK
   obtain ⟨hl, hr, hf⟩ := hs
   -- one case: its substitution relates each side and premise to itself
-  have one : ∀ {σ : Nat → Tm} {c : List Ty}, (s.substBy σ c).Holds P.bodies →
+  have one : ∀ {σ : Nat → Tm} {c : List Ty} {J : Option Ind}, (s.substBy σ c).HoldsIn P J →
       ∀ θ γ γ', Vals P.bodies θ s.ctx γ → s.FactsHold P.bodies θ γ →
-      Vals P.bodies θ c γ' → RS P.bodies θ s.ctx γ (fun i => (σ i).subst γ') →
+      Vals P.bodies θ c γ' → IndOk P J γ' → RS P.bodies θ s.ctx γ (fun i => (σ i).subst γ') →
       E P.bodies (s.ty.subst θ) (s.lhs.subst γ) (s.rhs.subst γ) := by
-    intro σ c h θ γ γ' _ hF hV' hrel
+    intro σ c J h θ γ γ' _ hF hV' hI' hrel
     have facts : (s.substBy σ c).FactsHold P.bodies θ γ' := by
       intro f hfm
       simp only [Stmt.substBy, List.mem_map] at hfm
@@ -109,13 +208,13 @@ theorem Stmt.holds_of_cases {P : Prog} (hP : P.WF) {s : Stmt} (hs : s.Typed P.sc
       obtain ⟨tl, tr⟩ := hf f₀ hf₀
       exact ((fundamental hG tl θ _ _ hrel).symm.trans (hF f₀ hf₀)).trans
         (fundamental hG tr θ _ _ hrel)
-    have hc := h θ γ' hV' facts
+    have hc := h θ γ' hV' facts hI'
     simp only [Stmt.substBy, Tm.subst_subst] at hc
     exact ((fundamental hG hl θ _ _ hrel).trans hc).trans (fundamental hG hr θ _ _ hrel).symm
-  intro θ γ hV hF
-  rcases hcover θ γ hV with ⟨γ', hV', hrel⟩ | ⟨γ', hV', hrel⟩
-  · exact one h₁ θ γ γ' hV hF hV' hrel
-  · exact one h₂ θ γ γ' hV hF hV' hrel
+  intro θ γ hV hF hI
+  rcases hcover θ γ hV hI with ⟨γ', hV', hI', hrel⟩ | ⟨γ', hV', hI', hrel⟩
+  · exact one h₁ θ γ γ' hV hF hV' hI' hrel
+  · exact one h₂ θ γ γ' hV hF hV' hI' hrel
 
 /-- A value of `unit` is `unit`. -/
 theorem R.unit_eq {v w : Tm} (h : R G .unit v w) : v = .unit := by
@@ -133,6 +232,14 @@ theorem R.sum_eq {a b : Ty} {v w : Tm} (h : R G (.sum a b) v w) :
   · exact .inl ⟨_, _, _, _, rfl, rfl, h⟩
   · exact .inr ⟨_, _, _, _, rfl, rfl, h⟩
 
+/-- A value of a list is empty, or a cell of values. -/
+theorem R.list_eq {a : Ty} {v : Tm} (h : R G (.list a) v v) :
+    (∃ d, v = .nil d) ∨ (∃ x y, v = .cons x y ∧ R G a x x ∧ R G (.list a) y y) := by
+  simp only [R] at h ⊢
+  cases h with
+  | nil => exact .inl ⟨_, rfl⟩
+  | cons hx hy => exact .inr ⟨_, _, rfl, hx, hy⟩
+
 /-! ## Certificates -/
 
 inductive Cert where
@@ -144,7 +251,7 @@ inductive Cert where
   /-- `funext p`: `p` proves `f x = g x` for a new variable `x`. -/
   | funext (p : Cert)
   /-- A split of variable `x`: `p` for a unit or a pair, `p` and `q` for the
-  two injections of a sum. -/
+  two injections of a sum, or for the empty list and a cell. -/
   | split (x : Nat) (p q : Cert)
   | fact (h : Nat)
   /-- Lemma `i` at the types `ts` and the values `args` of its variables. -/
@@ -152,6 +259,12 @@ inductive Cert where
   /-- Lemma `i` with premises, each a fact `hs` names of the statement:
   the premise at `ts` and `args` has the fact's normal forms. -/
   | lemmaF (i : Nat) (ts : List Ty) (args : List Tm) (hs : List Nat)
+  /-- Induction on the list `x`: `p` proves the statement and may use it, by
+  `ih`, at shorter lists. -/
+  | induct (x : Nat) (p : Cert)
+  /-- The statement under induction at the types `ts` and the values `args`
+  of its variables, with the facts `hs` for its premises, as in `lemmaF`. -/
+  | ih (ts : List Ty) (args : List Tm) (hs : List Nat)
   deriving Repr
 
 /-- The values of a lemma's variables, by position. -/
@@ -172,35 +285,57 @@ def factProves (P : Prog) (k : Nat) (Γ : List Ty) (f g : Tm × Tm × Ty) : Bool
 def shiftFacts (fs : List (Tm × Tm × Ty)) : List (Tm × Tm × Ty) :=
   fs.map fun f => (f.1.ren .succ, f.2.1.ren .succ, f.2.2)
 
-def check (P : Prog) (k : Nat) (L : List Stmt) : Stmt → Cert → Bool
-  | s, .refl =>
+/-- The statement `l` at the types `ts` and the values `args` of its
+variables is `s`, and each of its premises is the fact of `s` that `hs` names. -/
+def instanceOf (P : Prog) (k : Nat) (s l : Stmt) (ts : List Ty) (args : List Tm)
+    (hs : List Nat) : Bool :=
+  s.typed? P.schemes && args.length == l.ctx.length && hs.length == l.facts.length &&
+    s.lhs == l.lhs.subst (argSubst args) && s.rhs == l.rhs.subst (argSubst args) &&
+    s.ty == l.ty.subst (tyInst ts) &&
+    ((List.range args.length).all fun j =>
+      infer P.schemes s.ctx (args.getD j .unit) == some ((l.ctx.getD j .unit).subst (tyInst ts))) &&
+    (List.range hs.length).all fun j =>
+      match s.facts[hs.getD j 0]?, l.facts[j]? with
+      | some f, some g => factProves P k s.ctx f (factAt ts args g)
+      | _, _ => false
+
+/-- `check` under the induction `I`, if there is one. -/
+def checkIn (P : Prog) (k : Nat) (L : List Stmt) : Option Ind → Stmt → Cert → Bool
+  | _, s, .refl =>
     s.typed? P.schemes && (norm P.bodies k s.lhs).erase == (norm P.bodies k s.rhs).erase
-  | s, .symm p => check P k L { s with lhs := s.rhs, rhs := s.lhs } p
-  | s, .trans m p q => check P k L { s with rhs := m } p && check P k L { s with lhs := m } q
-  | s, .cong c t a b p =>
+  | I, s, .symm p => checkIn P k L I { s with lhs := s.rhs, rhs := s.lhs } p
+  | I, s, .trans m p q =>
+    checkIn P k L I { s with rhs := m } p && checkIn P k L I { s with lhs := m } q
+  | I, s, .cong c t a b p =>
     s.lhs == c.inst a && s.rhs == c.inst b && infer P.schemes (t :: s.ctx) c == some s.ty &&
-      check P k L { s with lhs := a, rhs := b, ty := t } p
-  | s, .funext p =>
+      checkIn P k L I { s with lhs := a, rhs := b, ty := t } p
+  | I, s, .funext p =>
     match s.ty with
     | .arrow a b =>
       s.typed? P.schemes &&
-        check P k L
+        checkIn P k L (I.map (·.shift 1))
           { ctx := a :: s.ctx, facts := shiftFacts s.facts,
             lhs := .app (s.lhs.ren .succ) (.var 0), rhs := .app (s.rhs.ren .succ) (.var 0),
             ty := b } p
     | _ => false
-  | s, .split x p q =>
+  | I, s, .split x p q =>
     s.typed? P.schemes &&
       match s.ctx[x]? with
-      | some .unit => check P k L (s.substBy (at? x .unit 0) s.ctx) p
+      | some .unit => checkIn P k L I (s.substBy (at? x .unit 0) s.ctx) p
       | some (.prod a b) =>
-        check P k L (s.substBy (at? x (.pair (.var 1) (.var 0)) 2) (b :: a :: s.ctx)) p
+        checkIn P k L (I.map (·.shift 2))
+          (s.substBy (at? x (.pair (.var 1) (.var 0)) 2) (b :: a :: s.ctx)) p
       | some (.sum a b) =>
-        check P k L (s.substBy (at? x (.inl (.var 0) b) 1) (a :: s.ctx)) p &&
-          check P k L (s.substBy (at? x (.inr a (.var 0)) 1) (b :: s.ctx)) q
+        checkIn P k L (I.map (·.shift 1)) (s.substBy (at? x (.inl (.var 0) b) 1) (a :: s.ctx)) p &&
+          checkIn P k L (I.map (·.shift 1))
+            (s.substBy (at? x (.inr a (.var 0)) 1) (b :: s.ctx)) q
+      | some (.list a) =>
+        checkIn P k L I (s.substBy (at? x (.nil a) 0) s.ctx) p &&
+          checkIn P k L (I.map (·.tail x))
+            (s.substBy (at? x (.cons (.var 1) (.var 0)) 2) (.list a :: a :: s.ctx)) q
       | _ => false
-  | s, .fact h => s.facts[h]? == some (s.lhs, s.rhs, s.ty)
-  | s, .lemma i ts args =>
+  | _, s, .fact h => s.facts[h]? == some (s.lhs, s.rhs, s.ty)
+  | _, s, .lemma i ts args =>
     match L[i]? with
     | some l =>
       l.facts.isEmpty && args.length == l.ctx.length &&
@@ -209,18 +344,26 @@ def check (P : Prog) (k : Nat) (L : List Stmt) : Stmt → Cert → Bool
         (List.range args.length).all fun j =>
           infer P.schemes s.ctx (args.getD j .unit) == some ((l.ctx.getD j .unit).subst (tyInst ts))
     | none => false
-  | s, .lemmaF i ts args hs =>
+  | _, s, .lemmaF i ts args hs =>
     match L[i]? with
-    | some l =>
-      s.typed? P.schemes && args.length == l.ctx.length && hs.length == l.facts.length &&
-        s.lhs == l.lhs.subst (argSubst args) && s.rhs == l.rhs.subst (argSubst args) &&
-        s.ty == l.ty.subst (tyInst ts) &&
-        ((List.range args.length).all fun j =>
-          infer P.schemes s.ctx (args.getD j .unit) == some ((l.ctx.getD j .unit).subst (tyInst ts))) &&
-        (List.range hs.length).all fun j =>
-          match s.facts[hs.getD j 0]?, l.facts[j]? with
-          | some f, some g => factProves P k s.ctx f (factAt ts args g)
-          | _, _ => false
+    | some l => instanceOf P k s l ts args hs
     | none => false
+  | _, s, .induct x p =>
+    match s.ctx[x]? with
+    | some (.list _) =>
+      s.typed? P.schemes && checkIn P k L (some { of := s, at_ := x, upto := [x], below := [] }) s p
+    | _ => false
+  | I, s, .ih ts args hs =>
+    match I with
+    | some I =>
+      instanceOf P k s I.of ts args hs && I.at_ < I.of.ctx.length &&
+        match args[I.at_]? with
+        | some (.var i) => I.below.contains i
+        | _ => false
+    | none => false
+
+/-- Whether `c` proves `s` with the lemmas `L`. -/
+def check (P : Prog) (k : Nat) (L : List Stmt) (s : Stmt) (c : Cert) : Bool :=
+  checkIn P k L none s c
 
 end Flick.PT

@@ -16,6 +16,7 @@ formal/FormalCert/Gen/Golden.lean linguist-generated=true
 formal/FormalCert/Gen/Kept.lean linguist-generated=true
 # just formal-proofs writes the evidence of index induction and the arithmetic certificates from the compiler's kernel
 formal/FormalCert/Gen/Induction.lean linguist-generated=true
+formal/FormalCert/Gen/Lists.lean linguist-generated=true
 formal/FormalCert/Gen/Omega.lean linguist-generated=true
 formal/FormalCert/Gen/Contract.lean linguist-generated=true
 formal/FormalCert/Gen/Revision.lean linguist-generated=true

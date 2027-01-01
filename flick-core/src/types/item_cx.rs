@@ -46,6 +46,9 @@ struct ItemCx {
     trusted: bool,
     /// The proof being checked, where its rules are names.
     proof: Option<Range>,
+    /// That proof as a lemma of itself: its name, and its type at the types
+    /// of its statement.
+    own_proof: Option<(String, Type)>,
     /// The parameters of the class whose law is being checked: applied,
     /// each is a type the instance of a bundle fills in.
     law: Vec<u32>,

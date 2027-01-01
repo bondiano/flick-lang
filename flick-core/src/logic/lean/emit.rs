@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use flick_ir::Lit;
 
+use super::lists::{Own, induction};
 use super::{N, T, Tx, product};
 use crate::logic::cert::{Cert, Rule};
-use crate::logic::term::{Def, Pat, Term};
-use crate::logic::{Data, Goal, Statement, TUPLES, Ty};
+use crate::logic::term::{CONS, LISTS, Pat, Term, nil};
+use crate::logic::{Admitted, Data, Goal, Statement, TUPLES, Ty};
 
 /// A constructor to split into: its fields' types, the names a proof gives
 /// them, and the proof of its case.
@@ -17,10 +18,10 @@ type Case = (Vec<Ty>, Vec<Option<Rc<str>>>, Cert);
 /// A variable of a statement as it is split: its name while a proof may
 /// name it, its type in the logic while it may be split, and its `λPT` type.
 #[derive(Clone)]
-struct Entry {
-    name: Option<Rc<str>>,
+pub(super) struct Entry {
+    pub(super) name: Option<Rc<str>>,
     ty: Option<Ty>,
-    t: T,
+    pub(super) t: T,
 }
 
 /// The Lean source that replays `proofs`, each a statement with its
@@ -29,13 +30,13 @@ struct Entry {
 pub fn lean_replay(
     header: &str,
     namespace: &str,
-    defs: &[(Rc<Def>, Term)],
+    defs: &Admitted,
     proofs: &[(Statement, Cert)],
     data: &Data,
 ) -> Result<String, String> {
     let mut tx = Tx::new(data);
-    for (def, body) in defs {
-        tx.global(def.clone(), body)
+    for (def, body) in defs.defs() {
+        tx.global(def.clone(), body, defs.recursive(def))
             .map_err(|e| format!("`{}`: {e}", def.shown()))?;
     }
     let mut items = Vec::new();
@@ -69,7 +70,7 @@ pub fn lean_replay(
     let _ = writeln!(
         out,
         "theorem prog_wf : prog.WF := Prog.wf?_sound (by decide)\n\n\
-         theorem checked : checkAll prog 256 [] items = true := by decide\n\n\
+         theorem checked : checkAll prog 256 [] items = true := by decide +kernel\n\n\
          /-- Every statement holds of the definitions, at every instance of its type\n\
          variables and every values of its variables. -/\n\
          theorem sound : ∀ s ∈ items.map Prod.fst, s.Holds prog.bodies ∧ s.Typed prog.schemes :=\n  \
@@ -129,7 +130,23 @@ impl Tx<'_> {
             self.db(&rhs, &mut names.clone())?,
             self.lean_ty(&goal_ty)
         );
-        let cert = self.cert(proof, &mut ctx, &fact_names)?;
+        let params: Vec<Rc<str>> = stmt_in.params.iter().map(|(x, _)| x.clone()).collect();
+        let by = induction(proof, &stmt_in.name, &params)?;
+        self.goal = Some(goal_ty.clone());
+        self.own = Some(Own {
+            name: stmt_in.name.as_str().into(),
+            params: ctx.iter().rev().map(|e| e.t.clone()).collect(),
+            sides: (
+                self.db(&lhs, &mut names.clone())?,
+                self.db(&rhs, &mut names.clone())?,
+            ),
+            ty: goal_ty,
+        });
+        let mut cert = self.cert(proof, &mut ctx, &fact_names)?;
+        if let Some(by) = by {
+            // variable `0` is the last parameter
+            cert = format!("(.induct {} {cert})", params.len() - 1 - by);
+        }
         Ok((stmt_in.name.clone(), stmt, cert))
     }
 
@@ -178,7 +195,8 @@ impl Tx<'_> {
                 format!("(.fact {i})")
             }
             Rule::Case(x, arms) => self.case(x, arms, ctx, facts)?,
-            Rule::Cong(..) | Rule::Funext(..) | Rule::Let(..) | Rule::Lemma(..) => {
+            Rule::Cong(..) | Rule::Lemma(..) => self.named(c, ctx, facts)?,
+            Rule::Funext(..) | Rule::Let(..) => {
                 return Err("its certificate uses a rule the replay does not translate yet".into());
             }
         })
@@ -225,7 +243,10 @@ impl Tx<'_> {
         }
         // the variable is now its case: no proof names it
         let saved = ctx[idx].name.take();
-        let out = self.split_sum(idx, &chosen, ctx, facts);
+        let out = match &ty {
+            Ty::Data { module, .. } if module == LISTS => self.split_list(idx, &chosen, ctx, facts),
+            _ => self.split_sum(idx, &chosen, ctx, facts),
+        };
         ctx[idx].name = saved;
         out
     }
@@ -240,6 +261,10 @@ impl Tx<'_> {
             Ty::Data { module, args, .. } if module == TUPLES => {
                 Ok(vec![("(,)".into(), args.clone())])
             }
+            Ty::Data { module, args, .. } if module == LISTS => Ok(vec![
+                (nil().name.clone(), Vec::new()),
+                (CONS.into(), vec![args[0].clone(), ty.clone()]),
+            ]),
             Ty::Data { module, name, args } => {
                 let key = (module.clone(), name.clone());
                 let decl = self
@@ -259,6 +284,31 @@ impl Tx<'_> {
             }
             _ => Err("a split of a variable that is no data type".into()),
         }
+    }
+
+    /// The case of `[]`, and the case of a cell with two new variables.
+    fn split_list(
+        &mut self,
+        v: usize,
+        cases: &[Case],
+        ctx: &mut Vec<Entry>,
+        facts: &[Rc<str>],
+    ) -> Result<String, String> {
+        let [(_, _, empty), (fields, binders, more)] = cases else {
+            return Err("a list has two constructors".into());
+        };
+        let empty = self.cert(empty, ctx, facts)?;
+        for (field, name) in fields.iter().zip(binders) {
+            let entry = Entry {
+                name: name.clone(),
+                ty: Some(field.clone()),
+                t: self.ty(field)?,
+            };
+            ctx.insert(0, entry);
+        }
+        let more = self.cert(more, ctx, facts);
+        ctx.drain(..2);
+        Ok(format!("(.split {v} {empty} {})", more?))
     }
 
     fn split_sum(
@@ -364,18 +414,19 @@ impl Tx<'_> {
         }
     }
 
-    fn lean_ty(&self, t: &T) -> String {
+    pub(super) fn lean_ty(&self, t: &T) -> String {
         match self.zonk(t) {
             T::Var(i) => format!("(.var {i})"),
             T::Meta(_) | T::Unit => ".unit".into(),
             T::Prod(a, b) => format!("(.prod {} {})", self.lean_ty(&a), self.lean_ty(&b)),
             T::Sum(a, b) => format!("(.sum {} {})", self.lean_ty(&a), self.lean_ty(&b)),
             T::Arrow(a, b) => format!("(.arrow {} {})", self.lean_ty(&a), self.lean_ty(&b)),
+            T::List(a) => format!("(.list {})", self.lean_ty(&a)),
         }
     }
 
     /// `n` in de Bruijn form, the names of `scope` bound, innermost last.
-    fn db(&self, term: &N, scope: &mut Vec<Rc<str>>) -> Result<String, String> {
+    pub(super) fn db(&self, term: &N, scope: &mut Vec<Rc<str>>) -> Result<String, String> {
         let under = |binder: &Rc<str>, body: &N, scope: &mut Vec<Rc<str>>| {
             scope.push(binder.clone());
             let out = self.db(body, scope);
@@ -413,13 +464,21 @@ impl Tx<'_> {
                 under(r, rb, scope)?
             ),
             N::Let(x, e, b) => format!("(.let_ {} {})", self.db(e, scope)?, under(x, b, scope)?),
+            N::Nil(t) => format!("(.nil {})", self.lean_ty(t)),
+            N::Cons(x, rest) => format!("(.cons {} {})", self.db(x, scope)?, self.db(rest, scope)?),
+            N::Rec(list, empty, more) => format!(
+                "(.rec_ {} {} {})",
+                self.db(list, scope)?,
+                self.db(empty, scope)?,
+                self.db(more, scope)?
+            ),
         })
     }
 }
 
 /// The names of a statement's variables in scope order, outermost first;
 /// a variable a split replaced has none.
-fn names_of(ctx: &[Entry]) -> Vec<Rc<str>> {
+pub(super) fn names_of(ctx: &[Entry]) -> Vec<Rc<str>> {
     (ctx.iter().rev())
         .map(|e| e.name.clone().unwrap_or_else(|| "%dead".into()))
         .collect()
