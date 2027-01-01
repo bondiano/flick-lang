@@ -573,15 +573,26 @@ interface units {
     facts: list<u8>,
   }
 
+  variant remainder {
+    known(build-result),
+    closing(list<u8>),
+  }
+
   record emission-plan {
     units: list<planned-unit>,
     roots: list<string>,
-    rest: build-result,
+    rest: remainder,
   }
 
   record emitted-unit {
     artifacts: list<artifact>,
     needs: list<string>,
+    report: list<u8>,
+  }
+
+  record unit-report {
+    module: string,
+    report: list<u8>,
   }
 
   summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
@@ -589,6 +600,8 @@ interface units {
   plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
 
   emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
+
+  conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<build-result, list<diagnostic>>;
 }
 
 world backend {

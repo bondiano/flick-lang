@@ -87,13 +87,7 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
             list_conversions: Vec::new(),
         };
     };
-    let fb = a.text("fb");
-    let unit = (!types.nullary).then(|| a.text("flickrt.Unit"));
-    let start = call(
-        a,
-        names::func(&main_target.0, &main_target.1),
-        iter::once(fb).chain(unit),
-    );
+    let start = main_start(a, &main_target, types.nullary);
     let entry = input.entry.to_owned();
     compile(
         input,
@@ -103,6 +97,17 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
         a,
         (start, slice::from_ref(&entry), specialized),
     )
+}
+
+/// The call of the function `main` stands for.
+pub(super) fn main_start<'a>(
+    a: &'a DocumentArena<'a>,
+    (module, name): &Key,
+    nullary: bool,
+) -> Document<'a> {
+    let unit = (!nullary).then(|| a.text("flickrt.Unit"));
+    let arguments = iter::once(a.text("fb")).chain(unit);
+    call(a, names::func(module, name), arguments)
 }
 
 /// What a test program runs: `flickrt.RunTests` on the `tests` of each suite.
@@ -120,31 +125,80 @@ fn tests_start<'a>(a: &'a DocumentArena<'a>, suites: &[String]) -> Document<'a> 
 
 /// Per-module codegen outputs kept separate until any newly-live prunable
 /// zero-context instances have their dictionary declarations appended.
-struct ModuleEmit {
-    code: String,
-    has_init: bool,
+pub(super) struct ModuleEmit {
+    pub(super) code: String,
+    pub(super) has_init: bool,
     has_runtime_import: bool,
     once: Vec<String>,
-    modules: BTreeSet<String>,
-    sources: BTreeMap<String, String>,
-    go_imports: BTreeSet<String>,
+    pub(super) modules: BTreeSet<String>,
+    pub(super) sources: BTreeMap<String, String>,
+    pub(super) go_imports: BTreeSet<String>,
     list_conversions: Vec<super::ListConversionSite>,
-    diagnostics: Vec<Unsupported>,
-    type_shapes: TypeShapes,
+    pub(super) diagnostics: Vec<Unsupported>,
+    pub(super) type_shapes: TypeShapes,
     used_instance_dicts: HashSet<Key>,
 }
 
 struct ModuleEmitCtx<'a> {
     input: &'a Input<'a>,
-    shapes: &'a HashMap<Key, Shape>,
-    settled: &'a HashSet<Key>,
-    records: &'a own::Records,
-    fields: &'a own::CtorFields,
+    known: &'a Known,
     decls: &'a go_type::TypeDecls<'a>,
-    derived: &'a adt_derive::DerivedInstances,
     specialized: bool,
     ref_sync: RefSync,
     init_mode: InitMode,
+}
+
+/// What the reached items of a program tell the code of its modules.
+struct Known {
+    shapes: HashMap<Key, Shape>,
+    settled: HashSet<Key>,
+    derived: adt_derive::DerivedInstances,
+    records: own::Records,
+    fields: own::CtorFields,
+}
+
+impl Known {
+    fn of(
+        input: &Input,
+        modules: &[&Module],
+        decls: &go_type::TypeDecls<'_>,
+        reached: &HashSet<(usize, usize)>,
+        specialized: bool,
+    ) -> Self {
+        let shapes = collect_shapes_with_fun(input, modules, decls, reached, specialized);
+        let reached_items = reached
+            .iter()
+            .map(|&(m, i)| (&*modules[m].name, &modules[m].items[i]));
+        Self {
+            settled: super::shape::settled(reached_items, &shapes),
+            derived: adt_derive::derived_instances(modules, input.lang),
+            records: own::records(modules, input.lang, decls),
+            fields: own::fields(modules, input.lang, decls),
+            shapes,
+        }
+    }
+}
+
+/// Emits module `m` of a debug program alone: the items at `items` are
+/// reached, and of the other modules `input` has only what its code may read.
+pub(super) fn emit_alone(input: &Input, m: usize, items: &[usize]) -> ModuleEmit {
+    let decls = go_type::type_decls(input.own, input.builtins);
+    let modules: Vec<&Module> = input.own.iter().chain(input.builtins).copied().collect();
+    let index = reach::index(&modules);
+    let reached: HashSet<(usize, usize)> = (index.values().copied())
+        .filter(|&(n, i)| n != m || items.contains(&i))
+        .collect();
+    let known = Known::of(input, &modules, &decls, &reached, false);
+    let ctx = ModuleEmitCtx {
+        input,
+        known: &known,
+        decls: &decls,
+        specialized: false,
+        ref_sync: RefSync::Concurrent,
+        init_mode: InitMode::ModuleWhenNonEmpty,
+    };
+    let order = item_order(modules[m], items, &index);
+    emit_module(&ctx, m, modules[m], &order, None)
 }
 
 fn emit_module(
@@ -155,15 +209,15 @@ fn emit_module(
     skip_instance_dicts: Option<&HashSet<String>>,
 ) -> ModuleEmit {
     let arena = DocumentArena::new();
-    let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
+    let mut g = Gen::new(&module.name, &ctx.known.shapes, ctx.input, &arena);
     g.conv.is_own = m < ctx.input.own.len();
     g.specialized = ctx.specialized;
     g.ref_sync = ctx.ref_sync;
-    g.settled = Some(ctx.settled);
-    g.records = Some(ctx.records);
-    g.fields = Some(ctx.fields);
+    g.settled = Some(&ctx.known.settled);
+    g.records = Some(&ctx.known.records);
+    g.fields = Some(&ctx.known.fields);
     g.decls = Some(ctx.decls);
-    g.derived = Some(ctx.derived);
+    g.derived = Some(&ctx.known.derived);
     g.init_mode = ctx.init_mode;
     g.skip_instance_dicts = skip_instance_dicts;
     if ctx.specialized {
@@ -228,15 +282,15 @@ fn append_live_instance_dicts(
     emitted: &mut ModuleEmit,
 ) {
     let arena = DocumentArena::new();
-    let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
+    let mut g = Gen::new(&module.name, &ctx.known.shapes, ctx.input, &arena);
     g.conv.is_own = m < ctx.input.own.len();
     g.specialized = ctx.specialized;
     g.ref_sync = ctx.ref_sync;
-    g.settled = Some(ctx.settled);
-    g.records = Some(ctx.records);
-    g.fields = Some(ctx.fields);
+    g.settled = Some(&ctx.known.settled);
+    g.records = Some(&ctx.known.records);
+    g.fields = Some(&ctx.known.fields);
     g.decls = Some(ctx.decls);
-    g.derived = Some(ctx.derived);
+    g.derived = Some(&ctx.known.derived);
     g.init_mode = ctx.init_mode;
     g.once = mem::take(&mut emitted.once);
     let extra = g.live_instance_dict_decls(module, indices);
@@ -288,7 +342,7 @@ fn emit_all_modules(
     if ctx.specialized {
         for &(m, i) in reached {
             let item = &modules[m].items[i];
-            if is_prunable_instance(ctx.input, &item.kind, ctx.settled, ctx.shapes)
+            if is_prunable_instance(ctx.input, &item.kind, &ctx.known.settled, &ctx.known.shapes)
                 && let ItemKind::Instance { info, .. } = &item.kind
             {
                 prunable_by_key.insert((modules[m].name.clone(), info.name.clone()), (m, i));
@@ -410,22 +464,13 @@ pub(super) fn compile_reached<'a>(
         )));
     }
     foreign_sig::validate_typed_bindings(input, modules, decls, &mut diagnostics);
-    let shapes = collect_shapes_with_fun(input, modules, decls, &reached, specialized);
-    let reached_items = reached
-        .iter()
-        .map(|&(m, i)| (&*modules[m].name, &modules[m].items[i]));
-    let settled = super::shape::settled(reached_items, &shapes);
-    let derived = adt_derive::derived_instances(modules, input.lang);
+    let known = Known::of(input, modules, decls, &reached, specialized);
     let item_initializers = specialized || modules.iter().any(|m| !m.initialization.is_empty());
     let init_mode = if item_initializers {
         InitMode::PerItem
     } else {
         InitMode::ModuleWhenNonEmpty
     };
-    let (records, fields) = (
-        own::records(modules, input.lang, decls),
-        own::fields(modules, input.lang, decls),
-    );
     let ref_sync = match target {
         CompileTarget::Main { .. }
             if is_single_fiber_program(input, modules, &reached, specialized) =>
@@ -436,12 +481,8 @@ pub(super) fn compile_reached<'a>(
     };
     let ctx = ModuleEmitCtx {
         input,
-        shapes: &shapes,
-        settled: &settled,
-        records: &records,
-        fields: &fields,
+        known: &known,
         decls,
-        derived: &derived,
         specialized,
         ref_sync,
         init_mode,
@@ -478,7 +519,7 @@ pub(super) fn compile_reached<'a>(
         a,
         input,
         modules,
-        &shapes,
+        &known.shapes,
         index,
         &reached,
         &skipped_instance_dicts,
@@ -495,8 +536,8 @@ pub(super) fn compile_reached<'a>(
         files,
         sources,
         type_shapes,
-        &records,
-        &fields,
+        &known.records,
+        &known.fields,
         diagnostics,
         go_imports,
         list_conversions,
