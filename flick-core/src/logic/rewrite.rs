@@ -9,7 +9,7 @@ use std::{fmt, iter};
 
 use flick_ir::{Expr, Pat as IrPat};
 
-pub use decide::{Assignment, Basis, Evidence, Undecided, Verdict, Witness};
+pub use decide::{Asked, Assignment, Basis, Evidence, Rulebook, Undecided, Verdict, Witness};
 
 use super::contract::LangTypes;
 use super::term::{Pat, Refused, Term, pat, term};
