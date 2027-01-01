@@ -82,6 +82,17 @@ asked_again : State -> Event -> Machine.Decision State Command Reason
 let asked_again state event = match event with
   | Report -> step state Report
   | other -> step state other
+
+counted : State -> Int -> Machine.Decision State Command Reason
+let counted state left = if left > 0 then step state Report else step state Seal
+";
+
+/// The state is in a cell that other code may write to.
+const ACTED: &str = "
+acted : Ref State -> Event ->{Prelude.State} Unit
+let acted cell event = match step (Ref.get cell) event with
+  | Machine.Accepted next _ -> Ref.set cell next
+  | Machine.Rejected _ -> ()
 ";
 
 const MACHINE: (&str, &str) = ("App.Upload", "State$machine");
@@ -415,6 +426,16 @@ fn the_states_are_found_again() {
     ));
 }
 
+/// A count has no end, and what other code does to a state that it shares is no
+/// step: an actor and a journal keep theirs so.
+#[test]
+fn what_is_more_than_a_finite_step_has_no_answer() {
+    let counted = BUILT.stands("counted", "counted");
+    let upload = UPLOAD.replace("import Machine ", "import Ref\nimport Machine ");
+    let acted = Built::new(&format!("{upload}{ACTED}")).stands("acted", "acted");
+    insta::assert_snapshot!(format!("{counted}\n{acted}"));
+}
+
 /// The argument for a whole region is that no other state can be in its local.
 #[test]
 fn a_state_from_elsewhere_ends_the_argument() {
@@ -435,4 +456,49 @@ fn a_state_from_elsewhere_ends_the_argument() {
     set(&mut built.program, "sealed", &ahead);
     let why = states(&built).expect_err("a state that is not reached");
     assert_eq!(why, "`App.Upload.sealed` may make another state");
+}
+
+/// A chart without an input that has no end: what it does to settle is inside
+/// one run.
+const EDITOR: &str = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save
+  command Stop | Start | Saved
+
+  state Open {
+    initial Dirty
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh -> reenter Dirty
+  }
+  on Open + Close { force = _ } -> stay raise Save
+  on Open + Save -> stay emit Saved
+  otherwise reject
+}
+
+closed : State -> Bool -> Machine.Decision State Command Reason
+let closed state force = step state (Close { force })
+
+closed_early : State -> Bool -> Machine.Decision State Command Reason
+let closed_early state force = match step state (Close { force }) with
+  | Machine.Accepted next [Saved] -> Machine.Accepted next []
+  | other -> other
+";
+
+#[test]
+fn a_chart_is_checked_where_it_comes_to_rest() {
+    let editor = Built::new(EDITOR);
+    let claims = editor.ask("closed", &editor.optimized("closed"));
+    assert_eq!(claims.expect("the same")[0].basis, Basis::Steps(4));
+    insta::assert_snapshot!(editor.stands("closed", "closed_early"));
 }

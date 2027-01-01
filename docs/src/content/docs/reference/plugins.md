@@ -615,7 +615,8 @@ or if the program differs in a part that the plugin did not name, the build warn
 with `FLICK-P047` and goes on with the program it had.
 
 The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
-computation with numbers, or asks Flick to try every case. The bytes are described in
+computation with numbers, the states of a [machine](../machine/) whose step it
+replaced, or asks Flick to try every case. The bytes are described in
 [rewrites.md](https://github.com/bondiano/flick-lang/blob/main/docs/formal/rewrites.md#9-what-a-plugin-gives-back).
 
 ## Rewriting what a build writes

@@ -38,7 +38,16 @@ The second one is `numbers`, version 1, for a region that only computes with
 numbers and compares them. It differs in two rows. The arithmetic is that of the
 [numeric policy](../backends/numeric-policy.md): a width wraps, and a division by
 zero gives zero. All `NaN`s are one value, because no program can tell them apart.
-`0.0` is still not `-0.0`. Evidence for one of the two is refused for the other.
+`0.0` is still not `-0.0`.
+
+The third one is `machine-step`, version 1, for a region about the states of a
+[state machine](../architecture/machine.md). Here the program is run, so the region
+may have records, numbers, recursion that ends and functions of the host that the
+reader of machines knows. Its value has to be data. The two sides then give the same
+value: the whole next state, and not what the machine shows of it; whether the step
+is accepted, and the reason if not; and each command with its data, in order.
+
+Evidence for one of the three is refused for the others.
 
 The region and its replacement stand at the same place and are evaluated when
 that place is. So the rewrite moves no effect, and a region inside a function, a
@@ -243,7 +252,10 @@ the offer says is not believed:
 | `Folds`, what each operator of literals gives | computes each of them again | equal (`Folds`) |
 | `Linear`, nothing | asks the prover of contracts about both sides | equal (`Linear`), different |
 
-The last two are for `numbers`, and the others for `pure-value`.
+| `Steps`, a machine with the number and the digest of its states | finds the states again, shows that the program has no others, then runs both sides | equal (`Steps`), different |
+
+`Folds` and `Linear` are for `numbers`, `Steps` is for `machine-step`, and the others
+are for `pure-value`.
 
 A proof may apply a rule in the version that the task allows, if the registry of
 the checker admits it too, both as it was for the task and as it is now. The
@@ -300,6 +312,39 @@ each step of both is in the range of `Int`, and its own checker accepts the
 certificate. `a + 1 - 1` is `a` for every `Int`, and still has no answer: `a + 1`
 wraps for the largest one, and the proof would be about another sum.
 
+**Steps of a machine.** Most parameters of a step have values without end, and its
+states have not: the machine reaches few, and nobody else can make one. `Steps`
+rests on both halves (`flick-core/src/ir/region/steps.rs`).
+
+1. The machine is the value of a `machine` block, by its label. Its states are found by
+   trying every input in each state, from the first one. An input with a count or a
+   text has no end, and there is no answer. The number of states and the SHA-256 over
+   their sorted digests, each as `flick spec` writes it, have to be those of the
+   evidence.
+2. The constructor of the states has a name with a `$`, which no source can write, so
+   another package and the host make no state. In the program, each function that uses
+   the constructor is run too, for all states and all values of its other parameters.
+   It may use the constructor only for what it gives back, and each state that it gives
+   has to be one of those found. So no local of the program holds another state.
+3. A local that a side reads is then one of these states, or has a type with at most
+   1,000 values. Both sides are run for each choice, at most 200,000 times, and have to
+   give one value. A float is the same by its bits.
+
+Nothing of the facts of the place is used, so an offer that names one is refused, and
+a difference may be at values that the place does not allow. An effect, a cell, a
+function of a class, a value that is or holds a function and a run that does not
+end have no answer. So there is none for an actor or for a journal, which keep their
+state where other code can write.
+
+A machine with [states inside states](../architecture/machine.md#states-inside-states) is
+compared where it comes to rest. What its internal events do on the way is inside one
+run: the answer says nothing of these steps one by one, and nothing of whether the
+machine ever gets somewhere.
+
+What the release optimizer leaves of `step state Seal` is checked so in
+`flick-core/tests/compiler/steps.rs`, against a table written by hand as well, and a
+second process checks the file of it again.
+
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses
   a proof, that says nothing about the two sides.
@@ -325,6 +370,7 @@ may send evidence with its program, as the frame `"flick:certified-ir:v1"`:
 [input, program, [change, ...]]
 change   = [module, function, [step, ...], [fact, ...], evidence]
 evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
+         | ["steps", module, machine, number of states, digest of the states]
 ```
 
 `input` is the SHA-256 of the bytes that the plugin got, and `program` a `Program`
@@ -363,6 +409,8 @@ source. The digest of the chain covers all steps in their order.
   the same trust as for a program without rewrites.
 - For numbers (§8), the floats of the machine that compiles, and the prover of
   contracts with its reading of the IR.
+- For the steps of a machine (§8), the reader of machines with its arithmetic, and
+  that a function of the host for any type gives back no state that it did not get.
 - For the result of a plugin (§9), nothing that the plugin says. What a build
   takes without evidence is the plugin's to answer for.
 - For a stored proof (§7), that one step of it is one question to the kernel: the

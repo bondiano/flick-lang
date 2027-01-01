@@ -55,7 +55,7 @@ impl Built {
 fn claims(run: &mut Run) -> &mut Vec<Claim> {
     match &mut run.outcome {
         Outcome::Program { claims, .. } => claims,
-        Outcome::Nothing(why) => panic!("{why}"),
+        _ => panic!("no program"),
     }
 }
 

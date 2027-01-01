@@ -1,6 +1,8 @@
 //! That one machine decides as another one does although it keeps its states in
 //! another form, and every way in which it may not.
 
+use flick_core::ir::identity::ArtifactHash;
+use flick_core::ir::region::run::{Outcome, Outdated, Report, Request, Run};
 use flick_core::project::{Descriptions, MachineSim, NotSimulated};
 use flick_core::source::SourceMap;
 use flick_explore::sim::{Pair, Unlike};
@@ -120,6 +122,37 @@ fn a_machine_with_packed_states_decides_as_the_block() {
         let bare = code.simulation(MODEL, OTHER).expect("the model");
         assert_eq!(bare.simulation, found.simulation);
     });
+}
+
+/// The file of a search for another machine says the same to whoever has the
+/// program, and is no program for a build.
+#[test]
+fn a_run_keeps_two_machines() {
+    let claim = simulation();
+    let run = Run {
+        request: Request {
+            plugin: "packing".into(),
+            component: ArtifactHash::from_payload(b"packing"),
+            input: claim.input(),
+        },
+        outcome: Outcome::Machines(claim.clone()),
+        report: Report::default(),
+    };
+    let read = |run: &Run| Run::decode(&run.encode().expect("bytes")).expect("a run");
+    assert_eq!(read(&run), run);
+    let replayed = |run: &Run, upload: &str| {
+        let check = |claim: &MachineSim| with(upload, PACKED, |code| code.simulates(claim));
+        run.machines(check).cloned()
+    };
+    assert_eq!(replayed(&read(&run), UPLOAD), Ok(claim.clone()));
+    let other = UPLOAD.replace("data.bytes > 0", "data.bytes > 1");
+    let why = replayed(&run, &other).expect_err("another rule");
+    assert!(matches!(why, Outdated::Refused(_)), "{why}");
+    let mut another = run.clone();
+    another.request.input = ArtifactHash::from_payload(b"another");
+    assert_eq!(replayed(&another, UPLOAD), Err(Outdated::Input));
+    let built = run.replay(b"", |_| Err("never asked".into()));
+    assert!(built.is_err());
 }
 
 #[test]

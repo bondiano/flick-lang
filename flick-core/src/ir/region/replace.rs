@@ -5,7 +5,6 @@ use std::fmt;
 
 use flick_ir::{Expr, Module};
 
-#[cfg(feature = "machines")]
 use super::steps::Steps;
 use super::{Source, Stale, Taken};
 use crate::ir::identity::{
@@ -167,17 +166,11 @@ impl Source<'_> {
         let Evidence::Steps(reach) = offer.evidence else {
             return Err(unsupported("the evidence is not about a machine"));
         };
-        #[cfg(feature = "machines")]
-        return match self.steps(taken, offer.candidate, reach) {
+        match self.steps(taken, offer.candidate, reach) {
             Ok(runs) => Ok(Basis::Steps(runs)),
             Err(Steps::Different(instance)) => Err(Kept::Step(instance)),
             Err(Steps::Exhausted) => Err(Kept::Undecided(Undecided::Exhausted)),
             Err(Steps::Unknown(why)) => Err(unsupported(&why)),
-        };
-        #[cfg(not(feature = "machines"))]
-        {
-            let _ = (taken, reach);
-            Err(unsupported("this compiler reads no machines"))
         }
     }
 

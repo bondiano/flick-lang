@@ -286,6 +286,26 @@ only in it would be one to a search.
   feed gives, that nothing is asked while the page shows no program, and that an
   input by hand stays on the page.
 
+## Two machines
+
+`Descriptions::simulation` (`flick-core/src/project/machine_sim.rs`) compares a machine
+with one that keeps its states in another form, say packed into one number. Both are run
+from their first states, with every input in every pair of states. They have to refuse
+the same inputs for the same reason, give the same commands in order, show the same, and
+reach states that stand for each other one for one. The last one finds a state that
+forgets something which shows only later.
+
+| | |
+| - | - |
+| What the answer is | `MachineSim`: both machines with the digests of their code, and the pairs of states |
+| Who checks it again | `Descriptions::simulates`, which runs both machines anew. A pair too many, one too few, or other code is an error |
+| The file | An optimizer's `Run` with the outcome `["machines", …]`; `Run::machines` gives the claim only after the check |
+| No answer | A payload without an end, more than 200,000 inputs tried, a machine that the reader does not understand |
+| What it is not | A proof about `Machine.Live`, `Machine.Journal` or an actor around the machine. They have effects, and the machines here have none |
+
+That a part of a program may be replaced by what is left of a step is another question,
+with the profile [`machine-step`](../formal/rewrites.md#8-evidence-and-answers).
+
 ## Cost
 
 The order of `tests/run/machine/order.fl` in a program with one `step`, against

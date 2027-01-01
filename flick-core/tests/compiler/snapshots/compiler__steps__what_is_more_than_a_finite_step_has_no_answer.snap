@@ -1,0 +1,6 @@
+---
+source: flick-core/tests/compiler/steps.rs
+expression: "format!(\"{counted}\\n{acted}\")"
+---
+the evidence for `App.Upload.counted` does not hold: not every value of `left` can be tried
+`App.Upload.acted` reaches code of the host

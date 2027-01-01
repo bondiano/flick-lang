@@ -46,3 +46,7 @@ and the tools for state machines.
   [every program](docs/src/content/docs/reference/codegen.md): a call that names the
   case of a parameter is expanded where that adds little code, and a large function
   taken from a known record is called, not copied.
+- An [IR plugin](docs/src/content/docs/reference/plugins.md#evidence-for-a-rewrite) may
+  replace a step of a `machine` block by other code and name the machine as evidence. A
+  build finds all states of the machine, runs both versions in each of them and takes
+  the new one only if state, refusal and commands are the same.

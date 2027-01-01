@@ -10,6 +10,7 @@ use flick_spec::{Machine, Reader, SEMANTICS, System, Term, Unsupported, declared
 use serde::{Deserialize, Serialize};
 
 use super::machines::{Descriptions, Marked};
+use crate::canonical::address::ArtifactHash;
 
 /// Two machines of a program, and the states of them that stand for each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,14 @@ pub struct MachineSim {
     /// A `machine` block or a `Machine.Model`, which may have other states.
     pub candidate: Subject,
     pub simulation: Simulation,
+}
+
+impl MachineSim {
+    /// What a search for the candidate was given: the code of the reference.
+    pub fn input(&self) -> ArtifactHash {
+        let digest = self.reference.digest.as_deref().unwrap_or_default();
+        ArtifactHash::from_payload(digest.as_bytes())
+    }
 }
 
 /// Why one machine is not known to decide as another.

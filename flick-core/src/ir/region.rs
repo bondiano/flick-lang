@@ -28,7 +28,6 @@ pub mod certified;
 pub mod chain;
 mod replace;
 pub mod run;
-#[cfg(feature = "machines")]
 mod steps;
 #[cfg(test)]
 #[path = "region_tests.rs"]

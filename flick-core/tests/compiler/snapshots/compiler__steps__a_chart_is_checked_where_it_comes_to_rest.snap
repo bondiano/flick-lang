@@ -1,0 +1,5 @@
+---
+source: flick-core/tests/compiler/steps.rs
+expression: "editor.stands(\"closed\", \"closed_early\")"
+---
+the evidence for `App.Upload.closed` does not hold: with force = false, state = State$Make (Open Dirty) the part gives Accepted (State$Make (Open Dirty)) [Saved], and the new one Accepted (State$Make (Open Dirty)) []
