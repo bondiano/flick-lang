@@ -115,7 +115,7 @@ impl Revision {
 struct Observation {
     diagnostics: Vec<Diagnostic>,
     evidence: BTreeMap<String, BTreeMap<types::Range, Vec<types::Dict>>>,
-    modules: BTreeMap<String, Arc<ir::Module>>,
+    modules: BTreeMap<String, ModuleIr>,
     interfaces: BTreeMap<String, String>,
     wire_ir: Vec<u8>,
 }

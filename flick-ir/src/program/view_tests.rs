@@ -111,12 +111,12 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
         files: vec!["app7.fl".into(), "app9.fl".into(), "std.fl".into()],
         modules: vec![
             crate::ModuleView {
-                module: &app,
+                module: (&app).into(),
                 builtin: false,
                 files: app_map,
             },
             crate::ModuleView {
-                module: &std_mod,
+                module: (&std_mod).into(),
                 builtin: true,
                 files: crate::FileMap::Constant(FileId::new(2)),
             },

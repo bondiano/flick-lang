@@ -91,6 +91,10 @@ pub struct ExportArguments {
     /// The directory for the files.
     #[arg(long, value_name = "DIR")]
     pub out: PathBuf,
+    /// Write the rules of the program in place of the states that it reaches:
+    /// TLC finds these itself.
+    #[arg(long)]
+    pub symbolic: bool,
 }
 
 #[derive(Args)]

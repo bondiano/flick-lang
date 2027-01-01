@@ -182,11 +182,13 @@ Every figure says what it counts and what it rests on:
 | `stage` of the file | What it is | Known from the build |
 | - | - | - |
 | `vm-image`, `packed-image` | an image a VM loads, alone or in one file with the VM | each section of the image; the bytes of every `Static.area` |
-| `web-assembly` | a module or component | code, data and names; the linear memory it declares |
+| `web-assembly` | a module or component | code, data and names; the linear memory it declares and, for `native`, the stack in it; the bytes of every `Static.area` the program or the exports of a library reach; for each function at the edge of a component, what its canonical adapter copies through the memory |
 | `linked-binary` | an executable a linker made | its size, not its sections; the bytes of every `Static.area` it reaches; `toolchain`, the compiler and its settings, when the file says them |
 | `generated-source` | source that an engine compiles when it runs | the size of the sources, maps and declarations of all entries together; `runtime`, the packages the programs load; `program`, the identity of all modules; the bytes of every `Static.area`, as a limit, because a program reserves those of the modules it loads |
 
-The size of a file is not the memory of the process that runs it, so the report has no figure for the process. The heap limit of the VM (`heap-bytes`) counts values, not the memory they are kept in. No target proves a bound in bytes; [`@no_alloc`](/reference/syntax/) proves that a function takes none.
+An adapter that copies nothing through the memory is `0`. One with a `memory` or `realloc` option is unknown, since a list or a string takes what its length needs, and the report names the options. Both are about the component around the module: what the module's own code asks of its allocator only the counters of a run show.
+
+The size of a file is not the memory of the process that runs it, so the report has no figure for the process, nor for the call stack an engine keeps outside a WebAssembly module. The heap limit of the VM (`heap-bytes`) counts values, not the memory they are kept in. No target proves a bound in bytes; [`@no_alloc`](/reference/syntax/) proves that a function takes none.
 
 A project may describe the memory of its target. Then every build, also one from the cache, checks that the program fits, and `FLICK-P073` names the region that is too small and what takes the most of it:
 
@@ -323,8 +325,9 @@ Other tool outputs and artifacts returned directly by
 the backend component have a 32 MiB limit per file. If a tool exceeds its
 output limit, Flick reports `FLICK-P050` and keeps the previous build.
 
-The cache in `.flick/cache/` keeps the artifacts of each build by a key over
-the normalized selected roots separately from the available sources of the
+The cache keeps the files of each build in the store of the user cache, and a
+small record of them in `.flick/cache/` of the project, by a key over the
+normalized selected roots separately from the available sources of the
 project, its effective configuration, the profile, target options
 and output settings, the compiler (version and binary), the backend component
 and its pinned runtime graphs, and the package inputs reported by the selected

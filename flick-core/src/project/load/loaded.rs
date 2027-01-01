@@ -70,6 +70,15 @@ impl Loaded {
 }
 
 impl Loaded {
+    /// The package of the module, which names the tags of its constructors:
+    /// its source package, else `own`, the project's.
+    fn package<'l>(&'l self, own: Option<&'l str>) -> Option<&'l str> {
+        match &self.root {
+            Root::Package(name) => Some(name),
+            _ => own,
+        }
+    }
+
     /// A proof module, or one with a proof declaration.
     fn has_proofs(&self) -> bool {
         self.root == Root::Proof

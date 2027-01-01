@@ -5,7 +5,7 @@ expression: "format!(\"{}\\n{}\", first.module, first.config)"
 ---- MODULE Rules ----
 \* The spec Rules, written by flick. The map beside this file says what the
 \* names and the numbers are in the program.
-EXTENDS Integers, Sequences
+EXTENDS Integers, Sequences, TLC
 
 VARIABLES at, state, shown, turn, last
 

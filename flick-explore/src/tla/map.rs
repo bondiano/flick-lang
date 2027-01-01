@@ -6,15 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::claim::Form;
 use crate::record::Sample;
-use crate::search::Search;
 
 /// The files of an exported spec.
 pub struct Exported {
     pub module: String,
     pub config: String,
     pub map: Map,
-    /// The search that the module has the graph of.
-    pub found: Search,
 }
 
 impl Exported {
@@ -45,10 +42,9 @@ pub struct Map {
     pub module: String,
     pub text: String,
     pub config: String,
-    pub states: usize,
-    pub steps: usize,
-    /// Of all states and steps, as evidence has it.
-    pub graph: String,
+    /// What the module lists. None for one of the rules, which TLC makes the
+    /// states from.
+    pub table: Option<Table>,
     /// The steps that the states furthest from the start are away, when they
     /// got no input.
     pub max_depth: Option<usize>,
@@ -64,6 +60,27 @@ pub struct Map {
     pub properties: Vec<Exposed>,
     /// What is asked of the machine and not of the module.
     pub left: Vec<Left>,
+    /// Where the rules have no formula. TLC ends when it comes there.
+    pub stops: Vec<Stops>,
+}
+
+/// The size of the graph in a module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub states: usize,
+    pub steps: usize,
+    /// Of all states and steps, as evidence has it.
+    pub graph: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stops {
+    /// The input whose decision it is. None for what a state shows or whether
+    /// it is done.
+    pub input: Option<usize>,
+    pub whys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

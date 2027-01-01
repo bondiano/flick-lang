@@ -7,7 +7,7 @@ needs. Ordinary imports use those checked types directly. Static parameterized m
 carry a checked template that is instantiated for its module arguments. A saved
 native package can instantiate it without the original checkout (see
 [Compiler architecture](../../contributing/implementation-decisions/#compiler-architecture)).
-It is versioned JSON. `.d.ts` is only a projection for TypeScript; `.iface` is the source of truth for Flick importers.
+It is versioned JSON, written on one line. `.d.ts` is only a projection for TypeScript; `.iface` is the source of truth for Flick importers.
 
 The schema has the version `IFACE_VERSION` of `flick-core/src/iface.rs`.
 The current schema includes module visibility,
@@ -368,9 +368,10 @@ policy in effect. Readers reject unknown modes.
 ### Fingerprints
 
 The fingerprint of an interface is a 64-bit FNV-1a hash, as 16 hex digits,
-of its JSON without `dependencies`, `source`, `docs`, the `at` of exports, and
-documentation-only `param_name` fields on function arrows: moving, documenting,
-or renaming parameter labels changes nothing for importers. Equal fingerprints mean that code
+of its JSON without `dependencies`, `source`, `docs`, `targets`, the `at` of
+exports, and documentation-only `param_name` fields on function arrows, and then
+of the list of its `targets`: moving, documenting, or renaming parameter labels
+changes nothing for importers. Equal fingerprints mean that code
 compiled against one interface is valid against the other. `dependencies`
 records the fingerprint of every imported module's interface at build time.
 

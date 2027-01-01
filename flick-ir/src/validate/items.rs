@@ -111,11 +111,7 @@ impl Validator<'_> {
         for f in &c.fields {
             self.check_type_wf(f, None);
         }
-        if let Some((_, decl)) =
-            self.types
-                .ctor_decls
-                .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-        {
+        if let Some((_, decl)) = self.types.constructor(c) {
             if c.arity != decl.fields.len() {
                 self.problems.push(format!(
                     "`{module}` constructor `{}` arity {} disagrees with declaration ({})",
@@ -157,11 +153,7 @@ impl Validator<'_> {
                 c.arity
             ));
         }
-        let Some((tdecl, cdecl)) =
-            self.types
-                .ctor_decls
-                .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-        else {
+        let Some((tdecl, cdecl)) = self.types.constructor(c) else {
             return;
         };
         let typed = !c.type_args.is_empty() || !c.fields.is_empty() || expr_ty.is_some();
@@ -240,7 +232,7 @@ impl Validator<'_> {
         for a in type_args {
             self.check_type_wf_arg(a, None);
         }
-        let Some(&(type_params, decl_ty)) = self.types.globals.get(&(module, name)) else {
+        let Some((type_params, decl_ty)) = self.types.global(module, name) else {
             return;
         };
         let typed = !type_args.is_empty() || expr_ty.is_some();

@@ -106,7 +106,7 @@ fn malformed_explicit_support_order_is_not_repaired_by_builtin_composition() {
     )
     .expect("checked support definitions");
     let main = run::main_of(&modules).expect("main export");
-    let declarations = Arc::make_mut(&mut modules[0].declarations);
+    let mut declarations = (*modules[0].declarations).clone();
     for name in ["B", "A"] {
         let index = declarations
             .exports
@@ -122,6 +122,7 @@ fn malformed_explicit_support_order_is_not_repaired_by_builtin_composition() {
             owner_path: vec![],
         });
     }
+    modules[0].declarations = Arc::new(declarations).into();
     for release in [false, true] {
         let Err(error) = run::run_main_counted(&modules, &main, 100_000, release) else {
             panic!("malformed original support order must remain rejected");

@@ -33,6 +33,7 @@ editing there, and follow it where it is more specific.
 | JS and Go runtimes, their traces | `runtime/`, `runtime-go/`, `flick-trace/` |
 | Virtual machine and reference model | `vm/`, `flick-model/`, `formal/`, `docs/formal/` |
 | VM scalar code verified with Aeneas | `flick-scalar/` |
+| Experiments in Cubical Agda, no part of a build | `cubical/`, `docs/formal/cubical.md` |
 | Fixtures and integration tests | `tests/`, `flick-core/tests/`, `flick/tests/` |
 | Site and playground | `docs/src/`, `tools/astro-flick/` |
 | Editor grammars | `editors/` |
