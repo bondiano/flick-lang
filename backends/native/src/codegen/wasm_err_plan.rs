@@ -7,6 +7,9 @@ use flick_backend_support::specialize::{
 };
 use flick_ir::{ItemKind, Program};
 
+/// Runtime functions that call a closure of the program.
+const CLOSURE_CALLERS: [&str; 3] = ["listInitialize", "scopeRun", "borrowOwned"];
+
 /// Static fixed-point set of specialized definitions that may raise a
 /// synchronous typed error (`from_result` / `Fail.fail` or indirect call).
 #[derive(Debug, Default)]
@@ -137,19 +140,19 @@ fn scan_expr_fail(program: &Program, expr: &SpecExpr, callees: &mut BTreeSet<Sym
                     if is_from_result_foreign(program, module, name) {
                         fails = true;
                     }
-                    // `listInitialize` invokes a closure callback that may raise.
-                    if (module == "flick:rt" && name == "listInitialize")
-                        || program.modules.iter().any(|m| {
-                            m.name == *module
-                                && m.items.iter().any(|it| match &it.kind {
-                                    ItemKind::Foreign(f) if f.name == *name => matches!(
-                                        f.binding.module_export(),
-                                        Some(("flick:rt", "listInitialize"))
-                                    ),
-                                    _ => false,
-                                })
-                        })
-                    {
+                    // These call a closure that may raise.
+                    if CLOSURE_CALLERS.iter().any(|caller| {
+                        (module == "flick:rt" && name == caller)
+                            || program.modules.iter().any(|m| {
+                                m.name == *module
+                                    && m.items.iter().any(|it| match &it.kind {
+                                        ItemKind::Foreign(f) if f.name == *name => {
+                                            f.binding.module_export() == Some(("flick:rt", *caller))
+                                        }
+                                        _ => false,
+                                    })
+                            })
+                    }) {
                         fails = true;
                     }
                 }

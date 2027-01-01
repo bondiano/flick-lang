@@ -4,11 +4,18 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 
 ## Unreleased
 
+- A `package.json`, or another file or directory of installed packages, that
+  cannot be read is an error that names it, in `flick doctor` too. Before, it
+  passed for a missing one, and an editor went on without the package after the
+  file could be read again.
 - A debug build for JS or Go emits again only the modules an edit reaches, and
   writes the files a clean build writes. After an edit of one function in a
   project of 22,000 lines it takes 0.4 to 0.5 s for JS, not 0.9, and 0.9 to
   1.6 s for Go, not 1.5 to 2.6, most of it `go build`. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
+- A release build for JS does so too, with the code it copies between modules:
+  after the same edit it takes 0.4 s, not 1.1. A build of everything is no
+  slower. Release builds for Go still emit the whole program.
 - An edit in a large project checks less. A module is checked again only when
   something its check read has changed, so a new module or an edit of
   `flick.toml` that no check reads leaves the rest alone, and an undone edit
@@ -18,7 +25,8 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   and instances: a function added to a module that much of the project imports
   takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
   After an edit of a `std` of your own, only the built-in modules it reaches are
-  checked and compiled again: `flick build` takes 0.3 s, not 1.1.
+  checked and compiled again: `flick build` takes 0.3 s, not 1.1. A package of a
+  `path` dependency is checked module by module too, not whole.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
@@ -58,3 +66,11 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 - `flick lsp` keeps what it checked when a file is saved. Before, an editor
   that watches the files, as VS Code does, made it check the whole project
   again after each save.
+- `--timings` tells [what a check did](docs/src/content/docs/reference/cli.md#what-a-check-did):
+  how many answers of earlier runs stood, what ran again and because of what,
+  and which values of an interface changed. With `--diagnostics json` a program
+  reads the same, with the `status` of the run.
+- `flick inspect <M> --emit deps` prints
+  [what a module depends on and what depends on it](docs/src/content/docs/reference/cli.md#dependencies-of-a-module),
+  as the last check recorded it.
+- A check without an edit no longer writes what it knows of the project again.

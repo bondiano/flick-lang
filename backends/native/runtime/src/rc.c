@@ -5,54 +5,7 @@ static flick_alloc_stats_t g_stats = {0};
 static uint64_t g_arena_rc_skips = 0u;
 
 #ifdef __wasm__
-/* Freestanding wasm32 bump + freelist allocator (zero WASI/libc imports). */
-extern unsigned char __heap_base;
-typedef struct wasm_free_block { uint32_t size; struct wasm_free_block *next; } wasm_free_block_t;
-
-static uintptr_t g_wasm_heap_pos = 0u;
-static wasm_free_block_t *g_wasm_freelist = NULL;
-
-static void wasm_zero(void *dst, size_t n) { unsigned char *p = (unsigned char *)dst; for (size_t i = 0u; i < n; ++i) p[i] = 0u; }
-static bool wasm_ensure_heap(size_t total) {
-    if (g_wasm_heap_pos == 0u) g_wasm_heap_pos = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
-    uintptr_t cur_end = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
-    if (g_wasm_heap_pos + total > cur_end) {
-        size_t need_pages = ((g_wasm_heap_pos + total - cur_end) + 65535u) / 65536u;
-        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) return false;
-    }
-    return true;
-}
-void *flick_wasm_page_alloc(size_t bytes) {
-    size_t aligned = (bytes + 15u) & ~(size_t)15u;
-    if (aligned == 0u) aligned = 16u;
-    if (!wasm_ensure_heap(aligned)) return NULL;
-    void *base = (void *)g_wasm_heap_pos; g_wasm_heap_pos += aligned; return base;
-}
-static void *flick_wasm_alloc_raw(size_t raw) {
-    size_t alloc_sz = (raw + 15u) & ~(size_t)15u;
-    if (alloc_sz < 16u) alloc_sz = 16u;
-    wasm_free_block_t **prev = &g_wasm_freelist;
-    for (wasm_free_block_t *cur = g_wasm_freelist; cur != NULL; cur = cur->next) {
-        if ((size_t)cur->size >= alloc_sz && (size_t)cur->size <= alloc_sz * 2u) {
-            *prev = cur->next; g_stats.pool_reuses += 1u; return ((unsigned char *)cur) + 16u;
-        }
-        prev = &cur->next;
-    }
-    if (!wasm_ensure_heap(alloc_sz + 16u)) return NULL;
-    wasm_free_block_t *blk = (wasm_free_block_t *)g_wasm_heap_pos;
-    g_wasm_heap_pos += alloc_sz + 16u; blk->size = (uint32_t)alloc_sz; blk->next = NULL;
-    return ((unsigned char *)blk) + 16u;
-}
-void *flick_wasm_calloc(size_t count, size_t size) {
-    size_t raw = count * size; void *p = flick_wasm_alloc_raw(raw);
-    if (p != NULL) wasm_zero(p, raw);
-    return p;
-}
-void flick_wasm_free(void *ptr) {
-    if (ptr == NULL) return;
-    wasm_free_block_t *blk = (wasm_free_block_t *)(((unsigned char *)ptr) - 16u);
-    blk->next = g_wasm_freelist; g_wasm_freelist = blk;
-}
+#include "flick_wasm_alloc.h"
 void flick_rc_pool_drain(void) {}
 
 #define FLICK_ALLOC_RAW(sz, fl) (*(fl) = FLICK_FLAG_NONE, flick_wasm_alloc_raw((sz)))

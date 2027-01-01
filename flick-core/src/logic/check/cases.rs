@@ -7,8 +7,8 @@ use flick_ir::Lit;
 
 use super::{Checker, GoalOrigin, invalid};
 use crate::logic::eval::Value;
-use crate::logic::term::{Literal, Pat};
-use crate::logic::{Cert, Equation, Failure, Ty};
+use crate::logic::term::{Literal, Pat, tuple};
+use crate::logic::{Cert, Equation, Failure, TUPLES, Ty};
 use crate::source::Span;
 
 impl Checker<'_> {
@@ -30,6 +30,12 @@ impl Checker<'_> {
             Ty::Bool => [true, false]
                 .map(|b| (Pat::Lit(Literal(Lit::Bool(b))), Vec::new()))
                 .into(),
+            Ty::Data { module, args, .. } if module == TUPLES => {
+                vec![(
+                    Pat::Bind(tuple(args.len()).name.as_str().into()),
+                    args.clone(),
+                )]
+            }
             Ty::Data { module, name, args } => {
                 self.admit_data(module, name, span)?;
                 let decl = self

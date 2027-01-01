@@ -194,7 +194,7 @@ test("editor-only and top-level doc-only edits skip unrelated suites", () => {
   assert.equal(zed.flags.run_zed, true);
   assert.equal(zed.flags.run_lint_rust, false);
 
-  const readme = computeScope({ changedFiles: ["README.md", "AGENTS.md"], isPr: true, graph });
+  const readme = computeScope({ changedFiles: ["README.md", "AGENTS.md", "cubical/src/Flick/Bags.agda"], isPr: true, graph });
   assert.ok(Object.values(readme.flags).every((v) => v === false));
 });
 

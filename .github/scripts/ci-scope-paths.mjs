@@ -95,6 +95,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   ".agents",
   ".cursor",
   ".impeccable",
+  "cubical",
   ".omx",
   ".omx-state-locks",
   ".omx-state-locks.identity.json",

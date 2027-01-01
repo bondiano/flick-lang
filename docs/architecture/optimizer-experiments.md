@@ -147,17 +147,16 @@ speed of the generated code. That code is the same.
 the optimizer, what each of them did and why it stopped. Use it to choose what to
 change, not to prove a speed: the numbers of one run move with the load of the
 machine. The report has a price of its own, and a new phase has to keep it small.
-Instructions are counted the same on every run, so the least `--backend-fuel`
-that a build needs shows it exactly:
+The fuel that the calls of a build use shows it exactly, because instructions are
+counted the same on every run:
 
-| Project, `--profile release` | Without phases in the component | With them, nobody listens | With them, `--timings` |
-| - | - | - | - |
-| `examples/mtl` | 406.1 M | 406.6 M, +0.12% | 406.6 M, +0.12% |
-| `tools/load/ssr` | 510.7 M | 510.5 M, −0.06% | 510.5 M, −0.05% |
+| Project, `--profile release` | Calls | Without phases in the component | With them, nobody listens | With them, `--timings` |
+| - | - | - | - | - |
+| `examples/mtl` | 118 | 900.1 M | 903.6 M, +0.38% | 903.6 M, +0.39% |
+| `tools/load/ssr` | 173 | 1,148.1 M | 1,153.1 M, +0.44% | 1,153.6 M, +0.48% |
 
-What the host does for a listener is not in these numbers. In 25 pairs of calls
-on the same request the listened one took 1.002 times the processor time of the
-other, in both projects.
+A call for a module that names its phases uses 30,000 instructions more, whatever
+the size of the module. What the host does for a listener is not in these numbers.
 
 ## Results
 

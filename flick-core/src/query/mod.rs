@@ -37,7 +37,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use engine::{Engine, Providers, Reads};
+pub use graph::Gave;
 pub(crate) use graph::{Graph, Ran};
+#[cfg(feature = "native-project")]
+pub(crate) use graph::{Past, Stood};
+#[cfg(feature = "native-project")]
+pub(crate) use saved::Edges;
 
 /// A kind of question over a context `C`, what a run knows beside the graph.
 /// A provider that takes from the context what no query it reads answers

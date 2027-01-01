@@ -115,7 +115,7 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
             let built =
                 build_into_generation_for(&project, options, global, Some(modules.clone()), true);
             // each build reports itself, before the version it built starts
-            timings::report(global);
+            timings::report(global, timings::Status::of(built.is_ok()));
             if let Ok(generation) = built {
                 if let Some(old) = live.take()
                     && let Err(exit) = stop_previous(old, global)

@@ -6,9 +6,9 @@ import { Cause, Effect, Exit, Fiber } from "effect";
 import { APP_ERROR, type AppError } from "./builtins.ts";
 import { versionProblems } from "./capabilities.ts";
 import { env, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
-import { reportedDefects, traceExit, withOwner } from "./owner.ts";
+import { reportedDefects, withOwner } from "./owner.ts";
 import { stressed } from "./stress.ts";
-import { installTraceSites, traceEvent, tracing } from "./trace.ts";
+import { installTraceSites, traceEvent, traceExit, tracing } from "./trace.ts";
 
 const SIGNALS = { SIGINT: 130, SIGTERM: 143 } as const;
 

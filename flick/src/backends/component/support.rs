@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flick_backend::host::WasmBackend;
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{Backend, BuildRequest, StageTimings, cache_key, command};
+use flick_backend::{Backend, OperationCalls, StageTimings, command};
 use flick_core::build::go::FILES;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{Compilation, Project, target};
@@ -84,13 +84,10 @@ impl Package {
 }
 
 /// Records where the calls of this generation went, under a name of its own.
-pub(super) fn record_generation(request: &BuildRequest, stages: &StageTimings) {
-    let at = SystemTime::now().duration_since(UNIX_EPOCH);
-    timings::generation(Generation::of(
-        &cache_key(request),
-        at.unwrap_or_default(),
-        stages,
-    ));
+/// `request` is the digest of what was generated.
+pub(super) fn record_generation(request: &str, elapsed: Duration, calls: Vec<OperationCalls>) {
+    let at = (SystemTime::now().duration_since(UNIX_EPOCH)).unwrap_or_default();
+    timings::generation(Generation::of(request, at, elapsed, calls));
 }
 
 /// Records the driver's phases and returns the time they take together:

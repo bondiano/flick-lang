@@ -15,7 +15,7 @@ pub(super) fn tagged(e: &Expr) -> Option<&Expr> {
 }
 
 /// A whole number that is known, of either size.
-pub(super) fn number(term: &Term) -> Option<i64> {
+pub(crate) fn number(term: &Term) -> Option<i64> {
     match term {
         Term::Lit(Lit::Int(number)) => Some((*number).into()),
         Term::Lit(Lit::BigInt(digits)) => digits.parse().ok(),
@@ -23,11 +23,12 @@ pub(super) fn number(term: &Term) -> Option<i64> {
     }
 }
 
-/// The known numbers among arguments, the lengths of known lists and the
-/// numbers of functions: a function given another one is not inside itself.
+/// The known numbers among arguments, the lengths of known lists, how much was
+/// taken off the others and the numbers of functions: a function given another one is not inside itself.
 pub(super) fn numbers(given: &[Term]) -> Vec<Option<i64>> {
     let known = |term: &Term| match term {
         Term::List(items) => i64::try_from(items.len()).ok(),
+        Term::Rest(_, n) => i64::try_from(*n).ok(),
         Term::Function(id) => i64::try_from(*id).ok(),
         term => number(term),
     };
@@ -37,7 +38,7 @@ pub(super) fn numbers(given: &[Term]) -> Vec<Option<i64>> {
 /// Whether a function that calls itself does so with another known value, so
 /// that it may come to an end. One that does not takes more than a reading has.
 pub(super) fn moves(before: &[Option<i64>], now: &[Option<i64>]) -> bool {
-    (before.iter().zip(now)).any(|two| matches!(two, (Some(before), Some(now)) if before != now))
+    (before.iter().zip(now)).any(|(before, now)| now.is_some() && before != now)
 }
 
 /// The record with `fields` in place of its own.

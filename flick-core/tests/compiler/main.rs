@@ -21,6 +21,10 @@ pub mod counted_bigint_conversion;
 pub mod counted_int_string_adapters;
 pub mod counted_scalar_adapters;
 #[cfg(feature = "native-project")]
+pub mod described;
+#[cfg(feature = "native-project")]
+pub mod exported;
+#[cfg(feature = "native-project")]
 pub mod handled;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;
@@ -39,6 +43,8 @@ pub mod records;
 #[cfg(all(feature = "ide", feature = "native-project"))]
 pub mod reviewed;
 #[cfg(feature = "native-project")]
+pub mod ruled;
+#[cfg(feature = "native-project")]
 pub mod saved_machines;
 #[cfg(feature = "native-project")]
 pub mod searches;
@@ -56,3 +62,5 @@ pub mod vm_graphics;
 pub mod vm_graphics_commands;
 #[cfg(feature = "native-project")]
 pub mod waits;
+#[cfg(feature = "native-project")]
+pub mod witnesses;

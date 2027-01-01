@@ -349,7 +349,8 @@ export function* ownedServer(options: ServeOptions, app: App): Run {
         node.close();
       };
     });
-    owner.closing.add(() => shutdownServer(state, node, options.graceMillis, servingClock, requests));
+    const shutdown = (): unknown => shutdownServer(state, node, options.graceMillis, servingClock, requests);
+    owner.onClose(shutdown);
     const address = node.address();
     return Object.freeze(
       typeof address === "object" && address !== null ? { host: address.address, port: address.port } : { host: String(address), port: 0 },

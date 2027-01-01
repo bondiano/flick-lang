@@ -19,6 +19,12 @@ and the tools for state machines.
   too, show where the machine does something else, and
   [follow a program](docs/src/content/docs/reference/machine.md#following-a-running-program)
   that tells its lines with `Machine.Live` while it runs. `.iface` is version 61.
+- The chart of the playground and of VS Code
+  [stops a program at a step](docs/src/content/docs/reference/machine.md#stopping-a-program-at-a-step)
+  of its machine: before the next one, at a refusal or at a picked rule. `flick repl
+  --attach` has every command of the debugger for a running program, `:break machine`
+  and the new `:pause` among them, and gives the control back after five minutes
+  without a command. A `machine` block works in the browser REPL.
 - `flick spec` [checks a machine](docs/src/content/docs/reference/machine-spec.md) by
   scenarios, invariants and `temporal` conditions, and reads the code of a client
   that [calls services](docs/src/content/docs/reference/machine-spec.md#a-client-that-calls-a-service),
@@ -27,3 +33,9 @@ and the tools for state machines.
   a value, whose choices a check tries in every order. `Machine.Channel`,
   `Machine.Clock` and `Machine.Journal` model a network, time and a store that
   takes a turn with its commands.
+- `flick spec export` writes a `spec` as
+  [a module of TLA+](docs/src/content/docs/reference/machine-spec.md#checking-a-spec-with-tlc),
+  with its states or, with `--symbolic`, with
+  [the rules of the program](docs/src/content/docs/reference/machine-spec.md#rules-in-place-of-states),
+  and `flick spec verify --backend tlc` has TLC check it. `flick inspect --emit system`
+  prints what a spec is checked on.

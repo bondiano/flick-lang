@@ -1,6 +1,7 @@
 //! Client transport and [`super::ReplEngine`] implementation for `flick repl --attach`.
 
 mod client;
+mod debugger;
 mod engine;
 mod engine_eval;
 mod redef;

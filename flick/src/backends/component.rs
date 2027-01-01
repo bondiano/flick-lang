@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use flick_backend::host::WasmBackend;
 use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
-    Limits, OptionValue, Policy, RuntimeDependency,
+    Limits, OptionValue, Policy, RuntimeDependency, cache_key,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
@@ -300,7 +300,11 @@ impl Package {
                     Ok((generated, stages)) => {
                         attributed = attributed.saturating_add(record_stage_timings(&stages));
                         let named = Instant::now();
-                        record_generation(&prepared.request, &stages);
+                        record_generation(
+                            &cache_key(&prepared.request),
+                            stages.total,
+                            stages.operations(),
+                        );
                         attributed = attributed.saturating_add(named.elapsed());
                         record_sizes(
                             u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),

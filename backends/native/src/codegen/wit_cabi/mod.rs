@@ -62,10 +62,13 @@ pub struct EmittedWitCabi {
     pub pack: WitComponentPack,
 }
 
+/// How the symbol of every bridge to a function of the host starts.
+pub(super) const BRIDGE_PREFIX: &str = "__flick_wit_bridge_";
+
 /// Deterministic internal LLVM symbol name for a WIT import bridge function.
 #[must_use]
 pub fn wit_bridge_symbol(wit_mod: &str, wit_name: &str) -> String {
-    let mut out = String::from("__flick_wit_bridge_");
+    let mut out = String::from(BRIDGE_PREFIX);
     for ch in wit_mod
         .bytes()
         .chain(iter::once(b'#'))

@@ -13,8 +13,8 @@ use crate::session::{
 };
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Checked, DeclaredInputs,
-    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile,
-    Severity, TargetSupport,
+    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OperationCalls, OptionValue, Packages,
+    ProjectFile, Severity, TargetSupport,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -206,6 +206,10 @@ pub struct WasmBackend {
     /// Where the last `check_target` or `generate` spent its time.
     last_call: Mutex<Option<CallTimings>>,
     idle: units::Idle,
+    /// The calls for units so far, by operation.
+    unit_calls: Mutex<Vec<OperationCalls>>,
+    /// Whether those calls have a listener.
+    listens: bool,
 }
 
 impl WasmBackend {
@@ -257,6 +261,8 @@ impl WasmBackend {
                 generation_fuel: budget.fuel,
                 cancellation,
                 last_call: Mutex::new(None),
+                unit_calls: Mutex::default(),
+                listens: false,
                 idle: units::Idle::default(),
             },
             digest_took,

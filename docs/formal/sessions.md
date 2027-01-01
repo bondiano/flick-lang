@@ -226,8 +226,8 @@ live `VmSession` into a self-framing `FLKM` binary container:
    - `interfaces`: closed `flick_core::iface::Interface` records and import
      fingerprints;
    - `memory-ir`: `flick_ir::memory::Program`;
-   - `prepared` (optional): Engine preparation metadata bound to the SHA-256
-     digest of `memory-ir`;
+   - `memory-ir-digest`: the SHA-256 of the bytes of `memory-ir`, which loading
+     compares;
    - `globals`: global initializers and snapshotted persistent values;
    - `heap-snapshot`: a DAG-sharing and cycle-preserving snapshot of heap
      values (closures, partial applications, ADTs, canonical/shaped records,
@@ -247,7 +247,9 @@ live `VmSession` into a self-framing `FLKM` binary container:
    cross-version binary migration). Header hashes are **compatibility checks
    only**, not a security boundary; untrusted inputs are gated by bounded CBOR
    decoding (`MAX_IMAGE_BYTES`, `verify_cbor_budget`), `verify_image`, and
-   `verify_bytecode` (`vm/flick-vm/src/sandbox/`).
+   `verify_bytecode` (`vm/flick-vm/src/sandbox/`). Loading checks the memory IR;
+   the bytecode is prepared and verified by each run, before its first
+   instruction.
 3. **Host resources are never serialized**: live sockets, OS files (`$vm_file`,
    `$vm_fs_file`), child processes (`$vm_process`), timers, foreign/native
    handles, and transient continuations, fibers, arenas, frame vars, or sequence

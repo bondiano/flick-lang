@@ -4,6 +4,7 @@ extension.js
 proof-view.js
 proof-search.js
 statechart-view.js
+attach-control.js
 repl-protocol.js
 repl-phrase.js
 repl-client.js
