@@ -170,8 +170,10 @@ impl Terms<'_, '_> {
         made.next().map(|(_, fields)| fields)
     }
 
-    /// Anything of this type, and the same for the same term. A condition of a
-    /// state has none: it is asked of two states, which may differ there.
+    /// Anything of this type, and the same for the same term. Code that is not
+    /// read has the same words for other arguments, so each place of it is anew.
+    /// A condition of a state has none: it is asked of two states, which may
+    /// differ there.
     fn anything(&mut self, term: &Term, shape: &Shape) -> Read<Goal> {
         if holds(term, &known(STATE)) {
             return Err(refused(format!(
@@ -179,7 +181,9 @@ impl Terms<'_, '_> {
             )));
         }
         let mut known = self.free.iter();
-        let at = known.position(|(of, as_)| of == term && as_ == shape);
+        let at = (term.unknown().is_none())
+            .then(|| known.position(|(of, as_)| of == term && as_ == shape))
+            .flatten();
         let at = at.unwrap_or_else(|| {
             self.free.push((term.clone(), shape.clone()));
             self.free.len() - 1

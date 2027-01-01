@@ -177,9 +177,11 @@ impl KnownSpec<'_> {
             ("Event", &machine.event),
             ("Completion", &machine.completion),
         ];
-        let inputs = inputs
-            .iter()
-            .filter(|(_, ty)| !matches!(&***ty, IrType::Named { name, .. } if name == "Never"));
+        // a type of the program may have the name as well
+        let never = |module: &str, name: &str| module == "Prelude" && name == "Never";
+        let inputs = inputs.iter().filter(
+            |(_, ty)| !matches!(&***ty, IrType::Named { module, name, .. } if never(module, name)),
+        );
         let inputs = inputs.map(|(name, ty)| ((*name).into(), vec![shapes.of(ty)]));
         let inputs = inputs.collect();
         let input = shapes.declare(input_key(&library), inputs);
@@ -253,29 +255,35 @@ impl Proof<'_, '_> {
                 false
             })
         });
-        let mut without: Option<String> = None;
+        // the conditions of a state that have no proof
+        let mut gone: Vec<Clause> = Vec::new();
         loop {
-            let found: Vec<(usize, Answer)> = (clauses.iter())
+            let given: Vec<&Clause> = clauses.iter().collect();
+            let found: Vec<(usize, Answer)> = (given.iter())
                 .filter_map(|clause| {
-                    let why = self.step(&clauses, &[clause]).err()?;
-                    Some((clause.at, self.why(&why, without.as_ref())))
+                    let why = self.step(&given, &[clause]).err()?;
+                    // the first of them that helps is the one it needs
+                    let helps = |one: &&Clause| {
+                        let given: Vec<&Clause> = given.iter().copied().chain([*one]).collect();
+                        self.step(&given, &[clause]).is_ok()
+                    };
+                    let needs = gone.iter().find(helps).map(|one| &properties[one.at].name);
+                    Some((clause.at, self.why(&why, needs)))
                 })
                 .collect();
-            if found.is_empty() {
-                break;
-            }
-            let helps = |at: &usize| matches!(properties[*at].rule, Rule::Always(_));
-            let gone = found.iter().map(|(at, _)| *at).find(helps);
-            clauses.retain(|clause| found.iter().all(|(at, _)| *at != clause.at));
+            let failed = |clause: &mut Clause| found.iter().any(|(at, _)| *at == clause.at);
+            let failed: Vec<Clause> = clauses.extract_if(.., failed).collect();
             for (at, answer) in found {
                 answers[at] = answer;
             }
             // a condition of a step is no help for another one
-            let Some(gone) = gone else { break };
-            without.get_or_insert_with(|| properties[gone].name.clone());
+            if !failed.iter().any(|clause| clause.of_state) {
+                break;
+            }
+            gone.extend(failed.into_iter().filter(|clause| clause.of_state));
         }
         let all: Vec<&Clause> = clauses.iter().collect();
-        let proofs = match (self.first(&all), self.step(&clauses, &all)) {
+        let proofs = match (self.first(&all), self.step(&all, &all)) {
             _ if clauses.is_empty() => None,
             (Ok(first), Ok(step)) => Some([first, step]),
             // each one by itself has a proof, and all at once take too long
@@ -301,7 +309,7 @@ impl Proof<'_, '_> {
     }
 
     /// That a step from any state as all of `given` say is as `clauses` say.
-    fn step(&self, given: &[Clause], clauses: &[&Clause]) -> Result<Proved, ContractFailure> {
+    fn step(&self, given: &[&Clause], clauses: &[&Clause]) -> Result<Proved, ContractFailure> {
         self.proved(self.step_asked(given, clauses), &self.body)
     }
 
@@ -315,7 +323,7 @@ impl Proof<'_, '_> {
         self.spec("first", Vec::new(), &self.terms.state, ensures.collect())
     }
 
-    fn step_asked(&self, given: &[Clause], clauses: &[&Clause]) -> ContractSpec {
+    fn step_asked(&self, given: &[&Clause], clauses: &[&Clause]) -> ContractSpec {
         let ensures = clauses.iter().map(|clause| {
             let of = |name: &str, fields: &[&str]| {
                 let fields = fields.iter().map(|name| Pat::Bind((*name).into()));

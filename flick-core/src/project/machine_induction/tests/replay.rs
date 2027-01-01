@@ -123,7 +123,7 @@ impl Found {
             let terms = &proof.terms;
             let of = [&terms.state, &terms.input, &terms.commands, &proof.decision];
             let first = (proof.first_asked(&all), &proof.first);
-            let step = (proof.step_asked(&clauses, &all), &proof.body);
+            let step = (proof.step_asked(&all, &all), &proof.body);
             Self {
                 types: of.map(Shape::ty),
                 free: first.0.params.clone(),

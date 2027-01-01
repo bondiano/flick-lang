@@ -158,7 +158,7 @@ spec Rules for Upload {
     let (accepted, rejected, wrapped) = on_deep_stack(|| {
         read([MIXED, spec], |machine, proof, clauses| {
             let (terms, data) = (&proof.terms, proof.data());
-            let asked = proof.step_asked(&clauses, &[]);
+            let asked = proof.step_asked(&clauses.iter().collect::<Vec<_>>(), &[]);
             let defs = AdmittedV2::default();
             let lang = lang_types();
             let step = Closed::new(&asked, &proof.body, &defs, &data, "", &lang).expect("a step");

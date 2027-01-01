@@ -164,7 +164,14 @@ impl Steps<'_, '_, '_> {
         if rest.is_empty() {
             return self.outcome(first, input);
         }
-        let test = (first.when.get(asked)).ok_or_else(|| refused("two outcomes of one case"))?;
+        let test = (first.when.get(asked)).ok_or_else(|| {
+            // what nobody could read has the reason
+            let why = cases.iter().find_map(|case| match &case.outcome {
+                Outcome::Unsupported(why) => Some(why.clone()),
+                _ => None,
+            });
+            why.unwrap_or_else(|| refused("two outcomes of one case"))
+        })?;
         let holds = |case: &&&Case| case.when.get(asked) == Some(test);
         let (yes, no) = cases.split_at(cases.iter().take_while(holds).count());
         if no.is_empty() {
