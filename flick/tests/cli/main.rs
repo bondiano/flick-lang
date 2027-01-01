@@ -55,6 +55,7 @@ pub mod forwarding_timing;
 pub mod help_command;
 pub mod incremental_programs;
 pub mod incremental_report;
+mod known_cases;
 pub mod lsp_command;
 mod machine_fusion;
 pub mod mcp_command;

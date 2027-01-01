@@ -3,6 +3,7 @@
 //! speculative target boundary-cost trials.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::ir::{Expr, ExprKind, Pat, Stage, Stmt};
 use flick_ir::{Dict, OptimizeMode, TypeRef};
@@ -118,15 +119,10 @@ pub(super) fn decide_call_site(
     let callee = match st.env.lookup.lookup(raw.module, raw.name) {
         Some(LookupEntry::Candidate(callee)) => callee,
         // the code of another module is read only where the call may take it
-        Some(LookupEntry::Cases(cases)) => {
-            let known =
-                raw.args.len() == cases.len() && gives_a_known_case(&cases, &raw.args, data);
-            let callee = known.then(|| st.env.lookup.with_cases(raw.module, raw.name, &cases));
-            match callee.flatten() {
-                Some(callee) => callee,
-                None => return false,
-            }
-        }
+        Some(LookupEntry::Cases(cases)) => match foreign_case(st, &raw, &cases, data) {
+            Some(callee) => callee,
+            None => return false,
+        },
         Some(LookupEntry::Declined(reason)) => {
             record_declined(st, e, &raw, reason);
             return false;
@@ -195,8 +191,8 @@ pub(super) fn decide_call_site(
     let try_cost =
         (st.env.cost_enabled || st.optimize.is_some()) && callee.flags.is_cost_eligible();
     let try_case = !try_always
-        && !try_cost
         && callee.flags.has_cases()
+        && st.may_try_a_case()
         && gives_a_known_case(&callee.takes_apart_params, &raw.args, data);
     if (!try_always && !try_cost && !try_case)
         || !matches!(st.mode, WalkMode::Full | WalkMode::TrialNested)
@@ -208,6 +204,20 @@ pub(super) fn decide_call_site(
     };
     *e = replacement;
     true
+}
+
+/// The function of another module that the call may take, if the call names the
+/// case of a parameter in `cases`.
+fn foreign_case(
+    st: &WalkState<'_, '_>,
+    raw: &RawCall<'_>,
+    cases: &[bool],
+    data: &[String],
+) -> Option<Rc<Callee>> {
+    let known = st.may_try_a_case()
+        && raw.args.len() == cases.len()
+        && gives_a_known_case(cases, &raw.args, data);
+    known.then(|| st.env.lookup.with_cases(raw.module, raw.name, cases))?
 }
 
 #[derive(Clone, Copy)]

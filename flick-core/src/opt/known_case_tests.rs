@@ -21,8 +21,13 @@ decide : Phase -> Int -> Input -> Answer\nlet decide phase bytes input =\n\
 send : Phase -> Int -> Answer\nlet send phase bytes = decide phase bytes (Asked Send)\n\n\
 step : Phase -> Int -> Event -> Answer\nlet step phase bytes event = decide phase bytes (Asked event)\n\n\
 any : Phase -> Int -> Input -> Answer\nlet any phase bytes input = decide phase bytes input\n\n\
-twice : Phase -> Int -> (Answer, Input)\nlet twice phase bytes =\n\
-\x20 let input = Told bytes\n  (decide phase bytes input, input)\n";
+twice : Phase -> Int -> (Int, Input)\nlet twice phase bytes =\n\
+\x20 let input = Told bytes\n\
+\x20 let n = match (phase, input) with\n\
+\x20   | (Writing, Told n) -> n + 1\n\
+\x20   | (_, Told n) -> n\n\
+\x20   | _ -> 0\n\
+\x20 (n, input)\n";
 
 #[test]
 fn a_known_case_leaves_the_tests_of_what_is_not_known() {
@@ -44,7 +49,7 @@ fn a_known_case_leaves_the_tests_of_what_is_not_known() {
 fn a_value_that_is_read_again_is_built_once() {
     let js = js(DECIDE);
     let twice = decl(&js, "twice");
-    assert_eq!(twice.matches("\"Told").count(), 1, "{twice}");
+    assert_eq!(twice.matches("_tag: \"Told").count(), 1, "{twice}");
 }
 
 /// Recursion ends the expansion: each call names a case again.

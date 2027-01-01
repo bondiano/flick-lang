@@ -7,13 +7,13 @@
 //! callee ASTs unless an expansion or trial is actually taken.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ir::{Expr, ExprKind, Item, Param, Pat, Stage};
 use flick_ir::{InlineHint, OptimizeMode};
 
-use super::helpers::dicts_cross_module_safe;
+use super::helpers::{collect_own_callees, dicts_cross_module_safe};
 use super::own::collect_own_candidates;
 use super::shape_signal::{ends_in_tuple, takes_apart};
 use super::{InlineBudget, OptimizeContext};
@@ -247,6 +247,11 @@ impl<'a> CallLookup<'a> {
         let ExprKind::Lambda { params, body } = generic.body.into_kind() else {
             return None;
         };
+        if self.comes_back(module, name, &body) {
+            let mut foreign = self.foreign.borrow_mut();
+            (foreign.entry(module.to_owned()).or_default()).insert(name.to_owned(), None);
+            return None;
+        }
         let callee = Rc::new(Callee {
             type_params: generic.type_params,
             dicts: generic.dicts,
@@ -266,6 +271,31 @@ impl<'a> CallLookup<'a> {
             .or_default()
             .insert(name.to_owned(), entry);
         Some(callee)
+    }
+
+    /// Whether `body` of `name` calls it again through functions that are
+    /// expanded too. Each of them would name a case for the next.
+    fn comes_back(&self, module: &str, name: &str, body: &Expr) -> bool {
+        let called = |body: &Expr| {
+            let mut all = Vec::new();
+            collect_own_callees(body, module, &mut all);
+            all.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let mut seen = HashSet::new();
+        let mut waiting = called(body);
+        while let Some(next) = waiting.pop() {
+            if next == name {
+                return true;
+            }
+            let expanded = |g: &Generic| g.inline.is_some() || g.cases.contains(&true);
+            if seen.insert(next.clone())
+                && (self.generics.head(module, &next).as_ref()).is_some_and(expanded)
+                && let Some(generic) = self.generics.body(module, &next)
+            {
+                waiting.extend(called(&generic.body));
+            }
+        }
+        false
     }
 
     pub(super) fn get(&self, module: &str, name: &str) -> Option<Rc<Callee>> {

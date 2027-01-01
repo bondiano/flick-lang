@@ -59,9 +59,9 @@ type Decision state command reason = Accepted state (List command) | Rejected (R
 type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
   deriving Show
 
-/// A machine: where it starts, how it decides an event and what it shows of a
-/// state. One that is `Started` also has the commands it asks for then. A
-/// `machine` block gives its own as `model`.
+/// A machine: where it starts, what it `asked` for then, how it decides an
+/// event and what it shows of a state. A `machine` block gives its own as
+/// `model`.
 type Model state event command reason view =
   | Model {
     initial : state
