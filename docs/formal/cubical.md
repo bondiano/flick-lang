@@ -33,9 +33,9 @@ repeats the overview of its repository at commit `3237c1496bb7`.
 | Two proofs of one equality | not expressible | not expressible | always equal (`Prop`) | may differ | may differ |
 | Universes | none: type variables are rigid | kinds, no tower | `Prop` impredicative, `Type u` predicative | `Type ℓ`, predicative, polymorphic levels | `Type ℓ`, predicative, prenex levels |
 | Π, Σ | no; functions and products | no | yes | yes | yes |
-| Data | a type that does not name itself | strictly positive kinds | strictly positive families | strictly positive families and higher constructors | strictly positive and higher, by its signatures |
+| Data | a type that does not name itself, and `List` | strictly positive kinds | strictly positive families | strictly positive families and higher constructors | strictly positive and higher, by its signatures |
 | Elimination | `match`, once for each variable | `match` | recursors; `match` is elaborated | `match`, checked by the same program | eliminators in the kernel |
-| Termination | every term ends, by typing | structural on one parameter | structural or well-founded, elaborated to recursors | its own checker, trusted | none needed: no recursion in the kernel |
+| Termination | every term ends: a function or a lemma uses itself only at the rest of a list that it split | structural on one parameter | structural or well-founded, elaborated to recursors | its own checker, trusted | none needed: no recursion in the kernel |
 | Opacity | definitions folded in lemmas | bodies hidden by an interface | `irreducible`, `opaque` | `opaque`, `abstract` | sealing |
 | Interval and composition | no | no | no | De Morgan interval, `transp`, `hcomp`, `Glue` | Cartesian interval, `coe`, `hcom`, V types, extension types |
 | Erasure | the whole proof | the whole index | `Prop` and types | `@0`, and only in the erased variant (§3) | not evaluated |
