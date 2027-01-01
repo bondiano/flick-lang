@@ -395,6 +395,86 @@ mod saved {
     }
 
     #[test]
+    fn a_graph_starts_from_the_answers_of_two_others() {
+        let one = Files::of(&[("lib", "1"), ("main", "+ lib")]);
+        let two = Files::of(&[("own", "2"), ("lib", "1"), ("main", "+ own lib")]);
+        let shelf = Shelf::default();
+        let of = |files: &Files| {
+            let mut graph = Graph::default();
+            kept::<Number>(&mut graph, &shelf, providers(), files, "main");
+            reopened(&graph)
+        };
+        let mut both = of(&two);
+        both.adopt(of(&one));
+        for (files, number) in [(&two, 3), (&one, 1), (&two, 3)] {
+            let found = kept::<Number>(&mut both, &shelf, providers(), files, "main");
+            assert_eq!((found, ran(&both)), (number, Vec::<String>::new()));
+            both = reopened(&both);
+        }
+    }
+
+    #[test]
+    fn an_answer_that_both_graphs_have_takes_one_place() {
+        let shelf = Shelf::default();
+        let ask = |graph: &mut Graph, text: &str| {
+            let files = Files::of(&[("a", text)]);
+            let found = kept::<Number>(graph, &shelf, providers(), &files, "a");
+            assert_eq!(found.to_string(), text);
+        };
+        let of = |texts: [&str; 3]| {
+            let mut graph = Graph::default();
+            for text in texts {
+                ask(&mut graph, text);
+            }
+            reopened(&graph)
+        };
+        let mut both = of(["3", "2", "1"]);
+        both.adopt(of(["4", "3", "2"]));
+        for text in ["4", "3", "2", "1"] {
+            ask(&mut both, text);
+            assert_eq!(ran(&both), [""; 0], "{text}");
+        }
+    }
+
+    /// Parts of two graphs joined again and again: an answer that no one asks
+    /// for is a step older each time, and one that is asked for is not.
+    #[test]
+    fn joined_graphs_keep_what_one_of_them_asks_for() {
+        let files = Files::of(&[("a", "1"), ("b", "2")]);
+        let mut first = Graph::default();
+        asked::<Number>(&mut first, &files, "b");
+        let mut joined = first.save();
+        for step in 0..=15 {
+            let mut graph = Graph::default();
+            asked::<Number>(&mut graph, &files, "a");
+            let mut all = Graph::restore(&graph.save()).expect("a saved graph");
+            all.adopt(Graph::restore(&joined).expect("a saved graph"));
+            joined = all.save();
+            let all = Graph::restore(&joined).expect("a saved graph");
+            assert_eq!(all.reads_of(Number::NAME, "b").is_some(), step < 15);
+            assert!(all.reads_of(Number::NAME, "a").is_some());
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_graph_is_what_its_queries_read() {
+        let files =
+            Files::of(&[("own", "2"), ("lib", "+ deep"), ("deep", "1")]).with("main", "+ own lib");
+        let mut graph = Graph::default();
+        asked::<Number>(&mut graph, &files, "main");
+        let part = graph.save_of(|query, key| query == Number::NAME && key == "lib");
+        let part = Graph::restore(&part).expect("a saved graph");
+        for (key, kept) in [
+            ("lib", true),
+            ("deep", true),
+            ("own", false),
+            ("main", false),
+        ] {
+            assert_eq!(part.reads_of(Number::NAME, key).is_some(), kept, "{key}");
+        }
+    }
+
+    #[test]
     fn a_query_no_one_asks_for_leaves_after_a_while() {
         let files = Files::of(&[("a", "1"), ("b", "2")]);
         let mut graph = Graph::default();

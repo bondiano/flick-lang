@@ -8,6 +8,8 @@ use std::sync::atomic::Ordering;
 
 use super::look::{self, Known, Look, Plain};
 use super::queries::{self, Body};
+#[cfg(feature = "native-project")]
+use super::shared_packages::{self, SharedPackages};
 use super::{CachedIr, Checking, Output, private_view, reasons, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
@@ -15,9 +17,7 @@ use crate::parallel::parallel;
 use crate::project::load::shared::Shared;
 #[cfg(feature = "ide")]
 use crate::project::load::{Analyzed, Mode};
-use crate::project::load::{Loaded, Loader, Root};
-#[cfg(feature = "native-project")]
-use crate::query::Graph;
+use crate::project::load::{Loaded, Loader};
 use crate::query::{Engine, Reads, Stopped};
 use crate::resolve::Interface;
 
@@ -52,13 +52,19 @@ impl Loader<'_> {
         let store = (self.cache.as_deref()).and_then(|cache| cache.store.as_ref());
         #[cfg(feature = "native-project")]
         let name = store.and_then(|store| checking.graph_name(store));
+        // no later run could take the answers about modules without a project
         #[cfg(feature = "native-project")]
-        if let Some(store) = store {
-            graph = graph.zip(name.as_ref()).map(|(graph, name)| {
-                (store.load)(name)
-                    .and_then(|bytes| Graph::restore(&bytes))
-                    .unwrap_or(graph)
-            });
+        if store.is_some() && name.is_none() {
+            graph = None;
+        }
+        #[cfg(feature = "native-project")]
+        let shared = store.map(|store| SharedPackages::new(&checking, store, &self.packages));
+        #[cfg(feature = "native-project")]
+        if let (Some(store), Some(name), Some(graph), Some(shared)) =
+            (store, &name, &mut graph, &shared)
+        {
+            *graph = shared_packages::load(store, name).unwrap_or_default();
+            shared.adopt(store, graph);
         }
         let engine = graph
             .as_mut()
@@ -87,10 +93,7 @@ impl Loader<'_> {
         // a check that lowers packages to save them needs no more of the others
         let compiles = self.lowered.is_some()
             && !(said.iter().chain(&entry)).any(|d| d.severity == Severity::Error);
-        let exported = interfaces.of_all(|module| {
-            let package = matches!(module.root, Root::Package(_));
-            compiles && (package || !self.lower_packages_only)
-        });
+        let exported = interfaces.of_all(|module| compiles && checking.lowers(module));
         #[cfg(feature = "ide")]
         let analyzed: Vec<Analyzed> = (found.iter().enumerate())
             .filter(|(i, _)| self.ide.is_some() && self.modules[*i].scope_of.is_none())
@@ -112,6 +115,9 @@ impl Loader<'_> {
                 && graph.answered()
             {
                 (store.save)(&name, &graph.save());
+                if let Some(shared) = &shared {
+                    shared.tell(store, &graph);
+                }
             }
             cache.reasons = if cache.explain {
                 reasons(&graph, &self.modules, cache.stores())
@@ -308,7 +314,7 @@ impl Interfaces<'_, '_> {
             }
             None => Plain(self.checking).exported(name),
         };
-        Some(self.checking.placed_export(read(name)?, &read))
+        Some(self.checking.placed_export(name, read(name)?, &read))
     }
 
     /// What each module that is `wanted` exports. The checks left the answers
