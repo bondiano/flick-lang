@@ -296,9 +296,12 @@ fn damaged_step_cache_entry_lazily_recovers_and_heals() {
     )
     .unwrap_or_else(|_| panic!("seed"));
 
-    // Corrupt every stored cache entry on disk.
+    // Corrupt the record of every step on disk.
     let mut corrupted = 0;
-    for shard in fs::read_dir(&c.cache).expect("shards").flatten() {
+    for shard in fs::read_dir(c.cache.join("steps"))
+        .expect("shards")
+        .flatten()
+    {
         if shard.path().is_dir() {
             for entry in fs::read_dir(shard.path()).expect("entries").flatten() {
                 fs::write(entry.path(), b"corrupted-garbage-bytes").expect("corrupt");

@@ -10,6 +10,10 @@ impl Loader<'_> {
     #[cfg(feature = "native-project")]
     fn restore_template(&mut self, name: &str) -> bool {
         let (package, module) = &self.precompiled.saved[name];
+        // the source of a template is in its interface
+        if module.source_text.is_some() {
+            return false;
+        }
         let Some(template) = &module.interface.template else {
             return false;
         };
@@ -65,12 +69,8 @@ impl Loader<'_> {
     #[cfg(feature = "native-project")]
     pub(super) fn scope_source(&mut self, name: &str) -> Option<Loaded> {
         let (package, saved) = self.precompiled.saved.get(name)?;
-        let source = saved
-            .interface
-            .template
-            .as_ref()
-            .map(|t| &t.source)
-            .or(saved.source_text.as_ref())?
+        let source = (saved.source_text.as_ref())
+            .or_else(|| (saved.interface.template.as_ref()).map(|template| &template.source))?
             .clone();
         let path = self.precompiled.packages[package].1.join(&saved.path);
         if self.host.read(&path).is_ok_and(|bytes| {

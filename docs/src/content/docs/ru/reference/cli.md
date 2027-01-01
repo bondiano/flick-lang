@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: "9d8297af9217a81b"
+source_hash: "a9622e1b6e30afc7"
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -601,11 +601,14 @@ Queries: 5 ran, 2 of them gave the answer of before; 531 confirmed, 0 returned t
   с именами значений `added`, `changed` и `removed` и признаком `types`, если
   изменился тип, класс или экземпляр.
 
-`counters` говорит, что проверки прочитали из хранилища в кэше пользователя
-и записали туда: `store: objects read`, `store: bytes read`, `store: objects
-written`, `store: bytes written`. Считаются байты значений, без обрамления
-файла. Объект, который уже есть, заново не записывается. У кэша шагов
-инструментов и у удалённого хранилища свои счётчики и сообщения.
+`counters` говорит, что команда прочитала из хранилища в кэше пользователя и
+что отдала ему, в объектах и в байтах: `store: objects read`, `store: objects
+written` и `store: objects shared` для результатов, которые в хранилище уже
+были. `store: records missing` считает входы без сохранённого результата, а
+`store: objects missing` и `store: objects damaged` считают результаты, которые
+запись называет, а целыми в хранилище их уже нет. Единицы приведены в [списке
+всех счётчиков](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/user-cache.md#counters).
+У шагов инструментов и у удалённого хранилища есть и свои счётчики и сообщения.
 
 `status` равен `completed`, `failed` (команда нашла ошибку; в отчёте то, что
 она успела сделать) или `canceled` (её завершил сигнал). Ноль означает, что
