@@ -91,7 +91,7 @@ fn write_module(
     let given = inputs(model, &spec.domains);
     let first;
     let (steps, shown) = if let Some(found) = found {
-        let steps = table::steps(&found.reached).map_err(no_module)?;
+        let steps = table::steps(reader, &found.reached).map_err(no_module)?;
         (steps, &found.reached.states[..])
     } else {
         let view = model.shown(reader);

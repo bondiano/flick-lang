@@ -5,14 +5,14 @@
 use std::collections::BTreeMap;
 
 use flick_spec::{Channel, Decision, Reader, Term};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::Map;
 use super::value::written;
+use super::{Exported, FORMAT, Map, VERSION};
 use crate::explored::Explored;
 use crate::inputs::inputs;
 use crate::scenario::{Answer, Occurrence};
-use crate::search::{Finding, asked, waits};
+use crate::search::{Finding, Reached, asked, waits};
 use crate::spec::{Property, Rule, Spec, is_like};
 use crate::steps::{Step, Walk, walk_while};
 
@@ -22,6 +22,8 @@ const LARGEST: usize = 64 << 20;
 /// What `-dumpTrace json` of TLC 1.8.0 has of a run.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Witness {
+    /// The digest of the system that the module was made from.
+    system: String,
     /// The inputs of the steps, as the map counts them, from 0 on.
     inputs: Vec<usize>,
     /// The variables of the module in each state: one more than steps.
@@ -34,6 +36,9 @@ pub struct Witness {
 impl Witness {
     /// Reads the file. `map` is that of the module that TLC checked.
     pub fn read(text: &str, map: &Map) -> Result<Witness, String> {
+        if map.format != FORMAT || map.version != VERSION {
+            return Err(format!("its map is no `{FORMAT}` {VERSION}"));
+        }
         if text.len() > LARGEST {
             return Err(format!("it has more than {LARGEST} bytes"));
         }
@@ -93,6 +98,7 @@ impl Witness {
             to - 1
         });
         Ok(Witness {
+            system: map.system.clone(),
             inputs,
             seen,
             again,
@@ -101,16 +107,26 @@ impl Witness {
 
     /// What the run shows of `property`, when the machine makes the same one
     /// and the property does not hold of it. An error says where they part.
+    /// `exported` is the module of the program as it is now; the run was read
+    /// with the map of the one that TLC checked. `reached` is what a module of
+    /// states has of them.
     pub fn finding(
         &self,
         model: Explored<'_>,
         reader: &mut Reader<'_>,
         spec: &Spec,
         property: &Property,
-        map: &Map,
+        (exported, reached): (&Exported, Option<&Reached>),
     ) -> Result<Finding, String> {
-        let given = self.inputs.iter().map(|&input| tried(&map.inputs[input]));
+        if self.system != exported.map.system {
+            return Err("it is of another system than the spec is checked on now".into());
+        }
+        let inputs = &exported.map.inputs;
+        let given = self.inputs.iter().map(|&input| tried(&inputs[input]));
         let Walk { steps, states } = self.walked(model, reader, &given.collect::<Vec<_>>())?;
+        if let Some(reached) = reached {
+            self.numbered(reached)?;
+        }
         let way: Vec<Occurrence> = steps.iter().map(Step::given).collect();
         let last = states.last().expect("the first state");
         let shown = model.show(reader, last).map_err(|why| why.what)?;
@@ -137,24 +153,28 @@ impl Witness {
         reader: &mut Reader<'_>,
         way: &[Occurrence],
     ) -> Result<Walk, String> {
-        let differs = |n: usize, state: &Term, shown: &Term| {
-            [("state", state), ("shown", shown)]
-                .into_iter()
-                .find_map(|(name, known)| {
-                    let known = written(known)?;
-                    let why = difference(name, &self.seen[n][name], &known)?;
-                    Some(format!("in state {}, {why}", n + 1))
-                })
+        let differs = |reader: &Reader<'_>, n: usize, state: &Term, shown: &Term| {
+            let differs = |name: &str, known: &Term| {
+                difference(name, &self.seen[n][name], &written(reader, known)?)
+            };
+            let why = differs("shown", shown)
+                .map(|(at, seen, known)| format!("`{at}` is {seen}, and the machine has {known}"));
+            // what the program does not show is no part of a message
+            let why = why.or_else(|| {
+                let (at, ..) = differs("state", state)?;
+                Some(format!("`{at}` is not what the machine has"))
+            })?;
+            Some(format!("in state {}, {why}", n + 1))
         };
         let first = model.initial();
         let shown = model.show(reader, first).map_err(|why| why.what)?;
-        if let Some(why) = differs(0, first, &shown) {
+        if let Some(why) = differs(reader, 0, first, &shown) {
             return Err(why);
         }
         let (mut made, mut other) = (0, None);
-        let walked = walk_while(model, reader, way, |step, state| {
+        let walked = walk_while(model, reader, way, |reader, step, state| {
             made = step.occurrence;
-            other = differs(made, state, &step.after.shown);
+            other = differs(reader, made, state, &step.after.shown);
             other.is_none()
         });
         match (walked, other) {
@@ -166,6 +186,33 @@ impl Witness {
                 made + 1
             )),
         }
+    }
+
+    /// That the variables which only count are those of the same way in the
+    /// graph that the module has.
+    fn numbered(&self, reached: &Reached) -> Result<(), String> {
+        let (mut at, mut turn, mut last) = (0, 0, json!([]));
+        for (n, seen) in self.seen.iter().enumerate() {
+            let counted = [("at", json!(at + 1)), ("turn", json!(turn)), ("last", last)];
+            for (name, known) in counted {
+                if seen.get(name).is_some_and(|seen| *seen != known) {
+                    return Err(format!("in state {}, `{name}` is not {known}", n + 1));
+                }
+            }
+            let Some(&input) = self.inputs.get(n) else {
+                break;
+            };
+            let steps = reached.steps.iter().filter(|step| step.from == at);
+            let step = steps.zip(1..).find(|(step, _)| step.input == input);
+            let (step, taken) =
+                step.ok_or_else(|| format!("the module has no such step from state {}", n + 1))?;
+            last = json!([at + 1, taken]);
+            if step.to == at && !step.commands.is_empty() {
+                turn = 1 - turn;
+            }
+            at = step.to;
+        }
+        Ok(())
     }
 }
 
@@ -206,8 +253,8 @@ fn tried((channel, input): &(Channel, Term)) -> Occurrence {
     }
 }
 
-/// The first part of a value that is not as the machine has it.
-fn difference(at: &str, seen: &Value, known: &Value) -> Option<String> {
+/// The first part of a value that is not as the machine has it, with both.
+fn difference(at: &str, seen: &Value, known: &Value) -> Option<(String, Value, Value)> {
     let parts: Vec<(String, &Value, &Value)> = match (seen, known) {
         (Value::Array(seen), Value::Array(known)) if seen.len() == known.len() => {
             let parts = seen.iter().zip(known).zip(1..);
@@ -224,7 +271,7 @@ fn difference(at: &str, seen: &Value, known: &Value) -> Option<String> {
                 .collect()
         }
         _ if seen == known => return None,
-        _ => return Some(format!("`{at}` is {seen}, and the machine has {known}")),
+        _ => return Some((at.to_owned(), seen.clone(), known.clone())),
     };
     (parts.iter()).find_map(|(at, seen, known)| difference(at, seen, known))
 }

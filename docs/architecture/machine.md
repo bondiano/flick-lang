@@ -252,9 +252,9 @@ only in it would be one to a search.
 - `flick-core/tests/compiler/witnesses.rs`: runs that TLC 1.8.0 wrote, each made
   again by its machine, and each way such a file can be wrong.
 - `flick/tests/cli/spec_tlc.rs`: `--backend tlc` with a script in the place of
-  Java that is late, cut off or wrong; every night the five configurations of
-  #2429 with the real TLC, and the graph of a module written by hand against the
-  exported ones, step by step.
+  Java that is late, cut off or wrong; every night `just e2e-tlc`: the five
+  configurations of #2429 with the real TLC, and the graph of a module written by
+  hand against the exported ones, step by step.
 - `flick-core/tests/compiler/ruled.rs`: each rule of a module against the program
   in every state that Flick found, for the client, its channels, a chart and small
   generated machines. Every night the real TLC makes the same graph and answers of

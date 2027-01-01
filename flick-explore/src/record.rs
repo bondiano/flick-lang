@@ -305,7 +305,7 @@ impl Evidence {
         let steps = self.steps().unwrap_or_default();
         let way: Vec<_> = steps.iter().map(Step::given).collect();
         let mut taken = 0;
-        walk_while(model, reader, &way, |step, state| {
+        walk_while(model, reader, &way, |_, step, state| {
             taken += held(state, &step.commands);
             taken < HELD
         });
@@ -329,7 +329,8 @@ impl Evidence {
         let known = self.steps()?;
         let way: Vec<_> = known.iter().map(Step::given).collect();
         // the first other step ends it, so the work grows with the file only
-        let same = |step: &Step, _: &Term| known.get(step.occurrence - 1) == Some(step);
+        let same =
+            |_: &Reader<'_>, step: &Step, _: &Term| known.get(step.occurrence - 1) == Some(step);
         let Some(walked) = walk_while(model, reader, &way, same) else {
             return Some(false);
         };

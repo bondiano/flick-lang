@@ -1175,6 +1175,9 @@ the states were made: it gets them ready.
 - An action has the name of the event or of the choice of a model, as
   `Do_Publish` or `Do_Wire_Deliver`, and TLC prints it at each step. Its
   parameter is the number of the input in the map.
+- A constructor is a list that begins with its name: `<<"Failed", 3>>`. The name
+  of an error has its module, as in `<<"Shop.Client.Busy", 1>>`, since one type
+  can have errors of several modules.
 - `state` has everything that later steps depend on, `shown` what a condition
   sees, and `at` the number of the state. Two inputs that lead to the same state
   are two steps. A step that leaves the state as it is and gives commands is a
@@ -1240,6 +1243,9 @@ are not enough for TLC. The rules are 6.5 KB, and TLC checks them in 3 seconds.
   than 8 items, or of 4 or 3 where the code takes a list apart in many ways. The
   command prints each place. When TLC comes to one, it ends with an error and not
   with "no error".
+- The models of `Machine.Journal` and `Machine.Clock` are too much code for one
+  formula, so take the states for a spec with them. When the rules cannot show even
+  the first state, there is no module and the exit code is 1.
 - With `max_depth` run TLC with `-workers 1`. Several workers may give a state a
   larger depth than it has and leave out runs.
 - TLC does not say that a condition is `vacuous`, as nothing was searched. Ask
@@ -1264,7 +1270,7 @@ flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
   from its inputs, and each state has to be the one that TLC has. The commands are
   those of the machine, as TLC does not write them down. Then Flick asks the
   condition itself. If anything differs, the answer is an `error` that names the
-  first difference.
+  first difference, with both values where the program shows them.
 - A run may repeat a state for ever: TLC gives the state where nothing happens
   any more, or the step that leads back. Flick checks that `fairness` permits it.
 - No answer in time is `unknown` (`inconclusive` in JSON), and so is a condition

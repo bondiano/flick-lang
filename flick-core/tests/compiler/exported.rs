@@ -51,8 +51,14 @@ spec Rules for Upload {
 ";
 
 fn exported(machine: &str, rules: &str) -> Result<Exported, String> {
+    exported_with(&[], machine, rules)
+}
+
+/// The same of a program with more modules.
+fn exported_with(more: &[(&str, &str)], machine: &str, rules: &str) -> Result<Exported, String> {
     let mut sources = SourceMap::default();
-    let compilation = compiled(&[("Upload", machine), ("Rules", rules)], &mut sources);
+    let modules = [more, &[("Upload", machine), ("Rules", rules)]].concat();
+    let compilation = compiled(&modules, &mut sources);
     let code = Descriptions::new(&compilation.modules);
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
@@ -189,6 +195,57 @@ fn what_tlc_cannot_compute_is_a_list_of_states() {
         ("small", false),
     ];
     assert_eq!(listed[..4], all);
+}
+
+/// A product of two numbers with a size is computed without one, as the
+/// condition is.
+#[test]
+fn a_product_beyond_32_bits_is_found_in_every_state() {
+    let machine = COUNT.replace("Phase Int String", "Phase UInt32 String");
+    let machine = changed(&machine, "(Make p (-n) \"a\")", "(Make p 65536 \"a\")");
+    let machine = changed(&machine, "2000000000", "65536");
+    let rules = "  invariant \"square\" on state = state.n * state.n >= 0
+  explore bounded { event_domain Put.text = [\"a\"] }";
+    let of = exported(&machine, &count(rules)).expect("a module");
+    assert_eq!(of.map.properties[0].listed.as_deref(), Some(BEYOND));
+}
+
+/// Two errors of the same name are two values.
+#[test]
+fn errors_of_two_modules_stay_apart() {
+    let machine = changed(
+        COUNT,
+        "import Machine",
+        "import App.Other as Other\nimport Machine",
+    );
+    let machine = changed(
+        &machine,
+        "type Phase = Only",
+        "type Phase = Only\ntype error Busy = Busy Int",
+    );
+    let machine = machine
+        .replace(
+            "Phase Int String",
+            "Phase (Errors {Busy, Other.Busy}) String",
+        )
+        .replace("(Make p (-n) \"a\")", "(Make p (Busy 1) \"a\")")
+        .replace("2000000000", "(Other.Busy 1)")
+        .replace("Make Only 1", "Make Only (Busy 1)")
+        .replace("{ phase; n; s }", "{ phase; n = number n; s }");
+    let number = "number : Errors {Busy, Other.Busy} -> Int
+let number = fun
+  | Busy n -> n
+  | Other.Busy n -> 10 + n
+
+step : State";
+    let machine = changed(&machine, "step : State", number);
+    let rules = "  invariant \"small\" on state = state.n < 6
+  explore bounded { event_domain Put.text = [\"a\"] }";
+    let other = "module App.Other exposing (..)\n\ntype error Busy = Busy Int\n";
+    let of = exported_with(&[("Other", other)], &machine, &count(rules)).expect("a module");
+    for name in ["<<\"App.Upload.Busy\", 1>>", "<<\"App.Other.Busy\", 1>>"] {
+        assert!(of.module.contains(name), "{}", of.module);
+    }
 }
 
 /// "No error" is not said of a condition that says nothing, and what no state

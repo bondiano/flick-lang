@@ -108,14 +108,17 @@ impl Writer<'_, '_, '_> {
     fn like(&mut self, ways: &[Where], listed: &mut Option<String>) -> Result<String, String> {
         let states = self.shown;
         let formula = ways.iter().map(|way| match way {
-            Where::Phase(phase) => Ok(format!("(shown.phase = {})", expression(phase, "")?)),
+            Where::Phase(phase) => Ok(format!(
+                "(shown.phase = {})",
+                expression(self.reader, phase, "")?
+            )),
             Where::Such(holds) => {
                 let holds = self.formula(holds, vec![Term::Given(Given::State)]);
                 let parts = measured(&holds);
                 if !states.iter().all(|state| is_computed(&parts, state)) {
                     return Err(BEYOND.to_owned());
                 }
-                expression(&holds, "shown")
+                expression(self.reader, &holds, "shown")
             }
         });
         let why = match formula.collect::<Result<Vec<_>, _>>() {
@@ -151,7 +154,7 @@ impl Writer<'_, '_, '_> {
         let inputs = &self.given.all;
         let event =
             |(channel, input): &(Channel, Term)| given(&property.module, *channel, input.clone());
-        let events = inputs.iter().map(|input| expression(&event(input), ""));
+        let events = (inputs.iter()).map(|input| expression(self.reader, &event(input), ""));
         let reached = self.found.map(|found| &found.reached);
         let given = |reached: &Reached, step: &Move| {
             [
@@ -175,7 +178,7 @@ impl Writer<'_, '_, '_> {
                 }),
             };
         let written = if computed {
-            expression(&formula, "step")
+            expression(self.reader, &formula, "step")
         } else {
             Err(BEYOND.to_owned())
         };
@@ -230,8 +233,13 @@ impl Writer<'_, '_, '_> {
         let Some(reached) = self.found.map(|found| &found.reached) else {
             let state = Term::Given(Given::State);
             let done = opened(self.reader, |reader| done(reader, &state));
-            let (given, formula, whys) =
-                rules::goes_on(&done, model.initial(), self.depth, self.given.all.len());
+            let (given, formula, whys) = rules::goes_on(
+                self.reader,
+                &done,
+                model.initial(),
+                self.depth,
+                self.given.all.len(),
+            );
             self.body.push_str(&given);
             if !whys.is_empty() {
                 self.stops.push(Stops { input: None, whys });

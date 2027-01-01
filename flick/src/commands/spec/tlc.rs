@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+use flick_backend::ArtifactKind;
 use flick_core::project::KnownSpec;
 use flick_explore::tla::{Exported, Exposed, Witness};
 use flick_explore::{Checker, Explored, Finding, Rule, Search};
@@ -20,16 +21,17 @@ use flick_spec::{Place, Reader};
 use sha2::{Digest, Sha256};
 
 use super::Report;
-use super::export::{failed, write};
+use super::export::{failed, files, publish};
 use crate::args::{Backend, CheckerArguments};
+use crate::artifact::Artifact;
 use crate::child;
 
 /// One worker takes the shortest way. With the same hash function it finds the
 /// same run each time.
 const OPTIONS: [&str; 5] = ["-workers", "1", "-fp", "0", "-noGenerateSpecTE"];
 
-/// TLC writes a run by a call for each of its states.
-const STACK: &str = "-Xss64m";
+/// What Java gets. TLC writes a run by a call for each of its states.
+const JAVA: [&str; 2] = ["-XX:+UseParallelGC", "-Xss64m"];
 
 /// The largest log or run of TLC that is read.
 const LARGEST: u64 = 64 << 20;
@@ -150,25 +152,37 @@ impl Tlc {
             Some(home) => absolute(&Path::new(&home).join("bin/java"))?,
             None => "java".into(),
         };
-        let said = Command::new(&java).arg("-version").output();
-        let said = said.map_err(|why| format!("TLC needs Java: {}", failed(&java, &why)))?;
-        let runtime = String::from_utf8_lossy(&said.stderr);
-        // Java says first which options it takes from the environment
-        let runtime = (runtime.lines()).find(|line| line.contains(" version \""));
         let dir = private()?;
         let running = Arc::default();
         end_on_signals(Arc::clone(&running), dir.clone());
-        Ok(Some(Tlc {
+        let mut tlc = Tlc {
             java,
             jar,
             digest: format!("{:x}", Sha256::digest(bytes)),
-            runtime: runtime.unwrap_or_default().to_owned(),
+            runtime: String::new(),
             version: OnceCell::new(),
             limit: Duration::from_secs(options.timeout.unwrap_or(300)),
             dir,
             out: options.out.clone(),
             running,
-        }))
+        };
+        let runtime = tlc.version_of_java();
+        tlc.runtime = runtime.map_err(|why| format!("TLC needs Java: {why}"))?;
+        Ok(Some(tlc))
+    }
+
+    fn version_of_java(&self) -> Result<String, String> {
+        let log = self.dir.join("java.log");
+        let mut command = Command::new(&self.java);
+        command.arg("-version");
+        let ended = self.run(command, &log)?;
+        let said = text(&log)?;
+        // Java says first which options it takes from the environment
+        let version = said.lines().find(|line| line.contains(" version \""));
+        version.filter(|_| ended == Some(0)).map_or_else(
+            || Err(format!("{} does not say its version", self.java.display())),
+            |version| Ok(version.to_owned()),
+        )
     }
 
     pub fn checker(&self) -> Checker {
@@ -177,18 +191,18 @@ impl Tlc {
             version: self.version.get().cloned().unwrap_or_default(),
             digest: self.digest.clone(),
             runtime: self.runtime.clone(),
-            options: OPTIONS.map(str::to_owned).into(),
+            options: JAVA
+                .iter()
+                .chain(&OPTIONS)
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 
-    /// Runs TLC in `dir`. None when the time is over.
-    fn run(&self, dir: &Path, arguments: &[&str], log: &Path) -> Result<Option<i32>, String> {
+    /// Runs a command of Java. None when the time is over.
+    fn run(&self, mut command: Command, log: &Path) -> Result<Option<i32>, String> {
         let said = File::create(log).map_err(|why| failed(log, &why))?;
         let errors = said.try_clone().map_err(|why| failed(log, &why))?;
-        let mut command = Command::new(&self.java);
-        command.args(["-XX:+UseParallelGC", STACK, "-cp"]);
-        command.arg(&self.jar).arg("tlc2.TLC").args(OPTIONS);
-        command.args(arguments).current_dir(dir);
         command.stdin(Stdio::null()).stdout(said).stderr(errors);
         #[cfg(unix)]
         {
@@ -206,11 +220,9 @@ impl Tlc {
             let mut running = running();
             let child = running.as_mut().expect("the child started above");
             let ended = child.try_wait().map_err(|why| failed(&self.java, &why))?;
-            let late = ended.is_none() && start.elapsed() > self.limit;
-            if late {
+            if ended.is_some() || start.elapsed() > self.limit {
+                // also what a script around Java left behind
                 stop(child);
-            }
-            if late || ended.is_some() {
                 *running = None;
                 return Ok(ended.map(|status| status.code().unwrap_or(-1)));
             }
@@ -236,19 +248,25 @@ impl Tlc {
             &name("cfg"),
             module,
         ];
-        let status = self.run(dir, &arguments, &log)?;
+        let mut command = Command::new(&self.java);
+        command.args(JAVA).arg("-cp").arg(&self.jar);
+        command.arg("tlc2.TLC").args(OPTIONS).args(arguments);
+        command.current_dir(dir);
+        let status = self.run(command, &log)?;
         let _ = fs::remove_dir_all(path("states"));
         let said = match text(&log) {
             Ok(said) => said,
             Err(why) => return Ok(Answer::Failed(why)),
         };
-        if let Some(version) = said
-            .lines()
-            .find_map(|line| line.strip_prefix("TLC2 Version "))
-        {
+        let mut lines = said.lines();
+        let version = lines.find_map(|line| line.strip_prefix("TLC2 Version "));
+        if let Some(version) = version {
             self.version.get_or_init(|| version.to_owned());
         }
         Ok(match status {
+            Some(0 | 12 | 13) if version.is_none() => {
+                Answer::Failed("it did not say its version".into())
+            }
             None => {
                 let limit = self.limit.as_secs();
                 Answer::Stopped(format!("TLC did not end in {limit} s"))
@@ -268,15 +286,21 @@ impl Tlc {
         })
     }
 
-    /// Copies the files of a spec to where the user wants them.
-    fn keep(&self, dir: &Path) -> Result<(), String> {
+    /// Publishes the files of a spec where the user wants them.
+    fn keep(&self, dir: &Path, module: &str) -> Result<(), String> {
         let Some(out) = &self.out else { return Ok(()) };
+        let mut files = Vec::new();
         for entry in fs::read_dir(dir).map_err(|why| failed(dir, &why))? {
-            let entry = entry.map_err(|why| failed(dir, &why))?;
-            let to = out.join(entry.file_name());
-            fs::copy(entry.path(), &to).map_err(|why| failed(&to, &why))?;
+            let path = entry.map_err(|why| failed(dir, &why))?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let contents = fs::read(&path).map_err(|why| failed(&path, &why))?;
+            files.push(Artifact {
+                path: name.expect("a name that flick gave").to_owned(),
+                contents,
+                kind: ArtifactKind::Source,
+            });
         }
-        Ok(())
+        publish(out, module, &files)
     }
 }
 
@@ -295,7 +319,10 @@ impl Report<'_> {
         })?;
         let dir = tlc.dir.join(&exported.map.module);
         fs::create_dir(&dir).map_err(|why| failed(&dir, &why))?;
-        write(&dir, &system, &exported)?;
+        for file in files(&system, &exported) {
+            let path = dir.join(&file.path);
+            fs::write(&path, &file.contents).map_err(|why| failed(&path, &why))?;
+        }
         let (map, spec) = (&exported.map, &known.spec);
         let model = Explored::of(known.machine, spec);
         let mut findings = Vec::new();
@@ -323,7 +350,15 @@ impl Report<'_> {
                     own => own.clone(),
                 },
                 Answer::Broken(run) => Witness::read(&run, map)
-                    .and_then(|run| run.finding(model, reader, spec, property, map))
+                    .and_then(|run| {
+                        run.finding(
+                            model,
+                            reader,
+                            spec,
+                            property,
+                            (&exported, Some(&found.reached)),
+                        )
+                    })
                     .unwrap_or_else(|why| {
                         Finding::Error(format!("the machine does not make the run of TLC: {why}"))
                     }),
@@ -331,7 +366,7 @@ impl Report<'_> {
                 Answer::Failed(why) => Finding::Error(format!("TLC: {why}")),
             });
         }
-        tlc.keep(&dir)?;
+        tlc.keep(&dir, &map.module)?;
         fs::remove_dir_all(&dir).map_err(|why| failed(&dir, &why))?;
         Ok(Search { findings, ..found })
     }

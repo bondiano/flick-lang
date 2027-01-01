@@ -133,7 +133,7 @@ fn graph_of(dir: &Path, of: &Exported) -> Graph {
 
 fn called(input: &Term) -> String {
     match input {
-        Term::Con(con, _) => con.name.to_string(),
+        Term::Con(con, _) => con.name.clone(),
         other => other.to_string(),
     }
 }
@@ -197,7 +197,7 @@ pub fn answers(dir: &Path, case: &Case, of: &Exported) -> Answers {
             let asked = asked.expect("a property of the spec");
             let found = run.map_or(Ok("it holds"), |run| {
                 let run = Witness::read(&run, &of.map)?;
-                let found = run.finding(model, reader, spec, asked, &of.map)?;
+                let found = run.finding(model, reader, spec, asked, (of, None))?;
                 Ok(kind(&found))
             });
             (name.clone(), found)
@@ -306,7 +306,7 @@ fn tlc_finds_in_the_rules_what_it_finds_in_the_states() {
 /// gives another answer.
 #[test]
 #[ignore = "needs Java and TLC"]
-fn a_wrong_rule_does_not_stay_unseen() {
+fn tlc_sees_a_wrong_rule() {
     let other = |case: &Case, wrong: &Case| {
         let dir = place(&wrong.name);
         let [table, _] = both(case);

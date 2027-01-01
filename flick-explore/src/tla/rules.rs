@@ -31,8 +31,8 @@ pub fn steps(
     let mut given =
         format!("{WHOLE}\n\\* What the program makes of each input in the state `s`.\n");
     let mut stops = Vec::new();
-    let mut add = |name: &str, term: &Term, input: Option<usize>| {
-        let (text, whys) = computed(term, "s", model.initial());
+    let mut add = |reader: &Reader<'_>, name: &str, term: &Term, input: Option<usize>| {
+        let (text, whys) = computed(reader, term, "s", model.initial());
         writeln!(given, "{name}(s) ==\n  {text}\n").expect("a string");
         if !whys.is_empty() {
             stops.push(Stops { input, whys });
@@ -44,11 +44,11 @@ pub fn steps(
     for (i, (channel, input)) in (1..).zip(inputs) {
         let from = ways.entry(names(input)).or_default();
         let rule = model.rule_for(reader, from, *channel, input);
-        add(&format!("Decide_{i}"), &rule, Some(i));
+        add(reader, &format!("Decide_{i}"), &rule, Some(i));
         cases.push(format!("i = {i} -> Decide_{i}(s)"));
     }
-    add("Shows", view, None);
-    add("First", model.initial(), None);
+    add(reader, "Shows", view, None);
+    add(reader, "First", model.initial(), None);
     if cases.is_empty() {
         cases.push("FALSE -> <<>>".to_owned());
     }
@@ -81,12 +81,13 @@ pub fn steps(
 /// That a step leads on from each state where something has to happen, with
 /// what that asks of a state.
 pub fn goes_on(
+    reader: &Reader<'_>,
     done: &Term,
     first: &Term,
     depth: Option<usize>,
     inputs: usize,
 ) -> (String, String, Vec<String>) {
-    let (text, whys) = computed(done, "s", first);
+    let (text, whys) = computed(reader, done, "s", first);
     // nothing was tried in a state at `max_depth`
     let far = depth.map_or_else(String::new, |depth| {
         format!("TLCGet(\"level\") > {depth} \\/ ")

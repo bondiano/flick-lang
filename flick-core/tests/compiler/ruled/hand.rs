@@ -66,7 +66,7 @@ fn is_as(hand: &Hand, case: &Case, property: &str, expected: &str) {
 /// never all the time.
 #[test]
 #[ignore = "needs Java and TLC"]
-fn a_letter_goes_when_it_would_by_hand() {
+fn tlc_sends_a_letter_when_it_would_by_hand() {
     let waits = "it may wait for ever";
     for (fair, by_hand, expected) in [
         ("", "Base", waits),
@@ -108,7 +108,7 @@ fn a_letter_goes_when_it_would_by_hand() {
 
 #[test]
 #[ignore = "needs Java and TLC"]
-fn a_lamp_is_stuck_where_it_is_by_hand() {
+fn tlc_leaves_a_lamp_stuck_where_it_is_by_hand() {
     let rules = "import App.Lamp as Lamp\n\nspec Rules for Upload {\n  adapter Lamp.lamp\n}\n";
     let modules = [("Upload", upload()), ("Lamp", LAMP.to_owned())];
     let over = Case::new("an end", &modules, rules.to_owned());
