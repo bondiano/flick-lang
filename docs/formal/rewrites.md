@@ -316,7 +316,45 @@ Only the answer *equal* changes the program. It says that the candidate may stan
 there, not that it should: the grammar, the feasibility and the budget of the task
 are for whoever searches and chooses.
 
-## 9. What is trusted
+## 9. What a plugin gives back
+
+An [IR plugin](../src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
+may send evidence with its program, as the frame `"flick:certified-ir:v1"`:
+
+```text
+[input, program, [change, ...]]
+change   = [module, function, [step, ...], [fact, ...], evidence]
+evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
+```
+
+`input` is the SHA-256 of the bytes that the plugin got, and `program` a `Program`
+in CBOR. A change names a region by the way to it (§6) and the facts of the place
+that its evidence uses.
+
+The host takes all of it or nothing. It looks, in this order, at:
+
+1. the digest of the input, so a result is taken once and not for another program;
+2. the form and the types of the program, as for a plugin without evidence;
+3. each change: the region at its place, taken from the program of the host, and
+   the evidence for what stands there now, as in §8;
+4. the rest of the program: the input with exactly these parts replaced has to be
+   the program of the plugin, down to the types and the spans, and it says the
+   same about who owns a value.
+
+Each change is checked against the program before all of them. That is enough:
+when a part is replaced by its equal, every definition keeps its values, so what was
+shown of another part still holds. No two changes may lie inside one another.
+
+A result has no field for a profile, a rule or a registry. The kind of evidence
+decides the profile, and the host says which profiles and rules it takes.
+
+The plugins of a build are a **chain** (`flick-core/src/ir/region/chain.rs`). Each
+step has the digest of its component, the digest of the program it gave and the
+claims that were checked. A step without evidence ends the certified part. What a
+later step claims is then about the program that this one left, and not about the
+source. The digest of the chain covers all steps in their order.
+
+## 10. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).
 - That the locals, their types and the facts of a region are those of its place.
@@ -325,6 +363,8 @@ are for whoever searches and chooses.
   the same trust as for a program without rewrites.
 - For numbers (§8), the floats of the machine that compiles, and the prover of
   contracts with its reading of the IR.
+- For the result of a plugin (§9), nothing that the plugin says. What a build
+  takes without evidence is the plugin's to answer for.
 - For a stored proof (§7), that one step of it is one question to the kernel: the
   check of the types of its terms and the way its steps are put together.
 

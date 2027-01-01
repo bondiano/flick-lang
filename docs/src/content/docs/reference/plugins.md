@@ -605,6 +605,19 @@ outside Flick's checks and its model of the language, and the build is not
 cached. Each version of the IR is a breaking change for such a plugin until
 the IR is stable.
 
+### Evidence for a rewrite
+
+Such a plugin may also send evidence that each part it changed gives the same
+value as before. Flick checks the evidence, and takes the program only if all of it
+holds. The note `FLICK-P048` then names the functions, and says whether an earlier
+plugin rewrote the program without evidence. If a part has no evidence that holds,
+or if the program differs in a part that the plugin did not name, the build warns
+with `FLICK-P047` and goes on with the program it had.
+
+The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
+computation with numbers, or asks Flick to try every case. The bytes are described in
+[rewrites.md](https://github.com/bondiano/flick-lang/blob/main/docs/formal/rewrites.md#9-what-a-plugin-gives-back).
+
 ## Rewriting what a build writes
 
 A plugin whose package says `hooks = ["emit"]` beside `plugin` gets the files
