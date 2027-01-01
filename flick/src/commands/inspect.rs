@@ -2,6 +2,7 @@
 
 mod batch;
 mod defects;
+mod deps;
 pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
@@ -255,6 +256,9 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
     if options.emit == Representation::VmProfile {
         return vm_profile::inspect(&options.module);
     }
+    if options.emit == Representation::Deps {
+        return deps::inspect(options, explicit);
+    }
     let target = if options.emit == Representation::Output {
         match prepare_inspect_target(explicit, options) {
             Ok(target) => Some(target),
@@ -378,8 +382,12 @@ fn inspect_module(
                     format!("no projection of `{}`", options.module),
                 )
             }),
-        Representation::VmProfile => unreachable!("handled before compilation"),
+        Representation::VmProfile | Representation::Deps => {
+            unreachable!("handled before compilation")
+        }
         Representation::Machine => machine::description(checked, index)
+            .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
+        Representation::System => machine::systems(checked, index)
             .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
         Representation::Iface => {
             let package = checked

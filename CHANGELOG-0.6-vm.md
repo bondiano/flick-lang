@@ -8,6 +8,14 @@ The VM part of the [changelog](CHANGELOG.md).
   image with the bytecode of the Engine. `flick-vm run app.fvb` checks it and
   starts without preparing anything: a server of 380 KB loads in 2 ms instead of
   56 ms from a file of 112 KB, and does the same.
+- `flick build --target vm` no longer prepares the bytecode of the program to
+  write its counts into the image, and loading no longer does it to compare them.
+  In a project of 22,000 lines whose code all runs, a build after an edit takes
+  0.5 s in debug and 0.7 s in release, not 1.0 and 1.2, and running its image
+  0.7 s, not 1.2. Every image now has the SHA-256 of its code, so one with a
+  damaged byte is refused; an image without an entry was not checked. Bytecode is
+  verified by the run, before its first instruction, and now also by `flick run`
+  of sources. Rebuild older images.
 - `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
   memory, part by part and as the peak of the allocator, and
   `flick build --memory-report` shows it beside the file that ran. Executables

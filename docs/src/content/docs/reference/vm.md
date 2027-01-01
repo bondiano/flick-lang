@@ -416,7 +416,7 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | `1` | `manifest` | Optional entry and root service layer, ordered module list, external import fingerprints, and `CodeId` ownership. |
 | `2` | `interfaces` | Closed `Interface` records, import fingerprints, and module-private `foreign_schemes` (validated as closed interfaces so embedders can check private `from "host"` bindings). |
 | `3` | `memory-ir` | Validated `flick_ir::memory::Program`. |
-| `4` | `prepared` (optional) | Engine preparation metadata bound by SHA-256 to the exact `memory-ir` section bytes. |
+| `4` | `memory-ir-digest` | The SHA-256 of the `memory-ir` section: `32` bytes, not CBOR. Loading refuses an image whose code does not match it. |
 | `5` | `globals` | Global initializers and optional pre-initialized values for warm snapshots. |
 | `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
@@ -456,7 +456,8 @@ A prepared image fits only the version of Flick that built it, on any processor 
 | `16..20` | `5` | Number of sections |
 | `20..32` | zeros | |
 | `32..64` | `compiler_hash` | As in a `.fvm` image |
-| `64..144` | 5 entries of 16 bytes | Tag, offset in the file, length and alignment (`8`) of each section |
+| `64..96` | SHA-256 of all that follows | A file with a damaged byte is refused. Like the other hashes, it is no signature |
+| `96..176` | 5 entries of 16 bytes | Tag, offset in the file, length and alignment (`8`) of each section |
 
 | Tag | Section | Contents |
 | - | - | - |
@@ -500,7 +501,8 @@ See [Projects, live reload, hot-swap, persistence, and profiling](../repl/#proje
 Process attach is **opt-in and disabled by default** in both debug and release builds, and is absent from standalone `flick-vm run` and `--exe` Quickbin binaries. Start an attachable process with `flick run --target vm --attach [addr]` and connect with `flick repl --attach [addr]`:
 
 - **Authentication:** by default, `--attach` binds an owner-only `0600` Unix domain socket in the user runtime directory and verifies kernel peer UID credentials on every connection. Passing an explicit TCP address (`127.0.0.1:<port>` or `tcp://host:port`) generates a startup 256-bit random token written to an owner-only `0600` file (`--attach-token-file <path>`) and verifies it with constant-time comparison before processing any request. Only one attach session may be active at a time; concurrent connections are refused.
-- **Wire protocol (`flick-attach/0.1`):** `Content-Length` framed JSON-RPC messages carrying Base64 CBOR payloads across seven methods: `describe`, `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, and `interrupt`.
+- **Wire protocol (`flick-attach/0.1`):** `Content-Length` framed JSON-RPC messages carrying Base64 CBOR payloads across the methods `describe`, `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage` and `interrupt`, and `debug/claim`, `debug/command`, `debug/state` and `debug/release` for control of the program.
+- **Control:** an attached client may [stop the program](../repl/#stopping-a-running-program) at breakpoints, which pauses all of it. The program runs on by itself when the client leaves or sends no command for five minutes. A Rust host sets that limit with `AttachConfig::with_pause_limit` and refuses control with `AttachConfig::with_control(false)`; the switch from `AttachServer::control_switch` allows or withdraws it later, and `AttachConfig::with_sources` gives the lines for breakpoints and reports.
 - **Isolation and logging:** the REPL client compiles phrases locally against interfaces reported by `describe`; the process runs CBOR budget checks, sandbox capability checks, and `verify_bytecode` before executing at a VM safe point under a bounded attach fuel budget (`DEFAULT_ATTACH_FUEL = 5_000_000` steps). Pressing `Ctrl-C` in the attached REPL sends `interrupt` to cancel only the attach evaluation task, never the host process. Server `[flick-attach]` logs record connections, refusals, and swapped symbol names, and never log tokens or runtime values.
 
 ### Sandbox capabilities, resource limits, and verifier caps
@@ -553,6 +555,8 @@ Untrusted `.fvm` images and Engine bytecode pass structural verification before 
 | Maximum Engine tail-call arguments / synthesized functions | `MAX_TAIL_ARGS` / `MAX_SYNTH_FUNCTIONS` | `8` / `1_024` |
 
 `verify_bytecode` checks every function table, slot/register bound, branch target, terminator, constant/global/loop index, call arity, and handler frame invariant before the Engine executes it or compiles it to native code.
+
+Loading an image checks its memory IR and prepares no bytecode. Each run prepares the bytecode of its entry and verifies it before the first instruction, so bytecode that does not pass is an error of the run, not of the load.
 
 Violations produce structured typed outcomes rather than panics: `SandboxError::CapabilityDenied { capability, binding, span }`, `SandboxError::ImageVerification(ImageVerifyError)`, `SandboxError::BytecodeVerification(BytecodeVerifyError)`, `EvalOutcome::CapabilityDenied`, `EvalOutcome::LimitExceeded { kind: LimitKind, .. }`, and embedder `CallOutcome::CapabilityDenied` / `CallOutcome::LimitExceeded(LimitKind)`. Hitting a resource limit unwinds open scopes and runs LIFO finalizers cleanly with zero heap leaks while leaving the session intact.
 

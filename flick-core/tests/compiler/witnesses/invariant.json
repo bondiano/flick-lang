@@ -1,0 +1,14 @@
+{
+  "vars": ["at", "state", "shown", "turn", "last"],
+  "counterexample": {
+    "state": [
+      [1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}],
+      [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 0}],
+      [3, {"state": ["Make", ["Loud"], 0], "shown": {"phase": ["Loud"]}, "at": 3, "last": [2, 1], "turn": 0}]
+    ],
+    "action": [
+      [[1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}], {"name": "Do_Left", "location": {"beginLine": 46, "beginColumn": 15, "endLine": 46, "endColumn": 31, "module": "Rules"}, "context": {"i": 1}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 0}]],
+      [[2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 1], "turn": 0}], {"name": "Do_Left", "location": {"beginLine": 46, "beginColumn": 15, "endLine": 46, "endColumn": 31, "module": "Rules"}, "context": {"i": 1}, "parameters": ["i"]}, [3, {"state": ["Make", ["Loud"], 0], "shown": {"phase": ["Loud"]}, "at": 3, "last": [2, 1], "turn": 0}]]
+    ]
+  }
+}

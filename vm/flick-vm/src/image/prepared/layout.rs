@@ -8,6 +8,7 @@
 //! - `[16..20]` the number of sections, [`Section::ALL`]
 //! - `[20..32]` zeros
 //! - `[32..64]` the hash of the compiler
+//! - `[64..96]` the SHA-256 of all that follows
 //! - an entry of 16 bytes for each section: its tag, its offset in the file, its
 //!   length and its alignment
 //! - the sections in the order of their tags, each at the first place after the
@@ -21,6 +22,7 @@
 
 use std::ops::Range;
 
+use crate::image::format::sha256_bytes;
 use crate::image::{ImageError, ImageHash, compiler_hash};
 use crate::sandbox::MAX_IMAGE_BYTES;
 
@@ -33,7 +35,7 @@ const LAYOUT_VERSION: u32 = 1;
 /// their types changes it.
 pub(super) const BYTECODE_VERSION: u32 = 1;
 
-const HEADER_BYTES: usize = 64;
+pub(super) const HEADER_BYTES: usize = 96;
 const ENTRY_BYTES: usize = 16;
 const FUNCTION_BYTES: usize = 20;
 const ALIGN: usize = 8;
@@ -125,6 +127,12 @@ pub(super) fn write_place(place: &FunctionPlace, out: &mut Vec<u8>) -> Result<()
     Ok(())
 }
 
+/// Writes the digest of the directory and the sections into the header.
+pub(super) fn seal(file: &mut [u8]) {
+    let (header, rest) = file.split_at_mut(HEADER_BYTES);
+    header[64..].copy_from_slice(&sha256_bytes(rest));
+}
+
 /// Puts the sections together to a file.
 pub(super) fn write(payloads: &Payloads) -> Result<Vec<u8>, ImageError> {
     let mut directory = Vec::with_capacity(COUNT * ENTRY_BYTES);
@@ -147,11 +155,13 @@ pub(super) fn write(payloads: &Payloads) -> Result<Vec<u8>, ImageError> {
     out.extend_from_slice(&word(COUNT)?);
     out.extend_from_slice(&[0; 12]);
     out.extend_from_slice(&compiler_hash());
+    out.resize(HEADER_BYTES, 0);
     out.extend_from_slice(&directory);
     for payload in payloads {
         out.resize(out.len().next_multiple_of(ALIGN), 0);
         out.extend_from_slice(payload);
     }
+    seal(&mut out);
     Ok(out)
 }
 
@@ -225,6 +235,9 @@ impl<'a> Sections<'a> {
         let functions = sections.get(Section::Functions).len();
         if !functions.is_multiple_of(FUNCTION_BYTES) {
             return corrupt("section `functions` ends inside an entry");
+        }
+        if bytes[64..HEADER_BYTES] != sha256_bytes(&bytes[HEADER_BYTES..]) {
+            return corrupt("the digest does not match the sections");
         }
         Ok(sections)
     }

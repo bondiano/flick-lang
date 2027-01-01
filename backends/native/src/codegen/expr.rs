@@ -110,6 +110,8 @@ pub struct FnLower<'a> {
     pub(super) fn_arena_plan: Option<FnArenaPlan>,
     pub(super) active_arenas: Vec<(usize, String)>,
     pub(super) arena_locals: BTreeSet<String>,
+    /// The scope each enclosing owner swap replaced, for the wasm32 unwinder.
+    pub wasm_scope_swaps: Vec<String>,
     pub local_region_depth: usize,
     pub host_stack_buffer_count: usize,
     pub(super) wasm_err_handlers: Vec<WasmErrHandler>,
@@ -187,6 +189,7 @@ impl<'a> FnLower<'a> {
             fn_arena_plan: None,
             active_arenas: Vec::new(),
             arena_locals: BTreeSet::new(),
+            wasm_scope_swaps: Vec::new(),
             local_region_depth: 0,
             host_stack_buffer_count: 0,
             wasm_err_handlers: Vec::new(),
@@ -414,7 +417,9 @@ impl<'a> FnLower<'a> {
             SpecExprKind::Binary(op @ (flick_ir::BinOp::And | flick_ir::BinOp::Or), lhs, rhs) => {
                 self.lower_tail_short_circuit(*op, lhs, rhs, expected_ret)
             }
-            SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
+            SpecExprKind::Storage(StorageOp::AtOnce | StorageOp::RegionParam { .. }, args, _)
+                if args.len() == 1 =>
+            {
                 self.lower_tail(&args[0], expected_ret)
             }
             SpecExprKind::Lift(inner, _) => self.lower_tail(inner, expected_ret),

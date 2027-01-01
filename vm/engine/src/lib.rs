@@ -559,14 +559,6 @@ fn execute_verified_ex(
     metrics: Option<&mut EngineMetrics>,
     force_guard_fail: bool,
 ) -> ExecutionReport {
-    if let Err(err) = verify_bytecode(image) {
-        let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-    }
     execute_prepared_inner(
         heap,
         image,
@@ -620,6 +612,14 @@ fn execute_prepared_inner(
     mut metrics: Option<&mut EngineMetrics>,
     force_guard_fail: bool,
 ) -> ExecutionReport {
+    if let Err(err) = verify_bytecode(image) {
+        let _ = heap.drop_values(arguments);
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
     if let Err(error) = heap.ensure_owned(&arguments) {
         return ExecutionReport {
             outcome: ProgramOutcome::Fault(error),

@@ -20,6 +20,7 @@ use flick_vm::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig};
 use flick_vm::session::render_value;
 use flick_vm::stdlib::ConsoleSink;
 
+use sha2::{Digest as _, Sha256};
 use support::{compiled, lowered};
 
 /// Records, closures, dictionaries, a handler, a scratch object and a promise.
@@ -186,10 +187,11 @@ impl Rng {
 }
 
 /// Changes bytes behind the header and the directory, so most of the files
-/// have all sections in their places.
+/// have all sections in their places. Each gets the digest of what it holds.
 #[test]
 fn a_changed_file_is_refused_or_stays_in_its_limits() {
-    const SECTIONS: usize = 64 + 5 * 16;
+    const HEADER: usize = 96;
+    const SECTIONS: usize = HEADER + 5 * 16;
     let count: usize = env::var("FLICK_FUZZ_ITERATIONS")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -209,6 +211,8 @@ fn a_changed_file_is_refused_or_stays_in_its_limits() {
                 _ => u8::try_from(rng.below(256)).expect("a byte"),
             };
         }
+        let digest = Sha256::digest(&bad[HEADER..]);
+        bad[64..HEADER].copy_from_slice(&digest);
         let native = i % 4 == 0;
         let went = panic::catch_unwind(AssertUnwindSafe(|| {
             let image = PreparedImage::decode(&bad).ok()?;

@@ -14,7 +14,7 @@ mod traces;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use super::{Fingerprint, Graph, Kind, Providers, Query, Ran, Reads, Stopped, Values};
+use super::{Fingerprint, Gave, Graph, Kind, Providers, Query, Ran, Reads, Stopped, Values};
 
 /// The files of one snapshot.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -190,7 +190,7 @@ impl Values for Shelf {
 /// `query key` of each provider the last revision ran, inputs aside.
 fn ran(graph: &Graph) -> Vec<String> {
     (graph.ran().iter())
-        .filter(|ran| ran.query != Text::NAME)
+        .filter(|ran| ran.query != Text::NAME && ran.gave != Gave::Returned)
         .map(|Ran { query, key, .. }| format!("{query} {key}"))
         .collect()
 }

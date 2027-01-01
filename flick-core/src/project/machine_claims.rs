@@ -14,7 +14,7 @@ pub struct KnownSpec<'a> {
     pub found: &'a FoundMachine,
     pub machine: &'a Machine,
     pub spec: Spec,
-    of: &'a FoundSpec,
+    pub(super) of: &'a FoundSpec,
 }
 
 /// Why a record is not of what the project has now.

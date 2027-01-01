@@ -9,7 +9,7 @@ use flick_vm_engine::opcode_meta::{ALL_KINDS, InstrKind};
 use sha2::{Digest as _, Sha256};
 
 use super::codec::{self, CodecError};
-use super::layout::BYTECODE_VERSION;
+use super::layout::{BYTECODE_VERSION, HEADER_BYTES, seal};
 use super::*;
 use crate::image::format_hash;
 use crate::image::tests_requirements::image_with_service;
@@ -197,6 +197,9 @@ fn a_file_has_one_form() {
         for bit in 0..8 {
             let mut bad = file.clone();
             bad[at] ^= 1 << bit;
+            if at >= HEADER_BYTES {
+                seal(&mut bad);
+            }
             assert!(
                 PreparedImage::decode(&bad).is_err(),
                 "bit {bit} of byte {at} says nothing"
@@ -209,8 +212,14 @@ fn a_file_has_one_form() {
         for bit in 0..8 {
             let mut bad = file.clone();
             bad[at] ^= 1 << bit;
+            seal(&mut bad);
             PreparedImage::decode(&bad).expect_err("a function out of place");
         }
+    }
+    for at in first..file.len() {
+        let mut bad = file.clone();
+        bad[at] ^= 1;
+        PreparedImage::decode(&bad).expect_err("a damaged byte");
     }
     for len in 0..file.len() {
         PreparedImage::decode(&file[..len]).expect_err("a part of the file");

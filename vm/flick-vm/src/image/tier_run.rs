@@ -15,7 +15,7 @@ use crate::reference::{
 };
 use crate::runtime::Runtime;
 use crate::sandbox::{
-    SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode, verify_image_contents,
+    SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode, verify_image,
 };
 use crate::stdlib::ConsoleSink;
 
@@ -204,7 +204,7 @@ fn execute_image_main_bytecode_measured(
 ) -> Result<(ExecutionReport, RunStats), ImageError> {
     crate::ensure_host_installed();
     image.verify_hashes()?;
-    verify_image_contents(image)?;
+    verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox
         && let Err(err) = check_program_capabilities(
@@ -452,7 +452,7 @@ fn execute_image_main_bytecode(
 ) -> Result<ExecutionReport, ImageError> {
     crate::ensure_host_installed();
     image.verify_hashes()?;
-    verify_image_contents(image)?;
+    verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox
         && let Err(err) = check_program_capabilities(
