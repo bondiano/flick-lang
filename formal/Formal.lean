@@ -262,6 +262,7 @@ import Formal.HotSwap
 import Formal.TypeIndex
 import Formal.Ownership
 import Formal.Representation.Bags
+import Formal.Representation.Editor
 import Formal.Representation.Upload
 import Formal.Capabilities
 import Formal.CapabilitiesSound

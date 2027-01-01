@@ -283,3 +283,56 @@ the four edits together, paths need at most half the lines of the relational
 proofs, the correspondence counted. **Otherwise** relations in Lean stay, and
 these files stay as examples. The experiment stops there: a near miss is no
 reason for more edits.
+
+## 8. A chart and its table
+
+`Chart.agda`, `ChartLimits.agda`, `Representation/Chart.lean`,
+`Representation/Editor.lean`. The chart is `Editor` of `tests/run/machine/editor.fl`:
+a parent with a rule of its own, entry and exit commands, and two events
+raised inside. `Flick.Chart` runs it by the rules of a chart. Its flat table has
+two states and six rows.
+
+| Seen by | `Refresh` against an event that stays | Relation that is right |
+| - | - | - |
+| who looks between two turns | `[Stop, Flush, Start]` at the same leaf | equality of structures (`flat-keeps`), with two states on each side |
+| who looks at each step within | the leaf is left and entered again (`was-left`) | none to the table: it does not have these steps |
+
+**Between two turns nothing is hidden.** The state is the leaf, the table has a code
+for each, and the laws move along the path as in §4 (`never-twice-flat`). The run
+of the test comes out of both by computing, with the output that the compiler's
+test expects.
+
+**Within a turn the path stops.** Many states stand beside one of the table: the
+leaf with each queue and with what was sent so far. Two of them have the same
+leaf and another future (`leaf-is-not-enough`, `same_leaf_other_future`).
+An equivalence would have to keep the queue, and then it is no table. So here is a
+simulation, in Lean, for every chart and table with the same turns (`Flat`):
+
+| Claim | Needs | Theorem |
+| - | - | - |
+| what the chart shows, the table shows; safety | that the table has the turns | `Flat.follows` |
+| what the table shows, the chart shows | the same | `Flat.back`, `Flat.runs` |
+| a run that goes on shows turns again and again | a weight of events that gets smaller | `settles`, `goes_on` |
+| a promise of the table for later | all of this, and fairness | `Simulates.leads_to`, `strong_fairness_stays` |
+
+- **A chart that raises for ever** follows the table as well (`again_follows`): all
+  that it shows is right. After one event it shows nothing more, and has no
+  weight (`again_for_ever`). Finite runs cannot tell it from a right one.
+- **Fairness is not kept by itself.** Within a turn nothing is taken from outside.
+  So a user who refreshes for ever and never closes is weakly fair to the chart,
+  where closing is not possible all the time, and not to the table, where it is
+  (`fairness_is_lost`). A chart that takes again and again what it *can take again
+  and again* is enough (`strong_fairness_stays`).
+- **Wrong tables:** without the exit command, with the parent's rule first, and
+  with the newest raised event first. Each fails at its row in Agda, and in Lean no
+  relation at all exists for it (`no_exit`, `outer_first`, `newest_first`).
+
+**Flattening is safe** when the observer looks only between two turns, each
+row is the whole turn, and every raised event weighs more than what it raises.
+For a promise that rests on fairness, the fairness of the chart must be the strong
+one or be asked between two turns. With a history the remembered leaf belongs to
+the state. The profile of charts has none, and no example here has.
+
+**Cost.** Two states between turns. In Agda 190 lines for the chart, its table and
+two proofs, which check in 0.9 s. In Lean 190 lines once for all charts, and 50
+lines for this one: its table, its turns and its weight.

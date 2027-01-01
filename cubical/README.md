@@ -20,6 +20,7 @@ a run then takes about 25 seconds.
 | `src/Flick/Protocol.agda` | protocols, and a path between two that agree |
 | `src/Flick/Upload*.agda` | one machine with names and with numbers, its laws, wrong ones, codes that are no phase |
 | `src/Flick/Bags*.agda`, `Permuted.agda` | bags as lists and as counts |
+| `src/Flick/Chart*.agda` | a chart with events raised inside, its flat table, and where the table says too little |
 | `refused/` | files that must not check; the first line of each names the text of the refusal |
 
 ## Rules

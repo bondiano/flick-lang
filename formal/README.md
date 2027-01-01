@@ -439,7 +439,11 @@ signature and golden certificates.
   that keeps the operations and reaches every state; `Preserves.holds_of_runs` needs no such reach
   and speaks of the states of a run. `Upload.lean` applies them to 25 states with names and with
   numbers, and refutes six wrong tables; `Bags.lean` has bags as a relation, as a quotient and as
-  counts. These are theorems about the models, not about the compiler.
+  counts. `Chart.lean` relates a chart with a queue to its flat table on the theory of
+  `Formal/Simulation.lean`: the same runs between two turns, progress by a weight of the raised
+  events, and weak fairness of the table only from strong fairness of the chart; `Editor.lean` is
+  an example with its wrong tables and a chart that raises for ever. These are theorems about the
+  models, not about the compiler.
 - **Hot swap and typed migrations** (`Formal/HotSwap.lean`, [`hot-swap.md`](../docs/formal/hot-swap.md), [`sessions.md`](../docs/formal/sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)):
   models a live session with global cells, compatible swaps (`SchemeSubsumes`:
   generalizing schemes accepted, narrowing schemes, widening effect rows, and
