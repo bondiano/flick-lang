@@ -1,11 +1,12 @@
-//! Whole-program polymorphic specialization for the Go backend (`#1049`).
+//! Polymorphic specialization for the Go backend (`#1049`).
 //!
-//! Runs `#743` (`flick_backend_support::specialize`) over the combined `own`
-//! and `builtins` modules in `Profile::Release`, materializing concrete
-//! specialized copies into their defining modules while keeping `#743`'s
+//! Runs `#743` (`flick_backend_support::specialize`) over each of the `own`
+//! and `builtins` modules in `Profile::Release`, materializing the concrete
+//! specialized copies its code needs in that module while keeping `#743`'s
 //! fallback forms over erased `flickrt.Value`.
 
 mod materialize;
+mod one_module;
 mod parts;
 mod post_opt;
 mod post_opt_fuse;
@@ -16,15 +17,15 @@ use std::fmt;
 use std::path::Path;
 
 use flick_backend_support::Known;
-use flick_backend_support::layout::PrimitiveTable;
-use flick_backend_support::reach;
-use flick_backend_support::specialize as core_spec;
+use flick_backend_support::reach::{self, Key};
 pub use flick_backend_support::specialize::{
     BudgetKind, FallbackReason, SpecializeConfig, SpecializeError, SpecializeStats,
 };
-use flick_ir::{Item, ItemKind, LangItem, Module, Span};
+use flick_ir::{ItemKind, LangItem, Module, Span};
 
 use crate::codegen::{ListConversionSite, Output, Unsupported, derived_instances, type_decls};
+pub(crate) use one_module::home;
+use one_module::{Types, Whole};
 
 /// Per-build specialization and Go output report for one program entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,9 +121,9 @@ pub fn own_roots(own: &[&Module]) -> Vec<(String, String)> {
     roots
 }
 
-/// Runs deterministic whole-program specialization over `own` and `builtins`
-/// from `roots`, returning `Ok(None)` when no requested root exists in the
-/// program (so `codegen::go` can emit its standard missing-entry diagnostic).
+/// Specializes `own` and `builtins` from `roots`, returning `Ok(None)` when no
+/// requested root exists in the program (so `codegen::go` can emit its standard
+/// missing-entry diagnostic).
 ///
 /// # Errors
 ///
@@ -133,80 +134,23 @@ pub fn specialize_program(
     own: &[&Module],
     builtins: &[&Module],
     lang: &[LangItem],
-    roots: &[(String, String)],
+    roots: &[Key],
     config: &SpecializeConfig,
 ) -> Result<Option<SpecializedModules>, Unsupported> {
-    specialize_program_with_templates(own, builtins, lang, roots, config, None)
-}
-
-/// Specializes split modules using compatible templates from a host session.
-pub(super) fn specialize_program_with_templates(
-    own: &[&Module],
-    builtins: &[&Module],
-    lang: &[LangItem],
-    roots: &[(String, String)],
-    config: &SpecializeConfig,
-    templates: Option<&core_spec::templates::Templates>,
-) -> Result<Option<SpecializedModules>, Unsupported> {
-    let mut defined_keys = BTreeSet::new();
-    for m in own.iter().chain(builtins) {
-        for item in &m.items {
-            for name in reach::defined(item) {
-                defined_keys.insert((m.name.clone(), name));
-            }
+    let mut modules: Vec<Module> = own.iter().chain(builtins).copied().cloned().collect();
+    let is_own: Vec<bool> = (0..modules.len()).map(|m| m < own.len()).collect();
+    let stats = specialize_in_place(&mut modules, &is_own, lang, roots, config)?;
+    Ok(stats.map(|stats| {
+        let builtins = modules.split_off(own.len());
+        SpecializedModules {
+            own: modules,
+            builtins,
+            stats,
         }
-    }
-    let existing_roots: Vec<(String, String)> = roots
-        .iter()
-        .filter(|k| defined_keys.contains(*k))
-        .cloned()
-        .collect();
-    if existing_roots.is_empty() {
-        return Ok(None);
-    }
-
-    let all_refs: Vec<&Module> = own.iter().chain(builtins).copied().collect();
-    let known = Known::of(lang);
-    let decls = type_decls(own, builtins);
-    let derived = derived_instances(&all_refs, &known);
-    let mut go_cfg = config.clone();
-    go_cfg.retain_fallback_bodies = false;
-    go_cfg.compute_layouts = false;
-
-    let mut staged: Vec<(String, String, Item)> = Vec::new();
-    let stats = core_spec::stream_with_templates(
-        &all_refs,
-        lang,
-        &existing_roots,
-        &PrimitiveTable::target_64(),
-        &go_cfg,
-        &mut |def, stream_idx| {
-            let sym_map = materialize::SymbolMap {
-                index: stream_idx,
-                lang: &known,
-                decls: &decls,
-                derived: &derived,
-            };
-            if let Some(entry) = materialize::materialize_one_def(def, &sym_map) {
-                staged.push(entry);
-            }
-        },
-        templates,
-    )
-    .map_err(|err| error_to_unsupported(&err, own))?;
-
-    let own_names: BTreeSet<&str> = own.iter().map(|m| m.name.as_str()).collect();
-    post_opt::simplify_staged(&mut staged, &own_names);
-    let (own_out, builtins_out) = materialize::apply_staged_to_split(own, builtins, staged);
-
-    Ok(Some(SpecializedModules {
-        own: own_out,
-        builtins: builtins_out,
-        stats,
     }))
 }
 
-/// Specializes `modules` in place without cloning untouched modules.
+/// Specializes `modules` in place, each by itself.
 ///
 /// # Errors
 ///
@@ -216,93 +160,60 @@ pub fn specialize_in_place(
     modules: &mut [Module],
     is_own: &[bool],
     lang: &[LangItem],
-    roots: &[(String, String)],
+    roots: &[Key],
     config: &SpecializeConfig,
 ) -> Result<Option<SpecializeStats>, Unsupported> {
-    specialize_in_place_with_templates(modules, is_own, lang, roots, config, None)
-}
-
-/// Specializes in place with a session shared across the entry points of this build.
-pub(super) fn specialize_in_place_with_templates(
-    modules: &mut [Module],
-    is_own: &[bool],
-    lang: &[LangItem],
-    roots: &[(String, String)],
-    config: &SpecializeConfig,
-    templates: Option<&core_spec::templates::Templates>,
-) -> Result<Option<SpecializeStats>, Unsupported> {
-    let mut defined_keys = BTreeSet::new();
-    for m in modules.iter() {
-        for item in &m.items {
-            for name in reach::defined(item) {
-                defined_keys.insert((m.name.clone(), name));
-            }
-        }
-    }
-    let existing_roots: Vec<(String, String)> = roots
-        .iter()
-        .filter(|k| defined_keys.contains(*k))
+    let refs: Vec<&Module> = modules.iter().collect();
+    let index = reach::index(&refs);
+    let roots: Vec<Key> = (roots.iter().filter(|key| index.contains_key(*key)))
         .cloned()
         .collect();
-    if existing_roots.is_empty() {
+    if roots.is_empty() {
         return Ok(None);
     }
+    prune_unreachable_builtin_values(modules, is_own, &roots);
 
-    prune_unreachable_builtin_values(modules, is_own, &existing_roots);
-
-    let (stats, staged) = {
-        let mut own_refs = Vec::new();
-        let mut builtin_refs = Vec::new();
-        for (m, &own_flag) in modules.iter().zip(is_own) {
-            if own_flag {
-                own_refs.push(m);
-            } else {
-                builtin_refs.push(m);
-            }
-        }
-        let all_refs: Vec<&Module> = own_refs.iter().chain(&builtin_refs).copied().collect();
-        let known = Known::of(lang);
-        let decls = type_decls(&own_refs, &builtin_refs);
-        let derived = derived_instances(&all_refs, &known);
-        let mut go_cfg = config.clone();
-        go_cfg.retain_fallback_bodies = false;
-        go_cfg.compute_layouts = false;
-        let mut staged: Vec<(String, String, Item)> = Vec::new();
-        let stats = core_spec::stream_with_templates(
-            &all_refs,
-            lang,
-            &existing_roots,
-            &PrimitiveTable::target_64(),
-            &go_cfg,
-            &mut |def, stream_idx| {
-                let sym_map = materialize::SymbolMap {
-                    index: stream_idx,
-                    lang: &known,
-                    decls: &decls,
-                    derived: &derived,
-                };
-                if let Some(entry) = materialize::materialize_one_def(def, &sym_map) {
-                    staged.push(entry);
-                }
-            },
-            templates,
-        )
-        .map_err(|err| error_to_unsupported(&err, &own_refs))?;
-        (stats, staged)
+    let refs: Vec<&Module> = modules.iter().collect();
+    let (own, builtins): (Vec<_>, Vec<_>) = (refs.iter().zip(is_own)).partition(|&(_, own)| *own);
+    let own: Vec<&Module> = own.into_iter().map(|(module, _)| *module).collect();
+    let builtins: Vec<&Module> = builtins.into_iter().map(|(module, _)| *module).collect();
+    let (reached, _) = reach::reachable(&refs, &reach::index(&refs), &roots);
+    let whole = Whole::new(refs.iter().copied().zip(is_own.iter().copied()));
+    let known = Known::of(lang);
+    let types = Types {
+        lang: &known,
+        decls: &type_decls(&own, &builtins),
+        derived: &derived_instances(&refs, &known),
     };
-
-    let mut staged = staged;
-    {
-        let own_names: BTreeSet<&str> = modules
-            .iter()
-            .zip(is_own)
-            .filter(|&(_, &own)| own)
-            .map(|(m, _)| m.name.as_str())
-            .collect();
-        post_opt::simplify_staged(&mut staged, &own_names);
+    let mut stats = SpecializeStats::default();
+    let mut made = Vec::with_capacity(modules.len());
+    for (&module, roots) in refs.iter().zip(one_module::roots(&refs, &reached)) {
+        let (items, of_module) = one_module::specialize(module, &roots, &whole, types, config)
+            .map_err(|err| error_to_unsupported(&err, &own))?;
+        add(&mut stats, of_module);
+        made.push(items);
     }
-    materialize::apply_staged_in_place(modules, staged);
+    for (module, items) in modules.iter_mut().zip(made) {
+        one_module::apply(module, items);
+    }
     Ok(Some(stats))
+}
+
+fn add(sum: &mut SpecializeStats, of_module: SpecializeStats) {
+    sum.specialized_instances += of_module.specialized_instances;
+    sum.fallback_definitions += of_module.fallback_definitions;
+    sum.polymorphic_foreigns += of_module.polymorphic_foreigns;
+    sum.box_count += of_module.box_count;
+    sum.unbox_count += of_module.unbox_count;
+    sum.boxed_cells += of_module.boxed_cells;
+    sum.direct_dict_calls += of_module.direct_dict_calls;
+    sum.runtime_dict_calls += of_module.runtime_dict_calls;
+    sum.offset_field_reads += of_module.offset_field_reads;
+    sum.label_field_reads += of_module.label_field_reads;
+    sum.estimated_output_bytes += of_module.estimated_output_bytes;
+    for (def, count) in of_module.instances_per_def {
+        *sum.instances_per_def.entry(def).or_default() += count;
+    }
 }
 
 fn prune_unreachable_builtin_values(

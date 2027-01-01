@@ -175,6 +175,7 @@ use std::mem;
 use file_emit::{InitMode, emit_type_files};
 use flick_pretty::{Document, DocumentArena, Documentable};
 
+use crate::specialize::home;
 use flick_backend_support::opt::TransientPlan;
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_backend_support::reach::Key;
@@ -495,7 +496,8 @@ impl<'a> Gen<'a> {
     /// A `//line` directive naming the Flick line of `span`, in a module
     /// with a source path.
     fn line_directive(&mut self, span: Span) -> Option<Document<'a>> {
-        let path = self.input.paths.get(self.module)?;
+        // the code of an instance is that of the module of its function
+        let path = self.input.paths.get(home(self.module, &self.conv.item))?;
         let starts = self.input.lines[span.file.index() as usize];
         let line = starts.partition_point(|&start| start <= span.start);
         let line = u32::try_from(line).expect("fewer than 2^32 lines");

@@ -39,6 +39,7 @@ pub mod loop_range;
 mod loop_range_interval;
 mod loop_range_tail;
 mod lower;
+mod outside;
 mod priority;
 pub mod templates;
 #[cfg(any(feature = "opt", test))]
@@ -69,6 +70,7 @@ pub use ir::{
     SpecArm, SpecDict, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm, SpecParam,
     SpecPat, SpecStmt,
 };
+pub use outside::{Definitions, growing, specialize_module};
 pub use types::{
     CanonicalDict, CtorKey, DefKey, DefMode, DefStreamSink, DictSpec, FallbackReason, InstanceKey,
     SpecializedCtor, SpecializedDef, SpecializedForeign, SpecializedInstance, StreamSymbolIndex,

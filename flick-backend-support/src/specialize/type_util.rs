@@ -444,7 +444,7 @@ pub(crate) fn match_method_subst(
     call_ty: Option<&TypeRef>,
     interner: &mut TypeInterner,
 ) -> Option<Vec<(String, TypeRef)>> {
-    let ItemEntry::Instance { info, methods, .. } = index.items.get(instance).copied()? else {
+    let ItemEntry::Instance { info, methods, .. } = index.item(instance)? else {
         return None;
     };
     if !info.context.is_empty() && !methods.iter().all(|(_, code)| is_method_fn(code)) {
@@ -458,7 +458,7 @@ pub(crate) fn match_method_subst(
             }
         } else if info.defaults.iter().any(|(m, _, _)| m == method) {
             let def_key = (info.class.0.clone(), default_method(&info.class.1, method));
-            match index.items.get(&def_key).copied()? {
+            match index.item(&def_key)? {
                 ItemEntry::Value { ty, body, .. } => ty.or(body.ty.as_ref()),
                 _ => return None,
             }

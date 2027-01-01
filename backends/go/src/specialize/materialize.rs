@@ -1,8 +1,6 @@
 //! Materializes `#743` [`SpecializedProgram`] items into `own` and `builtins`
 //! [`flick_ir::Module`]s for Go emission.
 
-use std::collections::BTreeMap;
-
 use flick_backend_support::Known;
 use flick_backend_support::specialize::{
     DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedDef, StreamSymbolIndex, SymbolId,
@@ -13,6 +11,7 @@ use crate::codegen::{
     DerivedInstances, TypeDecls, is_native_derived_eq_ord_hash, is_scalar_method_head,
 };
 
+use super::one_module::{instance_name, is_instance};
 use super::parts::{
     binder_reps_to_types, spec_dict_to_ir, spec_expr_kind_tail, spec_pat_to_ir,
     unwrap_eta_box_lambda,
@@ -20,6 +19,8 @@ use super::parts::{
 
 pub(super) struct SymbolMap<'a> {
     pub(super) index: &'a StreamSymbolIndex,
+    /// The module that gets the instances.
+    pub(super) home: &'a str,
     pub(super) lang: &'a Known<'a>,
     pub(super) decls: &'a TypeDecls<'a>,
     pub(super) derived: &'a DerivedInstances,
@@ -27,13 +28,17 @@ pub(super) struct SymbolMap<'a> {
 
 impl SymbolMap<'_> {
     pub(super) fn resolve_def(&self, sym: &SymbolId) -> (String, String) {
-        if let Some(pair) = self.index.defs.get(sym) {
-            return pair.clone();
+        let (module, name) = match self.index.defs.get(sym) {
+            Some(pair) => pair.clone(),
+            None => match sym.0.rsplit_once('.') {
+                Some((m, n)) => (m.to_owned(), n.to_owned()),
+                None => (String::new(), sym.0.clone()),
+            },
+        };
+        if module != self.home && is_instance(&name) {
+            return (self.home.to_owned(), instance_name(&name, &module));
         }
-        match sym.0.rsplit_once('.') {
-            Some((m, n)) => (m.to_owned(), n.to_owned()),
-            None => (String::new(), sym.0.clone()),
-        }
+        (module, name)
     }
 
     pub(super) fn resolve_instance(
@@ -110,7 +115,7 @@ impl SymbolMap<'_> {
 pub(super) fn materialize_one_def(
     def: SpecializedDef,
     sym_map: &SymbolMap<'_>,
-) -> Option<(String, String, Item)> {
+) -> Option<(String, Item)> {
     if !matches!(def.mode, DefMode::Specialized) {
         return None;
     }
@@ -120,7 +125,7 @@ pub(super) fn materialize_one_def(
     {
         return None;
     }
-    let (target_mod, target_name) = sym_map.resolve_def(&def.symbol);
+    let (_, target_name) = sym_map.resolve_def(&def.symbol);
     let body = spec_expr_to_ir(&def.body, sym_map);
     drop(def.body);
     let new_item = Item {
@@ -136,51 +141,11 @@ pub(super) fn materialize_one_def(
             body,
         },
     };
-    Some((target_mod, target_name, new_item))
+    Some((target_name, new_item))
 }
 
-pub(super) fn apply_staged_to_split(
-    own: &[&Module],
-    builtins: &[&Module],
-    staged: Vec<(String, String, Item)>,
-) -> (Vec<Module>, Vec<Module>) {
-    let mut own_out: Vec<Module> = own.iter().copied().cloned().collect();
-    let mut builtins_out: Vec<Module> = builtins.iter().copied().cloned().collect();
-    let own_idx: BTreeMap<String, usize> = own_out
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.name.clone(), i))
-        .collect();
-    let builtin_idx: BTreeMap<String, usize> = builtins_out
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.name.clone(), i))
-        .collect();
-    for (target_mod, target_name, new_item) in staged {
-        if let Some(&i) = own_idx.get(&target_mod) {
-            upsert_value_item(&mut own_out[i], &target_name, new_item);
-        } else if let Some(&i) = builtin_idx.get(&target_mod) {
-            upsert_value_item(&mut builtins_out[i], &target_name, new_item);
-        }
-    }
-    (own_out, builtins_out)
-}
-
-pub(super) fn apply_staged_in_place(modules: &mut [Module], staged: Vec<(String, String, Item)>) {
-    let mod_idx: BTreeMap<String, usize> = modules
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.name.clone(), i))
-        .collect();
-    for (target_mod, target_name, new_item) in staged {
-        if let Some(&i) = mod_idx.get(&target_mod) {
-            upsert_value_item(&mut modules[i], &target_name, new_item);
-        }
-    }
-}
-
-fn upsert_value_item(module: &mut Module, target_name: &str, new_item: Item) {
-    if target_name.contains("$s_") || target_name.contains("$m_") {
+pub(super) fn upsert_value_item(module: &mut Module, target_name: &str, new_item: Item) {
+    if is_instance(target_name) {
         module.items.push(new_item);
         return;
     }

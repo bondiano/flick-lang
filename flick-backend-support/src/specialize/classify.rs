@@ -13,13 +13,14 @@ use flick_ir::{
     Item, ItemKind, Module, Program, Span, TypeDecl, TypeRef,
 };
 
+use super::outside::Definitions;
 use super::type_util::{
     contains_exists_or_module, contains_open_record, has_free_type_vars, has_higher_rank_param,
     is_growing_type_arg, mentions_any_free_var, subst_dict,
 };
 use super::types::{CanonicalDict, DefKey, FallbackReason};
 use crate::dict_norm::{
-    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure,
+    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure, summary_of,
 };
 use crate::fast_hash::{FastMap, FastSet};
 use crate::reach;
@@ -55,6 +56,8 @@ pub(crate) enum ItemEntry<'p> {
 /// constructors, and type declarations.
 pub(crate) struct ProgramIndex<'p> {
     pub items: BTreeMap<DefKey, ItemEntry<'p>>,
+    /// What the other modules define, when `items` has those of one module.
+    pub outside: Option<&'p dyn Definitions>,
     pub type_decls: BTreeMap<DefKey, &'p TypeDecl>,
     pub ctor_decls: BTreeMap<(String, String, String), (&'p TypeDecl, &'p ConstructorDecl)>,
     pub ownership_summaries: BTreeMap<DefKey, &'p flick_ir::OwnershipSummary>,
@@ -133,6 +136,7 @@ impl<'p> ProgramIndex<'p> {
 
         ProgramIndex {
             items,
+            outside: None,
             type_decls,
             ctor_decls,
             ownership_summaries,
@@ -173,6 +177,11 @@ impl<'p> ProgramIndex<'p> {
         self.ctor_decls
             .get(&(c.module.clone(), c.ty.clone(), c.name.clone()))
             .copied()
+            .or_else(|| {
+                let decl = self.outside?.type_decl(&c.module, &c.ty)?;
+                let ctor = decl.constructors.iter().find(|d| d.name == c.name)?;
+                Some((decl, ctor))
+            })
     }
 
     /// Whether constructor `c` holds GADT dictionaries or existential type
@@ -194,7 +203,7 @@ impl<'p> ProgramIndex<'p> {
     ) -> Option<(DefKey, Vec<CanonicalDict>)> {
         if let CanonicalDict::Instance { module, name, args } = canon {
             let key = (module.clone(), name.clone());
-            return matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
+            return matches!(self.item(&key), Some(ItemEntry::Instance { .. }))
                 .then_some((key, args.clone()));
         }
         let normalized = CanonicalDict::from_static_with(&canon.to_dict(), self)?;
@@ -212,13 +221,12 @@ impl<'p> ProgramIndex<'p> {
         match canon {
             CanonicalDict::Instance { module, name, args } => {
                 let key = (module.clone(), name.clone());
-                matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
+                matches!(self.item(&key), Some(ItemEntry::Instance { .. }))
                     .then_some((key, args.clone()))
             }
             CanonicalDict::Super { dict, class } => {
                 let (inst_key, ctx_args) = self.resolve_static_instance_inner(dict, depth + 1)?;
-                let Some(ItemEntry::Instance { info, methods, .. }) = self.items.get(&inst_key)
-                else {
+                let Some(ItemEntry::Instance { info, methods, .. }) = self.item(&inst_key) else {
                     return None;
                 };
                 if !is_instance_construction_pure(info, methods) {
@@ -245,6 +253,7 @@ impl InstanceLookup for ProgramIndex<'_> {
         self.instance_summaries
             .get(&(module.to_owned(), name.to_owned()))
             .cloned()
+            .or_else(|| summary_of(self.outside?.item(module, name)?))
     }
 }
 
@@ -270,9 +279,22 @@ fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> FastSet<(usize
 }
 
 fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey, ItemEntry<'p>>) {
+    let mut binders = Vec::new();
+    match &item.kind {
+        ItemKind::Value { name, .. } | ItemKind::Service { name, .. } => binders.push(&**name),
+        ItemKind::Foreign(foreign) => binders.push(&foreign.name),
+        ItemKind::Instance { info, .. } => binders.push(&info.name),
+        ItemKind::Constructor(ctor) => binders.push(&ctor.name),
+        ItemKind::Destructure { pattern, .. } => pattern.binders(&mut binders),
+    }
+    for name in binders {
+        items.insert((module_name.to_owned(), name.to_owned()), entry(item));
+    }
+}
+
+pub(crate) fn entry(item: &Item) -> ItemEntry<'_> {
     match &item.kind {
         ItemKind::Value {
-            name,
             type_params,
             dicts,
             ty,
@@ -280,55 +302,24 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
             optimize,
             body,
             ..
-        } => {
-            items.insert(
-                (module_name.to_owned(), name.clone()),
-                ItemEntry::Value {
-                    type_params,
-                    dicts,
-                    ty: ty.as_ref(),
-                    inline: *inline,
-                    optimize: *optimize,
-                    body,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Foreign(foreign) => {
-            items.insert(
-                (module_name.to_owned(), foreign.name.clone()),
-                ItemEntry::Foreign { foreign },
-            );
-        }
-        ItemKind::Instance { info, methods } => {
-            items.insert(
-                (module_name.to_owned(), info.name.clone()),
-                ItemEntry::Instance {
-                    info,
-                    methods,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Constructor(ctor) => {
-            items.insert(
-                (module_name.to_owned(), ctor.name.clone()),
-                ItemEntry::Constructor { ctor },
-            );
-        }
-        ItemKind::Destructure { pattern, .. } => {
-            let mut binders = Vec::new();
-            pattern.binders(&mut binders);
-            for b in binders {
-                items.insert(
-                    (module_name.to_owned(), b.to_owned()),
-                    ItemEntry::Destructure,
-                );
-            }
-        }
-        ItemKind::Service { name, .. } => {
-            items.insert((module_name.to_owned(), name.clone()), ItemEntry::Service);
-        }
+        } => ItemEntry::Value {
+            type_params,
+            dicts,
+            ty: ty.as_ref(),
+            inline: *inline,
+            optimize: *optimize,
+            body,
+            span: item.span,
+        },
+        ItemKind::Foreign(foreign) => ItemEntry::Foreign { foreign },
+        ItemKind::Instance { info, methods } => ItemEntry::Instance {
+            info,
+            methods,
+            span: item.span,
+        },
+        ItemKind::Constructor(ctor) => ItemEntry::Constructor { ctor },
+        ItemKind::Destructure { .. } => ItemEntry::Destructure,
+        ItemKind::Service { .. } => ItemEntry::Service,
     }
 }
 
@@ -351,23 +342,32 @@ pub(crate) fn classify_program(index: &ProgramIndex<'_>) -> Classification {
     let mut fallbacks: BTreeMap<DefKey, FallbackReason> = BTreeMap::new();
 
     for (key, entry) in &index.items {
-        match *entry {
-            ItemEntry::Foreign { foreign } if is_polymorphic_foreign(foreign, index) => {
-                fallbacks.insert(key.clone(), FallbackReason::PolymorphicForeign);
-            }
-            ItemEntry::Value { ty: Some(t), .. } => {
-                if has_higher_rank_param(t) {
-                    fallbacks.insert(key.clone(), FallbackReason::HigherRankCallback);
-                } else if contains_exists_or_module(t, index) {
-                    fallbacks.insert(key.clone(), FallbackReason::PackedOrExistential);
-                }
-            }
-            _ => {}
+        if let Some(reason) = reason_of_type(*entry, index) {
+            fallbacks.insert(key.clone(), reason);
         }
     }
 
     detect_polymorphic_recursion(index, &mut fallbacks);
     Classification { fallbacks }
+}
+
+/// Why the type of `entry` alone keeps it from being specialized.
+pub(crate) fn reason_of_type(
+    entry: ItemEntry<'_>,
+    index: &ProgramIndex<'_>,
+) -> Option<FallbackReason> {
+    match entry {
+        ItemEntry::Foreign { foreign } => {
+            is_polymorphic_foreign(foreign, index).then_some(FallbackReason::PolymorphicForeign)
+        }
+        ItemEntry::Value { ty: Some(t), .. } if has_higher_rank_param(t) => {
+            Some(FallbackReason::HigherRankCallback)
+        }
+        ItemEntry::Value { ty: Some(t), .. } => {
+            contains_exists_or_module(t, index).then_some(FallbackReason::PackedOrExistential)
+        }
+        _ => None,
+    }
 }
 
 fn is_polymorphic_foreign(foreign: &Foreign, index: &ProgramIndex<'_>) -> bool {

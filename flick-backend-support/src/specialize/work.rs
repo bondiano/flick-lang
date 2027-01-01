@@ -47,6 +47,9 @@ impl Specializer<'_> {
         &mut self,
         item: WorkItem,
     ) -> Result<Option<SpecializedDef>, SpecializeError> {
+        if self.belongs_elsewhere(&item) {
+            return Ok(None);
+        }
         match item {
             WorkItem::SpecializedValue {
                 symbol,
@@ -82,7 +85,7 @@ impl Specializer<'_> {
             optimize,
             body,
             span,
-        }) = self.index.items.get(&def).copied()
+        }) = self.index.item(&def)
         else {
             return Ok(None);
         };
@@ -166,7 +169,7 @@ impl Specializer<'_> {
             body,
             span,
             ..
-        }) = self.index.items.get(&def).copied()
+        }) = self.index.item(&def)
         else {
             return Ok(None);
         };
@@ -207,7 +210,7 @@ impl Specializer<'_> {
             info,
             methods,
             span,
-        }) = self.index.items.get(&req.instance).copied()
+        }) = self.index.item(&req.instance)
         else {
             return Ok(None);
         };
@@ -258,7 +261,7 @@ impl Specializer<'_> {
             info,
             methods,
             span,
-        }) = self.index.items.get(def).copied()
+        }) = self.index.item(def)
         else {
             return Ok(());
         };
@@ -412,8 +415,7 @@ impl Specializer<'_> {
                 {
                     let decl_arity = self
                         .index
-                        .type_decls
-                        .get(&(ctor.module.clone(), ctor.ty.clone()))
+                        .type_decl(&(ctor.module.clone(), ctor.ty.clone()))
                         .map_or(ctor.type_args.len(), |d| d.params.len());
                     if decl_arity == ctor.type_args.len() {
                         Some(self.interner.named(
@@ -451,7 +453,7 @@ pub(crate) fn can_specialize_direct_method(
     index: &ProgramIndex<'_>,
     req: &DirectMethodReq,
 ) -> bool {
-    let Some(ItemEntry::Instance { info, methods, .. }) = index.items.get(&req.instance) else {
+    let Some(ItemEntry::Instance { info, methods, .. }) = index.item(&req.instance) else {
         return false;
     };
     if let Some((_, body)) = methods.iter().find(|(m, _)| m == &req.method) {
@@ -467,7 +469,7 @@ pub(crate) fn can_specialize_direct_method(
         );
         if let Some(ItemEntry::Value {
             dicts: def_dicts, ..
-        }) = index.items.get(&def_key)
+        }) = index.item(&def_key)
         {
             return 1 + extra_dicts.len() + req.method_dict_specs.len() == def_dicts.len();
         }
@@ -515,7 +517,7 @@ fn resolve_direct_method_body(
         dicts: def_dicts,
         body: def_body,
         ..
-    }) = index.items.get(&def_key).copied()
+    }) = index.item(&def_key)
     else {
         return None;
     };

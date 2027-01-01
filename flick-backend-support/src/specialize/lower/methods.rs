@@ -63,11 +63,11 @@ impl LowerCtx<'_, '_> {
             if self.spec.config.uniform_cells
                 && type_subst.is_empty()
                 && let Some(ItemEntry::Instance { methods, .. }) =
-                    self.spec.index.items.get(&inst_key)
+                    self.spec.index.item(&inst_key)
                 && let Some((_, method)) = methods.iter().find(|(name, _)| name == method_name)
                 && let Some((function, key)) = forwarded(method)
                 // the value of another global may be the result of a computation
-                && let Some(ItemEntry::Foreign { .. }) = self.spec.index.items.get(&key)
+                && let Some(ItemEntry::Foreign { .. }) = self.spec.index.item(&key)
             {
                 return self.lower_expr(function);
             }

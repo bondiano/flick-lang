@@ -132,7 +132,7 @@ pub(crate) fn run_modules_streaming<'p>(
     Ok(out.stats)
 }
 
-fn run_with<'p>(
+pub(crate) fn run_with<'p>(
     index: ProgramIndex<'p>,
     layout_engine: Option<LayoutEngine<'p>>,
     roots: &[DefKey],
@@ -181,14 +181,14 @@ fn run_with<'p>(
 
     let mut root_map = BTreeMap::new();
     for root in &sorted_roots {
-        let Some(entry) = spec.index.items.get(root).copied() else {
+        let Some(entry) = spec.index.item(root) else {
             return Err(SpecializeError::UnknownRoot(root.clone()));
         };
         let sym = match entry {
             ItemEntry::Value {
                 type_params, dicts, ..
             } => {
-                if let Some(reason) = spec.classification.fallback_reason(root) {
+                if let Some(reason) = spec.fallback_reason(root) {
                     spec.enqueue_fallback(root, reason)
                 } else if !type_params.is_empty() {
                     spec.enqueue_fallback(root, FallbackReason::OpenRowPolymorphic)
@@ -198,7 +198,7 @@ fn run_with<'p>(
                 }
             }
             ItemEntry::Foreign { foreign } => {
-                let poly = spec.classification.fallback_reason(root).is_some();
+                let poly = spec.fallback_reason(root).is_some();
                 spec.enqueue_foreign(root, foreign, poly)
             }
             ItemEntry::Instance { .. } => spec.enqueue_runtime_instance(&root.0, &root.1),
@@ -357,7 +357,7 @@ impl Specializer<'_> {
         &mut self,
         req: DirectMethodReq,
     ) -> Result<Option<SymbolId>, SpecializeError> {
-        let Some(ItemEntry::Instance { methods, .. }) = self.index.items.get(&req.instance) else {
+        let Some(ItemEntry::Instance { methods, .. }) = self.index.item(&req.instance) else {
             return Ok(None);
         };
         if !can_specialize_direct_method(&self.index, &req) {

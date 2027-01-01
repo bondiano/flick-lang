@@ -13,6 +13,7 @@ use super::arith::Native;
 use super::go_type::{GoType, Typed, unfold_head};
 use super::scalar_ops::ScalarMethod;
 use super::tuple::is_ordering_type;
+use crate::specialize::home;
 
 impl<'a> Gen<'a> {
     /// Elides a saturated pure call to `Instances.show_arg` when its argument
@@ -141,7 +142,7 @@ impl<'a> Gen<'a> {
             && let Some((_, show_method)) = lang.get(Lang::ShowMethod)
             && let Some(inst_name) = strip_method_instance_name(name, show_method)
         {
-            return self.is_non_wrapping_show_instance(module, inst_name);
+            return self.is_non_wrapping_show_instance(home(module, name), inst_name);
         }
         false
     }
