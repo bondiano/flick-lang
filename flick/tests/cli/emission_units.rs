@@ -3,6 +3,8 @@
 
 use crate::common;
 
+#[path = "emission_units/foreign.rs"]
+mod foreign;
 #[path = "emission_units/go.rs"]
 mod go;
 
