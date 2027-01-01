@@ -1,7 +1,7 @@
 //! Answering queries of one revision, from any number of threads.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -115,6 +115,8 @@ pub(crate) struct Reads<'e, C: ?Sized> {
     pub(crate) context: &'e C,
     engine: &'e Engine<'e, C>,
     stop: Option<&'e AtomicBool>,
+    /// Set once the provider is past where a stop may cancel what it asks.
+    begun: Cell<bool>,
     /// Runs no provider but those of inputs.
     standing: bool,
     /// The node whose provider reads; none for a request from outside.
@@ -173,6 +175,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
             context,
             engine: self,
             stop,
+            begun: Cell::new(false),
             standing: false,
             of: None,
             seen: RefCell::default(),
@@ -188,7 +191,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     fn current(&self, reads: &Reads<'_, C>, id: u32, want: bool) -> Result<Current, Stopped> {
         let mut state = self.graph.lock();
         loop {
-            if reads.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            if (reads.stop()).is_some_and(|stop| stop.load(Ordering::Relaxed)) {
                 return Err(Stopped::Cancelled);
             }
             let node = &state.nodes[id as usize];
@@ -228,7 +231,8 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         let within = Reads {
             context: reads.context,
             engine: self,
-            stop: reads.stop,
+            stop: reads.stop(),
+            begun: Cell::new(false),
             standing: reads.standing,
             of: Some(id),
             seen: RefCell::default(),
@@ -291,6 +295,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         }
         // what validating read says nothing of what the provider reads now
         let own = Reads {
+            begun: Cell::new(false),
             seen: RefCell::default(),
             ..*within
         };
@@ -424,13 +429,24 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     }
 }
 
-impl<C: ?Sized> Reads<'_, C> {
+impl<'e, C: ?Sized> Reads<'e, C> {
     /// The same request for an answer that stands as an earlier revision left
     /// it, which costs a look at its inputs. Any other ends it with
     /// [`Stopped::Unsettled`].
     pub(crate) fn standing(mut self) -> Self {
         self.standing = true;
         self
+    }
+
+    /// From here on a stop cancels nothing that this provider asks: for one
+    /// that runs to its end with or without the answers.
+    pub(crate) fn run_to_end(&self) {
+        self.begun.set(true);
+    }
+
+    /// What cancels the next request.
+    fn stop(&self) -> Option<&'e AtomicBool> {
+        self.stop.filter(|_| !self.begun.get())
     }
 
     pub(crate) fn get<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
@@ -444,7 +460,7 @@ impl<C: ?Sized> Reads<'_, C> {
     pub(crate) fn peek<Q: Query<C>>(&self, key: &str) -> Result<Arc<Q::Value>, Stopped> {
         let asked = Reads {
             standing: self.standing,
-            ..self.engine.ask(self.context, self.stop)
+            ..self.engine.ask(self.context, self.stop())
         };
         asked.get::<Q>(key)
     }
