@@ -462,7 +462,19 @@ fn steps_of_local_values_are_charged_to_the_module() {
         "App",
         vec![sum_down_item(), val_item("twice", lam(&["y"], body))],
     );
-    let (_, report) = run_telemetry(module, &["twice"], &EvalConfig::default(), &NoInlineCost);
-    assert!(report.telemetry.eval.total_steps > 0);
-    assert!(report.report.eval.steps > report.telemetry.eval.total_steps);
+    let run = |max_module_steps| {
+        let config = EvalConfig {
+            max_module_steps,
+            ..EvalConfig::default()
+        };
+        let report = run_telemetry(module.clone(), &["twice"], &config, &NoInlineCost).1;
+        (report.report.eval, report.telemetry.eval.total_steps)
+    };
+    let (enough, recorded) = run(EvalConfig::default().max_module_steps);
+    assert!(recorded > 0 && enough.steps > recorded);
+
+    let steps = u32::try_from(enough.steps).expect("a small module");
+    assert_eq!(run(steps).0, enough);
+    let stopped = run(steps - 1).0;
+    assert_eq!(stopped.budget, enough.budget + 1, "the end is counted");
 }

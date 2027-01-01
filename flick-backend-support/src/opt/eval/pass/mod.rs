@@ -217,8 +217,7 @@ impl<'a> PassCtx<'a, '_> {
         let val = self.eval_for_env(rhs, env)?;
         let mut budget = self.new_trial_budget()?;
         let matched = match_pat(pat, val, &mut budget);
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        let PatMatch::Matched(mut binds) = matched.ok()? else {
+        let PatMatch::Matched(mut binds) = self.learned(&budget, matched)? else {
             return None;
         };
         let mut next = env.clone();
@@ -242,15 +241,29 @@ impl<'a> PassCtx<'a, '_> {
             self.primitives,
             &mut budget,
         );
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        match outcome {
-            EvalOutcome::Known(v) => Some(v),
-            EvalOutcome::Stopped(_) => None,
-        }
+        let value = match outcome {
+            EvalOutcome::Known(v) => Ok(v),
+            EvalOutcome::Stopped(reason) => Err(reason),
+        };
+        self.learned(&budget, value)
     }
 
-    pub(super) fn new_trial_budget(&self) -> Option<EvalBudget> {
+    /// Charges an evaluation that no decision records. A refusal means only that
+    /// the value is not known, but the end of the module's steps ends the search.
+    fn learned<T>(&mut self, budget: &EvalBudget, value: Result<T, StopReason>) -> Option<T> {
+        *self.module_steps_remaining = budget.module_steps_remaining;
+        value
+            .inspect_err(|&reason| {
+                if reason == StopReason::ModuleBudget {
+                    self.counters.record_stop(reason);
+                }
+            })
+            .ok()
+    }
+
+    pub(super) fn new_trial_budget(&mut self) -> Option<EvalBudget> {
         if *self.module_steps_remaining == 0 {
+            self.counters.record_stop(StopReason::ModuleBudget);
             return None;
         }
         Some(EvalBudget::new(self.config, *self.module_steps_remaining))
