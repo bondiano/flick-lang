@@ -8,7 +8,10 @@
 //!   comments on types, variants, and record fields, preserving declaration
 //!   order via `source_index` and reading variant `@alias` and field `@rename`
 //!   attributes.
+//!
+//! Its IR hook, in `certified`, sends evidence with what it changed.
 
+mod certified;
 mod cli_form;
 mod codec;
 mod codec_emit;
@@ -16,7 +19,7 @@ mod codec_emit;
 use flick_plugin::{
     Arena, AttributeSpec, AttributeTarget, Block, Builder, CallSite, Compiler, Constant,
     DeriveTarget, Diagnostic, Expr, HeadSpec, ModuleFacts, Plugin, PluginMetadata, ProjectionFact,
-    TokenKind, flick,
+    Span, TokenKind, flick,
 };
 
 pub struct Meta;
@@ -25,6 +28,10 @@ pub struct Meta;
 flick_plugin::export!(Meta);
 
 impl Plugin for Meta {
+    fn transform(&self, program: Vec<u8>) -> Result<Vec<u8>, Vec<Diagnostic>> {
+        certified::transform(program).map_err(|why| vec![Diagnostic::error(why, Span::default())])
+    }
+
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
             heads: vec![

@@ -282,6 +282,8 @@ function classifyNonCrateFile(file, state) {
       flags.run_docs_examples = true;
       reasons.add(`docs prose (${file})`);
     }
+    // a unit test of flick-core reads the tables of this page
+    if (file === "docs/formal/rewrite-catalog.md") flags.run_unit_core = true;
     return;
   }
 

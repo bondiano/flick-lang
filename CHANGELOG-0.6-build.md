@@ -36,6 +36,12 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
+- `flick build --timings` shows where a
+  [generation of the backend](docs/src/content/docs/reference/cli.md#timings)
+  spends its time and memory: each phase of the release optimizer, printing and
+  source maps, how many calls were inlined, and why the optimizer stopped. A
+  backend of your own can
+  [name its phases](docs/backends/contract.md#optional-spans) too.
 - The first `flick check` waits less: a module is checked as soon as those it
   imports are, not after every module of a level. The server of the Conduit
   example takes 0.54 s, not 0.83. After an edit, `flick check` for JS or Go no

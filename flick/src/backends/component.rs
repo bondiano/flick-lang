@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use flick_backend::host::WasmBackend;
 use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
-    Limits, OptionValue, Policy, RuntimeDependency,
+    Limits, OptionValue, Policy, RuntimeDependency, cache_key,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
@@ -38,7 +38,9 @@ use crate::component;
 use crate::sources::FsHost;
 use crate::static_areas::StaticAreas;
 use crate::timings;
-use support::{host_preflight, record_stage_timings, reserved_outputs, standalone_files};
+use support::{
+    host_preflight, record_generation, record_stage_timings, reserved_outputs, standalone_files,
+};
 
 pub(crate) struct Package {
     pin: BackendPin,
@@ -297,6 +299,13 @@ impl Package {
                 ) {
                     Ok((generated, stages)) => {
                         attributed = attributed.saturating_add(record_stage_timings(&stages));
+                        let named = Instant::now();
+                        record_generation(
+                            &cache_key(&prepared.request),
+                            stages.total,
+                            stages.operations(),
+                        );
+                        attributed = attributed.saturating_add(named.elapsed());
                         record_sizes(
                             u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),
                             &prepared.request.inputs,

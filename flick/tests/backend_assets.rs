@@ -192,6 +192,40 @@ fn install_pins_the_backend_locked_refuses_without_one_and_update_moves_it() {
     assert!(s.lock().contains("version = \"0.1.1\""), "{}", s.lock());
 }
 
+/// An experimental engine is published under a name of its own: with a newer
+/// version, for the same compiler and written first, no command takes it
+/// for the reference.
+#[test]
+fn a_candidate_engine_in_the_index_changes_no_default_selection() {
+    let s = Scratch::new("experiment");
+    s.index(|_| {});
+    let path = s.dir.join("index/backends.json");
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("index")).expect("json");
+    let mut candidate = index["backends"][0].clone();
+    candidate["id"] = json!("flick/js-candidate");
+    candidate["version"] = json!("99.0.0");
+    candidate["sha256"] = json!("0".repeat(64));
+    let entries = index["backends"].as_array_mut().expect("entries");
+    entries.insert(0, candidate);
+    fs::write(&path, index.to_string()).expect("index");
+
+    for command in [
+        ["build"].as_slice(),
+        &["build", "--profile", "release"],
+        &["update"],
+    ] {
+        let out = s.flick("store", command);
+        assert!(out.status.success(), "{command:?}: {}", stderr(&out));
+        let lock = s.lock();
+        assert!(
+            lock.contains("id = \"flick/js\"\nversion = \"0.5.0\""),
+            "{command:?}: {lock}"
+        );
+        assert!(!lock.contains("js-candidate"), "{command:?}: {lock}");
+    }
+}
+
 /// The compiler holds no backend component: a window of each would be in
 /// its bytes if it did.
 #[test]

@@ -14,6 +14,8 @@ mod eval;
 pub(crate) mod lean;
 pub mod omega;
 mod recursion;
+#[cfg(all(feature = "contracts", not(slim)))]
+pub mod rewrite;
 #[cfg(not(slim))]
 mod search;
 mod show;

@@ -2,6 +2,23 @@ use super::release;
 use crate::opt::js_number;
 
 #[test]
+fn a_known_or_copied_condition_leaves_no_branch() {
+    let js = release(
+        "module App exposing (..)\n\n\
+         second : Int\nlet second = if 1 > 2 then 10 else 20\n\n\
+         copied : Bool -> Bool\nlet copied p = if p then true else false\n\n\
+         turned : Bool -> Bool\nlet turned p = if p then false else true\n",
+    );
+    for expected in [
+        "export const second = 20;",
+        "export const copied = (p) => p;",
+        "export const turned = (p) => !p;",
+    ] {
+        assert!(js.contains(expected), "{expected} in\n{js}");
+    }
+}
+
+#[test]
 fn show_of_a_literal_folds_into_the_string() {
     let js = release(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
