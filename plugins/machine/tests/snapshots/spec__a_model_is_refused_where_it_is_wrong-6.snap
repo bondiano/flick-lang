@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "after(\"  model Wire = one\\n  fairness weak Clock.advance\")"
+---
+refused `Clock`: the spec has no `model Clock = …`

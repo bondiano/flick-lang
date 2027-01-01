@@ -121,7 +121,8 @@ impl Lower<'_> {
             mode,
         };
         let scrutinee_rep = if arms.iter().any(|arm| {
-            self.aggregates
+            self.cx
+                .aggregates
                 .pattern_is_aggregate_in(&arm.pat, scrut_ty, self.current_in_fallback)
         }) {
             ValueRep::Aggregate
@@ -133,11 +134,13 @@ impl Lower<'_> {
         let scrutinee_rep = arms
             .iter()
             .find_map(|arm| match &arm.pat {
-                Pat::Con(con, _) => self.c_structs.value_rep(&con.module, &con.ty),
+                Pat::Con(con, _) => self.cx.c_structs.value_rep(&con.module, &con.ty),
                 _ => None,
             })
             .or_else(|| match scrut_ty.map(|ty| &**ty) {
-                Some(IrType::Named { module, name, .. }) => self.c_structs.value_rep(module, name),
+                Some(IrType::Named { module, name, .. }) => {
+                    self.cx.c_structs.value_rep(module, name)
+                }
                 _ => None,
             })
             .unwrap_or(scrutinee_rep);

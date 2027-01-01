@@ -12,6 +12,7 @@ use std::slice;
 
 use super::{Check, Checker, error};
 
+mod captured;
 mod data;
 mod leases;
 mod live;

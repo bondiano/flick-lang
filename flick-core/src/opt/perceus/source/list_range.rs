@@ -43,7 +43,7 @@ impl Lower<'_> {
         if !supports(value) {
             return Err(unsupported("List.range ownership adapter", span));
         }
-        let declarations = self.declarations.as_ref().ok_or_else(|| {
+        let declarations = self.cx.declarations.as_ref().ok_or_else(|| {
             unsupported("List.range requires a checked declaration context", span)
         })?;
         let source = Name::new(

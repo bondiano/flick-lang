@@ -146,6 +146,37 @@ fn an_adapter_is_refused_where_it_is_wrong() {
     ));
 }
 
+/// The system takes the models in one record, and what a model calls
+/// `deliver` is said of the action with the choices of that service.
+#[test]
+fn a_system_gets_the_models_of_the_services_it_calls() {
+    let body = "  adapter House.empty
+  model Wire = Channel.bounded { capacity = 2 }
+  model Host.HttpClient = two
+  invariant \"few\" on state = state.opened < 3
+  fairness weak Wire.deliver
+  fairness strong Host.HttpClient.answer";
+    insta::assert_snapshot!(expand(body).expect("a spec"));
+    let source = format!(
+        "{HEADER}spec Rules for Door {{\n  adapter House.empty\n  model   Wire=Channel.bounded {{\n    capacity=2\n    attempts = 3\n  }}\n  model Bell =\n    Bells.one\n  fairness   weak   Wire.deliver\n}}\n"
+    );
+    let once = formatted(&source);
+    insta::assert_snapshot!(once.trim_start_matches(HEADER));
+    assert_eq!(formatted(&once), once);
+}
+
+#[test]
+fn a_model_is_refused_where_it_is_wrong() {
+    let after = |lines: &str| errors(&format!("  adapter House.empty\n{lines}"));
+    insta::assert_snapshot!(errors("  model Wire = one"));
+    insta::assert_snapshot!(after("  model"));
+    insta::assert_snapshot!(after("  model wire = one"));
+    insta::assert_snapshot!(after("  model Wire ="));
+    insta::assert_snapshot!(after("  model Host.Clock = one\n  model Clock = two"));
+    insta::assert_snapshot!(after("  model Wire = one\n  fairness weak Clock.advance"));
+    insta::assert_snapshot!(after("  model Wire = one\n  fairness weak Wire.deliver 2"));
+}
+
 #[test]
 fn a_step_is_refused_where_it_is_wrong() {
     insta::assert_snapshot!(errors("  scenario \"one\" {\n    send Push\n  }"));
