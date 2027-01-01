@@ -41,6 +41,25 @@ compiler makes of it now.
 Trusted besides: the kernel of Lean, and the Rust code that writes the two files.
 The axioms are pinned: `propext`, `Classical.choice` and `Quot.sound`.
 
+## The evidence
+
+`flick/tests/cli/evidence-v1-theorem.json` is the chain as a file that
+`flick spec replay` reads. Its entry in `theorems` has
+
+- the function as the compiler takes it out of the checked IR
+  (`docs/formal/rewrites.md`): digests of its body, of the code it reaches and of
+  the declarations they use, and the profile;
+- the contract, the memory program, the bytecode of the base translation and the
+  bytecode after the passes. Each is `covered`. The last two are the same bytes:
+  the passes find nothing to change in `admit`, and the test fails if they do;
+- the digest of `Gate.lean`, the assumptions above and the commands under
+  [Running](#running).
+
+The digests say what the theorem is about, and prove nothing. A change of the
+helper, of a branch, of the types or of the profile gives another function, and
+`Theorem::stale` names the part that differs. Other names and places do not. `replay`
+never takes the entry for a check: only Lean can say that the chain holds.
+
 ## The fragment
 
 - One parameter of type `Bool`, and a result of type `Bool`.
@@ -64,8 +83,8 @@ a chain for `+` or `<` needs that first.
 
 ## What is not covered
 
-- **The passes that the VM runs by default.** `optimizeAll_translate_correct` proves
-  that the seventeen passes, as modelled in Lean, keep a scalar result. A chain for
+- **The passes that the VM runs by default**, for a function that they change.
+  `optimizeAll_translate_correct` proves that the seventeen passes, as modelled in Lean, keep a scalar result. A chain for
   them needs the instructions that the VM has after the passes, and a check in Lean
   that `optimizeAll` makes the same ones. That is the first optimized case to add.
 - Native code of the VM, JavaScript, Go and Wasm, and the machine itself.
@@ -80,4 +99,9 @@ a chain for `+` or `<` needs that first.
 just lean            # the chain and its refusals
 just formal-proofs   # writes both generated files again
 cargo test -p flick-model --test bytecode_certs gate
+cargo test -p flick --test cli spec_theorem
+
+# writes the evidence again
+FLICK_GATE_EVIDENCE=$PWD/flick/tests/cli/evidence-v1-theorem.json \
+  cargo test -p flick --test cli the_evidence_of_a_theorem
 ```
