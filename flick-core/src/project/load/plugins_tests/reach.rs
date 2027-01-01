@@ -25,6 +25,7 @@ use crate::source::SourceMap;
 #[derive(Default)]
 struct World {
     files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    token: Mutex<Option<&'static str>>,
 }
 
 impl World {
@@ -44,7 +45,8 @@ impl Outside for World {
     }
 
     fn env(&self, name: &str) -> Option<String> {
-        (name == "TOKEN").then(|| "secret".to_owned())
+        let token = *self.token.lock().expect("the variable");
+        token.filter(|_| name == "TOKEN").map(str::to_owned)
     }
 
     fn fetch(&self, _: &Path, request: &Request) -> Result<Response, ReachError> {
@@ -221,16 +223,25 @@ fn an_editor_parses_for_a_text_and_expands_for_what_a_block_reads() {
 }
 
 #[test]
-fn a_granted_variable_is_read() {
+fn a_granted_variable_is_read_and_an_empty_one_is_not_a_missing_one() {
     let world = Arc::new(World::default());
     let host = reaching("env_var \"TOKEN\" {}", &world);
-    let grants = Grants {
-        env: vec!["TOKEN".into()],
-        ..Grants::default()
+    let after = |token: Option<&'static str>| {
+        *world.token.lock().expect("the variable") = token;
+        let grants = Grants {
+            env: vec!["TOKEN".into()],
+            ..Grants::default()
+        };
+        let (ir, found) = built(&host, grants);
+        assert!(found.is_empty(), "{found:?}");
+        (ir, host.calls())
     };
-    let (ir, found) = built(&host, grants);
-    assert!(found.is_empty(), "{found:?}");
+    let (ir, _) = after(Some("secret"));
     assert!(ir.contains("\"secret\""), "{ir}");
+    let (_, empty) = after(Some(""));
+    let (_, missing) = after(None);
+    assert_eq!(missing.1, empty.1 + 1, "expanded again");
+    assert_eq!(after(None).1, missing);
 }
 
 #[test]

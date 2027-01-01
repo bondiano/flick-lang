@@ -529,7 +529,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   `Update`) and projects scalar or small-aggregate `ValueRep` values inline
   without boxing.
 - **Tiers, structural verification and live hot swap:** `flick-vm` packages closed
-  module `.iface`s, memory IR and optional prepared metadata into self-framing
+  module `.iface`s and memory IR with its digest into self-framing
   `FLKM` (`.fvm`) images. Header `compiler_hash` and `memory_ir_hash` digests
   guard version compatibility, while `verify_image` and `verify_bytecode` form
   the actual security boundary for untrusted images. The Engine is the default

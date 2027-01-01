@@ -74,7 +74,7 @@ impl Report<'_> {
             let why = "the machine is not the one that the program was written against";
             if json {
                 let evidence = Evidence::Inconclusive { why: why.into() };
-                print(vec![read.of(&name, evidence)], Vec::new());
+                print(vec![read.of(&name, evidence)], Vec::new(), None);
             } else {
                 println!("stale     {name}\n        {why}");
             }
@@ -84,7 +84,7 @@ impl Report<'_> {
         let record = read.record(&name, &checked)?;
         let good = checked.verdict == Verdict::Conforms;
         if json {
-            print(vec![record], Vec::new());
+            print(vec![record], Vec::new(), None);
             return Ok(good);
         }
         println!(

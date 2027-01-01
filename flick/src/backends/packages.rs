@@ -4,6 +4,7 @@
 //! graphs the backend resolves. The host knows nothing of the ecosystem: it
 //! matches paths, reads files and hashes directories.
 
+mod patterns;
 mod scope;
 #[cfg(test)]
 pub(super) mod tests;
@@ -24,6 +25,8 @@ use flick_backend::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use patterns::matching;
+pub(crate) use patterns::{any_match, listed, named, top_dirs};
 use scope::{ancestor_ceiling, is_allowed_need, record_supplied};
 pub(crate) use scope::{
     canonical_slashed, is_safe_pattern, is_safe_relative, normalize_canonical_str,
@@ -126,12 +129,12 @@ fn asked(
     let mut supplied_node_dirs = BTreeSet::new();
     let mut found = Vec::new();
     for pattern in &patterns {
-        matching(root, Path::new(""), pattern, true, &mut found);
+        matching(root, Path::new(""), pattern, true, &mut found)?;
     }
     let mut files: Vec<ProjectFile> = (found.into_iter())
         .take(MAX_FILES)
         .map(|path| read(&root.join(&path), slashed(&path)))
-        .collect();
+        .collect::<Result<_, _>>()?;
     for file in &files {
         record_supplied(
             file,
@@ -167,7 +170,7 @@ fn asked(
                     "the backend asked for `{need}`, which is outside its package scope"
                 ));
             }
-            let file = read(&root.join(&need), need);
+            let file = read(&root.join(&need), need)?;
             record_supplied(
                 &file,
                 &scope_ceiling,
@@ -222,102 +225,47 @@ fn finalize_report(
     })
 }
 
-/// Whether any file under `root` matches one of `patterns`.
-pub(crate) fn any_match(root: &Path, patterns: &[String]) -> bool {
-    let mut files = Vec::new();
-    patterns.iter().filter(|p| is_safe_pattern(p)).any(|p| {
-        matching(root, Path::new(""), p, false, &mut files);
-        !files.is_empty()
-    })
-}
-
-/// The files under `root` that `patterns` name, relative to it, and those a
-/// pattern without `*` names though absent: creating one matters too.
-pub(crate) fn named(root: &Path, patterns: &[String]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for pattern in patterns.iter().filter(|p| is_safe_pattern(p)) {
-        if pattern.contains('*') {
-            matching(root, Path::new(""), pattern, false, &mut files);
-        } else {
-            files.push(PathBuf::from(pattern));
-        }
-    }
-    files
-}
-
-/// Unique top-level directory names referenced by `patterns`.
-pub(crate) fn top_dirs(patterns: &[String]) -> Vec<String> {
-    let mut dirs = BTreeSet::new();
-    for pattern in patterns.iter().filter(|p| is_safe_pattern(p)) {
-        if let Some((first, _)) = pattern.split_once('/')
-            && !first.is_empty()
-            && !first.contains('*')
-        {
-            dirs.insert(first.to_owned());
-        }
-    }
-    dirs.into_iter().collect()
-}
-
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// The file at `path`, asked for as `asked`; an absent one has no path.
-fn read(path: &Path, asked: String) -> ProjectFile {
-    match (fs::read(path), fs::canonicalize(path)) {
-        (Ok(bytes), Ok(real)) => ProjectFile {
-            path: asked,
-            real: normalize_canonical_str(&real.to_string_lossy()),
-            bytes,
-        },
-        _ => ProjectFile {
-            path: asked,
-            real: String::new(),
-            bytes: Vec::new(),
+/// What was found at `path`, or `None` when nothing is there. Any other
+/// failure is an error: a file that cannot be read now is no missing one.
+fn present<T>(path: &Path, found: io::Result<T>) -> Result<Option<T>, String> {
+    use io::ErrorKind::{InvalidFilename, InvalidInput, IsADirectory, NotADirectory, NotFound};
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(error) => match error.kind() {
+            NotFound | NotADirectory | IsADirectory | InvalidFilename | InvalidInput => Ok(None),
+            _ => Err(format!("cannot read `{}`: {error}", path.display())),
         },
     }
 }
 
-/// The files under `root` that `pattern` names, relative to it, `*` standing
-/// for any one name, part of a name with a prefix or suffix, as `@*`. When
-/// `include_missing_in_dir` is set, a leaf entry under an existing matched
-/// subdirectory is also reported as absent so a backend can tell a broken or
-/// empty package directory from one that is not installed.
-fn matching(
-    root: &Path,
-    at: &Path,
-    pattern: &str,
-    include_missing_in_dir: bool,
-    out: &mut Vec<PathBuf>,
-) {
-    let (part, rest) = pattern
-        .split_once('/')
-        .map_or((pattern, None), |(p, r)| (p, Some(r)));
-    let mut names: Vec<String> = match part.split_once('*') {
-        None => vec![part.to_owned()],
-        Some((prefix, suffix)) => (fs::read_dir(root.join(at)).into_iter().flatten().flatten())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| {
-                n.len() >= prefix.len() + suffix.len()
-                    && n.starts_with(prefix)
-                    && n.ends_with(suffix)
-            })
-            .collect(),
+fn is_file(path: &Path) -> Result<bool, String> {
+    Ok(present(path, fs::metadata(path))?.is_some_and(|meta| meta.is_file()))
+}
+
+/// The file at `path`, asked for as `asked`; an absent one has no path.
+fn read(path: &Path, asked: String) -> Result<ProjectFile, String> {
+    let absent = ProjectFile {
+        path: asked,
+        real: String::new(),
+        bytes: Vec::new(),
     };
-    names.sort();
-    for name in names {
-        let path = at.join(&name);
-        if let Some(rest) = rest {
-            matching(root, &path, rest, include_missing_in_dir, out);
-        } else if root.join(&path).is_file()
-            || (include_missing_in_dir
-                && !at.as_os_str().is_empty()
-                && fs::symlink_metadata(root.join(at)).is_ok())
-        {
-            out.push(path);
-        }
+    if !is_file(path)? {
+        return Ok(absent);
     }
+    let bytes = present(path, fs::read(path))?;
+    let real = present(path, fs::canonicalize(path))?;
+    Ok(match bytes.zip(real) {
+        Some((bytes, real)) => ProjectFile {
+            real: normalize_canonical_str(&real.to_string_lossy()),
+            bytes,
+            ..absent
+        },
+        None => absent,
+    })
 }
 
 #[derive(Serialize)]

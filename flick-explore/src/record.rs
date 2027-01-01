@@ -36,6 +36,9 @@ pub struct Report {
     pub version: u32,
     /// What made the file.
     pub tool: Tool,
+    /// The checker outside Flick that was asked, when one was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
     /// The specs that nothing was checked of.
     pub unread: Vec<Unread>,
     pub records: Vec<Record>,
@@ -54,6 +57,21 @@ pub struct Unread {
 pub struct Tool {
     pub name: String,
     pub version: String,
+}
+
+/// A program that answered for Flick, with all that its answer depends on
+/// beside the module it was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checker {
+    pub name: String,
+    /// As it says itself.
+    pub version: String,
+    /// The SHA-256 of its file.
+    pub digest: String,
+    /// What it runs on, as `openjdk version "21.0.5"`.
+    pub runtime: String,
+    pub options: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,7 +305,7 @@ impl Evidence {
         let steps = self.steps().unwrap_or_default();
         let way: Vec<_> = steps.iter().map(Step::given).collect();
         let mut taken = 0;
-        walk_while(model, reader, &way, |step, state| {
+        walk_while(model, reader, &way, |_, step, state| {
             taken += held(state, &step.commands);
             taken < HELD
         });
@@ -311,7 +329,8 @@ impl Evidence {
         let known = self.steps()?;
         let way: Vec<_> = known.iter().map(Step::given).collect();
         // the first other step ends it, so the work grows with the file only
-        let same = |step: &Step, _: &Term| known.get(step.occurrence - 1) == Some(step);
+        let same =
+            |_: &Reader<'_>, step: &Step, _: &Term| known.get(step.occurrence - 1) == Some(step);
         let Some(walked) = walk_while(model, reader, &way, same) else {
             return Some(false);
         };
@@ -372,6 +391,7 @@ impl Report {
             format: FORMAT.to_owned(),
             version: VERSION,
             tool,
+            checker: None,
             unread: Vec::new(),
             records,
         }

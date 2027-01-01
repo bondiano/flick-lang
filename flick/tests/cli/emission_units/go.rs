@@ -1,13 +1,15 @@
 //! The same on Go, where the types and the runtime files of a program follow
 //! from what all its modules report.
 
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use super::common::project;
-use super::{Files, build_with, differing};
+use super::{Files, build_with, clean, differing};
 
-const APP: &str = concat!(
+pub const APP: &str = concat!(
     "schema-version = 1
 
 [project]
@@ -96,17 +98,13 @@ fn a_go_build_emits_the_modules_an_edit_reaches() {
     assert_eq!(cold["units emitted"], cold["units"]);
     assert_eq!(cold["conclusions made"], 1);
 
-    let mut clean = 0;
-    let mut after = |file: &str, text: &str| {
+    let after = |file: &str, text: &str| {
         fs::write(root.join("app/src/App").join(file), text).expect("write");
         let (files, counts) = build_with(&root, "cache", &[]);
-        clean += 1;
-        let cache = format!("clean-{clean}");
-        let (expected, _) = build_with(&root, &cache, &[]);
-        assert_eq!(differing(&files, &expected), Vec::<PathBuf>::new());
+        assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
         // the generation of the whole program, which has the IR to show
-        let (whole, counted) = build_with(&root, &cache, &["--emit-ir"]);
-        assert_eq!(counted.get("units"), None);
+        let (whole, counted) = build_with(&root, "cache", &["--emit-ir"]);
+        assert_eq!((counted.get("units"), counted["generations"]), (None, 1));
         let (files, whole) = (sources(files), sources(whole));
         assert!(files.len() > 3, "{file}");
         assert_eq!(differing(&files, &whole), Vec::<PathBuf>::new());
@@ -132,4 +130,54 @@ fn a_go_build_emits_the_modules_an_edit_reaches() {
     let [_, planned, emitted, concluded] = after("Shape.fl", &wider);
     assert_eq!((planned, concluded), (1, 1));
     assert!((3..cold["units"]).contains(&emitted), "{emitted}");
+}
+
+const SUM: &str = "module App.Sum exposing (add)
+
+add : Int -> Int -> Int
+let add a b = a * 10 + b
+";
+
+const CALLER: &str = "module App.Main exposing (main)
+
+import App.Sum exposing (add)
+import Host
+import Platform
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (add 1 2))
+";
+
+#[test]
+#[ignore = "needs Go"]
+fn a_caller_is_kept_until_the_way_it_calls_changes() {
+    let files = [
+        ("app/flick.toml", APP),
+        ("app/src/App/Sum.fl", SUM),
+        ("app/src/App/Main.fl", CALLER),
+    ];
+    let root = project("emission-units-go-calls", &files);
+    let caller = root.join("app/dist/go/main/m_App_Main.go");
+    let program = root.join(format!("app/dist/flick-main{EXE_SUFFIX}"));
+    // what the program prints, the code of the caller, and the units emitted
+    let after = |sum: &str| {
+        fs::write(root.join("app/src/App/Sum.fl"), sum).expect("write");
+        let (files, counts) = build_with(&root, "cache", &[]);
+        let ran = (Command::new(&program).output()).expect("it runs");
+        let code = files.get(&caller).expect("the caller").clone();
+        assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
+        let printed = String::from_utf8(ran.stdout).expect("text");
+        (printed, code, counts["units emitted"])
+    };
+    let (printed, code, _) = after(SUM);
+    assert_eq!(printed, "12\n");
+    // the caller goes by the name, and finds another body
+    let body = SUM.replace("a * 10", "a * 20");
+    assert_eq!(after(&body), ("22\n".into(), code.clone(), 1));
+    // the same type, but now a function that gives a function
+    let curried = "let add a =\n  let tens = a * 30\n  fun b -> tens + b * b";
+    let curried = SUM.replace("let add a b = a * 10 + b", curried);
+    let (printed, other, emitted) = after(&curried);
+    assert_eq!((printed.as_str(), emitted), ("34\n", 2));
+    assert_ne!(other, code);
 }
