@@ -7,7 +7,7 @@ needs. Ordinary imports use those checked types directly. Static parameterized m
 carry a checked template that is instantiated for its module arguments. A saved
 native package can instantiate it without the original checkout (see
 [Compiler architecture](../../contributing/implementation-decisions/#compiler-architecture)).
-It is versioned JSON. `.d.ts` is only a projection for TypeScript; `.iface` is the source of truth for Flick importers.
+It is versioned JSON, written on one line. `.d.ts` is only a projection for TypeScript; `.iface` is the source of truth for Flick importers.
 
 The schema has the version `IFACE_VERSION` of `flick-core/src/iface.rs`.
 The current schema includes module visibility,

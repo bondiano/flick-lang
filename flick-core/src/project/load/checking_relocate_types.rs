@@ -186,6 +186,16 @@ fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
     }
 }
 
+/// Whether `text` has a name of an inline module's entity, `Child$name`.
+#[cfg(not(slim))]
+fn names_inline(text: &str) -> bool {
+    text.match_indices('$').any(|(at, _)| {
+        let named = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let child = text[..at].rsplit(|c| !named(c)).next().unwrap_or_default();
+        child.starts_with(|c: char| c.is_ascii_uppercase())
+    })
+}
+
 /// Relocates any remaining references to inline child modules in importers' IR
 /// (types, constraints, constructors) so every module in a compilation agrees
 /// with the merged parent module's `Child$Name` IR identities. Gives the
@@ -220,7 +230,7 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) -> Has
         for name in module.ir.inline_types() {
             record(name);
         }
-        if !module.declarations.may_mention("$") {
+        if (module.declarations.text()).is_some_and(|text| !names_inline(text)) {
             continue;
         }
         for export in &module.declarations.exports {

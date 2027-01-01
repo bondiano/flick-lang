@@ -60,15 +60,14 @@ impl KeptInterface {
         self.shared()
     }
 
-    /// Whether `name` can be in it: the text of a kept one tells without
-    /// being decoded.
-    pub fn may_mention(&self, name: &str) -> bool {
+    /// The text of a kept interface, whose names tell without being decoded
+    /// what cannot be in it.
+    pub fn text(&self) -> Option<&str> {
         #[cfg(feature = "native-project")]
         if let Some(saved) = &self.0.saved {
-            return str::from_utf8(saved.json()).is_ok_and(|text| text.contains(name));
+            return str::from_utf8(saved.json()).ok();
         }
-        let _ = name;
-        true
+        None
     }
 
     /// The interface to change, copied when others hold it too.
@@ -137,9 +136,8 @@ impl KeptInterface {
 
     /// The JSON of a kept interface with an outline.
     pub(crate) fn json(&self) -> Option<&str> {
-        let saved = self.0.saved.as_ref()?;
-        saved.outline.as_ref()?;
-        str::from_utf8(saved.json()).ok()
+        self.0.saved.as_ref()?.outline.as_ref()?;
+        self.text()
     }
 }
 

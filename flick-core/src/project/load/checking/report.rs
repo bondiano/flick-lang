@@ -129,7 +129,7 @@ impl CheckReport {
         renewed.sort();
         let read = |past: &Past| match past.value::<Option<Shared>>() {
             Some(interface) => Parts::of((*interface).as_ref()?),
-            None => Parts::of(&KeptInterface::decode(past.bytes(values)?)?),
+            None => Parts::of(KeptInterface::decode(past.bytes(values)?)?.shared()),
         };
         let mut interfaces: Vec<InterfaceChange> = (graph
             .replaced(<Exported as Query<Checking<'_>>>::NAME)

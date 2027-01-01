@@ -155,8 +155,5 @@ pub(crate) fn compile_single_module(
         .into_iter()
         .find(|m| m.path == path)
         .expect("compiled target module");
-    Ok((
-        (*compiled.ir).clone(),
-        compiled.interface.into_owned(),
-    ))
+    Ok(((*compiled.ir).clone(), compiled.interface.into_owned()))
 }
