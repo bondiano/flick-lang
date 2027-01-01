@@ -1,0 +1,32 @@
+// A lemma is about values of the types of its parameters. One applied to a
+// value of another type proves nothing of it: else `true` would be `One`, and
+// so would `false`.
+module App.LemmaTypes exposing (..)
+
+type One = One
+
+proof one (o : One) where equal o One =
+  match o with
+  | One -> refl
+
+proof same (b : Bool) (c : Bool) (h : equal b c) where equal b c = h
+
+proof absurd where equal true false =
+  let h = trans One (one true) (symm (one false))
+//                       ^^^^ FLICK-T003 expected `One`, found `Bool`
+//                                        ^^^^^ FLICK-T003 expected `One`, found `Bool`
+  same true false h
+//                ^ FLICK-T003 expected `Proof Bool`, found `Proof One`
+
+proof some (x : a) (y : a) (h : equal x y) where equal (Some x) (Some y) =
+  cong (fun z -> Some z) h
+
+// its type variable is one type in each use, and another in the next
+proof lifted (x : a) (n : Int) (h : equal x x) where equal (Some (Some x)) (Some (Some x)) =
+  let first = some x x h
+  some (Some x) (Some x) first
+
+proof mixed (x : a) (n : Int) where equal (Some n) (Some n) =
+  some x n refl
+//^^^^^^^^^^^^^ FLICK-T008 expected `Proof (Option Int)`, found `Proof (Option a)`
+//       ^ FLICK-T008 expected `a`, found `Int`

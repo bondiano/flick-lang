@@ -15,6 +15,13 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
+  values of the types of its parameters; any other argument is refused with
+  `FLICK-T003`. Before, the types were not checked, and a lemma about a type of
+  one value, used at `true` and at `false`, proved `equal true false`. Check
+  your proofs again: one that is refused now proved nothing. `.iface` is
+  version 62. A split of a tuple, `match p with | (x, y) -> …`, no longer stops
+  the compiler.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or
@@ -259,6 +266,16 @@ entries there.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
+- A `scope` waits for a foreign call that starts while the last one settles. It
+  ran the finalizers under such a call, on JS and Go.
+- On JS a `FiberSet`, `FiberMap` or `FiberHandle` made in a finalizer is closed
+  at once, as on the other targets: a task given to it does not run. It ran on,
+  and nobody stopped it. `Events.listen` in a finalizer fails on JS with Effect
+  too, as the closing scope admits no handler.
+- `Events.attach` is not interrupted between `add` and `remove`: an interrupted
+  fiber could leave its listener registered for good.
+- The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
+  added (`hook`) and that starts (`hooked`).
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.

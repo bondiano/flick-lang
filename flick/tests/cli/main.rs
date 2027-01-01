@@ -104,6 +104,7 @@ pub mod schema_export_parity;
 pub mod source_packages;
 pub mod spec_chart;
 pub mod spec_clock;
+pub mod spec_closing;
 pub mod spec_command;
 pub mod spec_export;
 pub mod spec_policy;
