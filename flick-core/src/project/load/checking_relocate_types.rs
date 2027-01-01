@@ -173,8 +173,8 @@ fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
         let before = reaching.len();
         for module in compiled {
             let imports = (module.imports.iter())
-                .chain(&module.interface.qualifiers)
-                .chain(module.interface.dependencies.keys());
+                .chain(&module.interface.outline().qualifiers)
+                .chain(module.interface.outline().dependencies.keys());
             if imports.into_iter().any(|name| reaching.contains(name)) {
                 reaching.insert(module.name.clone());
             }
@@ -186,11 +186,22 @@ fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
     }
 }
 
+/// Whether `text` has a name of an inline module's entity, `Child$name`.
+#[cfg(not(slim))]
+fn names_inline(text: &str) -> bool {
+    text.match_indices('$').any(|(at, _)| {
+        let named = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let child = text[..at].rsplit(|c| !named(c)).next().unwrap_or_default();
+        child.starts_with(|c: char| c.is_ascii_uppercase())
+    })
+}
+
 /// Relocates any remaining references to inline child modules in importers' IR
 /// (types, constraints, constructors) so every module in a compilation agrees
-/// with the merged parent module's `Child$Name` IR identities.
+/// with the merged parent module's `Child$Name` IR identities. Gives the
+/// places of the modules that changed.
 #[cfg(not(slim))]
-pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
+pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) -> HashSet<usize> {
     let module_names: HashSet<String> = compiled.iter().map(|m| m.name.clone()).collect();
     let mut relocations: Vec<(String, String, String)> = Vec::new();
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
@@ -216,8 +227,11 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
                 relocations.push(key);
             }
         };
-        for decl in &module.ir.types {
-            record(&decl.name);
+        for name in module.ir.inline_types() {
+            record(name);
+        }
+        if (module.declarations.text()).is_some_and(|text| !names_inline(text)) {
+            continue;
         }
         for export in &module.declarations.exports {
             if export.entity.module == module.name {
@@ -225,17 +239,18 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
             }
         }
     }
+    let mut moved = HashSet::new();
     if relocations.is_empty() {
-        return;
+        return moved;
     }
     relocations.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
     let reaching: Vec<HashSet<String>> = (relocations.iter())
         .map(|(_, parent, _)| importers(compiled, parent))
         .collect();
-    for module in compiled.iter_mut() {
+    for (at, module) in compiled.iter_mut().enumerate() {
         if !reaching.iter().any(|names| names.contains(&module.name)) {
             debug_assert!(
-                relocations.iter().all(|(child, parent, local)| {
+                !module.ir.is_read() || relocations.iter().all(|(child, parent, local)| {
                     let mut moved = (*module.ir).clone();
                     relocate_ir(&mut moved, child, parent, local);
                     *parent == module.name || moved == *module.ir
@@ -245,23 +260,23 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
             );
             continue;
         }
-        let relocate = |ir: &mut ir::Module| {
-            for ((child, parent, local), reaching) in relocations.iter().zip(&reaching) {
-                if reaching.contains(&module.name) {
-                    relocate_ir(ir, child, parent, local);
-                }
-            }
-        };
-        if let Some(ir) = Arc::get_mut(&mut module.ir) {
-            relocate(ir);
+        let named: Vec<_> = (relocations.iter().zip(&reaching))
+            .filter(|((child, ..), reaching)| {
+                reaching.contains(&module.name) && module.ir.may_mention(child)
+            })
+            .collect();
+        if named.is_empty() {
             continue;
         }
-        // a module cache keeps this IR too, and relocation seldom changes a
-        // module: one copy at a time tells, and the IR stays shared otherwise
         let mut ir = (*module.ir).clone();
-        relocate(&mut ir);
+        for ((child, parent, local), _) in named {
+            relocate_ir(&mut ir, child, parent, local);
+        }
+        // relocation seldom changes a module, whose IR stays shared then
         if ir != *module.ir {
-            module.ir = Arc::new(ir);
+            module.ir = ir.into();
+            moved.insert(at);
         }
     }
+    moved
 }

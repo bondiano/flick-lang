@@ -12,6 +12,8 @@ struct Checking<'a> {
     package_when: &'a BTreeMap<String, String>,
     #[cfg(not(slim))]
     own_package_when: Option<&'a str>,
+    /// The name of the project in the ecosystem of its backend.
+    own_package: Option<&'a str>,
     /// The run lowers its modules, after an error too with `lower_failed`.
     lower: bool,
     lower_failed: bool,

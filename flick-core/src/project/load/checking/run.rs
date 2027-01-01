@@ -14,6 +14,7 @@ use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::parallel::parallel;
+use crate::project::KeptInterface;
 use crate::project::load::shared::Shared;
 #[cfg(feature = "ide")]
 use crate::project::load::{Analyzed, Mode};
@@ -143,14 +144,31 @@ impl Loader<'_> {
         said: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Option<Found>>> {
         let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
+        // values that a store holds are decoded by all threads at once, not by
+        // those of one level after another
+        let stores = checking.stores() && (self.lowered.is_some() || checking.wants_whole());
+        let lowering = checking.lowering();
+        let mut ahead: Vec<Option<Found>> = match engine.filter(|_| stores) {
+            Some(engine) => {
+                let all: Vec<usize> = (0..self.modules.len()).collect();
+                parallel(&all, |i| checking.standing(engine, i))
+            }
+            None => Vec::new(),
+        };
         for level in levels {
             if said.iter().any(|d| d.severity == Severity::Error) {
                 checking.known.failed.store(true, Ordering::Relaxed);
             }
+            if checking.lowering() != lowering {
+                ahead.clear();
+            }
             // most answers stand after an edit, and a look at them costs less
             // than the threads for it
             let standing: Vec<Option<Found>> = (level.iter())
-                .map(|&i| checking.standing(engine?, i))
+                .map(|&i| match ahead.get_mut(i) {
+                    Some(answer) => answer.take(),
+                    None => checking.standing(engine.filter(|_| !stores)?, i),
+                })
                 .collect();
             let rest: Vec<usize> = (level.iter().zip(&standing))
                 .filter(|(_, standing)| standing.is_none())
@@ -186,6 +204,7 @@ impl Loader<'_> {
             plugin_attributes: &self.plugin_attributes,
             stages_by_class: self.stages_by_class,
             env_ctx: self.env_ctx,
+            own_package: self.own_package.as_deref(),
             #[cfg(not(slim))]
             package_when: self.package_when,
             #[cfg(not(slim))]
@@ -247,8 +266,8 @@ impl Loader<'_> {
         said.append(diagnostics);
     }
 
-    /// Takes what the run needs of module `i` once all are checked. A cache
-    /// in memory `kept` the IR too, which finishing the run edits.
+    /// Takes what the run needs of module `i` once all are checked, the IR
+    /// too unless a cache in memory `kept` it.
     fn take(&mut self, i: usize, found: Found, kept: bool) {
         if let Some(view) = found.private {
             self.privates.insert(self.modules[i].name.clone(), view);
@@ -261,14 +280,12 @@ impl Loader<'_> {
         if let (Some(lowered), Some(body)) = (&mut self.lowered, found.body)
             && let Some(ir) = body.ir.get()
         {
-            if kept {
-                self.kept_ir.insert(i, Arc::clone(&body.ir));
-            } else {
+            if !kept {
                 body.ir.put(None);
             }
             lowered[i] = Some((
                 ir,
-                Arc::clone(&body.declarations),
+                body.declarations.clone(),
                 body.proofs.clone(),
                 body.projections.clone(),
             ));
@@ -279,7 +296,7 @@ impl Loader<'_> {
 /// What a run has of all its modules once they are checked.
 pub(in crate::project::load) struct Resolved {
     /// What each module of a build exports.
-    pub(in crate::project::load) exported: Vec<Option<Arc<Interface>>>,
+    pub(in crate::project::load) exported: Vec<Option<KeptInterface>>,
     /// What is wrong with the entries of the project.
     pub(in crate::project::load) entry: Vec<Diagnostic>,
 }
@@ -323,14 +340,14 @@ impl Interfaces<'_, '_> {
 
     /// What each module that is `wanted` exports. The checks left the answers
     /// in memory, so this is no work for threads.
-    fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<Arc<Interface>>> {
+    fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<KeptInterface>> {
         (self.checking.modules.iter().enumerate())
             .map(|(i, module)| wanted(module).then(|| self.at(i)).flatten())
             .collect()
     }
 
     /// What module `i` exports, also one whose name another module has.
-    fn at(&self, i: usize) -> Option<Arc<Interface>> {
+    fn at(&self, i: usize) -> Option<KeptInterface> {
         let module = &self.checking.modules[i];
         if self.checking.by_name.get(&module.name) == Some(&i) {
             return self.named(&module.name).map(Shared::into_counted);
@@ -344,7 +361,7 @@ impl Interfaces<'_, '_> {
             }
             None => Arc::clone(self.checking.known.outputs[i].get()?),
         };
-        Some(Arc::clone(&output.exported))
+        Some(Arc::clone(&output.exported).into())
     }
 
     #[cfg(feature = "ide")]
@@ -352,11 +369,12 @@ impl Interfaces<'_, '_> {
         let Some(output) = found.and_then(|found| found.whole.as_ref()) else {
             return Vec::new();
         };
-        let interface = look::placed(Arc::clone(&output.interface), &|name| self.named(name));
+        let interface = Arc::clone(&output.interface).into();
+        let interface = look::placed(interface, &|name| self.named(name));
         let own = Analyzed::new(
             &self.checking.modules[i],
             Arc::clone(&output.typing),
-            interface,
+            Arc::clone(interface.shared()),
         );
         iter::once(own)
             .chain(output.inline_ide.iter().cloned())
@@ -382,7 +400,7 @@ impl Checking<'_> {
                 diagnostics: output.reported(),
                 body: output
                     .lowering
-                    .then(|| Arc::new(Body::of(loaded.file, &output))),
+                    .then(|| Arc::new(Body::of(self, loaded, &output))),
                 private: viewed.then(|| Arc::new(private_view(&output))),
                 whole: Some(output),
             });
@@ -394,14 +412,9 @@ impl Checking<'_> {
     }
 
     /// What the run needs of module `i` when an earlier one found all of it
-    /// and it still stands. Not of values that a store holds, whose decoding
-    /// is work for several threads.
+    /// and it still stands.
     fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
-        let loaded = &self.modules[i];
-        if self.stores() && (self.lowers(loaded) || self.wants_whole()) {
-            return None;
-        }
-        self.asked(&engine.ask(self, self.stop).standing(), loaded)
+        self.asked(&engine.ask(self, self.stop).standing(), &self.modules[i])
             .ok()
     }
 

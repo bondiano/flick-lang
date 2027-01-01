@@ -433,6 +433,17 @@ signature and golden certificates.
   shape matching, invariant atomic groups, captured closure evaluation,
   public-member projection and explicit/local/global dictionary precedence;
   see the [module boundary model](../docs/formal/modules.md).
+- **One model in two representations** (`Formal/Representation.lean`, `Formal/Representation/`,
+  [`cubical.md`](../docs/formal/cubical.md)): the control of the experiments in Cubical Agda.
+  `Preserves.holds` moves each law of what can be seen from one protocol to another along a map
+  that keeps the operations and reaches every state; `Preserves.holds_of_runs` needs no such reach
+  and speaks of the states of a run. `Upload.lean` applies them to 25 states with names and with
+  numbers, and refutes six wrong tables; `Bags.lean` has bags as a relation, as a quotient and as
+  counts. `Chart.lean` relates a chart with a queue to its flat table on the theory of
+  `Formal/Simulation.lean`: the same runs between two turns, progress by a weight of the raised
+  events, and weak fairness of the table only from strong fairness of the chart; `Editor.lean` is
+  an example with its wrong tables and a chart that raises for ever. These are theorems about the
+  models, not about the compiler.
 - **Hot swap and typed migrations** (`Formal/HotSwap.lean`, [`hot-swap.md`](../docs/formal/hot-swap.md), [`sessions.md`](../docs/formal/sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)):
   models a live session with global cells, compatible swaps (`SchemeSubsumes`:
   generalizing schemes accepted, narrowing schemes, widening effect rows, and
@@ -517,17 +528,22 @@ signature and golden certificates.
   ([`aeneas.md`](../docs/formal/aeneas.md)).
 - **The logic of `proof`** (`Formal/Proofs/`, [`proofs.md`](../docs/formal/proofs.md)): λPT,
   the total calculus a statement is about, has rigid type variables, `unit`, products, sums,
-  functions, `let`, `case` and the globals of an acyclic environment, with by-value big-step
-  evaluation (`Typing.lean`). A data type that does not contain itself is a sum of products of
+  functions, finite lists with their recursor, `let`, `case` and the globals of an acyclic
+  environment, with by-value big-step evaluation (`Typing.lean`). A data type that does not contain itself is a sum of products of
   its fields. The logical equality `R` relates functions that take related arguments to related
   results (funext), and is a partial equivalence (`Rel.lean`). `fundamental`: a typed term is
   related to itself under every instance of its type variables and every related
   substitutions, so every typed term terminates (`terminates`). Each reduction step, under
-  binders too, is an equality (`Step.sound`, `Reduce.lean`), as erasing annotations is.
+  binders too, is an equality (`Step.sound`, `Reduce.lean`), as erasing annotations is
+  (`same_normal_form`, `Normal.lean`).
   `check_sound`: every statement the certificate checker accepts, with `refl` by erased
-  normal forms, `symm`, `trans`, `cong`, `funext`, splits of a unit, a pair or a sum, premises
-  and lemmas, holds; a lemma's premises are facts of the statement with the same erased normal
-  forms (`lemmaF`); `checkAll_sound` for a list checked in order (`CheckSound.lean`).
+  normal forms, `symm`, `trans`, `cong`, `funext`, splits of a unit, a pair, a sum or a list,
+  premises, lemmas and induction on a list, holds; a lemma's premises are facts of the
+  statement with the same erased normal forms (`lemmaF`); `checkAll_sound` for a list checked
+  in order (`CheckSound.lean`). Inside an induction the statement is a lemma (`ih`) at any
+  values of its variables whose list is shorter: the rest a split of that list gave, or of
+  such a rest. The proof is by strong induction on the length, for every value of the other
+  variables at once (`Ind.Ok`).
   `bundle_sound` (`Bundles.lean`): a dictionary is a record, a chain of pairs whose fields are
   its methods and the dictionaries of its superclasses, and a method call projects its field.
   A law is a statement over its parameters and a variable for each method it names, which at a
@@ -546,7 +562,9 @@ signature and golden certificates.
   kernel, replays all twelve laws of `packages/core/proofs/Laws/Option.fl` over the five
   definitions they unfold (`Flick.PT.Gen.Option.sound`); a test of `flick-core` fails when the
   proofs or the definitions change and the file is not written again, and a broken `map2`
-  makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
+  makes `decide` refute the replay. `FormalCert/Gen/Lists.lean` replays the inductive proofs of
+  `tests/check/pass/proofs/lists.fl` over functions that call themselves at the rest of a list,
+  each read as the recursor `rec_` (`Flick.PT.Gen.Lists.sound`). It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
 - **The arithmetic certificates of contracts** (`Formal/Omega/`,
   [`proofs.md` §12](../docs/formal/proofs.md#12-the-contracts-of-puretotalv2)): the checker of

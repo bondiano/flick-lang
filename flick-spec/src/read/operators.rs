@@ -10,6 +10,10 @@ use crate::term::Term;
 impl<'a> Reader<'a> {
     pub(super) fn choice(&mut self, test: &'a Expr, [yes, no]: [&'a Expr; 2], env: &Env) -> Term {
         let test = self.expr(test, env);
+        let test = self.settled(test);
+        if self.stops(&test) {
+            return test;
+        }
         match test.as_bool() {
             Some(true) => self.expr(yes, env),
             Some(false) => self.expr(no, env),

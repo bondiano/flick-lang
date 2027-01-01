@@ -1,8 +1,10 @@
 //! What a machine does with values: the rules of a description for a state
 //! and an input that are known.
 
-use crate::machine::{Channel, Machine, Outcome, Rule};
-use crate::term::{Given, Place, Term, Unsupported};
+use flick_ir::{IrType, TypeRef};
+
+use crate::machine::{Channel, Machine, Outcome, Rule, missing};
+use crate::term::{Con, Given, Place, Term, Unsupported};
 use crate::text::phase_of;
 
 /// A value that takes more bytes than this is not computed further: one that
@@ -51,6 +53,94 @@ impl Machine {
                 inside.accepted().ok_or(why)
             }
             (Err(why), None) => Err(why),
+        }
+    }
+
+    /// What the machine makes of an input in a state that is not known: the
+    /// decision, as the one of a system.
+    pub fn rule_for(&self, channel: Channel, input: &Term) -> Term {
+        let nothing =
+            Term::Unsupported(missing("an input that no rule of the machine names", None));
+        let Term::Con(con, _) = input else {
+            return nothing;
+        };
+        let of = |rule: &&Rule| rule.channel == channel && rule.input == con.name;
+        let phase = self.observe.clone().field("phase");
+        let decision = self
+            .rules
+            .iter()
+            .filter(of)
+            .rev()
+            .fold(None, |others, rule| {
+                let cases = rule.cases.iter().rev().fold(None, |others, case| {
+                    let made = |name: &str, fields: Vec<Term>| {
+                        let con = Con {
+                            module: "Machine".into(),
+                            ty: "Decision".into(),
+                            name: name.into(),
+                            at: case.at,
+                        };
+                        Term::Con(con, fields)
+                    };
+                    let outcome = match &case.outcome {
+                        Outcome::Accepted {
+                            state, commands, ..
+                        } => made("Accepted", vec![state.clone(), commands.clone()]),
+                        Outcome::Rejected(reason) => made("Rejected", vec![reason.clone()]),
+                        Outcome::Unsupported(why) => Term::Unsupported(why.clone()),
+                    };
+                    let when = case.when.iter().cloned().fold(Term::bool(true), Term::and);
+                    Some(match others {
+                        // the conditions of one case always hold
+                        None if when.unknown().is_none() => outcome,
+                        others => {
+                            Term::choose(when, outcome, others.unwrap_or_else(|| nothing.clone()))
+                        }
+                    })
+                });
+                let cases = cases.unwrap_or_else(|| nothing.clone());
+                Some(match others {
+                    None => cases,
+                    Some(others) => Term::choose(self.is_in(&phase, &rule.phase), cases, others),
+                })
+            });
+        decision.unwrap_or(nothing).given(Given::Input, input)
+    }
+
+    /// Whether the value is this phase, one of [`phases`](Self::phases).
+    fn is_in(&self, value: &Term, phase: &str) -> Term {
+        let mut value = value.clone();
+        let mut ty = self.phase_type();
+        phase.split('.').fold(Term::bool(true), |known, name| {
+            let Some(IrType::Named {
+                module, name: of, ..
+            }) = ty.as_deref()
+            else {
+                return Term::Unsupported(missing("a phase of a type that is not known", None));
+            };
+            let con = Con {
+                module: module.clone(),
+                ty: of.clone(),
+                name: name.to_owned(),
+                at: Place::default(),
+            };
+            let made = ty.iter().flat_map(|ty| self.constructors(ty));
+            let held = made
+                .filter(|made| made.name == name)
+                .find_map(|made| made.fields.first());
+            let known = Term::and(known, value.clone().is(&con));
+            (ty, value) = (held.cloned(), value.clone().part(&con, 0));
+            known
+        })
+    }
+
+    /// The type that the phases are the constructors of.
+    fn phase_type(&self) -> Option<TypeRef> {
+        match self.observe.clone().field("phase") {
+            Term::Part(_, _, index) => {
+                (self.constructors(&self.state).next()?.fields.get(index)).cloned()
+            }
+            _ => None,
         }
     }
 }

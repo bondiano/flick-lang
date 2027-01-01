@@ -254,6 +254,7 @@ impl Testing<'_, '_, '_> {
             .checker
             .lemmas
             .iter()
+            .filter(|l| !l.own)
             .rev()
             .take(self.budget.limits.lemmas)
         {

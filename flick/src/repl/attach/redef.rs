@@ -274,7 +274,7 @@ impl AttachReplEngine {
                 .modules
                 .iter()
                 .find(|m| m.name == check_module)
-                .and_then(|m| encode_cbor_b64(&m.interface).ok());
+                .and_then(|m| encode_cbor_b64(&*m.interface).ok());
             let req = AttachHotSwapRequest {
                 compiler_hash: hash_to_hex(&compiler_hash()),
                 memory_ir_hash: hash_to_hex(&memory_ir_hash()),
@@ -338,7 +338,7 @@ impl AttachReplEngine {
                 .modules
                 .iter()
                 .find(|m| m.name == new_module)
-                .map(|m| &m.interface);
+                .map(|m| &*m.interface);
             let commit_iface_b64 = new_iface.and_then(|i| encode_cbor_b64(i).ok());
             if let Ok(prog_b64) = encode_cbor_b64(&commit_lowered.program) {
                 for cell in cells {
@@ -429,7 +429,7 @@ impl AttachReplEngine {
             .modules
             .iter()
             .find(|m| m.name == plan.check_module)
-            .and_then(|m| encode_cbor_b64(&m.interface).ok());
+            .and_then(|m| encode_cbor_b64(&*m.interface).ok());
         let req = AttachHotSwapRequest {
             compiler_hash: hash_to_hex(&compiler_hash()),
             memory_ir_hash: hash_to_hex(&memory_ir_hash()),
@@ -479,7 +479,7 @@ impl AttachReplEngine {
                 .modules
                 .iter()
                 .find(|m| m.name == new_module)
-                .and_then(|m| encode_cbor_b64(&m.interface).ok());
+                .and_then(|m| encode_cbor_b64(&*m.interface).ok());
             let alias_req = AttachHotSwapRequest {
                 compiler_hash: hash_to_hex(&compiler_hash()),
                 memory_ir_hash: hash_to_hex(&memory_ir_hash()),

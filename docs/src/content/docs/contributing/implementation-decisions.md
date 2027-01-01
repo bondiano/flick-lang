@@ -566,6 +566,14 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   implementations are held to those models by `flick-model`, three-way kernel
   vectors (`just kernel`), cross-target conformance (`just language`) and
   bytecode/parser fuzzers.
+- **Proofs across representations:** an experiment in Cubical Agda (`cubical/`, no
+  part of any build) asked whether a law proved of one representation should move
+  to another one along a path between them. Relations in Lean needed less than
+  half the lines for the same laws and the same four changes, so they stay, and
+  the compiler gets no bridge to another prover. What may be erased, when a
+  chart may be replaced by its flat table, and how a theorem is bound to a
+  published machine is in
+  [`docs/formal/cubical.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/cubical.md).
 
 ## Decisions the specification leaves to the implementation
 

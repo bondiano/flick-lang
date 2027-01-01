@@ -325,8 +325,9 @@ Other tool outputs and artifacts returned directly by
 the backend component have a 32 MiB limit per file. If a tool exceeds its
 output limit, Flick reports `FLICK-P050` and keeps the previous build.
 
-The cache in `.flick/cache/` keeps the artifacts of each build by a key over
-the normalized selected roots separately from the available sources of the
+The cache keeps the files of each build in the store of the user cache, and a
+small record of them in `.flick/cache/` of the project, by a key over the
+normalized selected roots separately from the available sources of the
 project, its effective configuration, the profile, target options
 and output settings, the compiler (version and binary), the backend component
 and its pinned runtime graphs, and the package inputs reported by the selected
