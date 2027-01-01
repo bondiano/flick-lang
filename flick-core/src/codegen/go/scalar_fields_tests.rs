@@ -218,7 +218,7 @@ fn optimized_release_ir_preserves_scalar_field_unboxing() {
     )
     .expect("lowers");
     let exported = |name: &str| matches!(name, "main" | "area" | "measure");
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let out = go(&Input {
         own: &[&ir],

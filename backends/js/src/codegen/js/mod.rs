@@ -95,9 +95,9 @@ mod view;
 pub use adapter::{StubItem, adapter_stubs, collect_adapter_stubs, stub_items};
 pub(crate) use emit::runtime_exports;
 #[cfg(feature = "release-opt")]
-pub use foreign::{SyncCandidate, collect_sync_calls, sync_candidates};
+pub use foreign::{SyncCandidate, collect_sync_calls, sync_candidate, sync_candidates};
 #[cfg(feature = "release-opt")]
-pub use layout::program_layouts;
+pub use layout::{Maker, layouts_of, makers, program_layouts};
 #[cfg(feature = "release-opt")]
 pub use release::{direct_methods, exported_worker, exported_worker_for};
 

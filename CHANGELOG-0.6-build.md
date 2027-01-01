@@ -13,6 +13,9 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   project of 22,000 lines it takes 0.2 to 0.3 s for JS, not 0.9, and 0.9 to
   1.6 s for Go, not 1.5 to 2.6, most of it `go build`. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
+- A release build for JS does so too, with the code it copies between modules:
+  after the same edit it takes 0.4 s, not 1.1. A build of everything is no
+  slower. Release builds for Go still emit the whole program.
 - A build, in debug and in release, decodes from its cache only the modules it
   works on, not the whole project, and keeps its files in the store of the user
   cache: a project has a small record of them in `.flick/cache/`.

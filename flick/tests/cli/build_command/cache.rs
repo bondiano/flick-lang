@@ -78,11 +78,11 @@ fn unchanged_build_keeps_artifact_and_restores_a_missing_one() {
 
 #[test]
 fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
-    // a release build asks for the whole program at once
-    let release = format!("{APP}\n[build]\nprofile = \"release\"\n");
+    // TypeScript is generated from the whole program at once
+    let typescript = format!("{APP}\n[target.js]\ntypescript = true\n");
     let dir = project(
         "build_timings",
-        &[("flick.toml", &release), ("src/App/Main.fl", MAIN)],
+        &[("flick.toml", &typescript), ("src/App/Main.fl", MAIN)],
     );
     // its own cache and store, beside the project: a module another run
     // stored would not be compiled here

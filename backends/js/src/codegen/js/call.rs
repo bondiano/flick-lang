@@ -144,8 +144,8 @@ impl<'d> Gen<'_, 'd> {
             return false;
         };
         sync_calls
-            .get(&(module.clone(), name.clone()))
-            .is_some_and(|&(d, a)| d == dicts && a == arity)
+            .entry(module, name)
+            .is_some_and(|(d, a)| d == dicts && a == arity)
     }
 
     /// The operands of a Sync call in a generator as constants when one
