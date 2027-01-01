@@ -152,6 +152,8 @@ impl<'a> Machine<'a> {
             }
             Term::Def(d) if !self.unfold => Value::Def(d.clone()),
             Term::Def(d) => match self.defs.body(d) {
+                // unfolded once the list it reads is known, in `recursion`
+                Some(_) if self.defs.recursive(d).is_some() => Value::Def(d.clone()),
                 Some(body) => self.eval(body, &Env::default())?,
                 None => return Err(Stop::Unadmitted),
             },
@@ -172,8 +174,44 @@ impl<'a> Machine<'a> {
                 args.push(a);
                 Value::Con(c, args.into())
             }
-            f => Value::App(Rc::new(f), Rc::new(a)),
+            f => {
+                let stuck = Value::App(Rc::new(f), Rc::new(a));
+                match self.recursion(&stuck)? {
+                    Some(v) => v,
+                    None => stuck,
+                }
+            }
         })
+    }
+
+    /// The value of `v`, a recursive definition applied just to the list it
+    /// reads, when that list is `[]` or has a first element.
+    fn recursion(&mut self, v: &Value) -> Result<Option<Value>, Stop> {
+        let (mut head, mut args) = (v, Vec::new());
+        while let Value::App(f, a) = head {
+            args.push(&**a);
+            head = f;
+        }
+        args.reverse();
+        let Value::Def(d) = head else {
+            return Ok(None);
+        };
+        // folded definitions are never unfolded, and neither is this one
+        // before its list is there
+        if !self.unfold || self.defs.recursive(d).map(|i| i + 1) != Some(args.len()) {
+            return Ok(None);
+        }
+        let known = (args.last()).is_some_and(
+            |list| matches!(self.whnf((*list).clone()), Value::Con(c, fields) if fields.len() == c.arity),
+        );
+        let defs = self.defs;
+        let Some(body) = defs.body(d).filter(|_| known) else {
+            return Ok(None);
+        };
+        let body = self.eval(body, &Env::default())?;
+        (args.into_iter())
+            .try_fold(body, |f, a| self.apply(f, a.clone()))
+            .map(Some)
     }
 
     fn case(&mut self, s: Value, env: &Env, arms: &Rc<[Arm]>) -> Result<Value, Stop> {
