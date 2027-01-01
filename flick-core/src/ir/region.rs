@@ -14,12 +14,13 @@ use flick_ir::{
 
 use super::ProofLookup;
 use super::identity::{
-    ClosedCode, CodeMemberId, FactHash, ModuleIdentity, RewritePlace, RewriteScope, RewriteTerm,
+    ClosedCode, CodeMemberId, FactHash, ModuleIdentity, Obligation, RewriteClaim, RewriteMode,
+    RewritePlace, RewriteScope, RewriteTask, RewriteTerm, SemanticProfile,
 };
 use crate::logic::contract::{LangTypes, declaration, declared_type};
 use crate::logic::rewrite::{
-    Admission, Basis, Evidence, Plan, Refusal, Region, Undecided, Verdict, Witness, admit, matched,
-    reads,
+    Admission, Asked, Basis, Evidence, Plan, Refusal, Region, Rulebook, Undecided, Verdict,
+    Witness, admit, matched, reads,
 };
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
@@ -78,14 +79,44 @@ pub enum Stale {
     Candidate,
 }
 
+/// What a proposer hands over. None of it is believed.
+#[derive(Debug, Clone, Copy)]
+pub struct Offer<'a> {
+    pub candidate: &'a Expr,
+    /// The names of the facts of the place that it relies on.
+    pub assumes: &'a [&'a str],
+    pub evidence: Evidence<'a>,
+}
+
 /// Why the region stays as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
+    /// The task is not about this region: this differs.
+    Task(&'static str),
     /// Nothing shows that the two are equal.
     Undecided(Undecided),
     /// They are not.
     Different(Witness),
     Stale(Stale),
+}
+
+/// Whether `task` asks for a region equal to `taken`.
+fn asks(task: &RewriteTask, taken: &Taken) -> Result<(), Kept> {
+    if task.semantics != SemanticProfile::current() {
+        return Err(Kept::Task("the version of the semantics"));
+    }
+    if (&task.place, &task.region) != (&taken.place, &taken.term) {
+        return Err(Kept::Task("the region"));
+    }
+    if task.interfaces != taken.interfaces {
+        return Err(Kept::Task("the declarations"));
+    }
+    match (task.mode, task.obligation) {
+        (RewriteMode::Optimize, Obligation::Equal) => Ok(()),
+        _ => Err(Kept::Undecided(Undecided::Unsupported(
+            "only a region and its equal are compared".into(),
+        ))),
+    }
 }
 
 /// What is known where a region stands.
@@ -207,9 +238,9 @@ impl<'a> Source<'a> {
         admit(plan, &taken.region, &taken.data, (self, self.lang))
     }
 
-    /// The module of `taken` with `candidate` in its place, and why it may stand
-    /// there. Everything about the two is found out here: `plan` and `evidence`
-    /// say where to look.
+    /// The module of `taken` with the candidate in its place, and why it may
+    /// stand there. Everything about the two sides is found out here: `offer`
+    /// says where to look.
     ///
     /// # Errors
     ///
@@ -217,21 +248,41 @@ impl<'a> Source<'a> {
     pub fn replace(
         &self,
         taken: &Taken,
-        candidate: &Expr,
-        plan: Plan,
-        evidence: Evidence<'_>,
+        task: &RewriteTask,
+        offer: &Offer<'_>,
+        book: Rulebook<'_>,
     ) -> Result<(Module, Basis), Kept> {
+        asks(task, taken)?;
         let outside = |refused| Kept::Undecided(Undecided::Refused(refused));
+        let plan = Plan {
+            profile: (&task.profile.0, task.profile.1),
+            laws: &[],
+            assumes: offer.assumes,
+        };
         let region = self.admit(taken, plan).map_err(outside)?;
-        let of = term(candidate).map_err(|refused| outside(Refusal::Outside(refused)))?;
-        let decided = region.decide(of, evidence, (self, self.lang));
+        let side = term(offer.candidate).map_err(|refused| outside(Refusal::Outside(refused)))?;
+        let names = (self as &dyn Program, self.lang);
+        let Some(checked) = self.candidate(taken, offer.candidate) else {
+            // code of the host has no address, and is refused for what it is
+            let why = region.statement(side, names).err();
+            return Err(why.map_or(Kept::Stale(Stale::Candidate), outside));
+        };
+        let claim = task.hash().and_then(|task| {
+            let candidate = checked.clone();
+            RewriteClaim { task, candidate }.key()
+        });
+        let asked = Asked {
+            claim: claim.map_err(|_| Kept::Task("a part of it has no frame"))?,
+            registry: task.registry,
+            rules: &task.rules,
+            book,
+        };
+        let decided = region.decide(side, offer.evidence, &asked, names);
         let basis = match decided.map_err(Kept::Undecided)? {
             Verdict::Equal(basis) => basis,
             Verdict::Different(witness) => return Err(Kept::Different(witness)),
         };
-        // what is total has no code of the host, which is all that has no address
-        let checked = (self.candidate(taken, candidate)).ok_or(Kept::Stale(Stale::Candidate))?;
-        let module = (self.put(taken, &checked, candidate)).map_err(Kept::Stale)?;
+        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
         Ok((module, basis))
     }
 

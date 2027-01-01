@@ -95,6 +95,12 @@ impl Permit {
 }
 
 impl Registry {
+    /// The registry that a test needs.
+    #[cfg(test)]
+    pub(crate) const fn of(changes: &'static [Change]) -> Self {
+        Self(changes)
+    }
+
     pub fn version(self) -> u32 {
         u32::try_from(self.0.len()).unwrap_or(u32::MAX)
     }

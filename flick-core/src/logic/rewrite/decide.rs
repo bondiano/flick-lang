@@ -4,17 +4,20 @@
 //! them on every value of their locals decides. Running them on some can only
 //! find a difference.
 
+use std::collections::BTreeMap;
 use std::iter;
 use std::rc::Rc;
 
 use flick_ir::Lit;
 
+use super::proof::{Proof, Question, Rejected};
+use super::registry::{Mode, Permit, Registry, Replay};
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
+use crate::ir::identity::ActionKey;
 use crate::logic::eval::{Env, Machine, Nf, STEPS, Stop, distinct};
 use crate::logic::term::{Ctor, tuple};
 use crate::logic::{
-    Admitted, Cert, Data, Equation, Failure, Goal, Literal, Program, Statement, TUPLES, Term, Ty,
-    prove,
+    Admitted, Data, Equation, Goal, Lemma, Literal, Program, Statement, TUPLES, Term, Ty,
 };
 
 /// A value for each local that one of the two sides reads.
@@ -23,11 +26,32 @@ pub type Assignment = Vec<(Rc<str>, Term)>;
 /// What a proposer offers.
 #[derive(Debug, Clone, Copy)]
 pub enum Evidence<'a> {
-    Proof(&'a Cert),
+    /// A stored proof. Every step of it is checked again.
+    Proof(&'a Proof),
     /// Nothing: the locals have few values, and each is tried.
     EveryCase,
     /// Values to try. They can show a difference and never that there is none.
     Samples(&'a [Assignment]),
+}
+
+/// The rules that a proof may apply, with their theorems. The checker has one,
+/// and a proposer cannot add to it.
+#[derive(Clone, Copy)]
+pub struct Rulebook<'a> {
+    pub registry: Registry,
+    pub theorem: &'a dyn Fn(&Permit) -> Option<&'a Lemma>,
+}
+
+/// What a stored proof has to be about, made from the program and the task.
+#[derive(Clone, Copy)]
+pub struct Asked<'a> {
+    /// `RewriteClaim::key` of the two sides.
+    pub claim: ActionKey,
+    /// The version of the registry that the task was made with.
+    pub registry: u32,
+    /// The rules that the task allows, each in one version.
+    pub rules: &'a BTreeMap<String, u32>,
+    pub book: Rulebook<'a>,
 }
 
 /// What is known for certain.
@@ -40,7 +64,7 @@ pub enum Verdict {
 /// Why two sides are known to be equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
-    /// The kernel accepted a certificate.
+    /// The kernel accepted each step of a stored proof.
     Kernel,
     /// They gave one value for each of so many assignments, and there are no
     /// others.
@@ -60,14 +84,29 @@ pub struct Witness {
 pub enum Undecided {
     /// The region or the candidate is outside what may be asked.
     Refused(Refusal),
-    /// The evidence is not about these two sides.
-    Invalid(String),
+    /// The proof is about something else, or a step of it does not follow.
+    Invalid(Rejected),
+    /// A sample has no value of this local.
+    Sample(Rc<str>),
     /// The checker has no way to decide it.
     Unsupported(String),
     /// The work allowed for one answer is done.
     Exhausted,
     /// So many samples gave no difference.
     Tested(usize),
+}
+
+impl<'a> Asked<'a> {
+    /// The theorem of a rule, if the task and the registry both allow it in a
+    /// pass that works at one place.
+    fn theorem(&self, name: &str, version: u32) -> Option<&'a Lemma> {
+        let allowed = self.rules.get(name) == Some(&version);
+        let registry = self.book.registry;
+        match registry.replay(self.registry, name, version, Mode::Local) {
+            Ok(Replay::Stands(permit)) if allowed => (self.book.theorem)(&permit),
+            _ => None,
+        }
+    }
 }
 
 impl Admission {
@@ -80,18 +119,28 @@ impl Admission {
         &self,
         candidate: Term,
         evidence: Evidence<'_>,
+        asked: &Asked<'_>,
         names: (&dyn Program, &LangTypes),
     ) -> Result<Verdict, Undecided> {
         let (statement, mut data) =
             (self.statement(candidate, names)).map_err(Undecided::Refused)?;
         match evidence {
-            Evidence::Proof(proof) => prove(&statement, proof, &data, names.0, &self.lemmas)
-                .map(|()| Verdict::Equal(Basis::Kernel))
-                .map_err(|failure| match failure.cause() {
-                    Failure::Exhausted { .. } => Undecided::Exhausted,
-                    Failure::Refused(refused) => Undecided::Unsupported(refused.why.clone()),
-                    _ => Undecided::Invalid(failure.diagnostic(&statement.name).message),
-                }),
+            Evidence::Proof(proof) => {
+                let question = Question {
+                    claim: asked.claim,
+                    registry: asked.registry,
+                    profile: self.profile,
+                    statement: &statement,
+                    data: &data,
+                };
+                let rules = |name: &str, version| asked.theorem(name, version);
+                (proof.replay(&question, names, &rules, PROOF_STEPS))
+                    .map(|()| Verdict::Equal(Basis::Kernel))
+                    .map_err(|why| match why {
+                        Rejected::Exhausted => Undecided::Exhausted,
+                        why => Undecided::Invalid(why),
+                    })
+            }
             Evidence::EveryCase => every_case(
                 &statement,
                 &data,
@@ -119,7 +168,7 @@ fn well_typed(
     data: &mut Data,
     (program, lang): (&dyn Program, &LangTypes),
 ) -> Result<(), Undecided> {
-    let invalid = |name: &str| Undecided::Invalid(format!("the sample has no value of `{name}`"));
+    let invalid = |name: &Rc<str>| Undecided::Sample(name.clone());
     for (name, ty) in &statement.params {
         let found = sample.iter().find(|(local, _)| local == name);
         let (_, value) = found.ok_or_else(|| invalid(name))?;
@@ -233,6 +282,9 @@ fn every_case(
     }
     Ok(Verdict::Equal(Basis::Cases(all.len())))
 }
+
+/// The work that the replay of one proof may take.
+const PROOF_STEPS: u64 = 10 * STEPS;
 
 /// More values than this are not tried: a proof by cases is shorter.
 const CASES: usize = 4096;

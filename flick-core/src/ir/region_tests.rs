@@ -8,13 +8,16 @@ use flick_ir::{
     Arm, Expr, ExprKind, ItemKind, Lit, Module, Pat as IrPat, Program as IrProgram, Stmt, validate,
 };
 
-use super::{Kept, NotTaken, Scope, Source, Stale, Taken, truth};
+use super::{NotTaken, Scope, Source, Stale, Taken, truth};
 use crate::ir::identity::closed_tests::materialize_fixture;
 use crate::ir::identity::{ClosedCode, FactHash, ModuleIdentity, close_modules, interfaces_hash};
 use crate::ir::lower::contracts::lang_types;
 use crate::logic::contract::LangTypes;
-use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Plan, Refusal, Undecided};
+use crate::logic::rewrite::{PURE_VALUE, Plan, Refusal};
 use crate::logic::{Cert, Ctor, Def, Pat, Rule, Term, prove, show_equation, term};
+
+#[path = "region_replace_tests.rs"]
+mod replace;
 
 const LIGHTS: &str = "\
 module Lights exposing (..)
@@ -216,46 +219,6 @@ fn a_proved_replacement_goes_back_to_where_the_region_stood() {
         .clone();
     assert_eq!(again, checked);
     assert_ne!(&again, taken.term());
-}
-
-/// From a proposal to the new program, or to a reason and the old one.
-#[test]
-fn a_replacement_is_made_or_the_region_is_kept() {
-    let built = build(LIGHTS);
-    let source = built.source();
-    let taken = source.lights(TURN).expect("a region");
-    let by_case = by_colour(&taken, "light");
-    let try_it = |candidate: &Expr, evidence| {
-        let done = source.replace(&taken, candidate, plan(&[]), evidence);
-        done.map(|(module, basis)| (problems(&built, module), basis))
-    };
-    let same = local(&taken, "light");
-    let red = light(&taken, &built, "Red");
-    let fine = |basis| Ok((Vec::new(), basis));
-    assert_eq!(
-        try_it(&same, Evidence::Proof(&by_case)),
-        fine(Basis::Kernel)
-    );
-    assert_eq!(try_it(&same, Evidence::EveryCase), fine(Basis::Cases(3)));
-
-    let proof = try_it(&red, Evidence::Proof(&by_case));
-    let invalid = |kept| matches!(kept, Err(Kept::Undecided(Undecided::Invalid(_))));
-    assert!(invalid(proof));
-    let Err(Kept::Different(found)) = try_it(&red, Evidence::EveryCase) else {
-        panic!("a difference");
-    };
-    let green = term(&light(&taken, &built, "Green")).expect("a term");
-    assert_eq!(found.locals, [("light".into(), green)]);
-
-    // what was proved of this program says nothing about another
-    let edited = build(&LIGHTS.replacen("| Blue -> Red", "| Blue -> Blue", 1));
-    let other = edited.source();
-    let late = other.replace(&taken, &same, plan(&[]), Evidence::EveryCase);
-    assert!(matches!(late, Err(Kept::Different(_))), "{late:?}");
-    let edited = build(&LIGHTS.replacen("back (next light)", "next (back light)", 1));
-    let other = edited.source();
-    let late = other.replace(&taken, &same, plan(&[]), Evidence::EveryCase);
-    assert_eq!(late.err(), Some(Kept::Stale(Stale::Region)));
 }
 
 #[test]
