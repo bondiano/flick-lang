@@ -12,6 +12,9 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   used and can be deleted.
 - Two clean `native` builds with debug information write the same executable.
   Before, it named a temporary directory of the build.
+- A release build for `native` names the types in its LLVM code in the order of
+  the program. The names could follow where the compiler had its data in memory,
+  so an edit could change the code of modules it did not reach.
 - `.flick-backend.cbor`, which a build writes beside its output, names the
   program by one digest for all targets, and lists the target, its options, the
   tools and every file with its digest. See

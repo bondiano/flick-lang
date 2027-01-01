@@ -74,13 +74,16 @@ pub(super) fn prune_unboxed_arena_plan(
         let Some(def) = specialized.definitions.get(sym) else {
             continue;
         };
-        let mut expr_map: BTreeMap<usize, &SpecExpr> = BTreeMap::new();
-        index_exprs(&def.body, &mut expr_map);
+        let mut exprs = Vec::new();
+        index_exprs(&def.body, &mut exprs);
 
         let mut unboxed_had_ptr = false;
         let mut unboxed_nodes: BTreeSet<usize> = BTreeSet::new();
-        for &nid in fn_plan.site_to_scope.keys() {
-            if let Some(&expr) = expr_map.get(&nid)
+        // The catalog numbers a type when it first meets it: in the order of the
+        // body, as the ids of nodes are addresses.
+        for expr in exprs {
+            let nid = ptr::from_ref(expr) as usize;
+            if fn_plan.site_to_scope.contains_key(&nid)
                 && let Some(has_ptr) = unboxed_site_status(program, registry, catalog, expr)
             {
                 unboxed_nodes.insert(nid);
@@ -221,8 +224,8 @@ fn unboxed_site_status(
     }
 }
 
-fn index_exprs<'a>(expr: &'a SpecExpr, out: &mut BTreeMap<usize, &'a SpecExpr>) {
-    out.insert(ptr::from_ref(expr) as usize, expr);
+fn index_exprs<'a>(expr: &'a SpecExpr, out: &mut Vec<&'a SpecExpr>) {
+    out.push(expr);
     match &expr.kind {
         SpecExprKind::Box { expr: e, .. }
         | SpecExprKind::Unbox { expr: e, .. }
@@ -300,5 +303,105 @@ fn index_exprs<'a>(expr: &'a SpecExpr, out: &mut BTreeMap<usize, &'a SpecExpr>) 
             index_exprs(body, out);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use flick_backend_support::specialize::arena_infer::FnArenaPlan;
+    use flick_backend_support::specialize::{DefMode, SpecializedDef, SymbolId, ValueRep};
+    use flick_ir::{FileId, IrType, Lit, Span, TypeRef};
+
+    use super::super::prepare::specialize_for_target;
+    use super::super::target::TargetProfile;
+    use super::super::tests_fixtures::{int_ty, make_program, str_ty};
+    use super::*;
+
+    fn site(items: Vec<TypeRef>) -> SpecExpr {
+        let ty = TypeRef::new(IrType::Tuple(items));
+        plain(SpecExprKind::Tuple(Vec::new()), ty)
+    }
+
+    fn plain(kind: SpecExprKind, ty: TypeRef) -> SpecExpr {
+        SpecExpr::unboxed(kind, Span::new(FileId::new(0), 0, 0), Some(ty))
+    }
+
+    /// The numbered types after the pruning of `if … then (Int, String) else
+    /// (String, Int)`, whose first tuple lies `low` or high in memory.
+    fn numbered(low: bool) -> String {
+        let mut places = [(); 2].map(|()| Box::new(site(Vec::new())));
+        places.sort_by_key(|place| ptr::from_ref::<SpecExpr>(place) as usize);
+        if !low {
+            places.reverse();
+        }
+        let [mut then, mut other] = places;
+        *then = site(vec![int_ty(), str_ty()]);
+        *other = site(vec![str_ty(), int_ty()]);
+        let sites = [&then, &other].map(|place| ptr::from_ref::<SpecExpr>(place) as usize);
+        let scope = ArenaScope {
+            id: 0,
+            kind: ArenaScopeKind::Function,
+            initial_slab_bytes: 0,
+            max_retained_bytes: 0,
+            alloc_nodes: sites.into(),
+            arena_locals: BTreeSet::new(),
+            finalizable_nodes: BTreeSet::new(),
+        };
+        let condition = plain(SpecExprKind::Lit(Lit::Bool(true)), int_ty());
+        let body = plain(SpecExprKind::If(Box::new(condition), then, other), int_ty());
+
+        let program = make_program(Vec::new());
+        let profile = TargetProfile::linux_x86_64();
+        let mut specialized =
+            specialize_for_target(&program, &[], profile, None, None, None, false)
+                .expect("an empty program");
+        let name = SymbolId("f".to_owned());
+        let definition = SpecializedDef {
+            symbol: name.clone(),
+            source: ("Main".to_owned(), "f".to_owned()),
+            mode: DefMode::Specialized,
+            direct_method: None,
+            type_args: Vec::new(),
+            runtime_dicts: Vec::new(),
+            ty: None,
+            inline: None,
+            optimize: None,
+            rep: ValueRep::Boxed,
+            ownership: None,
+            span: body.span,
+            body,
+        };
+        specialized.definitions.insert(name.clone(), definition);
+        let mut plan = ArenaPlan::default();
+        let of_function = FnArenaPlan {
+            scopes: vec![scope],
+            site_to_scope: sites.map(|site| (site, (0, false))).into(),
+            loop_scopes: BTreeMap::new(),
+            function_scope: Some(0),
+        };
+        plan.functions.insert(name, of_function);
+
+        let mut catalog = UnboxedCatalog::build(&program, profile);
+        let registry = TypeRegistry::build(&program, &mut catalog);
+        prune_unboxed_arena_plan(
+            &program,
+            &specialized,
+            &registry,
+            &mut catalog,
+            &mut plan,
+            &mut ArenaReport::default(),
+            &ArenaConfig::default(),
+        );
+        assert!(plan.functions.is_empty(), "both tuples live in registers");
+        catalog.format_type_defs()
+    }
+
+    #[test]
+    fn the_numbers_of_types_do_not_tell_where_expressions_lie_in_memory() {
+        let types = numbered(true);
+        assert_eq!(types.lines().count(), 2, "{types}");
+        assert_eq!(types, numbered(false));
     }
 }
