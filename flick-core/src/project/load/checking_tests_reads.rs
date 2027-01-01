@@ -296,6 +296,25 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
     }
 }
 
+/// A proof in a module inside another one reads the code of a third as any
+/// proof does.
+#[test]
+fn a_proof_of_an_inline_module_follows_the_code_it_unfolds() {
+    const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nmodule Laws =\n  proof returns_true where equal (truth true) true = refl\n";
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let mut cache = ModuleCache::default();
+    for (parameter, body, proves) in [("v", "v", true), ("_", "false", false), ("v", "v", true)] {
+        let base = format!(
+            "module A.Base exposing (truth)\ntruth : Bool -> Bool\nlet truth {parameter} = {body}\n"
+        );
+        let host = with_use(&base, PROOF);
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        assert_eq!(clean.0.is_empty(), proves, "{:?}", clean.0);
+        assert_eq!(warm, clean);
+    }
+}
+
 #[test]
 fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
     const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nproof returns_true where equal (truth true) true = refl\n";

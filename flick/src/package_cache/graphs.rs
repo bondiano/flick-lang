@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use flick_core::ir::identity::DirectoryHost;
-use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, graphs_of};
+use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, graphs_of, store};
 use tracing::debug;
 
 use super::objects::{Objects, Traffic};
@@ -141,19 +141,32 @@ impl Graphs {
             saved::evict_others(&dir, PREFIX, &self.binary);
             saved::keep_newest(&dir, kept);
         }
-        if saved::is_due(&self.root.join("cas").join("trimmed")) {
-            saved::retire(&self.root);
-            for (dir, kept) in RESULTS {
-                saved::keep_newest(&self.root.join(dir), kept);
-            }
-            #[cfg(feature = "wasm-backends")]
-            step_cache::trim(&self.root);
-            let Some(trimmed) = DirectoryHost::new(&self.root).trim(OBJECTS) else {
-                return debug!(store = "in use: nothing is removed today");
-            };
-            debug!(counter = "store: objects removed", count = trimmed.removed);
-            debug!(counter = "store: bytes removed", count = trimmed.freed);
-            debug!(counter = "store: bytes kept", count = trimmed.kept);
+        // a policy of trust gives packages and graphs a directory of their own
+        let shared = store::cache_dir().filter(|dir| *dir != self.root);
+        for root in shared.iter().chain([&self.root]) {
+            tidy(root);
         }
     }
+}
+
+/// Once a day, removes from the cache directory `root` what is beyond its
+/// limits and what no version uses.
+fn tidy(root: &Path) {
+    if !saved::is_due(&root.join("cas").join("trimmed")) {
+        return;
+    }
+    saved::retire(root);
+    for (dir, kept) in RESULTS {
+        saved::keep_newest(&root.join(dir), kept);
+    }
+    #[cfg(feature = "wasm-backends")]
+    step_cache::trim(root);
+    let host = DirectoryHost::new(root);
+    host.sweep();
+    let Some(trimmed) = host.trim(OBJECTS) else {
+        return debug!(store = "in use: nothing is removed today");
+    };
+    debug!(counter = "store: objects removed", count = trimmed.removed);
+    debug!(counter = "store: bytes removed", count = trimmed.freed);
+    debug!(counter = "store: bytes kept", count = trimmed.kept);
 }

@@ -94,7 +94,6 @@ use crate::plugin::expansion::Expansion;
 use crate::plugin::{EditorBlock, Expander};
 use crate::resolve::{Interface, ModuleSyntax};
 use crate::source::{FileId, SourceMap, Span};
-#[cfg(any(feature = "contracts", feature = "native-project"))]
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::{HeadCatalog, std_head_catalog_arc};
@@ -401,7 +400,8 @@ fn run_in(
     );
     let fresh = loader.finish_packages(
         &mut compiled,
-        !check_only || environment_preflight && !checked.clear,
+        !check_only || environment_preflight,
+        checked.clear,
         saved.is_some() && !failed,
     );
     debug_assert!(

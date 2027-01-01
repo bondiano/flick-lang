@@ -20,7 +20,7 @@ small, and is found by a name made of those inputs.
 | `graphs/` | project, compiler, backend and kind of check | the interface, the declarations and the lowered code of each module, and the answers of the checker |
 | `package-graphs/` | package in a directory, compiler, backend and kind of check | the same for the modules of the package |
 | `packages/` | fetched package with its dependencies, compiler and checked settings | the checked modules of the package, as one object of at most 15 MiB, or several |
-| `steps/` | tool step: the tool, its arguments and the digests of its inputs | the files that the tool made |
+| `steps/` | tool step: the tool, its arguments, the variables and the `go env -w` settings it takes from the user, and the digests of its inputs; not the headers and libraries of the system | the files that the tool made |
 | `.flick/cache/` of a project | build of the project | the files of the build, in packs |
 
 The first bytes of a saved module or package are what every command asks of it:
@@ -60,7 +60,8 @@ These stay outside the store:
 | files of a build in `.flick/cache/` | a record there, and the store |
 
 No entry of an earlier format is read or converted. The daily clean-up removes
-a directory of this list once nothing was written to it for a week, so an older
+a directory of this list once nothing was written to it for a week, unless it has
+other files than Flick wrote, so an older
 Flick beside this one keeps its cache while it is in use.
 
 ## Counters
