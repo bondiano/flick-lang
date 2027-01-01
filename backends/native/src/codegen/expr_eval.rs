@@ -372,9 +372,9 @@ impl FnLower<'_> {
             SpecExprKind::Handle(handler) => self.lower_handle(handler, expr, live_after),
             SpecExprKind::Task(body) => self.lower_task_expr(body, expr, live_after),
             SpecExprKind::Await(inner) => self.lower_await_expr(inner, expr, live_after),
-            SpecExprKind::ReadOwnerEvidence => self.lower_read_owner_evidence(expr.span),
+            SpecExprKind::ReadOwnerEvidence => Ok(self.lower_read_owner_evidence()),
             SpecExprKind::WithOwnerEvidence(owner, inner) => {
-                self.lower_with_owner_evidence(owner, inner, expr.span, live_after)
+                self.lower_with_owner_evidence(owner, inner, live_after)
             }
             SpecExprKind::Within(owner, inner) => {
                 self.lower_within_owner(owner, inner, expr.span, live_after)

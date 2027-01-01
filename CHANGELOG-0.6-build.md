@@ -5,8 +5,9 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 ## Unreleased
 
 - A `package.json`, or another file or directory of installed packages, that
-  cannot be read is an error that names it. Before, it passed for a missing one,
-  and an editor went on without the package after the file could be read again.
+  cannot be read is an error that names it, in `flick doctor` too. Before, it
+  passed for a missing one, and an editor went on without the package after the
+  file could be read again.
 - A debug build for JS or Go emits again only the modules an edit reaches, and
   writes the files a clean build writes. After an edit of one function in a
   project of 22,000 lines it takes 0.4 to 0.5 s for JS, not 0.9, and 0.9 to
@@ -24,7 +25,8 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   and instances: a function added to a module that much of the project imports
   takes 60 ms, not 290. In the editor a new edit ends the analysis it replaces.
   After an edit of a `std` of your own, only the built-in modules it reaches are
-  checked and compiled again: `flick build` takes 0.3 s, not 1.1.
+  checked and compiled again: `flick build` takes 0.3 s, not 1.1. A package of a
+  `path` dependency is checked module by module too, not whole.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.

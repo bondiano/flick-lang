@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SymbolId};
+use flick_ir::StorageOp;
 
 use super::target::TailStrategy;
 use super::types::LlvmType;
@@ -202,6 +203,11 @@ fn collect_tail_callees(
             collect_tail_callees(rhs, sigs, out);
         }
         SpecExprKind::Lift(inner, _) => collect_tail_callees(inner, sigs, out),
+        SpecExprKind::Storage(StorageOp::AtOnce | StorageOp::RegionParam { .. }, args, _) => {
+            for body in args {
+                collect_tail_callees(body, sigs, out);
+            }
+        }
         SpecExprKind::Match(_, arms) => {
             for arm in arms {
                 collect_tail_callees(&arm.body, sigs, out);

@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flick-lang.dev/schemas/tla-v1.json",
+  "title": "The map that `flick spec export` writes beside a module of TLA+",
+  "description": "What the names and the numbers of the module are in the program. Numbers count from 1, as those of TLA+ do. A change of the fields has a new version.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "system",
+    "spec",
+    "module",
+    "text",
+    "config",
+    "states",
+    "steps",
+    "graph",
+    "max_depth",
+    "variables",
+    "sampled",
+    "untried",
+    "inputs",
+    "actions",
+    "properties",
+    "left"
+  ],
+  "properties": {
+    "format": { "const": "flick-tla" },
+    "version": { "const": 1 },
+    "system": {
+      "description": "The digest of the description that the module was made from.",
+      "type": "string"
+    },
+    "spec": { "type": "string" },
+    "module": { "type": "string" },
+    "text": { "description": "SHA-256 of the module.", "type": "string" },
+    "config": { "description": "SHA-256 of its configuration.", "type": "string" },
+    "states": { "$ref": "#/$defs/count" },
+    "steps": { "$ref": "#/$defs/count" },
+    "graph": {
+      "description": "SHA-256 of all states and steps, as evidence has it.",
+      "type": "string"
+    },
+    "max_depth": {
+      "description": "How many steps from the start the states are that got no input, null when each state got all.",
+      "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
+    },
+    "variables": {
+      "description": "The variables that each state of a run has.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "sampled": {
+      "description": "The fields that got some values of their type.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "values"],
+        "properties": {
+          "field": { "type": "string" },
+          "values": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+        }
+      }
+    },
+    "untried": {
+      "description": "The inputs that no state got.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "inputs": {
+      "description": "What the parameter of an action counts.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [{ "enum": ["event", "completion"] }, { "$ref": "#/$defs/value" }]
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "id", "inputs"],
+        "properties": {
+          "name": { "description": "In the module.", "type": "string" },
+          "id": { "description": "In the description: `Wire.Deliver`.", "type": "string" },
+          "inputs": { "type": "array", "items": { "$ref": "#/$defs/count" } }
+        }
+      }
+    },
+    "properties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "property", "form", "listed"],
+        "properties": {
+          "name": { "description": "In the module.", "type": "string" },
+          "property": { "type": "string" },
+          "form": {
+            "enum": [
+              "every-state",
+              "every-step",
+              "eventually",
+              "leads-to",
+              "no-deadlock",
+              "settles"
+            ]
+          },
+          "listed": {
+            "description": "null when TLC computes the condition. Else the module lists the states or the steps that Flick found it to hold for, and this says why.",
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "left": {
+      "description": "What the module does not ask.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["property", "why"],
+        "properties": { "property": { "type": "string" }, "why": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "value": {
+      "description": "A value of Flick, by the one field that it has.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["lit"],
+          "properties": { "lit": { "$ref": "#/$defs/literal" } }
+        },
+        {
+          "description": "A constructor and what it holds.",
+          "type": "object",
+          "required": ["con"],
+          "properties": {
+            "con": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "required": ["module", "type", "name"],
+                  "properties": {
+                    "module": { "type": "string" },
+                    "type": { "type": "string" },
+                    "name": { "type": "string" }
+                  }
+                },
+                { "type": "array", "items": { "$ref": "#/$defs/value" } }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["tuple"],
+          "properties": { "tuple": { "type": "array", "items": { "$ref": "#/$defs/value" } } }
+        },
+        {
+          "type": "object",
+          "required": ["list"],
+          "properties": { "list": { "type": "array", "items": { "$ref": "#/$defs/value" } } }
+        },
+        {
+          "description": "The fields in the order of their labels.",
+          "type": "object",
+          "required": ["record"],
+          "properties": {
+            "record": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [{ "type": "string" }, { "$ref": "#/$defs/value" }]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "literal": {
+      "description": "By its type. Int64 and UInt64 are JSON integers, which a reader that keeps numbers as doubles rounds.",
+      "oneOf": [
+        { "const": "Unit" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "properties": {
+            "Int": { "type": "integer" },
+            "Int8": { "type": "integer" },
+            "Int16": { "type": "integer" },
+            "Int64": { "type": "integer" },
+            "UInt8": { "type": "integer" },
+            "UInt16": { "type": "integer" },
+            "UInt32": { "type": "integer" },
+            "UInt64": { "type": "integer" },
+            "Float": { "type": ["number", "string"] },
+            "Float32": { "type": ["number", "string"] },
+            "BigInt": { "type": "string" },
+            "String": { "type": "string" },
+            "Bool": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  }
+}

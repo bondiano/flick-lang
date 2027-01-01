@@ -4,10 +4,24 @@
  * LIFO scoped finalizers, earliest-error cancellation, burst steady-state,
  * and zero-leak Perceus RC reclamation (`live_allocations == 0`).
  */
+#define _POSIX_C_SOURCE 200809L
 #include "flick_native.h"
 #include "flick_native_par.h"
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+void *flick_par_scope_open_detached(void);
+void *flick_par_arena_make_in(void *scope_ptr, int32_t code, int32_t bytes);
+void *flick_par_bpool_make(
+    void *arena_ptr, int32_t spec, int32_t elem_count, int32_t slot_count, uint64_t fill_bits);
+void flick_par_scope_close_detached(void *scope_ptr, void *exit_obj);
+void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed);
+void flick_par_bpool_release(void *lease_ptr);
+int32_t flick_par_bpool_free(void *pool_ptr);
 
 static int g_inflight = 0;
 static int g_peak_inflight = 0;
@@ -108,7 +122,86 @@ static void run_fail_try(void *ctx) {
     flick_par_scope_run(scope_fail_body, make_cl(0), &out);
 }
 
+typedef struct pool_cl {
+    flick_header_t header;
+    flick_header_t *pool;
+} pool_cl_t;
+
+static void on_close_free(void *cl, void *exit_ptr) {
+    (void)exit_ptr;
+    g_close_log[g_close_len++] = flick_par_bpool_free(flick_rc_retain(((pool_cl_t *)cl)->pool));
+}
+
+static void log_free(void *scope, flick_header_t *pool) {
+    pool_cl_t *c = (pool_cl_t *)flick_rc_alloc((uint32_t)sizeof(pool_cl_t), FLICK_TAG_CLOSURE, NULL);
+    check(c != NULL, "alloc closure");
+    c->pool = pool;
+    flick_par_scope_add_close(scope, on_close_free, c);
+}
+
+static flick_header_t *borrow(void *scope, flick_header_t *pool) {
+    flick_header_t *lease = (flick_header_t *)flick_par_bpool_acquire(scope, flick_rc_retain(pool), 0);
+    check(lease != NULL, "a free slot");
+    return lease;
+}
+
+/* A scope returns what it has left after its finalizers, and notes a pool once. */
+static void scopes_return_their_leases(void) {
+    void *outer = flick_par_scope_open_detached();
+    flick_header_t *pool = (flick_header_t *)flick_par_bpool_make(
+        flick_par_arena_make_in(outer, 0, 100), 8, 1, 3, 0u);
+    check(pool != NULL, "a pool of three");
+
+    void *inner = flick_par_scope_open_detached();
+    log_free(inner, pool);
+    flick_rc_release(borrow(inner, pool));
+    log_free(inner, pool);
+    flick_rc_release(borrow(inner, pool));
+    log_free(inner, pool);
+    g_close_len = 0;
+    flick_par_scope_close_detached(inner, NULL);
+    check(g_close_len == 3 && g_close_log[0] == 1 && g_close_log[1] == 1 && g_close_log[2] == 1,
+          "finalizers run before the slots go back");
+    check(flick_par_bpool_free(flick_rc_retain(pool)) == 3, "every slot went back");
+
+    uint64_t once = 0u;
+    for (int turn = 0; turn < 100; ++turn) {
+        inner = flick_par_scope_open_detached();
+        flick_par_bpool_release(borrow(inner, pool));
+        flick_par_scope_close_detached(inner, NULL);
+        flick_par_bpool_release(borrow(outer, pool));
+        if (turn == 0) once = flick_alloc_stats().live_allocations;
+    }
+    check(flick_alloc_stats().live_allocations == once, "scopes in turn add one record each");
+    flick_rc_release(pool);
+    flick_par_scope_close_detached(outer, NULL);
+}
+
+/* macOS does not hold a process to RLIMIT_AS. */
+#ifdef __linux__
+/* The program stops, and does not use tables that it did not get. */
+static void pool_without_memory_for_its_tables(void) {
+    pid_t child = fork();
+    check(child >= 0, "fork");
+    if (child == 0) {
+        void *arena = flick_par_arena_make_in(flick_par_scope_open_detached(), 0, 1 << 28);
+        const struct rlimit none = { 0, 0 };
+        check(arena != NULL, "arena of 256 MiB");
+        check(setrlimit(RLIMIT_CORE, &none) == 0 && setrlimit(RLIMIT_AS, &none) == 0, "setrlimit");
+        /* `UInt8` aligned to 1 */
+        (void)flick_par_bpool_make(arena, 8, 1, 1 << 23, 0u);
+        _exit(0);
+    }
+    int status = 0;
+    check(waitpid(child, &status, 0) == child, "waitpid");
+    check(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "a pool without tables aborts");
+}
+#endif
+
 int main(void) {
+#ifdef __linux__
+    pool_without_memory_for_its_tables();
+#endif
     flick_alloc_stats_reset();
     g_close_len = 0;
     g_peak_inflight = 0;
@@ -140,6 +233,9 @@ int main(void) {
         check(acc.kept == 2000, "unordered 2000 stream kept all items");
     }
     check(flick_alloc_stats().live_allocations == 0u, "zero leaks after 8 high-concurrency bursts");
+
+    scopes_return_their_leases();
+    check(flick_alloc_stats().live_allocations == 0u, "zero leaks after scopes with leases");
     printf("par_stream_consumer: PASS\n");
     return 0;
 }

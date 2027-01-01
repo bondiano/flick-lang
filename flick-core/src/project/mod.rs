@@ -25,6 +25,8 @@ mod machine_run;
 #[cfg(feature = "machines")]
 mod machine_source;
 #[cfg(feature = "machines")]
+mod machine_system;
+#[cfg(feature = "machines")]
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
@@ -79,7 +81,7 @@ pub use load::{
 #[cfg(feature = "contracts")]
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
-pub use load::{ModuleStore, SidecarMetadataMode, SidecarOptions};
+pub use load::{ModuleStore, PACKAGE_GRAPH, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "machines")]
 pub use machine_claims::{Again, KnownSpec, Stale};
 #[cfg(all(feature = "machines", feature = "ide"))]
@@ -90,6 +92,8 @@ pub use machine_review::{Named, Opened, Review, Standing};
 pub use machine_run::{Led, Replayed, replayed};
 #[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
+#[cfg(feature = "machines")]
+pub use machine_system::{Described, Domain, Input, Kind, Model, Source, SystemDescription};
 #[cfg(feature = "machines")]
 pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,

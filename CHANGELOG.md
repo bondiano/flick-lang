@@ -15,6 +15,11 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A callback that gets a handle of another function's private storage, as in
+  `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
+  the handle that it returns or stores is refused with `FLICK-T007` or
+  `FLICK-G001`. Before, such a closure read the storage after its block had
+  ended.
 - `:break machine Shop.Upload` in the REPL
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
@@ -58,6 +63,11 @@ entries there.
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
 - `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
   read and change at once, each operation in one step for all of them.
+- A `native/wasm32` module runs `scope`, arenas, buffer pools and static areas in
+  [its linear memory](docs/src/content/docs/reference/regions.md#storage-of-a-nativewasm32-module),
+  also behind WIT. A stack that is too deep stops it; before, it wrote over
+  data. Debug builds of `flick/native` run a loop over a `mut` region in
+  constant stack.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.

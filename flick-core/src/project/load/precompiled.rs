@@ -1,4 +1,4 @@
-//! Modules of source packages that earlier runs checked and lowered. A host
+//! Modules of fetched packages that earlier runs checked and lowered. A host
 //! keeps them under a key of everything their checking depends on and
 //! hands them back; a run takes their interfaces and IR instead of parsing
 //! and checking their sources again.
@@ -11,7 +11,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
 #[cfg(feature = "native-project")]
 use std::mem;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "native-project")]
+use std::path::Path;
+use std::path::PathBuf;
 #[cfg(feature = "native-project")]
 use std::str;
 use std::sync::Arc;
@@ -21,13 +23,15 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "native-project")]
 use super::checking::exported_digest;
-use super::{Compiled, Loader};
+use super::{Compiled, Fresh, Loader};
 #[cfg(feature = "native-project")]
-use super::{Loaded, Root, Shared, Tree, Virtual, module_path};
+use super::{Loaded, PackageCache, Root, Shared, Tree, Virtual, module_path};
 #[cfg(feature = "native-project")]
 use crate::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "native-project")]
 use crate::iface::IFACE_VERSION;
+#[cfg(feature = "native-project")]
+use crate::implicit_packages::OFFICIAL_SOURCE_PACKAGES;
 use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key;
@@ -69,25 +73,6 @@ pub struct CachedModule {
     projections: Vec<ProjectionFact>,
 }
 
-/// What a host keeps of source packages between runs.
-pub struct PackageCache<'a> {
-    /// What checking any package depends on besides its sources and the
-    /// project: the compiler and its `std`, as the host identifies them.
-    pub salt: &'a str,
-    /// What identifies the sources of the package in a source directory: the
-    /// checksum `flick.lock` pins for a fetched one, else its files.
-    pub identity: &'a dyn Fn(&Path, Option<&str>) -> Option<String>,
-    /// The modules an earlier run saved under a key.
-    pub saved: &'a dyn Fn(&str) -> Option<Vec<CachedModule>>,
-}
-
-/// The modules of a package after a run that checked some of them from
-/// their sources, to save under the package's key.
-pub struct Fresh {
-    pub key: String,
-    pub modules: Vec<CachedModule>,
-}
-
 /// The saved modules a run may use.
 #[derive(Default)]
 pub(super) struct Precompiled {
@@ -119,7 +104,7 @@ impl Precompiled {
         }
     }
 
-    /// The libraries of `packages` with their keys and saved modules. A
+    /// The fetched libraries of `packages` with their keys and saved modules. A
     /// library's key covers the compiler, what checking reads of the
     /// configuration of the project, its sources, the plugins its blocks may
     /// be of and the keys of the libraries it depends on. A `--rt` build
@@ -144,10 +129,15 @@ impl Precompiled {
         let plugins = plugin_parts(host, packages, project);
         let mut keys: HashMap<String, Option<String>> = HashMap::new();
         let mut out = Precompiled::default();
-        for &name in libraries.keys() {
-            if let Some(key) = key_of(name, &libraries, &config, &plugins, cache, &mut keys) {
-                let dir = libraries[name].0.to_path_buf();
-                out.packages.insert(name.to_owned(), (key, dir));
+        for (&name, (dir, library)) in &libraries {
+            // the modules of an official package in a directory of the user are
+            // kept one by one; its key is for the packages that depend on it
+            let edited = OFFICIAL_SOURCE_PACKAGES.contains(&name) && library.checksum.is_none();
+            if let Some(key) = key_of(name, &libraries, &config, &plugins, cache, &mut keys)
+                && !edited
+            {
+                out.packages
+                    .insert(name.to_owned(), (key, dir.to_path_buf()));
             }
         }
         for (package, (key, _)) in &out.packages {
@@ -183,6 +173,12 @@ impl Precompiled {
         let (package, module) = self.saved.get(name)?;
         let (_, dir) = self.packages.get(package)?;
         Some(dir.join(&module.path))
+    }
+
+    /// Whether the modules under `root` are saved under a key.
+    #[cfg(feature = "native-project")]
+    pub(super) fn saves(&self, root: &Root) -> bool {
+        matches!(root, Root::Package(name) if self.packages.contains_key(name))
     }
 
     /// Whether the saved module `name` belongs to the package in `dir`.
@@ -287,7 +283,7 @@ fn key_of(
     }
     key.add(
         "sources",
-        (cache.identity)(dir, library.checksum.as_deref())?,
+        (cache.identity)(name, dir, library.checksum.as_deref())?,
     );
     for declared in library.declares.iter().map(String::as_str).chain([name]) {
         if let Some(plugin) = plugins.get(declared) {

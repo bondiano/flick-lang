@@ -1,0 +1,13 @@
+{
+  "vars": ["at", "state", "shown", "turn", "last"],
+  "counterexample": {
+    "state": [
+      [1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}],
+      [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}]
+    ],
+    "action": [
+      [[1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 5}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}]],
+      [[2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}], {"name": "Do_Set", "location": {"beginLine": 49, "beginColumn": 14, "endLine": 49, "endColumn": 30, "module": "Rules"}, "context": {"i": 5}, "parameters": ["i"]}, [2, {"state": ["Make", ["Quiet"], 1], "shown": {"phase": ["Quiet"]}, "at": 2, "last": [1, 5], "turn": 0}]]
+    ]
+  }
+}

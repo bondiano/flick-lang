@@ -1,0 +1,33 @@
+module Frames exposing (doubled)
+
+import Arena
+import Buffer
+import List
+
+four : Buffer.Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+store : Arena.Buffer s m 4 Int -> Int -> List Int ->{State, Scope s} Unit
+let rec store buffer at numbers =
+  match (numbers, Buffer.fin four at) with
+  | ([x, ...rest], Some i) ->
+    Arena.write i (2 * x) buffer
+    store buffer (at + 1) rest
+  | _ -> ()
+
+/// Up to four numbers go through a buffer in linear memory and come back doubled.
+@export "doubled"
+doubled : List Int ->{State} List Int
+let doubled numbers = scope {
+  match (Arena.allocator Arena.linear_memory, Arena.budget 32) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Err _ -> []
+    | Ok arena ->
+      match Arena.buffer_in arena { element = Arena.i32; align = 4; capacity = four } 0 with
+      | Err _ -> []
+      | Ok buffer ->
+        store buffer 0 numbers
+        List.take (List.length numbers) (Arena.copy_out buffer)
+  | _ -> []
+}
