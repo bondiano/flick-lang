@@ -296,6 +296,25 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
     }
 }
 
+/// A proof in a module inside another one reads the code of a third as any
+/// proof does.
+#[test]
+fn a_proof_of_an_inline_module_follows_the_code_it_unfolds() {
+    const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nmodule Laws =\n  proof returns_true where equal (truth true) true = refl\n";
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let mut cache = ModuleCache::default();
+    for (parameter, body, proves) in [("v", "v", true), ("_", "false", false), ("v", "v", true)] {
+        let base = format!(
+            "module A.Base exposing (truth)\ntruth : Bool -> Bool\nlet truth {parameter} = {body}\n"
+        );
+        let host = with_use(&base, PROOF);
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        assert_eq!(clean.0.is_empty(), proves, "{:?}", clean.0);
+        assert_eq!(warm, clean);
+    }
+}
+
 #[test]
 fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
     const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nproof returns_true where equal (truth true) true = refl\n";
@@ -360,6 +379,41 @@ fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
                 "{reasons:?}"
             );
         }
+    }
+}
+
+/// A module that applies a lemma replays its derivation, so it is checked
+/// again; one that only calls a function beside the proof is not.
+#[test]
+fn another_derivation_of_a_lemma_is_read_by_those_that_apply_it() {
+    const LEMMA_USER: &str = "module A.Use\nimport A.Base as Base\nproof back (x : Bool) where equal x (Base.same x) = symm (Base.same_is x)\n";
+    const CALLER: &str = "module A.Caller exposing (result)\nimport A.Base exposing (same)\nresult : Bool\nlet result = same true\n";
+    let roots = ["/p/src/A/Use.fl", "/p/src/A/Caller.fl"].map(PathBuf::from);
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    for (at, (statement, derivation, fails)) in [
+        ("equal (same x) x", "refl", false),
+        ("equal (same x) x", "trans x refl refl", false),
+        // the same value, but no longer what the lemma is applied for
+        ("equal x x", "refl", true),
+        ("equal (same x) x", "trans false refl refl", true),
+        ("equal (same x) x", "symm refl", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = format!(
+            "module A.Base exposing (..)\nsame : Bool -> Bool\nlet same x = x\nproof same_is (x : Bool) where {statement} = {derivation}\n"
+        );
+        let mut host = with_use(&base, LEMMA_USER);
+        host.0.insert(roots[1].clone(), CALLER.to_owned());
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        assert_eq!(warm, clean);
+        assert_eq!(!warm.0.is_empty(), fails, "{derivation}: {:?}", warm.0);
+        let reasons = cache.reasons();
+        let reused = |module: &str| reasons.contains(&(module.into(), "reused".into()));
+        assert_eq!((reused("A.Use"), reused("A.Caller")), (false, at > 0), "{reasons:?}");
     }
 }
 

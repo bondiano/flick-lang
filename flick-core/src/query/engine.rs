@@ -13,25 +13,25 @@ use super::{Fingerprint, Kind, Query, Stopped, Values};
 /// The providers of a program, by the names of their queries.
 pub(crate) struct Providers<C: ?Sized>(Vec<Provider<C>>);
 
-struct Provider<C: ?Sized> {
+pub(super) struct Provider<C: ?Sized> {
     name: &'static str,
     version: u32,
-    kind: Kind,
+    pub(super) kind: Kind,
     inline: bool,
-    same: fn(&Value, &Value) -> bool,
-    run: fn(&Reads<'_, C>, &str, bool) -> Result<Made, Stopped>,
+    pub(super) same: fn(&Value, &Value) -> bool,
+    pub(super) run: fn(&Reads<'_, C>, &str, bool) -> Result<Made, Stopped>,
     decode: fn(&C, &str, Vec<u8>) -> Option<Value>,
 }
 
 /// What a provider gave: the value, what tells it from another and, for a
 /// run that saves, its bytes.
-struct Made {
-    value: Value,
-    told: Told,
+pub(super) struct Made {
+    pub(super) value: Value,
+    pub(super) told: Told,
     bytes: Option<Vec<u8>>,
 }
 
-enum Told {
+pub(super) enum Told {
     By(Fingerprint),
     ByReads,
     ByComparing,
@@ -101,27 +101,27 @@ impl<C: ?Sized> Providers<C> {
 /// One revision of a [`Graph`]: every query sees the same inputs, and one
 /// that several threads ask for runs once.
 pub(crate) struct Engine<'g, C: ?Sized> {
-    graph: &'g Graph,
+    pub(super) graph: &'g Graph,
     providers: Providers<C>,
     /// The provider of each kind of the graph; none for a query of another
     /// compiler.
     kinds: Vec<Option<usize>>,
-    values: Option<&'g dyn Values>,
+    pub(super) values: Option<&'g dyn Values>,
 }
 
 /// What a provider, or a request from outside, asks the graph through. The
 /// graph records what a provider asks, in order.
 pub(crate) struct Reads<'e, C: ?Sized> {
     pub(crate) context: &'e C,
-    engine: &'e Engine<'e, C>,
-    stop: Option<&'e AtomicBool>,
+    pub(super) engine: &'e Engine<'e, C>,
+    pub(super) stop: Option<&'e AtomicBool>,
     /// Set once the provider is past where a stop may cancel what it asks.
-    begun: Cell<bool>,
+    pub(super) begun: Cell<bool>,
     /// Runs no provider but those of inputs.
-    standing: bool,
+    pub(super) standing: bool,
     /// The node whose provider reads; none for a request from outside.
-    of: Option<u32>,
-    seen: RefCell<Vec<Read>>,
+    pub(super) of: Option<u32>,
+    pub(super) seen: RefCell<Vec<Read>>,
 }
 
 /// Clears what a node says while its provider runs, also when that panics.
@@ -182,7 +182,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
         }
     }
 
-    fn provider(&self, kind: u16) -> Option<&Provider<C>> {
+    pub(super) fn provider(&self, kind: u16) -> Option<&Provider<C>> {
         let at = self.kinds.get(usize::from(kind)).copied().flatten()?;
         self.providers.0.get(at)
     }

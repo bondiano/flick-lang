@@ -2,7 +2,7 @@ use std::slice;
 
 #[test]
 fn hom_package_templates_survive_serialization_and_missing_sources() {
-    use crate::project::{CachedModule, PackageCache, compile_with};
+    use crate::project::{Fresh, PackageCache, compile_with};
     use crate::source::Span;
 
     let mut host = Memory(BTreeMap::from([
@@ -37,16 +37,7 @@ fn hom_package_templates_survive_serialization_and_missing_sources() {
         None,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let saved: BTreeMap<_, Vec<CachedModule>> = fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (
-                package.key,
-                serde_json::from_slice(&json).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(fresh);
     let modules: Vec<_> = saved.values().flatten().map(|m| m.name.as_str()).collect();
     assert!(
         modules.contains(&"Lib.Make") && modules.contains(&"Lib.Return"),
@@ -107,6 +98,7 @@ fn hom_save_package(
     sources: &mut SourceMap,
     project: &Project,
 ) -> BTreeMap<String, Vec<super::CachedModule>> {
+    use crate::project::Fresh;
     let empty = super::PackageCache {
         salt: "hom",
         identity: &|_, _, _| Some("immutable-package-v1".to_owned()),
@@ -122,16 +114,7 @@ fn hom_save_package(
         None,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (
-                package.key,
-                serde_json::from_slice(&json).expect("package round trips"),
-            )
-        })
-        .collect()
+    Fresh::kept(fresh)
 }
 
 #[test]
@@ -251,7 +234,7 @@ fn hom_package_private_static_artifacts_stay_private() {
 #[test]
 fn opaque_variance_survives_saved_offline_package() {
     use crate::diagnostics::codes;
-    use crate::project::{CachedModule, PackageCache, compile_with};
+    use crate::project::{Fresh, PackageCache, compile_with};
     use crate::source::Span;
 
     let lib_src = "\
@@ -302,16 +285,7 @@ let narrow_sink s = s
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
-    let saved: BTreeMap<_, Vec<CachedModule>> = fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (
-                package.key,
-                serde_json::from_slice(&json).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(fresh);
 
     host.0.retain(|path, _| !path.starts_with("/lib/src"));
     let cache = PackageCache {

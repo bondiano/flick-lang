@@ -40,6 +40,7 @@ mod execution_start;
 mod go_conformance_tests;
 #[cfg(test)]
 mod graph_tests;
+mod hangup;
 mod help;
 pub mod highlighter;
 pub mod history;

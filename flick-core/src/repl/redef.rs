@@ -14,11 +14,11 @@ use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::Compilation;
-use crate::resolve::declarations;
+use crate::resolve::{Declared, declarations};
 use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
-use crate::types::hot_swap::check_scheme_subsumes;
+use crate::types::hot_swap::check_replacement;
 use crate::types::{Type, builtins_of, show_signature};
 
 /// One value binding accepted for live hot-swap via `:redef`.
@@ -284,7 +284,7 @@ impl Session {
             self.scope_imports(&own, &imports)
         );
         let initial_layout = Layout::declarations(&head, decl_src);
-        let (layout, diagnostics, compilation) = self.check_and_sign(&path, initial_layout);
+        let (layout, diagnostics, mut compilation) = self.check_and_sign(&path, initial_layout);
         let placed = self.place(diagnostics, &path, &layout, decl_file);
         self.files.remove(&path);
         if placed.iter().any(|d| d.severity == Severity::Error) {
@@ -295,6 +295,29 @@ impl Session {
         let builtin_ifaces = builtins_of(stages_by_class);
         let all_interfaces = self.all_session_interfaces();
 
+        // A definition without a signature may be inferred a type that its
+        // callers cannot use. The one that they were compiled for may fit too.
+        let replaces = |compilation: &Compilation| {
+            existing.iter().all(|(_, name, old_scheme)| {
+                Self::binding_scheme(compilation, &check_module, name).is_some_and(|new_scheme| {
+                    check_replacement(&new_scheme, old_scheme, &all_interfaces, builtin_ifaces)
+                        .is_ok()
+                })
+            })
+        };
+        let mut new_decl_source = decl_src.to_owned();
+        if !replaces(&compilation)
+            && let Some(signed) = with_signatures(decl_src, &decls, &existing)
+        {
+            let layout = Layout::declarations(&head, &signed);
+            let (layout, diagnostics, again) = self.check_and_sign(&path, layout);
+            let placed = self.place(diagnostics, &path, &layout, decl_file);
+            self.files.remove(&path);
+            if placed.iter().all(|d| d.severity != Severity::Error) && replaces(&again) {
+                (compilation, new_decl_source) = (again, signed);
+            }
+        }
+
         let mut targets = Vec::with_capacity(existing.len());
         for (target_module, name, old_scheme) in existing {
             let Some(new_scheme) = Self::binding_scheme(&compilation, &check_module, &name) else {
@@ -304,7 +327,7 @@ impl Session {
                 )]);
             };
             if let Err(compat) =
-                check_scheme_subsumes(&new_scheme, &old_scheme, &all_interfaces, builtin_ifaces)
+                check_replacement(&new_scheme, &old_scheme, &all_interfaces, builtin_ifaces)
             {
                 let (dependents, project_dependents) =
                     self.find_dependents_of(&target_module, &name);
@@ -343,7 +366,7 @@ impl Session {
         });
 
         Ok(RedefPlan::ValueSwap {
-            new_decl_source: decl_src.to_owned(),
+            new_decl_source,
             compilation,
             check_module,
             targets,
@@ -545,4 +568,26 @@ fn strip_capture(ty: &Type) -> &Type {
         cur = inner;
     }
     cur
+}
+
+/// `source` with the scheme of `existing` above each definition that has no
+/// signature, or nothing when all of them have one.
+fn with_signatures(
+    source: &str,
+    decls: &[Declared],
+    existing: &[(String, String, Type)],
+) -> Option<String> {
+    let values = || decls.iter().filter(|d| d.namespace == Namespace::Value);
+    let mut signed = source.to_owned();
+    for decl in values().rev() {
+        if values().any(|other| other.signature && other.name == decl.name) {
+            continue;
+        }
+        let (_, name, scheme) = existing.iter().find(|(_, name, _)| *name == decl.name)?;
+        let line = source[..decl.span.start as usize]
+            .rfind('\n')
+            .map_or(0, |end| end + 1);
+        signed.insert_str(line, &format!("{name} : {}\n", show_signature(scheme)));
+    }
+    (signed != source).then_some(signed)
 }

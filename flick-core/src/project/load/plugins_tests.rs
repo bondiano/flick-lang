@@ -169,6 +169,11 @@ impl Host for Memory {
         Some(IMPLICIT_PACKAGES)
     }
 
+    #[cfg(feature = "native-project")]
+    fn checks_programs(&self, _: &str) -> bool {
+        false
+    }
+
     // Virtual UI sources depend on the selected std in place of a package manifest.
     fn package_selection(&self) -> Option<PackageSelection> {
         self.files

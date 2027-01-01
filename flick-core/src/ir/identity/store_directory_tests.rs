@@ -11,7 +11,7 @@ use super::store_conformance::{conformance, type_frame, type_id, type_object, wi
 use super::{
     ActionKey, AddressError, ArtifactHash, ContentId, ContentStore, DirectoryHost, FrameError,
     InterfaceHash, MemoryHost, Mismatch, QueryKey, SpecializationKey, StoreError, StoreHost,
-    VerifiedObject,
+    Trimmed, VerifiedObject,
 };
 
 mod quarantine;
@@ -394,15 +394,20 @@ fn a_store_past_its_size_loses_the_objects_written_first() {
             .collect()
     };
     let reader = DirectoryHost::new(&root.0).leased();
-    store.host().trim(2 * size);
+    assert_eq!(store.host().trim(2 * size), None);
     assert_eq!(
         kept(),
         [true; 4],
         "a reader may be on its way to any of them"
     );
     drop(reader);
-    store.host().trim(4 * size);
+    let trimmed = |removed| Trimmed {
+        removed,
+        freed: removed * size,
+        kept: (4 - removed) * size,
+    };
+    assert_eq!(store.host().trim(4 * size), Some(trimmed(0)));
     assert_eq!(kept(), [true; 4], "they fit");
-    store.host().trim(2 * size);
+    assert_eq!(store.host().trim(2 * size), Some(trimmed(2)));
     assert_eq!(kept(), [false, false, true, true]);
 }

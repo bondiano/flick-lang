@@ -79,11 +79,19 @@ impl Loaded {
         }
     }
 
+    /// Whether the module, or one inside it, has a declaration of `kind`, also
+    /// as the member of a class.
+    fn declares(&self, kind: K) -> bool {
+        fn within(node: &Node, kind: K) -> bool {
+            let holds = |kind| matches!(kind, K::InlineModuleDecl | K::ClassDecl | K::Members);
+            (node.nodes()).any(|n| n.kind == kind || holds(n.kind) && within(n, kind))
+        }
+        self.parse.may_have(kind) && within(&self.parse.tree, kind)
+    }
+
     /// A proof module, or one with a proof declaration.
     fn has_proofs(&self) -> bool {
-        self.root == Root::Proof
-            || self.parse.may_have(K::ProofDecl)
-                && (self.parse.tree.nodes()).any(|n| n.kind == K::ProofDecl)
+        self.root == Root::Proof || self.declares(K::ProofDecl)
     }
 
     /// A module with an `@native` body for some target.
@@ -105,10 +113,7 @@ impl Loaded {
 
     /// A module with a class that states a law.
     fn has_laws(&self) -> bool {
-        self.parse.may_have(K::LawDecl) && (self.parse.tree.nodes())
-            .filter(|n| n.kind == K::ClassDecl)
-            .flat_map(|c| c.nodes().filter(|n| n.kind == K::Members))
-            .any(|m| m.nodes().any(|n| n.kind == K::LawDecl))
+        self.declares(K::LawDecl)
     }
 
     /// A module with at least one function contract (`where require/ensure`),

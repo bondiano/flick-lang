@@ -1,11 +1,14 @@
 //! A run of the checks of all modules, and what it takes from each.
 
+use std::collections::HashSet;
 #[cfg(feature = "ide")]
 use std::iter;
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+#[cfg(feature = "native-project")]
+use super::clear::Clear;
 use super::look::{self, Known, Look, Plain};
 use super::queries::{self, Body};
 #[cfg(feature = "native-project")]
@@ -13,7 +16,6 @@ use super::shared_packages::{self, SharedPackages};
 use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::parallel::parallel;
 use crate::project::KeptInterface;
 use crate::project::load::shared::Shared;
 #[cfg(feature = "ide")]
@@ -21,11 +23,19 @@ use crate::project::load::{Analyzed, Mode};
 use crate::project::load::{Loaded, Loader};
 use crate::query::{Engine, Reads, Stopped};
 use crate::resolve::Interface;
+use crate::source::FileId;
+
+/// The files with an error that their loading `said`.
+fn unloaded(said: &[Diagnostic]) -> HashSet<FileId> {
+    (said.iter())
+        .filter(|d| d.severity == Severity::Error)
+        .filter_map(|d| d.span.map(|span| span.file))
+        .collect()
+}
 
 impl Loader<'_> {
-    /// Checks every module after the modules it imports, those of one level
-    /// of the import graph in parallel; an import that closes a cycle sees
-    /// no interface. With a cache, only the modules whose reads are others
+    /// Checks every module after the modules it imports; an import that closes
+    /// a cycle sees no interface. With a cache, only the modules whose reads are others
     /// than in an earlier run.
     pub(in crate::project::load) fn resolve_all(
         &mut self,
@@ -37,12 +47,8 @@ impl Loader<'_> {
             None => (graph::one_by_one(edges), true),
         };
         let mut said = mem::take(&mut self.diagnostics);
-        let unloaded = (said.iter())
-            .filter(|d| d.severity == Severity::Error)
-            .filter_map(|d| d.span.map(|span| span.file))
-            .collect();
         let viewed = viewed(&self.modules, &self.repl_private_access);
-        let known = Known::new(&self.modules, &levels, unloaded, viewed);
+        let known = Known::new(&self.modules, &levels, unloaded(&said), viewed);
         #[cfg(feature = "native-project")]
         if let Some(cache) = &mut self.cache {
             cache.report = None;
@@ -84,7 +90,8 @@ impl Loader<'_> {
             None => engine,
         };
         let engine = engine.as_ref();
-        let Some(found) = self.found_all(&checking, engine, &levels, &mut said) else {
+        let found = self.found_clear_or_all(&checking, engine, &levels, edges, &mut said);
+        let Some(found) = found else {
             (self.diagnostics, self.lowered) = (said, None);
             if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
                 cache.graph = graph;
@@ -92,6 +99,7 @@ impl Loader<'_> {
             return Resolved {
                 exported: vec![None; self.modules.len()],
                 entry: Vec::new(),
+                clear: false,
             };
         };
         let interfaces = Interfaces {
@@ -100,7 +108,8 @@ impl Loader<'_> {
         };
         let entry = self.check_entry(&|name| interfaces.named(name), library_target);
         // a check that lowers packages to save them needs no more of the others
-        let compiles = self.lowered.is_some()
+        let clear = checking.asks_alone();
+        let compiles = (self.lowered.is_some() && !clear)
             && !(said.iter().chain(&entry)).any(|d| d.severity == Severity::Error);
         let exported = interfaces.of_all(|module| compiles && checking.lowers(module));
         #[cfg(feature = "ide")]
@@ -131,62 +140,11 @@ impl Loader<'_> {
             cache.tell(&graph, &self.modules);
             cache.graph = graph;
         }
-        Resolved { exported, entry }
-    }
-
-    /// What the check of each module found, a level after another; none when
-    /// the run is to stop. Adds what is wrong to `said`.
-    fn found_all<'a>(
-        &self,
-        checking: &Checking<'a>,
-        engine: Option<&Engine<'_, Checking<'a>>>,
-        levels: &[Vec<usize>],
-        said: &mut Vec<Diagnostic>,
-    ) -> Option<Vec<Option<Found>>> {
-        let mut found: Vec<Option<Found>> = self.modules.iter().map(|_| None).collect();
-        // values that a store holds are decoded by all threads at once, not by
-        // those of one level after another
-        let stores = checking.stores() && (self.lowered.is_some() || checking.wants_whole());
-        let lowering = checking.lowering();
-        let mut ahead: Vec<Option<Found>> = match engine.filter(|_| stores) {
-            Some(engine) => {
-                let all: Vec<usize> = (0..self.modules.len()).collect();
-                parallel(&all, |i| checking.standing(engine, i))
-            }
-            None => Vec::new(),
-        };
-        for level in levels {
-            if said.iter().any(|d| d.severity == Severity::Error) {
-                checking.known.failed.store(true, Ordering::Relaxed);
-            }
-            if checking.lowering() != lowering {
-                ahead.clear();
-            }
-            // most answers stand after an edit, and a look at them costs less
-            // than the threads for it
-            let standing: Vec<Option<Found>> = (level.iter())
-                .map(|&i| match ahead.get_mut(i) {
-                    Some(answer) => answer.take(),
-                    None => checking.standing(engine.filter(|_| !stores)?, i),
-                })
-                .collect();
-            let rest: Vec<usize> = (level.iter().zip(&standing))
-                .filter(|(_, standing)| standing.is_none())
-                .map(|(&i, _)| i)
-                .collect();
-            let worked = parallel(&rest, |i| checking.found(engine, i));
-            let mut worked = worked
-                .into_iter()
-                .collect::<Option<Vec<Found>>>()?
-                .into_iter();
-            for (&i, standing) in level.iter().zip(standing) {
-                let mut answer = (standing.or_else(|| worked.next())).expect("one for each module");
-                checking.known.keep(i, &answer);
-                self.report(i, &mut answer.diagnostics, said);
-                found[i] = Some(answer);
-            }
+        Resolved {
+            exported,
+            entry,
+            clear,
         }
-        Some(found)
     }
 
     fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
@@ -256,7 +214,12 @@ impl Loader<'_> {
     }
 
     /// Adds what the check of module `i` found to what the run said.
-    fn report(&self, i: usize, diagnostics: &mut Vec<Diagnostic>, said: &mut Vec<Diagnostic>) {
+    pub(super) fn report(
+        &self,
+        i: usize,
+        diagnostics: &mut Vec<Diagnostic>,
+        said: &mut Vec<Diagnostic>,
+    ) {
         self.packaged_qualifiers(i, diagnostics);
         // a derive of an undeclared package said it first, of the class's module
         diagnostics.retain(|d| {
@@ -299,6 +262,9 @@ pub(in crate::project::load) struct Resolved {
     pub(in crate::project::load) exported: Vec<Option<KeptInterface>>,
     /// What is wrong with the entries of the project.
     pub(in crate::project::load) entry: Vec<Diagnostic>,
+    /// No module leads to anything its environment lacks, and the run has the
+    /// code of none.
+    pub(in crate::project::load) clear: bool,
 }
 
 /// What the check of one module found, as far as the run needs it.
@@ -307,6 +273,9 @@ pub(super) struct Found {
     pub(super) body: Option<Arc<Body>>,
     pub(super) private: Option<Arc<Interface>>,
     pub(super) whole: Option<Arc<Output>>,
+    /// Whether it leads to nothing that is missing, if the run asks that.
+    #[cfg(feature = "native-project")]
+    pub(super) clear: bool,
 }
 
 /// Which modules a run needs with all that their check gave.
@@ -388,7 +357,7 @@ const UNSTOPPED: &str = "an answer about a module";
 impl Checking<'_> {
     /// What the run needs of module `i`, from the graph of `engine` or
     /// checked here; none once the run is to stop.
-    fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Option<Found> {
+    pub(super) fn found(&self, engine: Option<&Engine<'_, Self>>, i: usize) -> Option<Found> {
         if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
             return None;
         }
@@ -403,6 +372,8 @@ impl Checking<'_> {
                     .then(|| Arc::new(Body::of(self, loaded, &output))),
                 private: viewed.then(|| Arc::new(private_view(&output))),
                 whole: Some(output),
+                #[cfg(feature = "native-project")]
+                clear: true,
             });
         };
         match self.asked(&engine.ask(self, self.stop), loaded) {
@@ -413,15 +384,25 @@ impl Checking<'_> {
 
     /// What the run needs of module `i` when an earlier one found all of it
     /// and it still stands.
-    fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
+    pub(super) fn standing(&self, engine: &Engine<'_, Self>, i: usize) -> Option<Found> {
         self.asked(&engine.ask(self, self.stop).standing(), &self.modules[i])
             .ok()
     }
 
+    /// Whether checks read what other checks of the run gave beside the graph.
+    pub(super) fn proves(&self) -> bool {
+        self.proving || self.keeps_verdicts
+    }
+
+    /// Whether the run asks of each module only if it is clear.
+    pub(super) fn asks_alone(&self) -> bool {
+        self.known.alone.load(Ordering::Relaxed)
+    }
+
     /// Whether the run needs all that the check of each module gave.
-    fn wants_whole(&self) -> bool {
+    pub(super) fn wants_whole(&self) -> bool {
         match self.whole {
-            Whole::Proving => self.proving || self.keeps_verdicts,
+            Whole::Proving => self.proves(),
             #[cfg(feature = "ide")]
             Whole::Every => true,
         }
@@ -430,7 +411,10 @@ impl Checking<'_> {
     fn asked(&self, ask: &Reads<'_, Self>, loaded: &Loaded) -> Result<Found, Stopped> {
         let path = look::path_key(loaded);
         let mut diagnostics = ask.get::<queries::Said>(&path)?.diagnostics.clone();
-        let body = (self.lowers(loaded))
+        let alone = self.lowers(loaded) && self.asks_alone();
+        #[cfg(feature = "native-project")]
+        let clear = !alone || *ask.get::<Clear>(&path)?;
+        let body = (self.lowers(loaded) && !alone)
             .then(|| ask.get::<queries::Lowering>(&path))
             .transpose()?;
         diagnostics.extend(body.iter().flat_map(|body| body.refused.iter().cloned()));
@@ -451,6 +435,8 @@ impl Checking<'_> {
             body,
             private,
             whole,
+            #[cfg(feature = "native-project")]
+            clear,
         })
     }
 }
