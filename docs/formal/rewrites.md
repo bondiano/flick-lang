@@ -5,7 +5,8 @@ region is implemented in `flick-core/src/logic/rewrite.rs`, how it is read from 
 program in `flick-core/src/ir/region.rs`, the stored proof of §7 in
 `flick-core/src/logic/rewrite/proof.rs`, and the answer of §8 in
 `flick-core/src/logic/rewrite/decide.rs`. `Source::certify` writes a proof for
-what a pass of the optimizer did (§8). The release build does not ask for one yet.
+what a pass of the optimizer did (§8), and `flick-core/src/logic/rewrite/numbers.rs`
+checks what is about numbers. The release build does not ask for one yet.
 [The catalog](rewrite-catalog.md) lists the rules and says when a proof may apply
 one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
@@ -19,9 +20,10 @@ page fixes those three.
 ## 1. What is observed
 
 A **profile** names what an accepted rewrite keeps. It has a version, and
-evidence for one version is none for another. There is one:
+evidence for one version is none for another. The first one is `pure-value`,
+version 1:
 
-| | `pure-value`, version 1 |
+| | `pure-value` |
 | - | - |
 | Value | The same value. Two values are the same when they have the same constructor with the same fields, when they are the same literal, or when they are functions that give the same value for each argument. |
 | Runs | Every run. What holds only for some runs is no evidence (§4). |
@@ -31,6 +33,12 @@ evidence for one version is none for another. There is one:
 | Numbers | A literal equals itself: an `Int` by its value, a `Float` by its bits, so `0.0` is not `-0.0`. There is no arithmetic. An `Int` operation is refused, since `Int` wraps and the integers of a proof do not. |
 | Cost, memory and the stack | Not observed. A rewrite can change what a program allocates and how deep it goes. |
 | Contexts | Every place where the region stood. |
+
+The second one is `numbers`, version 1, for a region that only computes with
+numbers and compares them. It differs in two rows. The arithmetic is that of the
+[numeric policy](../backends/numeric-policy.md): a width wraps, and a division by
+zero gives zero. All `NaN`s are one value, because no program can tell them apart.
+`0.0` is still not `-0.0`. Evidence for one of the two is refused for the other.
 
 The region and its replacement stand at the same place and are evaluated when
 that place is. So the rewrite moves no effect, and a region inside a function, a
@@ -232,6 +240,10 @@ the offer says is not believed:
 | `Proof`, a stored proof | checks every step again (§7) | equal (`Kernel`) |
 | `EveryCase`, nothing | runs both sides on every value of the locals, when there are at most 4,096 | equal (`Cases`), different |
 | `Samples`, some values of the locals | checks their types and the facts of the place, then runs both sides | different |
+| `Folds`, what each operator of literals gives | computes each of them again | equal (`Folds`) |
+| `Linear`, nothing | asks the prover of contracts about both sides | equal (`Linear`), different |
+
+The last two are for `numbers`, and the others for `pure-value`.
 
 A proof may apply a rule in the version that the task allows, if the registry of
 the checker admits it too, both as it was for the task and as it is now. The
@@ -267,6 +279,27 @@ proof names the first rule that says this step, or none, if both sides only comp
 to the same. It is a proof like any other: `replace` checks it, and a mistake in the
 writer loses a proof and accepts nothing.
 
+**Numbers.** The kernel has no arithmetic, so there are two other ways. Neither
+looks at the facts of the place, and an offer that names one is refused.
+
+`Folds` is for a region of operators and literals alone, and needs the rule
+`RW-N01/literal`. The certificate names the version of the policy and, in the order
+in which they run, each operator with its type, its operands and its result. The
+checker takes the operators from the region and computes them in integers of 128 bits
+before it wraps them, without the functions that the optimizer and the backends
+share. A float is added, subtracted, multiplied and divided by the machine of the
+compiler, in its own width. What is not in the list has no answer: `**`, `%` of a
+float, `BigInt`, a text, a call, a method of a class, and a local, since `x + 0.0` is
+not `x` for `-0.0`.
+
+`Linear` is for two sides that add, subtract, negate and compare `Int`s, with `if`,
+`let`, `&&`, `||` and `not`. Their types are found out here, from the operators and
+from the locals of the place. `Int` wraps and the integers of a proof do not. So the
+prover of [contracts](proofs.md#12-the-contracts-of-puretotalv2) has to show that the sides are equal **and** that
+each step of both is in the range of `Int`, and its own checker accepts the
+certificate. `a + 1 - 1` is `a` for every `Int`, and still has no answer: `a + 1`
+wraps for the largest one, and the proof would be about another sum.
+
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses
   a proof, that says nothing about the two sides.
@@ -274,7 +307,8 @@ writer loses a proof and accepts nothing.
   `Tested`, which is no answer.
 - **No answer** has a reason, and the reasons stay apart: the question is outside the
   domain (`Refused`), the proof is about something else or a step does not follow
-  (`Invalid`), a sample does not fit the locals (`Sample`), the checker has no way
+  (`Invalid`), a number does not come out or a step may leave the range of `Int`
+  (`Numbers`), a sample does not fit the locals (`Sample`), the checker has no way
   to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
   Trying again with more work can help only with the last one.
 
@@ -289,6 +323,8 @@ are for whoever searches and chooses.
   Only `Source::take` makes one from a program, and a plan cannot write to it.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
+- For numbers (§8), the floats of the machine that compiles, and the prover of
+  contracts with its reading of the IR.
 - For a stored proof (§7), that one step of it is one question to the kernel: the
   check of the types of its terms and the way its steps are put together.
 

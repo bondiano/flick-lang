@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use flick_ir::Lit;
 
+use super::numbers::Folds;
 use super::premise::Theorem;
 use super::proof::{Graph, Proof, Question, Rejected, Step};
-use super::registry::{Mode, Registry, Replay};
+use super::registry::{Mode, Permit, Registry, Replay};
 use super::rules::Rules;
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
 use crate::ir::identity::ActionKey;
@@ -35,6 +36,11 @@ pub enum Evidence<'a> {
     EveryCase,
     /// Values to try. They can show a difference and never that there is none.
     Samples(&'a [Assignment]),
+    /// What each operator of a region of literals gives. It is computed again.
+    Folds(&'a Folds),
+    /// Nothing: both sides add, subtract and compare `Int`s, and a prover that
+    /// knows their range is asked.
+    Linear,
 }
 
 /// The rules that a proof may apply, with their theorems. The checker has one,
@@ -72,6 +78,11 @@ pub enum Basis {
     /// They gave one value for each of so many assignments, and there are no
     /// others.
     Cases(usize),
+    /// So many operators of literals gave what the certificate says.
+    Folds(usize),
+    /// A checked proof about integers, each step of which is in the range of
+    /// `Int`.
+    Linear,
 }
 
 /// Values that the place allows, for which the two sides differ.
@@ -89,6 +100,8 @@ pub enum Undecided {
     Refused(Refusal),
     /// The proof is about something else, or a step of it does not follow.
     Invalid(Rejected),
+    /// The numbers do not come out, or a step may leave the range of `Int`.
+    Numbers(String),
     /// A sample has no value of this local.
     Sample(Rc<str>),
     /// The checker has no way to decide it.
@@ -100,15 +113,20 @@ pub enum Undecided {
 }
 
 impl<'a> Asked<'a> {
-    /// The theorem of a rule, if the task and the registry both allow it in a
-    /// pass that works at one place.
-    pub(super) fn theorem(&self, name: &str, version: u32) -> Option<Theorem<'a>> {
+    /// That a rule may be applied, if the task and the registry both allow it in
+    /// a pass that works at one place.
+    pub(super) fn permit(&self, name: &str, version: u32) -> Option<Permit> {
         let allowed = self.rules.get(name) == Some(&version);
         let registry = self.book.registry;
         match registry.replay(self.registry, name, version, Mode::Local) {
-            Ok(Replay::Stands(permit)) if allowed => self.book.rules.theorem(&permit),
+            Ok(Replay::Stands(permit)) if allowed => Some(permit),
             _ => None,
         }
+    }
+
+    /// The theorem of a rule that may be applied.
+    pub(super) fn theorem(&self, name: &str, version: u32) -> Option<Theorem<'a>> {
+        self.book.rules.theorem(&self.permit(name, version)?)
     }
 
     /// Whether each step of `graph` that applies a rule is what the rule says.
@@ -178,6 +196,10 @@ impl Admission {
                     }
                 }
                 Err(Undecided::Tested(samples.len()))
+            }
+            Evidence::Folds(_) | Evidence::Linear => {
+                let why = "the kernel has no arithmetic";
+                Err(Undecided::Unsupported(why.into()))
             }
         }
     }

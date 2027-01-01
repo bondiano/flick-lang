@@ -171,9 +171,11 @@ impl<'a> Declaring<'a> {
             bigint,
             string,
             unit,
+            widths,
             ..
         } = self.lang;
-        let args = if self.bases && [float, bigint, string, unit].into_iter().any(is) {
+        let mut bases = [float, bigint, string, unit].into_iter().chain(widths);
+        let args = if self.bases && bases.any(is) {
             let none = DataDecl {
                 params: Vec::new(),
                 constructors: Vec::new(),

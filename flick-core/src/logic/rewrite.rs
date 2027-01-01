@@ -22,6 +22,7 @@ use crate::source::Span;
 
 mod certify;
 mod decide;
+pub mod numbers;
 mod premise;
 pub mod proof;
 pub mod registry;
@@ -59,7 +60,15 @@ pub const PURE_VALUE: Profile = Profile {
     runs: Runs::Every,
 };
 
-const PROFILES: [&Profile; 1] = [&PURE_VALUE];
+/// The value of a region of operators on numbers, the same in every run. All
+/// `NaN`s are one value.
+pub const NUMBERS: Profile = Profile {
+    name: "numbers",
+    version: 1,
+    runs: Runs::Every,
+};
+
+const PROFILES: [&Profile; 2] = [&PURE_VALUE, &NUMBERS];
 
 impl Profile {
     pub fn find(name: &str, version: u32) -> Option<&'static Self> {

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::PURE_VALUE;
+use super::super::{NUMBERS, PURE_VALUE};
 use super::{Change, Denied, Mode, REGISTRY, Registry, Replay, Variant};
 
 const KNOWN_TRUE: Variant = Variant {
@@ -182,11 +182,18 @@ fn the_catalog_has_each_planned_rule_once_with_evidence_that_exists() {
                 .any(|name| theorem == *name || theorem.ends_with(&format!(".{name}")));
             assert!(found, "{id}: no theorem {theorem}");
         }
-        let admitted = REGISTRY.0.iter().any(|change| match change {
-            Change::Admit(variant, _) => variant.name.starts_with(&format!("{id}/")),
-            Change::Revoke { .. } => false,
+        let admitted = REGISTRY.0.iter().find_map(|change| match change {
+            Change::Admit(variant, _) => {
+                let of_rule = variant.name.starts_with(&format!("{id}/"));
+                of_rule.then_some(variant.profile)
+            }
+            Change::Revoke { .. } => None,
         });
-        let writer = if admitted { "`certify.rs`" } else { "—" };
+        let writer = match admitted {
+            Some(profile) if *profile == NUMBERS => "`numbers.rs`",
+            Some(_) => "`certify.rs`",
+            None => "—",
+        };
         assert_eq!(certificate, writer, "{id}");
     }
 }

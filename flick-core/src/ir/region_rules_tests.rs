@@ -16,6 +16,8 @@ use crate::logic::{Failure, TUPLES, Term, Ty};
 
 #[path = "region_data_tests.rs"]
 mod data;
+#[path = "region_numbers_tests.rs"]
+mod numbers;
 
 /// A function for each rule, and after it the same with the rule applied.
 const PLACES: &str = "

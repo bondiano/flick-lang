@@ -164,6 +164,17 @@ pub fn lang_types() -> LangTypes {
         bigint: pair(Lang::BigInt),
         string: pair(Lang::String),
         unit: pair(Lang::Unit),
+        widths: [
+            Lang::Int8,
+            Lang::Int16,
+            Lang::Int64,
+            Lang::UInt8,
+            Lang::UInt16,
+            Lang::UInt32,
+            Lang::UInt64,
+            Lang::Float32,
+        ]
+        .map(pair),
         eq_class: pair(Lang::Eq),
         ord_class: pair(Lang::Ord),
         numeric_class: pair(Lang::Numeric),

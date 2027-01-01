@@ -9,7 +9,8 @@ use crate::ir::identity::{
 };
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, Plan, Refusal, Rulebook, Undecided, Verdict, Witness,
+    Admission, Asked, Basis, Evidence, NUMBERS, Plan, Refusal, Rulebook, Undecided, Verdict,
+    Witness,
 };
 use crate::logic::{Program, Term, term};
 
@@ -76,14 +77,24 @@ impl Source<'_> {
         offer: &Offer<'_>,
         book: Rulebook<'b>,
     ) -> Result<(Module, Basis), Kept> {
-        let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
-        let Asking {
-            region,
-            candidate,
-            checked,
-            asked,
-        } = asking;
-        let decided = region.decide(candidate, offer.evidence, &asked, (self, self.lang));
+        let names = (self as &dyn Program, self.lang);
+        let (checked, decided) = if (&*task.profile.0, task.profile.1)
+            == (NUMBERS.name, NUMBERS.version)
+        {
+            asks(task, taken)?;
+            if !offer.assumes.is_empty() {
+                let why = "no fact of the place is used for numbers";
+                return Err(Kept::Undecided(Undecided::Unsupported(why.into())));
+            }
+            let (checked, asked) = self.about(taken, task, offer.candidate, book)?;
+            let decided = (taken.region).compute(offer.candidate, offer.evidence, &asked, names);
+            (checked, decided)
+        } else {
+            let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
+            let region = asking.region;
+            let decided = region.decide(asking.candidate, offer.evidence, &asking.asked, names);
+            (asking.checked, decided)
+        };
         let basis = match decided.map_err(Kept::Undecided)? {
             Verdict::Equal(basis) => basis,
             Verdict::Different(witness) => return Err(Kept::Different(witness)),
@@ -127,11 +138,31 @@ impl Source<'_> {
         };
         let region = self.admit(taken, plan).map_err(outside)?;
         let candidate = term(expr).map_err(|refused| outside(Refusal::Outside(refused)))?;
-        let Some(checked) = self.candidate(taken, expr) else {
+        let (checked, asked) = match self.about(taken, task, expr, book) {
             // code of the host has no address, and is refused for what it is
-            let why = region.statement(candidate, (self, self.lang)).err();
-            return Err(why.map_or(Kept::Stale(Stale::Candidate), outside));
+            Err(stale @ Kept::Stale(Stale::Candidate)) => {
+                let why = region.statement(candidate, (self, self.lang)).err();
+                return Err(why.map_or(stale, outside));
+            }
+            about => about?,
         };
+        Ok(Asking {
+            region,
+            candidate,
+            checked,
+            asked,
+        })
+    }
+
+    /// The address of a candidate, and what evidence for it has to be about.
+    fn about<'b>(
+        &self,
+        taken: &Taken,
+        task: &'b RewriteTask,
+        candidate: &Expr,
+        book: Rulebook<'b>,
+    ) -> Result<(RewriteTerm, Asked<'b>), Kept> {
+        let checked = (self.candidate(taken, candidate)).ok_or(Kept::Stale(Stale::Candidate))?;
         let claim = task.hash().and_then(|task| {
             let candidate = checked.clone();
             RewriteClaim { task, candidate }.key()
@@ -142,11 +173,6 @@ impl Source<'_> {
             rules: &task.rules,
             book,
         };
-        Ok(Asking {
-            region,
-            candidate,
-            checked,
-            asked,
-        })
+        Ok((checked, asked))
     }
 }

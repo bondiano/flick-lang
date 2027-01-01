@@ -64,15 +64,14 @@ Each family has two tables. The first says what a rule is, the second how far it
 is. In the first:
 
 - **Relation** is what the two sides have in common. `value`: the
-  [profile](rewrites.md#1-what-is-observed) `pure-value`, with both sides in its
-  domain. `every run`: the same
+  [profile](rewrites.md#1-what-is-observed) `pure-value`, or `numbers` for a rule on
+  numbers, with both sides in its domain. `every run`: the same
   value, defect or divergence and the same effects in the same order. `may`: one
   side can end in what the other can, which no profile accepts. `machine`: the
   same decision, next state and ordered commands for each state and event.
   `same search`: the optimizer writes the same
   [record](../architecture/optimizer-experiments.md#the-record). Only `value` has
-  a profile so far, and its domain has no arithmetic. The rules on numbers need a
-  version with it.
+  a profile so far.
 - **Premises** are what the checker has to find out at the place of the rule:
   `Value(e)`, `e` is a literal, a function, an immutable local or a constructor of
   such; `DropSafe(e)`, `e` ends with a value and has no effect, so it can be left
@@ -178,7 +177,7 @@ false both ways.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-N01` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | — | 1 |
+| `RW-N01` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | `numbers.rs` | 1 |
 | `RW-N02` | — | — | — | — | 2 |
 | `RW-N03` | — | — | — | — | 2 |
 | `RW-N04` | — | — | — | — | 2 |
@@ -316,7 +315,7 @@ no ID, since no certificate is planned for them.
 
 ## 5. What is admitted
 
-The registry is at version 25. An admission adds a row here:
+The registry is at version 26. An admission adds a row here:
 
 | Variant | Version | Profile | Mode | Since | Revoked |
 | - | - | - | - | - | - |
@@ -345,9 +344,12 @@ The registry is at version 25. An admission adds a row here:
 | `RW-C04/none` | 1 | `pure-value` | local | 23 | |
 | `RW-C06/some` | 1 | `pure-value` | local | 24 | |
 | `RW-C06/none` | 1 | `pure-value` | local | 25 | |
+| `RW-N01/literal` | 1 | `numbers` | local | 26 | |
 
-The equations are in `flick-core/src/logic/rewrite/rules.rs` and, for the last 16,
-in `rules/data.rs` beside it. A test proves each of them with the kernel. No rule is
+The equations are in `flick-core/src/logic/rewrite/rules.rs` and, for the 16 with a
+`D` or a `C`, in `rules/data.rs` beside it. A test proves each of them with the
+kernel. `RW-N01` has no equation: each operator is computed again
+([Rewrites](rewrites.md), section 8, "Numbers"). No rule is
 admitted for its own sake: what both sides of a rewrite compute to is compared
 without one ([Rewrites](rewrites.md), section 8), and a rule says in the proof what
 was done and why it may be.
@@ -368,6 +370,7 @@ variables. What is not in the last column has no premise:
 | `RW-C03/value` | `Option.map f (Some v)` is `Some (f v)` | `Value(f)`, `Value(v)`, the definition |
 | `RW-C04/some`, `/none` | `Option.bind f (Some v)` is `f v`, and of `None` it is `None` | `Value(f)`, `Value(v)`, the definition |
 | `RW-C06/some`, `/none` | `Option.with_default d (Some v)` is `v`, and of `None` it is `d` | `Value(d)`, `Value(v)`, the definition |
+| `RW-N01/literal` | Operators of literals are the literal they give: `+`, `-`, `*`, unary `-` and the comparisons of each number with a width, `/` of all of them, and `%` of integers | The type of each operand is that of the operator |
 
 `Option` here is the one of the Prelude. `Option.map` and `Option.bind` are their
 pure copies, which the IR calls `map_pure` and `bind_pure`. The **definition** is a

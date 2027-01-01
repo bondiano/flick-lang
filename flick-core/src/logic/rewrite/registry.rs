@@ -7,6 +7,7 @@
 use std::fmt;
 
 use super::Profile;
+use super::numbers::LITERALS;
 use super::rules::{
     CALL_AS_LET, CALL_OF_VALUE, DATA, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE,
     LET_UNUSED,
@@ -77,6 +78,7 @@ pub const REGISTRY: Registry = Registry(&[
     Change::Admit(DATA[13], Mode::Local),
     Change::Admit(DATA[14], Mode::Local),
     Change::Admit(DATA[15], Mode::Local),
+    Change::Admit(LITERALS, Mode::Local),
 ]);
 
 /// That a proof may apply a variant. Only a [`Registry`] makes one.
