@@ -2,8 +2,10 @@
 //! terminal and the browser REPL, and a later editor protocol, read the
 //! same ones.
 
+use serde::{Deserialize, Serialize};
+
 /// Where `:break` stops.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BreakTarget {
     /// `:break Module.fn`, or a function in scope by its name.
     Function(String),
@@ -19,7 +21,7 @@ pub enum BreakTarget {
 }
 
 /// How a paused phrase goes on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Resume {
     Continue,
     /// `:step`, into calls.
@@ -31,13 +33,17 @@ pub enum Resume {
 }
 
 /// One debugger command; an engine without a debugger refuses it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DebugCommand {
     Break(BreakTarget),
     Breaks,
     Delete(u32),
     Resume(Resume),
-    Stack { handlers: bool },
+    /// Stops the program an attached REPL controls where it is.
+    Pause,
+    Stack {
+        handlers: bool,
+    },
     Frame(usize),
     Locals,
     Abort,
@@ -65,6 +71,7 @@ pub fn parse(cmd: &str, rest: &str) -> Option<Result<DebugCommand, String>> {
         ":step" => none(DebugCommand::Resume(Resume::Step)),
         ":next" => none(DebugCommand::Resume(Resume::Next)),
         ":finish" => none(DebugCommand::Resume(Resume::Finish)),
+        ":pause" => none(DebugCommand::Pause),
         ":stack" => match rest {
             "" => Ok(DebugCommand::Stack { handlers: false }),
             "--handlers" => Ok(DebugCommand::Stack { handlers: true }),
@@ -194,6 +201,7 @@ mod tests {
             Ok(DebugCommand::Stack { handlers: true })
         );
         assert_eq!(parsed(":finish"), Ok(DebugCommand::Resume(Resume::Finish)));
+        assert_eq!(parsed(":pause"), Ok(DebugCommand::Pause));
         assert!(parsed(":frame x").is_err());
         assert!(parsed(":break").is_err());
         assert!(parse(":type", "x").is_none());

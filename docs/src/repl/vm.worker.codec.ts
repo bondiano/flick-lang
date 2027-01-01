@@ -81,9 +81,10 @@ export interface VmOutcomeJson {
   readonly limit?: string;
   readonly message?: string;
   readonly stdout?: string;
-  /** A debugger stop's report and where it stopped (`kind: "stopped"`). */
+  /** A debugger stop's report, where it stopped, and the step of a machine that it is at (`kind: "stopped"`). */
   readonly report?: string;
   readonly location?: string | null;
+  readonly step?: unknown;
 }
 
 export interface VmStepJson {
@@ -94,6 +95,7 @@ export interface VmStepJson {
   readonly stdout?: string;
   readonly report?: string;
   readonly location?: string | null;
+  readonly step?: unknown;
 }
 
 /** The expression phrase a debugger stop paused, until it ends. */
