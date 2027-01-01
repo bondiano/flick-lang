@@ -86,25 +86,30 @@ impl Answer for Outline {
     }
 }
 
-/// The offers of a build, by module.
-#[derive(Clone)]
-pub(crate) struct Offers(Arc<HashMap<String, Outline>>);
+/// The offers of a build by module, a part for each plan that was carried out.
+#[derive(Clone, Default)]
+pub(crate) struct Offers(Vec<Arc<HashMap<String, Outline>>>);
 
 impl Offers {
-    pub fn new(outlines: impl IntoIterator<Item = (String, Outline)>) -> Self {
-        Self(Arc::new(outlines.into_iter().collect()))
+    pub fn add(&mut self, outlines: impl IntoIterator<Item = (String, Outline)>) {
+        let outlines: HashMap<_, _> = outlines.into_iter().collect();
+        if !outlines.is_empty() {
+            self.0.push(Arc::new(outlines));
+        }
     }
 
     fn get(&self, module: &str, name: &str) -> Option<&[u8]> {
-        self.0.get(module)?.offer(name)
+        (self.0.iter().rev()).find_map(|part| part.get(module)?.offer(name))
     }
 
     fn digest(&self, module: &str, name: &str) -> Option<String> {
         self.get(module, name).map(sha256)
     }
 
-    fn all(&self, module: &str) -> Option<&str> {
-        Some(&self.0.get(module)?.digest)
+    /// The digests of all the module offered.
+    fn all(&self, module: &str) -> Vec<&str> {
+        let parts = self.0.iter().filter_map(|part| part.get(module));
+        parts.map(|outline| &*outline.digest).collect()
     }
 }
 
@@ -140,7 +145,9 @@ impl Reader {
         let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         let of_module = |(module, names): (&String, &BTreeSet<String>)| ModuleReads {
             module: module.clone(),
-            all: self.offers.all(module).map(str::to_owned),
+            all: (self.offers.all(module).into_iter())
+                .map(str::to_owned)
+                .collect(),
             offers: (names.iter())
                 .map(|name| (name.clone(), self.offers.digest(module, name)))
                 .collect(),
@@ -156,9 +163,9 @@ pub(crate) struct Reads(Vec<ModuleReads>);
 #[derive(Clone, Serialize, Deserialize)]
 struct ModuleReads {
     module: String,
-    /// The digest of all the module offered: with the same one there is no
+    /// The digests of all the module offered: with the same ones there is no
     /// need to look at each.
-    all: Option<String>,
+    all: Vec<String>,
     /// Each offer that was read, with its digest or that there was none.
     offers: Vec<(String, Option<String>)>,
 }
@@ -167,7 +174,7 @@ impl Reads {
     /// Whether `offers` has all of it as it was.
     pub fn hold(&self, offers: &Offers) -> bool {
         self.0.iter().all(|of| {
-            offers.all(&of.module) == of.all.as_deref()
+            offers.all(&of.module) == of.all
                 || (of.offers.iter())
                     .all(|(name, digest)| offers.digest(&of.module, name) == *digest)
         })

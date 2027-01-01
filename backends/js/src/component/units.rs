@@ -235,6 +235,7 @@ fn emit(
         artifacts,
         needs,
         report,
+        offers: vec![],
     })
 }
 

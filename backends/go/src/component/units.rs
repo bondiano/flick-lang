@@ -209,6 +209,7 @@ fn emit(
             .collect(),
         needs: vec![],
         report: encode(&emitted.report),
+        offers: vec![],
     })
 }
 

@@ -162,11 +162,13 @@ impl Units<'_> {
         counts.planned = first.ran;
         let outlines = outlines.into_iter().map(|outline| outline.value);
         let names = units.iter().map(|unit| unit.name.clone());
-        let offers = Offers::new(names.zip(outlines));
+        let mut offers = Offers::default();
+        offers.add(names.zip(outlines));
         let mut plan = first.value;
         let mut emitted = Emitted::new();
         for _ in 0..PLANS {
-            self.emissions(&units, &plan, &offers, &mut emitted)?;
+            let offered = self.emissions(&units, &plan, &offers, &mut emitted)?;
+            offers.add(offered);
             let mut result = match plan.rest {
                 Remainder::Known(result) => result,
                 Remainder::Closing(facts) => {
@@ -292,14 +294,14 @@ impl Units<'_> {
     }
 
     /// Puts the units the roots of `plan` lead to in the place of those
-    /// `emitted` has of the modules it names.
+    /// `emitted` has of the modules it names, and gives what they offer.
     fn emissions(
         &self,
         units: &[Unit],
         plan: &EmissionPlan,
         offers: &Offers,
         emitted: &mut Emitted,
-    ) -> Result<(), Stop> {
+    ) -> Result<Vec<(String, Outline)>, Stop> {
         let units: HashMap<&str, &Unit> = units.iter().map(|u| (u.name.as_str(), u)).collect();
         let planned: HashMap<&str, usize> = (plan.units.iter().enumerate())
             .map(|(at, unit)| (unit.module.as_str(), at))
@@ -317,30 +319,32 @@ impl Units<'_> {
             let given = &plan.units[at];
             let answered = self.emission(units[given.module.as_str()], &given.facts, offers);
             let needs = (answered.iter())
-                .flat_map(|unit| &unit.value.needs)
+                .flat_map(|(unit, _)| &unit.value.needs)
                 .filter_map(|module| planned.get(module.as_str()).copied())
                 .collect();
             (answered, needs)
         });
+        let mut offered = Vec::new();
         for (given, answered) in plan.units.iter().zip(reached) {
             let unit = units[given.module.as_str()];
             let earlier = emitted.remove(&unit.module);
-            if let Some(mut answered) = answered.transpose()? {
+            if let Some((mut answered, offers)) = answered.transpose()? {
                 answered.ran |= earlier.is_some_and(|(_, unit)| unit.ran);
                 emitted.insert(unit.module, (unit.name.clone(), answered));
+                offered.extend(offers.map(|offers| (unit.name.clone(), offers)));
             }
         }
-        Ok(())
+        Ok(offered)
     }
 
-    /// The code of `unit`, whose answer is kept until an offer it read is
+    /// The code of `unit` and what it offers, kept until an offer it read is
     /// another.
     fn emission(
         &self,
         unit: &Unit,
         facts: &[u8],
         offers: &Offers,
-    ) -> Result<Answered<EmittedUnit>, Stop> {
+    ) -> Result<(Answered<EmittedUnit>, Option<Outline>), Stop> {
         let key = key(&["emission", &unit.key, &sha256(facts)]);
         let holds = |kept: &Traced| kept.reads.hold(offers);
         let Answered { value, ran } = self.answer(&unit.name, &key, holds, || {
@@ -350,13 +354,10 @@ impl Units<'_> {
             let emit =
                 |backend: &dyn BackendUnits| backend.emit(request, facts, &mut inputs.clone());
             let unit = self.call(emit)?;
-            let reads = reader.reads();
-            Ok(Traced { reads, unit })
+            Ok(Traced::new(reader.reads(), unit))
         })?;
-        Ok(Answered {
-            value: value.unit,
-            ran,
-        })
+        let Traced { unit, offers, .. } = value;
+        Ok((Answered { value: unit, ran }, Outline::decode(offers)))
     }
 
     /// The answer kept under `key` if it still `holds`, or the one `call` gives.

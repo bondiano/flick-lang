@@ -6,9 +6,9 @@ use std::mem;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::offers::Reads;
+use super::offers::{Outline, Reads};
 use crate::BuildResult;
-use crate::units::{Conclusion, EmissionPlan, EmittedUnit, Remainder};
+use crate::units::{Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, Remainder};
 
 pub(super) trait Answer: Sized {
     fn encode(&self) -> Vec<u8>;
@@ -20,7 +20,30 @@ pub(super) trait Answer: Sized {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Traced {
     pub reads: Reads,
+    /// Without its offers.
     pub unit: EmittedUnit,
+    /// The outline of its offers as it is kept, or nothing.
+    pub offers: Vec<u8>,
+}
+
+impl Traced {
+    pub fn new(reads: Reads, mut unit: EmittedUnit) -> Self {
+        let offers = mem::take(&mut unit.offers);
+        let outline = ModuleOutline {
+            summary: vec![],
+            offers,
+        };
+        let offers = if outline.offers.is_empty() {
+            vec![]
+        } else {
+            Outline::new(&outline).encode()
+        };
+        Self {
+            reads,
+            unit,
+            offers,
+        }
+    }
 }
 
 /// A record whose byte lists are kept apart.
@@ -57,7 +80,7 @@ impl Payloads for Conclusion {
 impl Payloads for Traced {
     fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
         let artifacts = self.unit.artifacts.iter_mut().map(|a| &mut a.bytes);
-        artifacts.chain([&mut self.unit.report]).collect()
+        (artifacts.chain([&mut self.unit.report, &mut self.offers])).collect()
     }
 }
 
@@ -97,6 +120,32 @@ mod tests {
     use crate::units::{ModuleOutline, Offer};
     use crate::{Artifact, ArtifactKind};
 
+    fn offer(name: &str, value: &str) -> Offer {
+        Offer {
+            name: name.into(),
+            value: value.as_bytes().to_vec(),
+        }
+    }
+
+    fn outline(list: &[(&str, &str)]) -> (String, Outline) {
+        let outline = Outline::new(&ModuleOutline {
+            summary: b"sum".to_vec(),
+            offers: list
+                .iter()
+                .map(|(name, value)| offer(name, value))
+                .collect(),
+        });
+        let kept = Outline::decode(outline.encode()).expect("a whole outline");
+        assert_eq!(kept.summary(), b"sum");
+        ("M".to_owned(), kept)
+    }
+
+    fn offers(list: &[(&str, &str)]) -> Offers {
+        let mut offers = Offers::default();
+        offers.add([outline(list)]);
+        offers
+    }
+
     #[test]
     fn a_record_reads_back_and_a_torn_one_does_not() {
         let artifact = |id: &str, bytes: &[u8]| Artifact {
@@ -113,31 +162,18 @@ mod tests {
             ],
             needs: vec!["List".into()],
             report: b"seen".to_vec(),
+            offers: vec![offer("later", "4")],
         };
-        let reads = Reader::new(&Offers::new([])).reads();
-        let unit = Traced { reads, unit };
+        let unit = Traced::new(Reader::new(&Offers::default()).reads(), unit);
         let bytes = unit.encode();
         let read = Traced::decode(bytes.clone()).expect("a whole record");
-        assert_eq!(read.unit, unit.unit);
+        assert_eq!((&read.unit, &read.offers), (&unit.unit, &unit.offers));
         assert!(Traced::decode(bytes[..bytes.len() - 1].to_vec()).is_none());
         assert!(Traced::decode([bytes, vec![0]].concat()).is_none());
     }
 
     #[test]
     fn an_answer_holds_while_the_offers_it_read_are_the_same() {
-        let offers = |list: &[(&str, &str)]| {
-            let offers = list.iter().map(|(name, value)| Offer {
-                name: (*name).into(),
-                value: value.as_bytes().to_vec(),
-            });
-            let outline = Outline::new(&ModuleOutline {
-                summary: b"sum".to_vec(),
-                offers: offers.collect(),
-            });
-            let kept = Outline::decode(outline.encode()).expect("a whole outline");
-            assert_eq!(kept.summary(), b"sum");
-            Offers::new([("M".to_owned(), kept)])
-        };
         let reader = Reader::new(&offers(&[("a", "1"), ("b", "2")]));
         assert_eq!(reader.read("M", "a"), Some(&b"1"[..]));
         assert_eq!(reader.read("M", "c"), None);
@@ -151,6 +187,19 @@ mod tests {
         assert!(!reads.hold(&offers(&[("b", "2")])));
         // what it found missing is there now
         assert!(!reads.hold(&offers(&[("a", "1"), ("c", "")])));
-        assert!(!reads.hold(&Offers::new([])));
+        assert!(!reads.hold(&Offers::default()));
+    }
+
+    #[test]
+    fn a_later_offer_takes_the_place_of_an_earlier_one() {
+        let mut both = offers(&[("a", "1"), ("b", "2")]);
+        let earlier = Reader::new(&both);
+        both.add([outline(&[("a", "3")])]);
+        assert_eq!(earlier.read("M", "a"), Some(&b"1"[..]));
+        let later = Reader::new(&both);
+        assert_eq!(later.read("M", "a"), Some(&b"3"[..]));
+        assert_eq!(later.read("M", "b"), Some(&b"2"[..]));
+        assert!(later.reads().hold(&both));
+        assert!(!earlier.reads().hold(&both));
     }
 }
