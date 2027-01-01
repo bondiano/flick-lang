@@ -34,10 +34,10 @@ pub fn findings(
                 let replays = evidence.replays(model, reader, spec, property);
                 assert_eq!(replays, leads.then_some(true));
                 if leads
-                    && let Evidence::Counterexample { mut steps } = evidence
+                    && let Evidence::Counterexample { mut steps, start } = evidence
                     && steps.pop().is_some()
                 {
-                    let shorter = Evidence::Counterexample { steps };
+                    let shorter = Evidence::Counterexample { steps, start };
                     assert_eq!(shorter.replays(model, reader, spec, property), Some(false));
                 }
                 way.iter().fold("does not hold".to_owned(), |text, step| {

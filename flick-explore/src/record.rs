@@ -19,7 +19,7 @@ use crate::inside::{Fault, Inner};
 use crate::search::{Finding, Met, Search, Stop, asked, waits};
 use crate::simulate::{HELD, held};
 use crate::spec::{Property, Rule, Spec, is_like};
-use crate::steps::{Step, walk, walk_while};
+use crate::steps::{Moment, Step, walk, walk_while};
 use crate::trace::{Difference, Seen};
 
 pub const FORMAT: &str = "flick-evidence";
@@ -107,7 +107,12 @@ pub enum Evidence {
         sampled: Vec<Sample>,
     },
     /// It does not hold after these steps, or of the last one.
-    Counterexample { steps: Vec<Step> },
+    Counterexample {
+        steps: Vec<Step>,
+        /// The first state, when no step has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<Moment>,
+    },
     /// A run does not come where it has to. After the steps it repeats those
     /// from the step `again` on for ever, or stays where it is.
     Lasso {
@@ -233,7 +238,12 @@ impl Evidence {
             Finding::Error(why) => Evidence::Error { why: why.clone() },
             Finding::Vacuous => Evidence::Vacuous { graph: graph() },
             Finding::Counterexample(way) => match walk(model, reader, way) {
-                Some(walk) => Evidence::Counterexample { steps: walk.steps },
+                Some(walk) => Evidence::Counterexample {
+                    start: (walk.steps.is_empty())
+                        .then(|| Moment::of(model, reader, model.initial()))
+                        .flatten(),
+                    steps: walk.steps,
+                },
                 None => Evidence::Error { why: LOST.into() },
             },
             Finding::Unsettled(found) => match walk(model, reader, &found.way) {
@@ -274,13 +284,17 @@ impl Evidence {
                 }
                 graph.flaw()
             }
-            Evidence::Counterexample { steps }
+            Evidence::Counterexample { steps, .. }
             | Evidence::Lasso { steps, .. }
             | Evidence::Unsettled { steps, .. } => {
                 let numbered = (steps.iter().zip(1..)).all(|(step, n)| step.occurrence == n);
                 let joined = steps.windows(2).all(|two| two[0].after == two[1].before);
                 if !numbered || !joined {
                     return Some("steps that do not follow one another");
+                }
+                if matches!(self, Evidence::Counterexample { start: Some(_), steps } if !steps.is_empty())
+                {
+                    return Some("a first state apart from its steps");
                 }
                 if let Evidence::Lasso { again, .. } = self {
                     let from = again.map(|n| n.checked_sub(1).and_then(|i| steps.get(i)));
@@ -301,7 +315,7 @@ impl Evidence {
     /// The steps that a replay makes again.
     fn steps(&self) -> Option<&[Step]> {
         match self {
-            Evidence::Counterexample { steps }
+            Evidence::Counterexample { steps, .. }
             | Evidence::Lasso { steps, .. }
             | Evidence::Unsettled { steps, .. } => Some(steps),
             _ => None,
@@ -346,6 +360,12 @@ impl Evidence {
         if matches!(self, Evidence::Counterexample { .. }) && matches!(property.rule, Rule::GoesOn)
         {
             return None;
+        }
+        if let Evidence::Counterexample { start, .. } = self
+            && start.is_some()
+            && *start != Moment::of(model, reader, model.initial())
+        {
+            return Some(false);
         }
         let known = self.steps()?;
         let way: Vec<_> = known.iter().map(Step::given).collect();

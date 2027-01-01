@@ -313,8 +313,8 @@ impl<'a> Report<'a> {
             };
             for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate()
             {
-                self.finding(property, finding);
                 let evidence = Evidence::new(model, &mut reader, spec, &found, i);
+                self.finding(property, finding, &evidence);
                 let lacks = policy.lacks(whole(of), &property.name, &evidence);
                 match &lacks {
                     None => passed += 1,
@@ -369,7 +369,7 @@ impl<'a> Report<'a> {
         }
     }
 
-    fn finding(&self, property: &Property, finding: &Finding) {
+    fn finding(&self, property: &Property, finding: &Finding, evidence: &Evidence) {
         let (word, why) = match finding {
             Finding::VerifiedFinite => ("verified", None),
             Finding::Proved(_) => ("proved", None),
@@ -413,10 +413,18 @@ impl<'a> Report<'a> {
             }
             Finding::Counterexample(way) => {
                 let place = self.place(&property.at);
-                let last = way.last().map_or_else(
-                    || "in the first state".into(),
-                    |last| format!("in `{}`", Shown(&last.after)),
-                );
+                let last = match (way.last(), evidence) {
+                    (Some(last), _) => format!("in `{}`", Shown(&last.after)),
+                    (
+                        None,
+                        Evidence::Counterexample {
+                            start: Some(start), ..
+                        },
+                    ) => {
+                        format!("in the first state `{}`", Shown(&start.shown))
+                    }
+                    (None, _) => "in the first state".into(),
+                };
                 let what = match property.rule {
                     Rule::GoesOn => "no action leads on",
                     _ => "does not hold",

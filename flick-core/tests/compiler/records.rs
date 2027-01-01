@@ -177,6 +177,10 @@ fn a_reader_refuses_a_file_that_it_cannot_trust_to_mean_what_it_says() {
             second["occurrence"] = json!(2);
             *steps = vec![second];
         }),
+        ("a first state apart from its steps", &|f| {
+            let first = f["records"][1]["evidence"]["steps"][0]["before"].clone();
+            f["records"][1]["evidence"]["start"] = first;
+        }),
         ("but no step", &|f| {
             f["records"][2]["evidence"] = json!({ "kind": "counterexample", "steps": [] });
         }),
