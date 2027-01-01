@@ -40,10 +40,6 @@ impl Said {
         Some(said)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.diagnostics.is_empty()
-    }
-
     /// The diagnostics, with their files added to `sources`.
     pub fn restore(self, sources: &mut SourceMap) -> Vec<Diagnostic> {
         let files: Vec<FileId> = (self.files.into_iter())

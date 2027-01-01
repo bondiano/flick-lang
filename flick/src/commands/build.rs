@@ -30,6 +30,7 @@ use crate::timings;
 use crate::vm;
 
 mod cached;
+use cached::state_root;
 pub(crate) mod hooks;
 #[cfg(any(test, feature = "native-backends-development"))]
 mod js_artifacts;
@@ -308,16 +309,7 @@ impl BuildCommand {
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none() && resolved.get("store").is_none())
             .and_then(|((p, output), key)| {
-                self.cached(
-                    host,
-                    &mut sources,
-                    p,
-                    &roots,
-                    output,
-                    &progress,
-                    key,
-                    &current,
-                )
+                self.cached(&mut sources, p, output, &progress, key, &current)
             });
         if let Some(diagnostics) = cached {
             if !diagnostics.is_empty()
@@ -453,7 +445,7 @@ impl BuildCommand {
             && let Some(said) = cache::Said::new(&sources, &diagnostics)
         {
             progress.stage("Saving build cache");
-            self.store_cache(host, p, &roots, &output, key, (&emitted.artifacts, &said));
+            cache::store(&state_root(p), key, (&emitted.artifacts, &said));
         }
         Outcome {
             sources,
