@@ -530,7 +530,7 @@ impl Body {
         if let Some(mut ir) = output.kept.take() {
             let module = ir.make_mut();
             ir::fill_exports(module, &output.exported);
-            module.package = checking.package_of(loaded).map(str::to_owned);
+            module.package = loaded.package(checking.own_package).map(str::to_owned);
             #[cfg(not(slim))]
             if checking.stores() {
                 ir.abi(&output.exported);

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Interface;
@@ -20,6 +21,7 @@ use flick_vm::attach::{AttachGlobalInfo, decode_bytes_b64, decode_cbor_b64};
 use flick_vm::sandbox::verify_image_bytes;
 
 use super::client::AttachClient;
+use super::debugger::Control;
 use crate::builtins;
 use crate::repl::config::RedefMode;
 use crate::repl::debug_command::DebugCommand;
@@ -37,6 +39,7 @@ use crate::repl::vm_errors;
 /// and executes verified bytecode at safe points inside the attached VM process.
 pub struct AttachReplEngine {
     pub(super) client: AttachClient,
+    pub(super) control: Option<Control>,
     pub(super) session: Session,
     pub(super) known_globals: BTreeSet<MemoryName>,
     pub(super) print_options: PrintOptions,
@@ -103,6 +106,7 @@ impl AttachReplEngine {
 
         Ok(Self {
             client,
+            control: None,
             session,
             known_globals,
             print_options,
@@ -124,6 +128,10 @@ impl AttachReplEngine {
 }
 
 impl ReplEngine for AttachReplEngine {
+    fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.client.limit = timeout;
+    }
+
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_printable = None;
         self.last_diagnostics.clear();
@@ -488,13 +496,13 @@ impl ReplEngine for AttachReplEngine {
         Err("stepping is unavailable on an attached REPL".to_owned())
     }
 
-    fn debugger(&mut self, _command: DebugCommand, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message:
-                "debugging commands (`:break`, `:step`, ...) are unavailable on an attached REPL"
-                    .to_owned(),
-        }
+    fn debugger(&mut self, command: DebugCommand, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.last_diagnostics.clear();
+        self.control_program(command, &interrupt)
+    }
+
+    fn debug_location(&self) -> Option<String> {
+        self.control.as_ref()?.location.clone()
     }
 
     fn shutdown(&mut self) -> Result<(), String> {
@@ -563,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_engine_debugger_reports_attached_repl_unavailability_and_accepts_tcp_uris() {
+    fn a_server_without_a_running_main_gives_no_control_and_tcp_uris_are_accepted() {
         let server = AttachServer::bind(AttachConfig::tcp("127.0.0.1:0", None)).expect("bind tcp");
         let (addr, token_path) = server.endpoint().tcp_info().expect("tcp info");
         let token_path = token_path.to_path_buf();
@@ -581,7 +589,7 @@ mod tests {
         });
         let guard = StopOnDrop(Arc::clone(&stop));
 
-        // Connect using `tcp:host:port` (without `//`) and verify `:break` / `:breaks` error message.
+        // `tcp:host:port` without `//` is an address too.
         let mut engine = AttachReplEngine::connect(
             &format!("tcp:{addr}"),
             Some(&token_path),
@@ -597,7 +605,7 @@ mod tests {
             match engine.debugger(cmd, Arc::clone(&interrupt)) {
                 EngineResponse::Error { message, .. } => {
                     assert!(
-                        message.contains("unavailable on an attached REPL"),
+                        message.contains("no program runs here"),
                         "unexpected debugger error: {message}"
                     );
                     assert!(

@@ -104,7 +104,7 @@ pub fn compile(src: &str) -> Compiled {
     let decls: Vec<_> = (comp.modules.iter().map(|m| m.declarations.as_ref()))
         .chain(build::builtin_declarations().iter().map(AsRef::as_ref))
         .collect();
-    let names: Vec<Name> = (comp.modules.iter())
+    let mut names: Vec<Name> = (comp.modules.iter())
         .filter(|m| m.ir.name == "Main")
         .flat_map(|m| m.ir.items.iter())
         .filter_map(|item| match &item.kind {
@@ -112,6 +112,9 @@ pub fn compile(src: &str) -> Compiled {
             _ => None,
         })
         .collect();
+    if src.contains("Host.Console") {
+        names.push(Name::new("Host", "live"));
+    }
     let roots: Vec<&Name> = names.iter().collect();
     let program = perceus::lower_roots_with_declarations(modules.iter(), decls, &roots)
         .expect("perceus lower");

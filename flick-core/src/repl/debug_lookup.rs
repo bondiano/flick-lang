@@ -3,7 +3,7 @@
 
 use super::Session;
 use super::render::Space;
-use crate::iface::Namespace;
+use crate::iface::{Interface, Namespace};
 use crate::source::FileId;
 
 /// A run of a phrase module's text copied from its phrase: (module
@@ -23,16 +23,21 @@ pub struct DebugSource<'a> {
 }
 
 impl Session {
-    /// The module that defines the value `name` refers to in the session.
+    /// The module that defines the value `name` refers to in the session: a
+    /// phrase or an import, or else the focused module.
     #[must_use]
     pub fn value_module(&self, name: &str) -> Option<String> {
-        let (_, source) = self.scope.names.get(&(Space::Value, name.to_owned()))?;
-        let interface = self.find_module_interface(source)?;
-        interface
-            .exports
-            .iter()
-            .find(|e| e.entity.name == name && e.entity.namespace == Namespace::Value)
-            .map(|e| e.entity.module.clone())
+        let named = |interface: &Interface| {
+            let export = interface.find(Namespace::Value, name)?;
+            Some(export.entity.module.clone())
+        };
+        let written = (self.scope.names).get(&(Space::Value, name.to_owned()));
+        written
+            .and_then(|(_, source)| named(self.find_module_interface(source)?))
+            .or_else(|| {
+                let focused = self.active_module.as_ref()?;
+                named(&self.loaded_modules.get(focused)?.private_view)
+            })
     }
 
     /// The loaded module read from a file whose path ends with `path`: its

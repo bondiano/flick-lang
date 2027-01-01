@@ -3,12 +3,18 @@
 //
 //   node --test editors/vscode/scripts/statechart.test.mjs
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { createServer as createSocketServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const { createStatechartView } = createRequire(import.meta.url)("../statechart-view.js");
+const require = createRequire(import.meta.url);
+const { encodeFrame } = require("../repl-protocol.js");
+const { createStatechartView } = require("../statechart-view.js");
 
 const emitter = () => {
   const listeners = new Set();
@@ -346,4 +352,46 @@ test("the extension asks a running program for the page, and says why when there
     await new Promise((resolve) => server.close(resolve));
   }
   assert.equal((await ask(4, at("/machines"))).about, "unfed", "nothing listens there now");
+});
+
+test("the page controls a program through the extension, which leaves it when the panel closes", async (t) => {
+  const h = harness(file("/work/Order.fl", "machine Order {}"));
+  h.view.show();
+  h.events.message.fire({ about: "ready" });
+  const connected = [];
+  const server = createSocketServer((socket) => {
+    connected.push(socket);
+    socket.on("error", () => undefined);
+    // the program refuses a second controller before it is asked anything
+    if (connected.length === 2) socket.write(encodeFrame({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "attach session already active" } }));
+  });
+  const dir = mkdtempSync(join(tmpdir(), "flick-panel-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const token = join(dir, "a.token");
+  writeFileSync(token, "0a".repeat(32));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const drive = (number, asked) => h.events.message.fire({ about: "drive", number, asked });
+  const lost = async (number) => {
+    for (let turn = 0; turn < 500; turn++) {
+      const [answer] = h.about("lost").filter((one) => one.number === number);
+      if (answer) return answer.why;
+      await sleep(10);
+    }
+    return assert.fail("no answer came");
+  };
+  const about = { what: "start", module: "Order", source: "", address: `127.0.0.1:${server.address().port}`, key: token };
+  drive(1, { ...about, address: "" });
+  assert.match(await lost(1), /flick run --attach/);
+  drive(2, about);
+  for (let turn = 0; connected.length < 1 && turn < 500; turn++) await sleep(10);
+  // another start takes the place of the one before
+  drive(3, about);
+  assert.equal(await lost(3), "attach session already active");
+  assert.equal(await lost(2), "REPL connection closed");
+  drive(4, about);
+  for (let turn = 0; connected.length < 3 && turn < 500; turn++) await sleep(10);
+  const gone = new Promise((resolve) => connected[2].once("close", resolve).resume());
+  h.panels[0].dispose();
+  await gone;
 });

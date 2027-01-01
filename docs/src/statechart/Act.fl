@@ -4,29 +4,38 @@ module Act exposing (
   Host,
   close,
   copy,
+  debug,
   fit,
   fold,
   follow,
+  go_on,
   key,
   key_of,
   give,
   input_id,
   lead,
+  leave,
+  next_id,
   open_file,
   open_live,
+  pause,
   put,
   select,
   serve,
+  set_control,
   set_near,
   set_query,
   set_machine,
   set_follow,
   simulate,
+  start,
+  start_id,
   switch,
   turn_to,
   zoom_by,
 )
 
+import Control exposing (Control, Goal(..), Phase(..))
 import Follow exposing (Follow)
 import Graph exposing (Place)
 import Model exposing (Model, Picked(..), Problem)
@@ -43,8 +52,9 @@ type Host
 type alias Handle = { host : Host; port : Site.Port Model }
 
 /// `about` is `text`, `answer`, `failed`, `cursor`, `problems`, `ran`, `stuck`,
-/// `file`, `refused`, `fed`, `unfed` or `resized`. An answer to a run, or of a
-/// program that is followed, has the `number` of its question.
+/// `file`, `refused`, `fed`, `unfed`, `halted`, `lost` or `resized`. An answer
+/// to a run, or of a program that is followed or controlled, has the `number`
+/// of its question.
 type alias Update = {
   about : String
   number : Int
@@ -57,6 +67,18 @@ type alias Update = {
 
 /// A question to a program, and the milliseconds before it.
 type alias Asked = { address : String; question : String; number : Int; pause : Int }
+
+/// `start` a program that stops at the machine of `module_name`, let it `go`
+/// on, `finish` it without a stop, `pause` it where it is or `leave` it.
+/// The first three are answered once it stops or ends.
+type alias Drive = {
+  what : String
+  number : Int
+  module_name : String
+  source : String
+  address : String
+  key : String
+}
 
 foreign from "./host.ts" {
   /// The next thing that the page tells; it waits for one.
@@ -87,10 +109,15 @@ foreign from "./host.ts" {
   /// Asks nothing more.
   leave_program : Host ->{IO} Unit "leaveProgram"
     arity 1
+  drive : Host -> Drive ->{IO} Unit "drive"
+    arity 2
   write_clipboard : Host -> String ->{IO} Unit "writeClipboard"
     arity 2
   /// Moves the focus to the element with this id.
   focus : Host -> String ->{IO} Unit "focus"
+    arity 2
+  /// The same when the element that had the focus is gone.
+  refocus : Host -> String ->{IO} Unit "refocus"
     arity 2
 }
 
@@ -207,8 +234,67 @@ let ask handle =
 simulate : Handle -> Bool -> Action
 let simulate handle on =
   act (fun () ->
-    update handle (Model.lead (Sim.toggle on))
+    update handle (Model.simulate on)
     ask handle
+  )
+
+/// Opens or closes the debugger. A program under its control stays where it is.
+debug : Handle -> Bool -> Action
+let debug handle on = act (fun () -> update handle (Model.debug on))
+
+/// Changes the form for a program to control.
+set_control : Handle -> (Control -> Control) -> Action
+let set_control handle change = act (fun () -> update handle (Model.control change))
+
+send : Handle -> String ->{IO} Unit
+let send handle what =
+  let { machine; text; address; key; asked } = (Site.snapshot handle.port).control
+  drive handle.host { what; number = asked; module_name = machine; source = text; address; key }
+
+/// The id of the button that starts a program, and of the one that lets it go
+/// on: each takes the place of the other.
+start_id : String
+let start_id = "fc-c-start"
+
+next_id : String
+let next_id = "fc-c-next"
+
+/// Starts the program of the editor, or connects to the one of the form.
+start : Handle -> Action
+let start handle =
+  act (fun () ->
+    let m = Site.snapshot handle.port
+    match Model.drawing m with
+    | Some { module_name } ->
+      update handle (Model.control (Control.began module_name m.text))
+      send handle "start"
+      refocus handle.host next_id
+    | None -> ()
+  )
+
+go : Handle -> Goal ->{IO} Unit
+let go handle goal =
+  update handle (Model.control (Control.going goal))
+  send handle (if goal == End then "finish" else "go")
+
+/// Lets the program run on to its next stop of this kind.
+go_on : Handle -> Goal -> Action
+let go_on handle goal = act (fun () -> go handle goal)
+
+pause : Handle -> Action
+let pause handle =
+  act (fun () ->
+    update handle (Model.control Control.pausing)
+    send handle "pause"
+  )
+
+/// Gives the control back, which ends a program of the page.
+leave : Handle -> Action
+let leave handle =
+  act (fun () ->
+    update handle (Model.control Control.left)
+    send handle "leave"
+    refocus handle.host start_id
   )
 
 /// Gives the machine one more input.
@@ -372,6 +458,29 @@ let answered handle one =
     // the same inputs to the machine as it is now
     if not (Model.stale (Site.snapshot handle.port)) then ask handle
 
+/// Takes in where the controlled program is, and lets it go on when that is
+/// not where the reader wants it.
+halted : Handle -> Update ->{IO} Unit
+let halted handle one =
+  let m = Site.snapshot handle.port
+  let c = m.control
+  if c.asked == one.number then
+    match if one.about == "halted" then Control.read one.reply else Err one.reply with
+    | Err why -> update handle (Model.control (Control.failed why))
+    | Ok reply ->
+      let now = Model.control (Control.told reply None) m
+      let rule = reply.step |> Option.bind (Model.step_rule now)
+      update handle (Model.control (Control.told reply rule))
+      // no stop is known to be at a rule of another text
+      let blind =
+        match c.goal with
+        | Rule _ -> not (Model.knows_rules now)
+        | _ -> false
+      if reply.at == "stopped" && not blind && not (Control.meets reply rule c.goal) then
+        go handle c.goal
+    let { phase } = (Site.snapshot handle.port).control
+    if phase != Going && phase != Stopped then refocus handle.host start_id
+
 /// Takes in what the page tells for as long as the view is there.
 serve : Handle ->{IO, Async} Unit
 let rec serve handle =
@@ -387,5 +496,6 @@ let rec serve handle =
   | "ran" | "stuck" -> ran handle one
   | "file" | "refused" -> opened handle one
   | "fed" | "unfed" -> fed handle one
+  | "halted" | "lost" -> halted handle one
   | _ -> fit_now handle
   serve handle
