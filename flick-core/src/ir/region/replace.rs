@@ -11,8 +11,8 @@ use crate::ir::identity::{
 };
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, NUMBERS, Plan, Refusal, Rulebook, Undecided, Verdict,
-    Witness,
+    Admission, Asked, Basis, Evidence, NUMBERS, Plan, RESULT_STEPS, Refusal, Rulebook, Undecided,
+    Verdict, Witness,
 };
 use crate::logic::{Program, Term, term};
 
@@ -53,6 +53,9 @@ impl fmt::Display for Kept {
             }
             Self::Stale(Stale::Cycle) => {
                 f.write_str("the new part names a module that needs the module of the function")
+            }
+            Self::Stale(Stale::Form(why)) => {
+                write!(f, "the new part is no expression of the compiler: {why}")
             }
         }
     }
@@ -110,38 +113,42 @@ impl Source<'_> {
         offer: &Offer<'_>,
         book: Rulebook<'_>,
     ) -> Result<(Module, Basis), Kept> {
-        let (checked, basis) = self.judge(taken, task, offer, book)?;
+        let mut work = RESULT_STEPS;
+        let (checked, basis) = self.judge(taken, task, offer, book, &mut work)?;
         let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
         Ok((module, basis))
     }
 
     /// That the candidate is equal to `taken` in this program, and the address
-    /// that it was checked under. The program with it is another question.
+    /// that it was checked under. The program with it is another question. `work`
+    /// is as in [`Admission::decide`].
     pub(super) fn judge<'b>(
         &self,
         taken: &Taken,
         task: &'b RewriteTask,
         offer: &Offer<'_>,
         book: Rulebook<'b>,
+        work: &mut u64,
     ) -> Result<(RewriteTerm, Basis), Kept> {
         let names = (self as &dyn Program, self.lang);
-        let (checked, decided) = if (&*task.profile.0, task.profile.1)
-            == (NUMBERS.name, NUMBERS.version)
-        {
-            asks(task, taken)?;
-            if !offer.assumes.is_empty() {
-                let why = "no fact of the place is used for numbers";
-                return Err(Kept::Undecided(Undecided::Unsupported(why.into())));
-            }
-            let (checked, asked) = self.about(taken, task, offer.candidate, book)?;
-            let decided = (taken.region).compute(offer.candidate, offer.evidence, &asked, names);
-            (checked, decided)
-        } else {
-            let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
-            let region = asking.region;
-            let decided = region.decide(asking.candidate, offer.evidence, &asking.asked, names);
-            (asking.checked, decided)
-        };
+        let (checked, decided) =
+            if (&*task.profile.0, task.profile.1) == (NUMBERS.name, NUMBERS.version) {
+                asks(task, taken)?;
+                if !offer.assumes.is_empty() {
+                    let why = "no fact of the place is used for numbers";
+                    return Err(Kept::Undecided(Undecided::Unsupported(why.into())));
+                }
+                let (checked, asked) = self.about(taken, task, offer.candidate, book)?;
+                let region = &taken.region;
+                let decided = region.compute(offer.candidate, offer.evidence, &asked, names, work);
+                (checked, decided)
+            } else {
+                let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
+                let region = asking.region;
+                let decided =
+                    region.decide(asking.candidate, offer.evidence, &asking.asked, names, work);
+                (asking.checked, decided)
+            };
         match decided.map_err(Kept::Undecided)? {
             Verdict::Equal(basis) => Ok((checked, basis)),
             Verdict::Different(witness) => Err(Kept::Different(witness)),

@@ -172,7 +172,9 @@ impl<'a> Asked<'a> {
 }
 
 impl Admission {
-    /// Whether `candidate` stands for the region.
+    /// Whether `candidate` stands for the region. `work` is what may still be
+    /// done for it and for the other answers that share it, and there is less of it
+    /// then. It is zero once an answer needs more.
     ///
     /// # Errors
     ///
@@ -183,9 +185,11 @@ impl Admission {
         evidence: Evidence<'_>,
         asked: &Asked<'_>,
         names: (&dyn Program, &LangTypes),
+        work: &mut u64,
     ) -> Result<Verdict, Undecided> {
-        let (statement, mut data) =
-            (self.statement(candidate, names)).map_err(Undecided::Refused)?;
+        let (statement, mut data, cost) =
+            (self.stated(candidate, names)).map_err(Undecided::Refused)?;
+        spend(work, self.cost + cost)?;
         match evidence {
             Evidence::Proof(proof) => {
                 let question = Question {
@@ -196,22 +200,21 @@ impl Admission {
                     data: &data,
                 };
                 let rules = |name: &str, version| Some(asked.theorem(name, version)?.lemma);
-                (proof.replay(&question, names, &rules, PROOF_STEPS))
-                    .and_then(|()| asked.applications(proof.graph(), &data, self.span))
+                within(PROOF_STEPS, work, |limit| {
+                    let left = proof.replay(&question, names, &rules, limit);
+                    Ok(((), left.map_err(undecided)?))
+                })?;
+                (asked.applications(proof.graph(), &data, self.span))
                     .map(|()| Verdict::Equal(Basis::Kernel))
-                    .map_err(|why| match why {
-                        Rejected::Exhausted => Undecided::Exhausted,
-                        why => Undecided::Invalid(why),
-                    })
+                    .map_err(undecided)
             }
-            Evidence::EveryCase => every_case(
-                &statement,
-                &data,
-                names.1,
-                &mut Sides::new(&statement, names.0)?,
-            ),
+            Evidence::EveryCase => within(STEPS, work, |limit| {
+                let mut sides = Sides::new(&statement, names.0, limit)?;
+                let found = every_case(&statement, &data, names.1, &mut sides)?;
+                Ok((found, sides.steps))
+            }),
             Evidence::Samples(samples) => {
-                let mut sides = Sides::new(&statement, names.0)?;
+                let mut sides = Sides::new(&statement, names.0, STEPS)?;
                 for sample in samples {
                     well_typed(sample, &statement, &mut data, names)?;
                     if let Some(witness) = sides.difference(sample)? {
@@ -224,6 +227,42 @@ impl Admission {
                 let why = "the kernel has no arithmetic";
                 Err(Undecided::Unsupported(why.into()))
             }
+        }
+    }
+}
+
+fn undecided(why: Rejected) -> Undecided {
+    match why {
+        Rejected::Exhausted => Undecided::Exhausted,
+        why => Undecided::Invalid(why),
+    }
+}
+
+/// Takes `cost` from `work`.
+pub(super) fn spend(work: &mut u64, cost: u64) -> Result<(), Undecided> {
+    let left = work.checked_sub(cost);
+    *work = left.unwrap_or(0);
+    left.map(|_| ()).ok_or(Undecided::Exhausted)
+}
+
+/// An answer that may take `most`, and no more than `work`. `ask` gives back how
+/// much of that it left.
+fn within<T>(
+    most: u64,
+    work: &mut u64,
+    ask: impl FnOnce(u64) -> Result<(T, u64), Undecided>,
+) -> Result<T, Undecided> {
+    let limit = most.min(*work);
+    match ask(limit) {
+        Ok((found, left)) => {
+            *work -= limit - left;
+            Ok(found)
+        }
+        Err(why) => {
+            if why == Undecided::Exhausted && limit < most {
+                *work = 0;
+            }
+            Err(why)
         }
     }
 }
@@ -263,7 +302,7 @@ struct Sides<'a> {
 }
 
 impl<'a> Sides<'a> {
-    fn new(statement: &'a Statement, program: &dyn Program) -> Result<Self, Undecided> {
+    fn new(statement: &'a Statement, program: &dyn Program, steps: u64) -> Result<Self, Undecided> {
         let Goal::Equal(goal) = &statement.goal else {
             return Err(Undecided::Unsupported("no equation of values".into()));
         };
@@ -276,7 +315,7 @@ impl<'a> Sides<'a> {
             goal,
             facts,
             defs,
-            steps: STEPS,
+            steps,
         })
     }
 
@@ -352,6 +391,8 @@ fn every_case(
 
 /// The work that the replay of one proof may take.
 const PROOF_STEPS: u64 = 10 * STEPS;
+/// The work that all answers about one result may take together.
+pub const RESULT_STEPS: u64 = 100 * PROOF_STEPS;
 
 /// More values than this are not tried: a proof by cases is shorter.
 const CASES: usize = 4096;

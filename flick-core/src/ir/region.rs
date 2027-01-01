@@ -20,8 +20,8 @@ use super::identity::{
     ClosedCode, CodeMemberId, FactHash, ModuleIdentity, RewritePlace, RewriteScope, RewriteTerm,
 };
 use crate::logic::contract::{LangTypes, declaration, declared_type};
-use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched, reads};
-use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
+use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched};
+use crate::logic::{Data, Equation, Literal, Program, Term, Ty, reads, term};
 
 use after::After;
 pub use replace::{Kept, Offer};
@@ -31,6 +31,7 @@ pub mod certified;
 pub mod chain;
 mod replace;
 pub mod run;
+mod strict;
 #[cfg(test)]
 #[path = "region_tests.rs"]
 mod tests;
@@ -77,7 +78,7 @@ pub enum NotTaken {
 }
 
 /// Why a replacement is not put into a program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stale {
     /// The place, the region, what the function reaches or what the program
     /// declares is not what it was.
@@ -92,6 +93,8 @@ pub enum Stale {
     /// The new part names a module that needs its own, so neither of them can
     /// start first.
     Cycle,
+    /// The new part is no expression of the compiler: this is wrong with it.
+    Form(String),
 }
 
 /// What is known where a region stands.
@@ -241,6 +244,7 @@ impl<'a> Source<'a> {
         let mut changed = module.clone();
         let part = part_mut(&mut changed, taken.function, &taken.place.path);
         *part.ok_or(Stale::Region)? = taken.typed(candidate);
+        self.strict(taken, &changed)?;
         let after = After::new(self.modules, slice::from_ref(&changed));
         after.allows((taken.module, taken.function), candidate)?;
         after.starts(taken.module)?;
@@ -253,6 +257,18 @@ impl<'a> Source<'a> {
 }
 
 /// The part of `function` in `module` at `path`.
+fn part<'m>(module: &'m Module, function: &str, path: &[u32]) -> Option<&'m Expr> {
+    let body = module.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Value { name, body, .. } if name == function => Some(body),
+        _ => None,
+    });
+    path.iter().try_fold(body?, |at, &step| {
+        let mut children = Vec::new();
+        at.each_child(&mut |child| children.push(child));
+        children.get(usize::try_from(step).ok()?).copied()
+    })
+}
+
 fn part_mut<'m>(module: &'m mut Module, function: &str, path: &[u32]) -> Option<&'m mut Expr> {
     let body = (module.items.iter_mut()).find_map(|item| match &mut item.kind {
         ItemKind::Value { name, body, .. } if name == function => Some(body),

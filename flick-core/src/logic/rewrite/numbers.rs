@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use flick_ir::{Arith, BinOp, Expr, ExprKind, Lit, Num, NumKind, Pat, Stmt};
 
-use super::decide::{Asked, Basis, Evidence, Undecided, Verdict, Witness};
+use super::decide::{Asked, Basis, Evidence, Undecided, Verdict, Witness, spend};
 use super::registry::Variant;
 use super::{NUMBERS, Refusal, Region};
 use crate::logic::contract::{
@@ -105,14 +105,9 @@ impl Fold {
     }
 }
 
-/// Whether two literals are one value: `0.0` is not `-0.0`, and no program can
-/// tell one `NaN` from another.
+/// Whether two literals are one value.
 fn is(a: &Lit, b: &Lit) -> bool {
-    match (a, b) {
-        (Lit::Float(a), Lit::Float(b)) if a.is_nan() => b.is_nan(),
-        (Lit::Float32(a), Lit::Float32(b)) if a.is_nan() => b.is_nan(),
-        _ => Literal(a.clone()) == Literal(b.clone()),
-    }
+    Literal(a.clone()) == Literal(b.clone())
 }
 
 /// The value of `e`. Each operator goes to `step` after its operands.
@@ -251,7 +246,8 @@ fn integer(n: i128, num: Num) -> Option<Lit> {
 }
 
 impl Region<'_> {
-    /// Whether `candidate` stands for a region that computes with numbers.
+    /// Whether `candidate` stands for a region that computes with numbers. `work`
+    /// is as in [`Admission::decide`](super::Admission::decide).
     ///
     /// # Errors
     ///
@@ -262,6 +258,7 @@ impl Region<'_> {
         evidence: Evidence<'_>,
         asked: &Asked<'_>,
         names: (&dyn Program, &LangTypes),
+        work: &mut u64,
     ) -> Result<Verdict, Undecided> {
         match evidence {
             Evidence::Folds(folds) => {
@@ -270,10 +267,15 @@ impl Region<'_> {
                     let why = format!("`{name}` is not allowed here");
                     return Err(Undecided::Unsupported(why));
                 }
+                spend(work, folds.steps.len() as u64)?;
                 folds.check(self.body, candidate)?;
                 Ok(Verdict::Equal(Basis::Folds(folds.steps.len())))
             }
-            Evidence::Linear => self.linear(candidate, names),
+            Evidence::Linear => {
+                // the prover does not say how much of it was done
+                spend(work, Budgets::default().max_steps)?;
+                self.linear(candidate, names)
+            }
             Evidence::Proof(_) | Evidence::EveryCase | Evidence::Samples(_) => {
                 let why = "the evidence is not about numbers";
                 Err(Undecided::Unsupported(why.into()))

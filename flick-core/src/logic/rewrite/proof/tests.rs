@@ -220,7 +220,7 @@ fn replayed_within(
         statement,
         data,
     };
-    proof.replay(&question, (&module(), &lang()), &rules, steps)
+    (proof.replay(&question, (&module(), &lang()), &rules, steps)).map(|_| ())
 }
 
 fn replayed(graph: &Graph, statement: &Statement) -> Result<(), Rejected> {

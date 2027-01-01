@@ -39,7 +39,7 @@ pub use search::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 #[cfg(not(slim))]
 pub(crate) use search::{SEARCH_CANDIDATES, SEARCH_NORMALIZATION, SEARCH_PROBE_STEPS};
 pub use term::{
-    Arm, CONS, Ctor, Def, LEMMAS, LISTS, Literal, Pat, RULES, Refused, TUPLES, Term, term,
+    Arm, CONS, Ctor, Def, LEMMAS, LISTS, Literal, Pat, RULES, Refused, TUPLES, Term, reads, term,
 };
 pub use trace::{ProofStep, show_equation, show_goal};
 

@@ -31,7 +31,7 @@ type Locals = Vec<(Rc<str>, Ty)>;
 
 /// Whether `t` has the type `ty` where `locals` are bound, and covers every case
 /// of its matches. `defs` are the definitions it reaches. The data types it
-/// names are added to `data`.
+/// names are added to `data`. Gives back how much work that took.
 pub(super) fn check(
     (t, ty): (&Term, &Ty),
     locals: &[(Rc<str>, Ty)],
@@ -39,10 +39,11 @@ pub(super) fn check(
     data: &mut Data,
     (program, lang): (&dyn Program, &LangTypes),
     span: Span,
-) -> Result<(), Refused> {
+) -> Result<u64, Refused> {
     let mut typing = Typing::new(data, (program, lang), STEPS);
     (typing.define(defs))
         .and_then(|()| typing.holds((t, ty), locals))
+        .map(|()| STEPS - typing.left())
         .map_err(|why| Refused { span, why })
 }
 

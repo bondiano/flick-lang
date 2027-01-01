@@ -84,8 +84,8 @@ let one_more a = if a < 10 then a + 1 else a
 
 one_more_after : Int -> Int
 let one_more_after a =
-  let least = 10
-  if a >= least then a else 1 + a
+  let low = 10
+  if a >= low then a else 1 + a
 
 one_more_below : Int -> Int
 let one_more_below a = if a <= 10 then a + 1 else a

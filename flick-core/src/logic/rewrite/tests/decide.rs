@@ -11,8 +11,8 @@ use crate::logic::contract::tests::lang;
 use crate::logic::rewrite::proof::{Application, Graph, Node, Proof, Scope, Step};
 use crate::logic::rewrite::registry::REGISTRY;
 use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, PURE_VALUE, Refusal, Region, Rulebook, Rules, Undecided,
-    Verdict, admit,
+    Admission, Asked, Basis, Evidence, PURE_VALUE, RESULT_STEPS, Refusal, Region, Rulebook, Rules,
+    Undecided, Verdict, admit,
 };
 use crate::logic::{Goal, Literal, Term, Ty};
 
@@ -34,7 +34,9 @@ fn decide(at: &Admission, candidate: Term, by: Evidence<'_>) -> Result<Verdict, 
             rules: &Rules::new(at.span),
         },
     };
-    at.decide(candidate, by, &asked, (&module(), &lang()))
+    at.decide(candidate, by, &asked, (&module(), &lang()), &mut {
+        RESULT_STEPS
+    })
 }
 
 fn claim() -> ActionKey {

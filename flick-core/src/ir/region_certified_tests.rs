@@ -15,6 +15,8 @@ use crate::source::{FileId, Span};
 
 #[path = "region_run_tests.rs"]
 mod run;
+#[path = "region_strict_tests.rs"]
+mod strict;
 
 const PLACES: &str = "
 called : Light -> Light
