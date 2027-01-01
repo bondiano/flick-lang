@@ -17,6 +17,7 @@ use flick_vm_core::DictLabelId;
 use flick_vm_core::plugins_abi::PluginError;
 
 use super::flat_tables::FlatPreparedTables;
+use super::functions::Functions;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 pub use super::opcode_ops::{PrepareOpts, PreparedStats, StringReadKind};
@@ -99,7 +100,7 @@ pub struct CompiledHandlerOp {
 /// A validated, bytecode-compiled Engine VM image rooted at one entry global.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Prepared {
-    pub functions: Vec<CompiledFunction>,
+    pub functions: Functions,
     pub record_read_sites: usize,
     pub ir_codes: Vec<CodeId>,
     pub code_indices: BTreeMap<CodeId, usize>,

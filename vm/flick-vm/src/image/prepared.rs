@@ -16,9 +16,12 @@
 //! any pointer width.
 
 use std::iter;
+use std::sync::Arc;
 
 use flick_core::ir::memory::{MemorySpan, Name};
-use flick_vm_engine::restore::{Body, Signature, Tables};
+use flick_vm_engine::BytecodeVerifyError;
+use flick_vm_engine::functions::{Body, Signature};
+use flick_vm_engine::restore::Tables;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -31,13 +34,19 @@ use crate::sandbox::{CapabilitySet, SandboxError};
 mod codec;
 mod layout;
 mod needs;
+mod shelf;
+mod source;
 #[cfg(test)]
 mod tests;
 
 pub use layout::PREPARED_MAGIC;
+#[cfg(any(unix, windows))]
+pub use source::ImageFile;
+pub use source::ImageSource;
 
 use layout::{FunctionPlace, Payloads, Section, Sections};
 use needs::Need;
+use shelf::FileShelf;
 
 /// What a host decides by whether it runs the program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,22 +94,24 @@ fn runs(spans: &[Option<MemorySpan>]) -> Runs {
         .collect()
 }
 
-fn read_body(
-    sections: &Sections<'_>,
-    place: &FunctionPlace,
-    signature: &Signature,
-    budget: &mut usize,
-) -> Result<Body, ImageError> {
-    let code = &sections.get(Section::Code)[place.code.clone()];
-    if signature.slots > signature.params.len() + REGISTERS_PER_BYTE * code.len() {
+/// What a function's entry in the file says of its code, checked before any
+/// memory is taken for it.
+fn check_registers(place: &FunctionPlace, signature: &Signature) -> Result<(), ImageError> {
+    if signature.slots > signature.params.len() + REGISTERS_PER_BYTE * place.code.len() {
         return corrupt("a function has more registers than its code can need");
     }
+    Ok(())
+}
+
+/// The body of `count` instructions that `code` and `positions` say.
+fn read_body(
+    code: &[u8],
+    positions: &[u8],
+    count: usize,
+    budget: &mut usize,
+) -> Result<Body, ImageError> {
     let instructions: Vec<Instr> = read(code, "code", budget)?;
-    let runs: Runs = read(
-        &sections.get(Section::Positions)[place.positions.clone()],
-        "positions",
-        budget,
-    )?;
+    let runs: Runs = read(positions, "positions", budget)?;
     let mut spans = Vec::with_capacity(instructions.len());
     for (len, span) in runs {
         if len > instructions.len() - spans.len() {
@@ -108,11 +119,40 @@ fn read_body(
         }
         spans.extend(iter::repeat_n(span, len));
     }
-    let count = place.instructions;
     if instructions.len() != count || spans.len() != count {
         return corrupt("a function has another number of instructions than it says");
     }
     Ok((instructions, spans))
+}
+
+/// All of a file but the bodies of its functions.
+struct Front {
+    manifest: Manifest,
+    tables: Tables,
+    places: Vec<FunctionPlace>,
+    /// How many values the bodies may hold.
+    budget: usize,
+}
+
+impl Front {
+    fn read<S: ImageSource>(sections: &Sections<S>) -> Result<Self, ImageError> {
+        let mut budget = MAX_VALUES;
+        let manifest = read(&sections.get(Section::Manifest)?, "manifest", &mut budget)?;
+        let tables: Tables = read(&sections.get(Section::Tables)?, "tables", &mut budget)?;
+        let places = sections.places()?;
+        if places.len() != tables.signatures.len() {
+            return corrupt("functions without a signature");
+        }
+        for (place, signature) in places.iter().zip(&tables.signatures) {
+            check_registers(place, signature)?;
+        }
+        Ok(Self {
+            manifest,
+            tables,
+            places,
+            budget,
+        })
+    }
 }
 
 impl PreparedImage {
@@ -191,23 +231,47 @@ impl PreparedImage {
     pub fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
         crate::ensure_host_installed();
         let sections = Sections::parse(bytes)?;
-        let mut budget = MAX_VALUES;
-        let manifest: Manifest = read(sections.get(Section::Manifest), "manifest", &mut budget)?;
-        let tables: Tables = read(sections.get(Section::Tables), "tables", &mut budget)?;
-        let places = sections.places()?;
-        if places.len() != tables.signatures.len() {
-            return corrupt("functions without a signature");
+        let mut front = Front::read(&sections)?;
+        let mut bodies = Vec::with_capacity(front.places.len());
+        for place in &front.places {
+            let code = sections.part(Section::Code, &place.code)?;
+            let positions = sections.part(Section::Positions, &place.positions)?;
+            let count = place.instructions;
+            bodies.push(read_body(&code, &positions, count, &mut front.budget)?);
         }
-        let bodies = (places.iter().zip(&tables.signatures))
-            .map(|(place, signature)| read_body(&sections, place, signature, &mut budget))
-            .collect::<Result<Vec<Body>, _>>()?;
-        let bytecode = tables
-            .restore(bodies)
-            .map_err(|err| ImageError::Sandbox(SandboxError::BytecodeVerification(err)))?;
+        Self::verified(front.manifest, front.tables.restore(bodies))
+    }
+
+    /// Verifies all of `file` as [`Self::decode`] does, but leaves the bodies of
+    /// the functions there. Each one is read again when a run first calls it, and
+    /// the run fails if its bytes are not what they were.
+    ///
+    /// # Errors
+    /// When the file is no whole prepared image of this compiler.
+    pub fn open(file: Arc<dyn ImageSource>) -> Result<Self, ImageError> {
+        crate::ensure_host_installed();
+        let sections = Sections::parse(file)?;
+        let front = Front::read(&sections)?;
+        let (shelf, returns) = FileShelf::new(sections, front.places, front.budget)?;
+        Self::verified(
+            front.manifest,
+            front.tables.restore_on(returns, Arc::new(shelf)),
+        )
+    }
+
+    fn verified(
+        manifest: Manifest,
+        bytecode: Result<Prepared, BytecodeVerifyError>,
+    ) -> Result<Self, ImageError> {
+        let bytecode =
+            bytecode.map_err(|err| ImageError::Sandbox(SandboxError::BytecodeVerification(err)))?;
         if bytecode.global_names[bytecode.entry] != manifest.entry {
             return corrupt("the entry is not the one of the manifest");
         }
         needs::check(&bytecode, &manifest.capabilities, &manifest.services)?;
+        if let Some(why) = bytecode.functions.lost() {
+            return corrupt(why);
+        }
         Ok(Self { manifest, bytecode })
     }
 

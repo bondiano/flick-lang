@@ -16,8 +16,9 @@ mod cli {
     use std::hint::black_box;
     use std::path::Path;
     use std::process::ExitCode;
+    use std::sync::Arc;
 
-    use flick_vm::image::{PreparedImage, VmImage};
+    use flick_vm::image::{ImageError, ImageFile, PreparedImage, VmImage};
     use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
@@ -48,6 +49,7 @@ Commands:
 Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
   --native <on|off>      Run the Engine with or without native code (on by default where built)
+  --lazy-code            Leave the code of a `.fvb` image in its file until a call needs it
   --entry <MODULE>       Override the module whose `main` runs
   --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
@@ -126,6 +128,12 @@ Options for `run`:
         })
     }
 
+    /// The prepared image in `file`, whose code stays there until a call needs it.
+    fn open_image(file: &Path) -> Result<PreparedImage, ImageError> {
+        let file = ImageFile::open(file).map_err(|err| ImageError::Vm(err.to_string()))?;
+        PreparedImage::open(Arc::new(file))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "standalone flick-vm CLI argument parser and execution dispatcher"
@@ -136,6 +144,7 @@ Options for `run`:
         let mut stats_json: Option<&str> = None;
         let mut tier_name: Option<&str> = None;
         let mut native: Option<bool> = None;
+        let mut is_lazy = false;
         let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
 
@@ -179,6 +188,11 @@ Options for `run`:
                     }
                 };
                 i += if arg.contains('=') { 1 } else { 2 };
+                continue;
+            }
+            if arg == "--lazy-code" {
+                is_lazy = true;
+                i += 1;
                 continue;
             }
             if arg == "--entry" {
@@ -255,6 +269,11 @@ Options for `run`:
             return ExitCode::from(2);
         }
 
+        if is_lazy && native == Some(true) {
+            eprintln!("error: native code needs all code in memory; use `--lazy-code` without it");
+            return ExitCode::from(2);
+        }
+        let native = if is_lazy { Some(false) } else { native };
         let tier = match tier_name {
             Some("reference") => VmExecTier::Reference,
             _ => native.map_or_else(VmExecTier::default_tier, VmExecTier::engine),
@@ -270,11 +289,16 @@ Options for `run`:
             return ExitCode::from(2);
         };
 
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                eprintln!("error: cannot read VM image `{path}`: {err}");
-                return ExitCode::from(1);
+        let file = Path::new(path);
+        let bytes = if is_lazy {
+            Vec::new()
+        } else {
+            match fs::read(file) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!("error: cannot read VM image `{path}`: {err}");
+                    return ExitCode::from(1);
+                }
             }
         };
         let stats_target = stats_json.map(|raw| {
@@ -284,8 +308,13 @@ Options for `run`:
                 StatsTarget::File(Path::new(raw))
             }
         });
-        if PreparedImage::is_one(&bytes) {
-            let image = match PreparedImage::decode(&bytes) {
+        if is_lazy || PreparedImage::is_one(&bytes) {
+            let read = if is_lazy {
+                open_image(file)
+            } else {
+                PreparedImage::decode(&bytes)
+            };
+            let image = match read {
                 Ok(image) => image,
                 Err(err) => {
                     eprintln!("error: invalid prepared VM image `{path}`: {err}");
@@ -300,7 +329,6 @@ Options for `run`:
                 );
                 return ExitCode::from(1);
             }
-            let file = Path::new(path);
             return run_prepared_image(image, tier, &sandbox, program_args, stats_target, file);
         }
         let image = match VmImage::decode(&bytes) {

@@ -231,15 +231,15 @@ fn verify_pool_val(
     match val {
         PoolVal::Immediate(_) | PoolVal::String(_) => Ok(()),
         PoolVal::StaticClosure(code) => {
-            let Some(func) = prepared.functions.get(*code) else {
+            let Some(params) = prepared.functions.params(*code) else {
                 return Err(BytecodeVerifyError::module(format!(
                     "dict_pool[{pool_id}] static closure fn#{code} out of bounds"
                 )));
             };
-            if func.params.len() != 2 {
+            if params.len() != 2 {
                 return Err(BytecodeVerifyError::module(format!(
                     "dict_pool[{pool_id}] static closure fn#{code} expects {} params, must be 2",
-                    func.params.len()
+                    params.len()
                 )));
             }
             Ok(())
@@ -262,12 +262,12 @@ fn verify_pool_kind(
 ) -> Result<(), BytecodeVerifyError> {
     match kind {
         PoolNodeKind::Closure { code, captures } => {
-            let Some(func) = prepared.functions.get(*code) else {
+            let Some(params) = prepared.functions.params(*code) else {
                 return Err(BytecodeVerifyError::module(format!(
                     "dict_pool[{pool_id}] closure fn#{code} out of bounds"
                 )));
             };
-            if func.params.len() != 2 {
+            if params.len() != 2 {
                 return Err(BytecodeVerifyError::module(format!(
                     "dict_pool[{pool_id}] closure fn#{code} arity mismatch"
                 )));
@@ -326,7 +326,7 @@ fn verify_binary_closures(prepared: &Prepared, fn_count: usize) -> Result<(), By
                 "binary_closures[({entry_code}, {outer_caps})] -> fn#{direct_code} out of bounds (functions: {fn_count})"
             )));
         }
-        let actual = prepared.functions[direct_code].params.len();
+        let actual = (prepared.functions.params(direct_code)).map_or(0, <[usize]>::len);
         if actual.checked_sub(2) != Some(outer_caps) {
             return Err(BytecodeVerifyError::module(format!(
                 "binary_closures[({entry_code}, {outer_caps})] -> fn#{direct_code} expected 2 params after the captures, got {actual} in all"

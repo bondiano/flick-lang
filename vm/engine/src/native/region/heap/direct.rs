@@ -249,7 +249,7 @@ mod tests {
             debug: FunctionDebug::default(),
         };
         let bytecode = EnginePrepared {
-            functions: vec![function],
+            functions: vec![function].into(),
             dict_pool: vec![PoolEntry {
                 kind: PoolNodeKind::Closure {
                     code: CODE,

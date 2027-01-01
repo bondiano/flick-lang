@@ -20,8 +20,12 @@
 //! places in the source in `positions`, and the number of its instructions.
 //! These too follow each other without a gap.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
+use sha2::{Digest as _, Sha256};
+
+use super::source::ImageSource;
 use crate::image::format::sha256_bytes;
 use crate::image::{ImageError, ImageHash, compiler_hash};
 use crate::sandbox::MAX_IMAGE_BYTES;
@@ -89,10 +93,13 @@ pub(super) struct FunctionPlace {
 
 /// The checked sections of a file.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Sections<'a> {
-    bytes: &'a [u8],
-    starts: [(usize, usize); COUNT],
+pub(super) struct Sections<S> {
+    file: S,
+    starts: Starts,
 }
+
+/// The offset and the length of each section.
+type Starts = [(usize, usize); COUNT];
 
 fn corrupt<T>(detail: impl Into<String>) -> Result<T, ImageError> {
     Err(ImageError::Corrupt(detail.into()))
@@ -165,20 +172,36 @@ pub(super) fn write(payloads: &Payloads) -> Result<Vec<u8>, ImageError> {
     Ok(out)
 }
 
-impl<'a> Sections<'a> {
+/// The SHA-256 of all behind the header, read in parts so that a file never
+/// has to be in memory as a whole.
+fn digest(file: &impl ImageSource) -> Result<ImageHash, ImageError> {
+    const PART: usize = 64 * 1024;
+    let mut digest = Sha256::new();
+    for start in (HEADER_BYTES..file.len()).step_by(PART) {
+        digest.update(file.read(start..file.len().min(start + PART))?);
+    }
+    Ok(digest.finalize().into())
+}
+
+impl<S: ImageSource> Sections<S> {
     /// Checks everything of the file but what the sections hold.
-    pub(super) fn parse(bytes: &'a [u8]) -> Result<Self, ImageError> {
+    pub(super) fn parse(file: S) -> Result<Self, ImageError> {
+        let starts = Self::starts(&file)?;
+        Ok(Self { file, starts })
+    }
+
+    fn starts(file: &S) -> Result<Starts, ImageError> {
         let truncated = |detail: String| Err(ImageError::Truncated(detail));
-        if bytes.len() > MAX_IMAGE_BYTES {
-            return corrupt(format!(
-                "{} bytes are more than {MAX_IMAGE_BYTES}",
-                bytes.len()
-            ));
+        let file_len = file.len();
+        if file_len > MAX_IMAGE_BYTES {
+            return corrupt(format!("{file_len} bytes are more than {MAX_IMAGE_BYTES}"));
         }
         let first = HEADER_BYTES + COUNT * ENTRY_BYTES;
-        if bytes.len() < first {
-            return truncated(format!("{} bytes have no room for a header", bytes.len()));
+        if file_len < first {
+            return truncated(format!("{file_len} bytes have no room for a header"));
         }
+        let header = file.read(0..first)?;
+        let bytes = &*header;
         if !bytes.starts_with(PREPARED_MAGIC) {
             return corrupt("it does not start as a prepared image does");
         }
@@ -203,8 +226,8 @@ impl<'a> Sections<'a> {
             });
         }
         let len = read_word(bytes, 12);
-        if len != bytes.len() {
-            return truncated(format!("{} of {len} bytes are there", bytes.len()));
+        if len != file_len {
+            return truncated(format!("{file_len} of {len} bytes are there"));
         }
         if read_word(bytes, 16) != COUNT || bytes[20..32] != [0; 12] {
             return corrupt("the header has no known form");
@@ -218,43 +241,56 @@ impl<'a> Sections<'a> {
             let is_next = read_word(bytes, entry) == section as usize
                 && read_word(bytes, entry + 4) == start
                 && read_word(bytes, entry + 12) == ALIGN;
-            let room = bytes.len().checked_sub(start);
+            let room = file_len.checked_sub(start);
             if !is_next || room.is_none_or(|room| len > room) {
                 return corrupt(format!("section `{}` is out of place", section.name()));
             }
-            if bytes[end..start].iter().any(|&byte| byte != 0) {
+            if file.read(end..start)?.iter().any(|&byte| byte != 0) {
                 return corrupt(format!("bytes before section `{}`", section.name()));
             }
             end = start + len;
             *place = (start, len);
         }
-        if end != bytes.len() {
+        if end != file_len {
             return corrupt("bytes after the last section");
         }
-        let sections = Self { bytes, starts };
-        let functions = sections.get(Section::Functions).len();
+        let (_, functions) = starts[Section::Functions.index()];
         if !functions.is_multiple_of(FUNCTION_BYTES) {
             return corrupt("section `functions` ends inside an entry");
         }
-        if bytes[64..HEADER_BYTES] != sha256_bytes(&bytes[HEADER_BYTES..]) {
+        if header[64..HEADER_BYTES] != digest(file)? {
             return corrupt("the digest does not match the sections");
         }
-        Ok(sections)
+        Ok(starts)
     }
 
-    pub(super) fn get(&self, section: Section) -> &'a [u8] {
-        let (start, len) = self.starts[section.index()];
-        &self.bytes[start..start + len]
+    fn len(&self, section: Section) -> usize {
+        self.starts[section.index()].1
+    }
+
+    pub(super) fn get(&self, section: Section) -> Result<Cow<'_, [u8]>, ImageError> {
+        self.part(section, &(0..self.len(section)))
+    }
+
+    /// The bytes `at` of `section`, which are inside it.
+    pub(super) fn part(
+        &self,
+        section: Section,
+        at: &Range<usize>,
+    ) -> Result<Cow<'_, [u8]>, ImageError> {
+        let (start, _) = self.starts[section.index()];
+        self.file.read(start + at.start..start + at.end)
     }
 
     /// The places of the functions in order, once all of them are checked.
     pub(super) fn places(&self) -> Result<Vec<FunctionPlace>, ImageError> {
         let (mut code_end, mut positions_end) = (0, 0);
         let mut places = Vec::new();
-        for entry in self.get(Section::Functions).as_chunks::<FUNCTION_BYTES>().0 {
+        let entries = self.get(Section::Functions)?;
+        for entry in entries.as_chunks::<FUNCTION_BYTES>().0 {
             let next = |at: usize, end: &mut usize, of: Section| {
                 let (start, len) = (read_word(entry, at), read_word(entry, at + 4));
-                let limit = self.get(of).len();
+                let limit = self.len(of);
                 if start != *end || len > limit - start {
                     return corrupt(format!("a function is out of place in `{}`", of.name()));
                 }
@@ -273,8 +309,8 @@ impl<'a> Sections<'a> {
                 instructions,
             });
         }
-        let is_whole = code_end == self.get(Section::Code).len()
-            && positions_end == self.get(Section::Positions).len();
+        let is_whole =
+            code_end == self.len(Section::Code) && positions_end == self.len(Section::Positions);
         if is_whole {
             Ok(places)
         } else {
@@ -284,9 +320,9 @@ impl<'a> Sections<'a> {
 
     /// The parts of the file by name, with their sizes in bytes.
     pub(super) fn parts(&self) -> Vec<(&'static str, u64)> {
-        let sizes = Section::ALL.map(|section| (section.name(), self.get(section).len() as u64));
+        let sizes = Section::ALL.map(|section| (section.name(), self.len(section) as u64));
         let sections: u64 = sizes.iter().map(|(_, bytes)| bytes).sum();
-        let mut parts = vec![("header", self.bytes.len() as u64 - sections)];
+        let mut parts = vec![("header", self.file.len() as u64 - sections)];
         parts.extend(sizes);
         parts
     }

@@ -46,6 +46,7 @@ mod flat_transient_hamt;
 mod flat_transient_ring;
 mod flat_transient_trie;
 mod flat_transient_trie_ops;
+pub mod functions;
 mod kernel_bridge;
 mod lean_cert;
 mod lean_cert_instr;

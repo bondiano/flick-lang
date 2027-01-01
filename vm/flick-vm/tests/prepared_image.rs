@@ -4,6 +4,9 @@
 #[path = "../../host/tests/support/mod.rs"]
 mod support;
 
+#[path = "prepared_image/stored.rs"]
+mod stored;
+
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::{env, panic, slice};
@@ -21,6 +24,7 @@ use flick_vm::session::render_value;
 use flick_vm::stdlib::ConsoleSink;
 
 use sha2::{Digest as _, Sha256};
+use stored::TestFile;
 use support::{compiled, lowered};
 
 /// Records, closures, dictionaries, a handler, a scratch object and a promise.
@@ -215,7 +219,10 @@ fn a_changed_file_is_refused_or_stays_in_its_limits() {
         bad[64..HEADER].copy_from_slice(&digest);
         let native = i % 4 == 0;
         let went = panic::catch_unwind(AssertUnwindSafe(|| {
-            let image = PreparedImage::decode(&bad).ok()?;
+            let image = PreparedImage::decode(&bad);
+            let stored = PreparedImage::open(TestFile::of(bad));
+            assert_eq!(image.is_ok(), stored.is_ok(), "one verdict on file {i}");
+            let image = if i % 4 == 1 { stored } else { image }.ok()?;
             let (sink, host) = (&mut NullSink, HostMode::Deterministic);
             let mut heap = Heap::new();
             let _ = execute_prepared_image_measured(
