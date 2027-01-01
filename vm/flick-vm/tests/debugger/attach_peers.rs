@@ -103,8 +103,9 @@ fn peers_that_say_nothing_give_their_places_to_a_client() {
     );
 }
 
-#[test]
-fn a_flood_of_questions_does_not_hold_the_program_up() {
+/// A controller that always has `ahead` questions out, and takes its time over
+/// each answer: what it reads last.
+fn flood(ahead: usize, over_each: Duration) -> String {
     let compiled = compile(DESK);
     let limit = Duration::from_millis(300);
     let (_, lost) = run(
@@ -115,13 +116,13 @@ fn a_flood_of_questions_does_not_hold_the_program_up() {
             client.claim_steps();
             ready.send(()).expect("start");
             client.stopped().expect("a stop");
-            // always more of them than the program has answered
             let mut asked: VecDeque<_> = VecDeque::new();
             let since = Instant::now();
             loop {
-                while asked.len() < 2000 {
+                while asked.len() < ahead {
                     asked.push_back(client.send("debug/state", &json!({})));
                 }
+                thread::sleep(over_each);
                 let next = asked.pop_front().expect("a question");
                 if let Err(why) = client.answer(next) {
                     break why.clone();
@@ -130,12 +131,21 @@ fn a_flood_of_questions_does_not_hold_the_program_up() {
             }
         },
     );
-    // The server leaves with questions unread, so a reset may come before its reason.
-    let ended = lost == "the server is gone";
-    assert!(
-        ended || lost.contains("while the program was paused"),
-        "{lost}"
-    );
+    lost
+}
+
+#[test]
+fn a_flood_of_questions_does_not_hold_the_program_up() {
+    // more than the program answers at once
+    let lost = flood(100, Duration::ZERO);
+    assert!(lost.contains("while the program was paused"), "{lost}");
+}
+
+/// The server ends with questions unread and answers on their way.
+#[test]
+fn a_client_that_falls_behind_learns_why_its_control_ended() {
+    let lost = flood(400, Duration::from_millis(1));
+    assert!(lost.contains("while the program was paused"), "{lost}");
 }
 
 #[test]

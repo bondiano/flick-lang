@@ -266,6 +266,10 @@ impl Host for FsHost {
         let _ = (project, sources, stages_by_class);
         Vec::new()
     }
+
+    fn checks_programs(&self, backend: &str) -> bool {
+        options::checks_programs(backend)
+    }
 }
 
 pub fn load(sources: &mut SourceMap, path: &str) -> Result<FileId, Diagnostic> {

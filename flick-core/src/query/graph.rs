@@ -319,9 +319,7 @@ impl Graph {
     pub(crate) fn reads_of(&self, query: &str, key: &str) -> Option<Vec<(String, String)>> {
         let state = self.lock();
         let kind = state.kinds.iter().position(|(name, _)| **name == *query)?;
-        let id = *state
-            .ids
-            .get(&(u16::try_from(kind).ok()?, Arc::from(key)))?;
+        let id = state.known(u16::try_from(kind).ok()?, key)?;
         let answer = state.nodes[id as usize].answer.as_ref()?;
         Some(
             answer
@@ -410,6 +408,11 @@ impl State {
                 });
                 u32::try_from(self.nodes.len() - 1).expect("fewer than 2^32 queries")
             })
+    }
+
+    /// The node of a query that someone asked for before.
+    pub(super) fn known(&self, kind: u16, key: &str) -> Option<u32> {
+        self.ids.get(&(kind, Arc::from(key))).copied()
     }
 
     pub(super) fn name(&self, id: u32) -> (String, String) {

@@ -8,6 +8,7 @@
 //! A file that is absent or says anything else has the value 0.
 
 mod replay;
+mod settle;
 mod threads;
 mod traces;
 
