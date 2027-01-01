@@ -1,7 +1,7 @@
 //! What a host gives a run of the packages that earlier runs checked, and what
 //! it gets back.
 
-#[cfg(all(test, feature = "native-project"))]
+#[cfg(all(test, feature = "ide", feature = "native-project"))]
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,7 +30,7 @@ pub struct Fresh {
     pub modules: Vec<CachedModule>,
 }
 
-#[cfg(all(test, feature = "native-project"))]
+#[cfg(all(test, feature = "ide", feature = "native-project"))]
 impl Fresh {
     /// What another process finds of `fresh`, by key.
     pub(super) fn kept(fresh: Vec<Self>) -> BTreeMap<String, Vec<CachedModule>> {
