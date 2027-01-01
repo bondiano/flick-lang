@@ -2,8 +2,8 @@
 //! with evidence or without.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
+use std::{fs, io};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::identity::ArtifactHash;
@@ -108,17 +108,18 @@ fn transform(
             files: &files,
             compilation,
         };
+        let component = component.as_deref();
         let answer = timings::timed("IR of a plugin", || match replay {
-            Some(file) => file.replay(&given),
-            None => ask(&package, component, &given).map(Some),
+            Some(file) => file.replay(component, &given),
+            None => ask(&package, component, &given),
         });
         let written = match (&answer, &frozen) {
-            (Ok(Some(made)), Some(file)) if freeze => file.write(made, &given).err(),
+            (Ok(made), Some(file)) if freeze => file.write(made, &given).err(),
             (Err(_), Some(file)) if freeze => Some(file.unwritten()),
             _ => None,
         };
         let (made, mut found) = match answer {
-            Ok(made) => (made, Vec::new()),
+            Ok(made) => (Some(made), Vec::new()),
             Err(found) => (None, found),
         };
         found.extend(written);
@@ -156,11 +157,18 @@ fn transform(
     }
 }
 
+/// The digest of the component of a plugin. A plugin of the compiler has none, and
+/// is the one of its version.
+pub(super) fn installed(component: Option<&Path>) -> io::Result<ArtifactHash> {
+    let bytes = component.map_or_else(|| Ok(toolchain::COMPILER.as_bytes().to_vec()), fs::read);
+    Ok(ArtifactHash::from_payload(&bytes?))
+}
+
 /// What the plugin makes of the program.
-fn ask(package: &str, component: Option<PathBuf>, given: &Given) -> Result<Made, Vec<Diagnostic>> {
+fn ask(package: &str, component: Option<&Path>, given: &Given) -> Result<Made, Vec<Diagnostic>> {
     let said = |code, severity, message: String| vec![Diagnostic::new(code, severity, message)];
     let error = |code, message| said(code, Severity::Error, message);
-    let plugin = plugins::plugin(package, component.as_deref()).map_err(|why| {
+    let plugin = plugins::plugin(package, component).map_err(|why| {
         let message = format!("the plugin of package `{package}` cannot be loaded: {why}");
         error(codes::P035, message)
     })?;
@@ -173,13 +181,10 @@ fn ask(package: &str, component: Option<PathBuf>, given: &Given) -> Result<Made,
             error(codes::P036, message)
         }
     })?;
-    // a plugin of the compiler is the one of its version
-    let component = component.map_or_else(|| Ok(toolchain::COMPILER.as_bytes().to_vec()), fs::read);
-    let component = component.map_err(|why| {
+    let component = installed(component).map_err(|why| {
         let message = format!("the plugin of package `{package}` cannot be read: {why}");
         error(codes::P035, message)
     })?;
-    let component = ArtifactHash::from_payload(&component);
     let Some(result) = Certified::read(&written) else {
         let program = read(&written, given).map_err(|why| {
             let message = format!("plugin `{package}` gave IR that does not hold together: {why}");
