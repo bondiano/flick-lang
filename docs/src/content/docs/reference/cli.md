@@ -584,12 +584,15 @@ project in the run, with three lists in the order of names:
   values `added`, `changed` and `removed`, and `types` when a type, a class or
   an instance changed.
 
-`counters` tells what the checks read from the store of the user cache and
-wrote to it: `store: objects read`, `store: bytes read`, `store: objects
-written`, `store: bytes written`. Bytes are those of the values, without the
-frame of a file. An object that is there already is not written again. The step
-cache of a toolchain and the remote store have counters and messages of their
-own.
+`counters` tells what the command read from the store of the user cache and
+gave it, in objects and in bytes: `store: objects read`, `store: objects
+written`, and `store: objects shared` for results the store had already.
+`store: records missing` counts inputs without a saved result, and `store:
+objects missing` and `store: objects damaged` results that a record names but the
+store no longer has whole. [The list of all
+counters](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/user-cache.md#counters)
+has their units. The steps of a toolchain and the remote store have counters and
+messages of their own too.
 
 `status` is `completed`, `failed` (the command found an error; the report has
 what it did until then) or `canceled` (a signal ended it). A zero was counted.

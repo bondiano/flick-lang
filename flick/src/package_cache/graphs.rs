@@ -33,6 +33,13 @@ const KEPT: usize = 64;
 /// are to leave no graph of a project out.
 const KEPT_PACKAGES: usize = 256;
 
+/// The other directories of single results, and how many each keeps.
+const RESULTS: [(&str, usize); 3] = [
+    ("plugins", 4096),
+    ("go-specialization-page-v1", 1024),
+    ("runtime-archives", 64),
+];
+
 /// The size of the objects the cache keeps.
 const OBJECTS: u64 = 2 << 30;
 
@@ -136,6 +143,9 @@ impl Graphs {
         }
         if saved::is_due(&self.root.join("cas").join("trimmed")) {
             saved::retire(&self.root);
+            for (dir, kept) in RESULTS {
+                saved::keep_newest(&self.root.join(dir), kept);
+            }
             #[cfg(feature = "wasm-backends")]
             step_cache::trim(&self.root);
             let Some(trimmed) = DirectoryHost::new(&self.root).trim(OBJECTS) else {
