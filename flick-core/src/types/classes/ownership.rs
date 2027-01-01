@@ -8,6 +8,7 @@
 
 mod cache;
 mod generalize;
+mod walk;
 
 use std::slice::from_ref;
 
@@ -30,6 +31,7 @@ use crate::types::type_let::waits;
 const MAX_DEPTH: usize = 512;
 
 pub(in crate::types) use generalize::apply_class_param_ownership;
+use walk::Walk;
 
 pub(in crate::types) fn normalize_param_ownership(items: Vec<Ownership>) -> Vec<Ownership> {
     if items.iter().all(Ownership::is_unrestricted) {
@@ -112,16 +114,7 @@ impl Checker<'_> {
         let [ty] = args else {
             return Outcome::Missing(c.clone(), None);
         };
-        let mut seen = Vec::new();
-        self.check_ownership(ty, givens, class, &mut seen, 0)
-    }
-
-    pub(super) fn solved_ownership(&self, ty: &Type, class: Lang) -> Outcome {
-        let constraint = Type::app(Type::lang(class), ty.clone());
-        Outcome::Solved(Dict::Primitive {
-            constraint: self.show_exact(&constraint),
-            labels: Vec::new(),
-        })
+        self.check_ownership_in(ty, givens, class, &mut Walk::with_evidence(), 0)
     }
 
     pub(super) fn resolve_no_alias(&self, ty: &Type, depth: usize) -> Type {
@@ -140,20 +133,30 @@ impl Checker<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    /// Whether `ty` has the permission `class`, without evidence of it.
     pub(in crate::types) fn check_ownership(
         &mut self,
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+    ) -> Outcome {
+        self.check_ownership_in(ty, givens, class, &mut Walk::answer(), 0)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn check_ownership_in(
+        &mut self,
+        ty: &Type,
+        givens: &Givens,
+        class: Lang,
+        walk: &mut Walk,
         depth: usize,
     ) -> Outcome {
         let resolved = self.resolve_no_alias(ty, 0);
-        let needed = Type::app(Type::lang(class), resolved.clone());
+        let needed = || Type::app(Type::lang(class), resolved.clone());
         if depth > MAX_DEPTH {
             return Outcome::Missing(
-                needed,
+                needed(),
                 Some("ownership check exceeded nesting depth".to_owned()),
             );
         }
@@ -161,7 +164,7 @@ impl Checker<'_> {
             return Outcome::Solved(Dict::Error);
         }
         if self.givens_imply_ownership(givens, class, &resolved) {
-            return self.solved_ownership(&resolved, class);
+            return self.solved_ownership(&resolved, class, walk);
         }
         if matches!(resolved, Type::Meta(_)) || waits(&resolved) {
             return Outcome::Stuck;
@@ -172,7 +175,7 @@ impl Checker<'_> {
             | Type::Symbol(_)
             | Type::Index(_)
             | Type::Union(..)
-            | Type::Without { .. } => self.solved_ownership(&resolved, class),
+            | Type::Without { .. } => self.solved_ownership(&resolved, class, walk),
             Type::Forall {
                 vars,
                 constraints,
@@ -190,25 +193,27 @@ impl Checker<'_> {
                         local_givens.push((c, Dict::Given(shown)));
                     }
                 }
-                match self.check_ownership(body, &local_givens, class, seen, depth + 1) {
-                    Outcome::Solved(_) => self.solved_ownership(&resolved, class),
-                    Outcome::Missing(_, note) => Outcome::Missing(needed, note),
+                match self.check_part_ownership(body, &local_givens, class, walk, depth + 1) {
+                    Outcome::Solved(_) => self.solved_ownership(&resolved, class, walk),
+                    Outcome::Missing(_, note) => Outcome::Missing(needed(), note),
                     other => other,
                 }
             }
             Type::Row(row) | Type::Record(row) => {
-                self.check_row_ownership(row, givens, class, seen, depth + 1, &resolved)
+                self.check_row_ownership(row, givens, class, walk, depth + 1, &resolved)
             }
             Type::Tuple(items) => {
-                self.check_ownership_all(items, givens, class, seen, depth + 1, &resolved)
+                self.check_ownership_all(items, givens, class, walk, depth + 1, &resolved)
             }
-            Type::Exists { body, .. } => self.check_ownership(body, givens, class, seen, depth + 1),
-            Type::Skolem(_) | Type::Var(_) => Outcome::Missing(needed, None),
+            Type::Exists { body, .. } => {
+                self.check_ownership_in(body, givens, class, walk, depth + 1)
+            }
+            Type::Skolem(_) | Type::Var(_) => Outcome::Missing(needed(), None),
             Type::Con { .. } | Type::App { .. } => {
-                self.check_nominal_ownership(&resolved, givens, class, seen, depth)
+                self.check_nominal_ownership(&resolved, givens, class, walk, depth)
             }
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
-                self.check_ownership(ty, givens, class, seen, depth + 1)
+                self.check_ownership_in(ty, givens, class, walk, depth + 1)
             }
             Type::Meta(_) | Type::Error => unreachable!(),
         }
@@ -225,7 +230,7 @@ impl Checker<'_> {
         row: &Row,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+        walk: &mut Walk,
         depth: usize,
         owner: &Type,
     ) -> Outcome {
@@ -235,14 +240,14 @@ impl Checker<'_> {
                 continue;
             }
             let (_, inner) = slot_parts(slot);
-            match self.check_ownership(inner, givens, class, seen, depth) {
+            match self.check_part_ownership(inner, givens, class, walk, depth) {
                 Outcome::Solved(_) => {}
                 Outcome::Stuck => stuck = true,
                 other => return other,
             }
         }
         if let Some(tail) = &row.tail {
-            match self.check_ownership(tail, givens, class, seen, depth) {
+            match self.check_part_ownership(tail, givens, class, walk, depth) {
                 Outcome::Solved(_) => {}
                 Outcome::Stuck => stuck = true,
                 other => return other,
@@ -251,7 +256,7 @@ impl Checker<'_> {
         if stuck {
             Outcome::Stuck
         } else {
-            self.solved_ownership(owner, class)
+            self.solved_ownership(owner, class, walk)
         }
     }
 
@@ -260,13 +265,13 @@ impl Checker<'_> {
         items: &[Type],
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+        walk: &mut Walk,
         depth: usize,
         owner: &Type,
     ) -> Outcome {
         let mut stuck = false;
         for item in items {
-            match self.check_ownership(item, givens, class, seen, depth) {
+            match self.check_part_ownership(item, givens, class, walk, depth) {
                 Outcome::Solved(_) => {}
                 Outcome::Stuck => stuck = true,
                 other => return other,
@@ -275,7 +280,7 @@ impl Checker<'_> {
         if stuck {
             Outcome::Stuck
         } else {
-            self.solved_ownership(owner, class)
+            self.solved_ownership(owner, class, walk)
         }
     }
 
@@ -285,10 +290,10 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+        walk: &mut Walk,
         depth: usize,
     ) -> Outcome {
-        let needed = Type::app(Type::lang(class), ty.clone());
+        let needed = || Type::app(Type::lang(class), ty.clone());
         let (head, args) = ty.spine();
         if matches!(head, Type::Error) {
             return Outcome::Solved(Dict::Error);
@@ -313,12 +318,12 @@ impl Checker<'_> {
                 } else {
                     args.iter().map(|a| (*a).clone()).collect()
                 };
-                return self.check_ownership_all(&check_args, givens, class, seen, depth + 1, ty);
+                return self.check_ownership_all(&check_args, givens, class, walk, depth + 1, ty);
             }
             return if has_metas(ty) {
                 Outcome::Stuck
             } else {
-                Outcome::Missing(needed, None)
+                Outcome::Missing(needed(), None)
             };
         };
         if module == "Prelude"
@@ -330,20 +335,20 @@ impl Checker<'_> {
                 },
             ] = args[..]
         {
-            return self.check_packed_module_ownership((cm, cn), ty, givens, class, seen, depth);
+            return self.check_packed_module_ownership((cm, cn), ty, givens, class, walk, depth);
         }
         if lang::is(Lang::Eff, module, name) || lang::is(Lang::Queue, module, name) {
-            return self.solved_ownership(ty, class);
+            return self.solved_ownership(ty, class, walk);
         }
         if args.is_empty() && self.has_cached_unconditional(class, module, name) {
-            return self.solved_ownership(ty, class);
+            return self.solved_ownership(ty, class, walk);
         }
         let Some(def) = self.env.type_def(module, name).cloned() else {
-            return self.solved_ownership(ty, class);
+            return self.solved_ownership(ty, class, walk);
         };
         if class == Lang::Dup && !def.ownership.allows_dup() {
             return Outcome::Missing(
-                needed,
+                needed(),
                 Some(format!(
                     "`{name}` is declared `{}` and cannot be duplicated",
                     ownership_label(def.ownership)
@@ -352,21 +357,20 @@ impl Checker<'_> {
         }
         if class == Lang::Discard && !def.ownership.allows_discard() {
             return Outcome::Missing(
-                needed,
+                needed(),
                 Some(format!(
                     "`{name}` is declared `linear` and cannot be implicitly discarded"
                 )),
             );
         }
         let head_key = (*module, *name);
-        if seen.contains(&head_key) {
+        if walk.leans_on(head_key) {
             let type_args = Self::ownership_kinded_args(&def.kind, &args);
-            return self.check_ownership_all(&type_args, givens, class, seen, depth + 1, ty);
+            return self.check_ownership_all(&type_args, givens, class, walk, depth + 1, ty);
         }
-        seen.push(head_key);
-        let outcome = match def.typing() {
+        let (outcome, always) = walk.inside(head_key, |walk| match def.typing() {
             Form::Adt { constructors, .. } => {
-                self.check_adt_ownership((module, constructors), ty, givens, class, seen, depth)
+                self.check_adt_ownership((module, constructors), ty, givens, class, walk, depth)
             }
             Form::Alias { params, body, .. } => {
                 let subst: Vec<(String, Type)> = params
@@ -392,30 +396,29 @@ impl Checker<'_> {
                             local_givens.push((c, Dict::Given(shown)));
                         }
                     }
-                    self.check_ownership(&expanded, &local_givens, class, seen, depth + 1)
+                    self.check_ownership_in(&expanded, &local_givens, class, walk, depth + 1)
                 } else {
-                    self.check_ownership(&expanded, givens, class, seen, depth + 1)
+                    self.check_ownership_in(&expanded, givens, class, walk, depth + 1)
                 }
             }
             Form::TypeLet { .. } => {
                 let reduced = self.whnf_captured(ty).0;
                 if reduced == *ty {
-                    self.solved_ownership(ty, class)
+                    self.solved_ownership(ty, class, walk)
                 } else {
-                    self.check_ownership(&reduced, givens, class, seen, depth + 1)
+                    self.check_ownership_in(&reduced, givens, class, walk, depth + 1)
                 }
             }
             Form::Nominal { .. } | Form::Error => {
                 let type_args = Self::ownership_kinded_args(&def.kind, &args);
-                self.check_ownership_all(&type_args, givens, class, seen, depth + 1, ty)
+                self.check_ownership_all(&type_args, givens, class, walk, depth + 1, ty)
             }
-            _ => self.solved_ownership(ty, class),
-        };
-        seen.pop();
+            _ => self.solved_ownership(ty, class, walk),
+        });
         if args.is_empty()
             && givens.is_empty()
             && matches!(outcome, Outcome::Solved(Dict::Primitive { .. }))
-            && (seen.is_empty() || matches!(def.typing(), Form::Nominal { .. }))
+            && (always || matches!(def.typing(), Form::Nominal { .. }))
         {
             self.insert_cached_unconditional(class, module, name);
         }
@@ -443,7 +446,7 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(ConName, ConName)>,
+        walk: &mut Walk,
         depth: usize,
     ) -> Outcome {
         let mut stuck = false;
@@ -491,7 +494,7 @@ impl Checker<'_> {
             }
             let fields = self.params_of(&body.substitute(&subst));
             for field in &fields {
-                match self.check_ownership(field, &local_givens, class, seen, depth + 1) {
+                match self.check_part_ownership(field, &local_givens, class, walk, depth + 1) {
                     Outcome::Solved(_) => {}
                     Outcome::Stuck => stuck = true,
                     other => return other,
@@ -501,7 +504,7 @@ impl Checker<'_> {
         if stuck {
             Outcome::Stuck
         } else {
-            self.solved_ownership(ty, class)
+            self.solved_ownership(ty, class, walk)
         }
     }
 }

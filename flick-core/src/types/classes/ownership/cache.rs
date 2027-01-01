@@ -73,7 +73,7 @@ impl Checker<'_> {
                     return true;
                 }
                 matches!(
-                    self.check_ownership(&resolved, &[], class, &mut Vec::new(), 0),
+                    self.check_ownership(&resolved, &[], class),
                     Outcome::Solved(Dict::Primitive { .. })
                 )
             }
