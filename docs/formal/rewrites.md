@@ -1,8 +1,9 @@
 # Rewrites: when one part of a program may stand for another
 
 Status: **contract** of the checker of optimizer rewrites. The admission of a
-region is implemented in `flick-core/src/logic/rewrite.rs`. Certificates and
-the rules that use them are not yet: [the catalog](rewrite-catalog.md) lists the
+region is implemented in `flick-core/src/logic/rewrite.rs`, and how it is read
+from a program in `flick-core/src/ir/region.rs`. Certificates and the rules that
+use them are not yet: [the catalog](rewrite-catalog.md) lists the
 rules and says when a proof may apply one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
 this checker.
@@ -47,7 +48,8 @@ nothing: `admit` finds out the rest.
 | The locals it reads | one is not bound there, or may hold a function |
 | The facts of the plan | the branches around the region do not give them |
 | The theorems of the plan | one speaks of fewer runs than the profile keeps |
-| The replacement | any of the above holds of it |
+| The types, and the cases of each `match` | a part has the wrong type, or a `match` leaves a value out |
+| The replacement | any of the above holds of it, or it is not of the type of the region |
 
 `foreign pure` is refused like any foreign code. The word says that the author
 promises no effect. It does not say that the code ends, that it has no defect or
@@ -61,6 +63,15 @@ the passes of the reference optimizer, which this page does not describe.
 **Totality** is found, and never given. The terms of the domain have no
 recursion and no foreign code, so each ends with a value. Lean proves it of the
 calculus: `terminates` in `formal/Formal/Proofs/Fundamental.lean`.
+
+The theorem is about terms with a type, whose matches cover every value. The
+type checker has seen the program, and it has not seen a replacement. The kernel
+does not notice: it compares values, so `let x = match false with | true -> 1`
+before `y` equals `y` for it, and fails when it runs. So admission finds the type
+of each term and the cases of each `match` itself
+(`flick-core/src/logic/rewrite/typed.rs`). It reads the bodies of the
+definitions, and no type that the IR says. A `let` has one type there: a term
+that uses one local at two types is refused.
 
 The same theorem needs every function parameter of a statement to be total. In
 a proof that is part of the statement. In a program a parameter `f : a -> b` can
@@ -106,12 +117,46 @@ body. The same holds for two instances of a class with the same type.
 A certificate can also unfold definitions itself, without a theorem. Then the
 two bodies are compared, and the names do not matter.
 
-## 6. What is trusted
+## 6. Taking a region and putting one back
+
+`Source::take` goes from the body of a function to the region, one step into a
+part at a time. On the way it collects what the next part may use:
+
+| The way goes | Bound | Known after |
+| - | - | - |
+| into a function | its parameters | |
+| past `let x = e` in a block | `x` | `e` is `x` |
+| into a branch of `if c` | | `c` is `true`, or `false` |
+| into an arm of `match e` | the names of the pattern | `e` is the value of the pattern, if the pattern says all of it |
+| past a guard `if c` | | `c` is `true` |
+| into an argument, a tuple, a list, a field, an operand or a task | | |
+
+- A name that is bound anew hides the old local and ends every fact about it.
+  `let x = not x` gives no fact: its two `x` are not the same.
+- A fact whose expression is outside the domain is not written down.
+- The way ends at any other form: a loop, a handler, a local function, an update
+  of a record. They bind names or run their parts in ways that are not read yet.
+- The type of the region is the one in the IR. Without one, there is no region.
+
+What is taken is bound to its source by three digests: the place (the code of the
+function and the path), the region with its locals and the code it reaches, and
+the declarations of the program. The last one is there because a proof by cases
+names the constructors of a type, and the code may not: with one more colour, two
+functions with a wildcard arm can differ where they did not before.
+
+`Source::put` takes the region again from the program it is given. When one of the
+three has changed, or when the replacement is not the expression that was
+checked, it changes nothing. So a checked replacement outlives an edit elsewhere
+in the program, and no edit of what it speaks about. The new body has to pass the
+validation of the IR, as the result of every pass.
+
+## 7. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).
 - That the locals, their types and the facts of a region are those of its place.
-  `Region` holds what the reader of the IR found, and a plan cannot write to it.
+  Only `Source::take` makes one from a program, and a plan cannot write to it.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
 
-Checked by: `flick-core/src/logic/rewrite/tests.rs`.
+Checked by: `flick-core/src/logic/rewrite/tests.rs` and
+`flick-core/src/ir/region_tests.rs`.
