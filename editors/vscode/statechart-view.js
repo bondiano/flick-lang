@@ -10,6 +10,31 @@ function flickFile(document) {
 
 const place = ({ line, character }) => ({ line, character });
 
+const AGAINST = ["counterexample", "lasso", "unsettled", "divergence"];
+
+/** The module of the machine that a file of `flick spec` is about: with the first broken condition, when it has one. */
+function machineOf(text) {
+  const read = (json) => {
+    try {
+      return JSON.parse(json);
+    } catch {
+      return undefined;
+    }
+  };
+  const records = read(text)?.records;
+  // a recorded run has a line for each turn, and the first one names the machine
+  if (!Array.isArray(records)) return read(text.split("\n", 1)[0])?.machine?.name;
+  const one = records.find((record) => AGAINST.includes(record?.evidence?.kind)) ?? records[0];
+  return one?.claim?.machine?.module;
+}
+
+/** How many directories two paths begin with alike. */
+function shared(one, other) {
+  const names = other.split("/");
+  const apart = one.split("/").findIndex((name, at) => name !== names[at]);
+  return apart < 0 ? names.length : apart;
+}
+
 /** The text of an answer, as far as a view takes it. */
 async function textOf(answer) {
   let text = "";
@@ -41,6 +66,8 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
   let panel;
   let document;
   let ready = false;
+  /** The file to go through once the page is there. */
+  let opening;
   let timer;
   let pending;
   let running;
@@ -219,6 +246,8 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
       refresh();
       problems();
       cursor();
+      if (opening !== undefined) post({ about: "opened", text: opening });
+      opening = undefined;
     } else if (message?.about === "reveal") {
       reveal(message).catch((error) => logError(`Failed to show the source: ${String(error)}`));
     } else if (message?.about === "simulate") {
@@ -238,6 +267,36 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
     panel = undefined;
     document = undefined;
     ready = false;
+    opening = undefined;
+  }
+
+  /** Goes through what `flick spec` found, beside the source that it is about. */
+  async function open(chosen) {
+    const told = (why) => void vscode.window.showErrorMessage(why);
+    try {
+      const active = vscode.window.activeTextEditor?.document;
+      const uri = chosen ?? (active?.languageId === "json" ? active.uri : (await vscode.window.showOpenDialog({ title: "A result of flick spec" }))?.[0]);
+      if (!uri) return;
+      const name = uri.path.split("/").at(-1);
+      const { size } = await vscode.workspace.fs.stat(uri);
+      if (size > ANSWER_LIMIT) return told(`${name} is larger than 20 MB.`);
+      const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+      const module = machineOf(text);
+      if (typeof module !== "string") return told(`${name} is no result of flick spec.`);
+      // another project may have a module of this name: the one around the file is meant
+      const found = await vscode.workspace.findFiles(`**/${module.replaceAll(".", "/")}.fl`, "**/node_modules/**");
+      const near = (one) => shared(one.path, uri.path);
+      const source = found.sort((one, other) => near(other) - near(one))[0];
+      if (!source) return told(`${name} is about a machine of ${module}, which is not in this workspace.`);
+      const shown = await vscode.workspace.openTextDocument(source);
+      const beside = vscode.window.visibleTextEditors.find((one) => one.document === shown);
+      await vscode.window.showTextDocument(shown, { viewColumn: beside?.viewColumn ?? vscode.ViewColumn.One });
+      show();
+      if (ready) post({ about: "opened", text });
+      else opening = text;
+    } catch (error) {
+      told(`The result cannot be opened: ${reason(error)}`);
+    }
   }
 
   function show() {
@@ -284,6 +343,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
 
   return {
     show,
+    open,
     connectionChanged: refresh,
     dispose() {
       panel?.dispose();

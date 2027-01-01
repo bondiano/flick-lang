@@ -312,6 +312,18 @@ impl Evidence {
         taken >= HELD
     }
 
+    /// Whether it shows that something does not hold.
+    #[must_use]
+    pub const fn is_against(&self) -> bool {
+        matches!(
+            self,
+            Evidence::Counterexample { .. }
+                | Evidence::Lasso { .. }
+                | Evidence::Unsettled { .. }
+                | Evidence::Divergence { .. }
+        )
+    }
+
     /// Whether a counterexample still leads to where `property` does not
     /// hold, by the same decisions. None for evidence that only another search
     /// can repeat: of another kind, or that nothing leads on from a state.

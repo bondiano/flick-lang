@@ -1,14 +1,16 @@
 //! What `flick spec verify` found, as a file, and whether it is still so.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use flick_core::project::{Again, FoundSpec, KnownSpec};
 use flick_explore::{
-    At, Checker, Evidence, Explored, Form, Record, Report as File, Search, Tool, Unread, search,
+    At, Checker, Evidence, Explored, Form, Property, Record, Report as File, Search, Tool, Unread,
+    search,
 };
 use flick_spec::{Place, Reader};
 
+use super::export::failed;
 use super::policy::Policy;
 use super::tlc::Tlc;
 use super::{Report, whole};
@@ -20,8 +22,8 @@ pub fn read(file: &Path) -> Result<File, String> {
     File::read(&text).map_err(|why| format!("cannot replay `{shown}`: {why}"))
 }
 
-/// Prints a file of these records.
-pub fn print(records: Vec<Record>, unread: Vec<Unread>, checker: Option<Checker>) {
+/// The text of a file of these records.
+pub fn text(records: Vec<Record>, unread: Vec<Unread>, checker: Option<Checker>) -> String {
     let tool = Tool {
         name: "flick".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -31,7 +33,34 @@ pub fn print(records: Vec<Record>, unread: Vec<Unread>, checker: Option<Checker>
         checker,
         ..File::new(tool, records)
     };
-    println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
+    serde_json::to_string_pretty(&file).expect("JSON")
+}
+
+/// Prints a file of these records.
+pub fn print(records: Vec<Record>, unread: Vec<Unread>, checker: Option<Checker>) {
+    println!("{}", text(records, unread, checker));
+}
+
+/// Writes the text of the records to where the user keeps the files of TLC.
+pub fn keep(tlc: Option<&Tlc>, text: &str) -> Result<Option<PathBuf>, String> {
+    let Some(out) = tlc.and_then(|tlc| tlc.out.as_deref()) else {
+        return Ok(None);
+    };
+    let path = place(out)?;
+    fs::write(&path, format!("{text}\n")).map_err(|why| failed(&path, &why))?;
+    Ok(Some(path))
+}
+
+/// The file for the records. An error is that somebody else has one there.
+pub fn place(out: &Path) -> Result<PathBuf, String> {
+    let path = out.join("evidence.json");
+    if path.exists() && read(&path).is_err() {
+        return Err(format!(
+            "{} is not of `flick spec`, and this would write over it",
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 /// A spec as the project has it now, with what a search finds.
@@ -84,19 +113,34 @@ impl Report<'_> {
                     eprintln!("{}: {}: {why}", spec.value.named(), property.name);
                     good = false;
                 }
-                records.push(Record {
-                    claim: known.claim(property, &mut reader),
-                    evidence,
-                    at: self.at(&property.at),
-                });
+                records.push(self.recorded(&known, property, evidence, &mut reader));
             }
         }
-        print(records, unread, tlc.map(Tlc::checker));
+        let text = text(records, unread, tlc.map(Tlc::checker));
+        println!("{text}");
+        if let Err(why) = keep(tlc, &text) {
+            eprintln!("{why}");
+            good = false;
+        }
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             eprintln!("{name}: not checked");
         }
         good && unchecked.is_empty()
+    }
+
+    pub fn recorded(
+        &self,
+        known: &KnownSpec<'_>,
+        property: &Property,
+        evidence: Evidence,
+        reader: &mut Reader<'_>,
+    ) -> Record {
+        Record {
+            claim: known.claim(property, reader),
+            evidence,
+            at: self.at(&property.at),
+        }
     }
 
     fn at(&self, place: &Place) -> Option<At> {

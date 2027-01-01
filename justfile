@@ -385,7 +385,7 @@ e2e-docs-site: e2e-js-prepare
     FLICK_BIN={{flick}} pnpm -r lint
     FLICK_BIN={{flick}} pnpm -r --filter ./docs --workspace-concurrency=1 test
     FLICK_BIN={{flick}} pnpm -C docs build
-    node --test editors/vscode/scripts/statechart.test.mjs
+    node --test editors/vscode/scripts/statechart.test.mjs editors/vscode/scripts/open-result.test.mjs
     FLICK_BIN={{flick}} node editors/vscode/scripts/bundle.mjs --page
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs

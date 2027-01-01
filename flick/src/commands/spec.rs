@@ -16,7 +16,7 @@ use flick_core::project::{
 use flick_core::source::SourceMap;
 use flick_explore::{
     Evidence, Explored, Fair, Fault, Finding, How, Inner, Occurrence, Property, Rule, Run, Search,
-    Shown, Spec, Stop, Verdict, Wait, run, search,
+    Shown, Spec, Stop, Unread, Verdict, Wait, run, search,
 };
 use flick_spec::{Channel, Machine, Place, Reader, Unsupported};
 
@@ -66,6 +66,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         SpecCommand::Verify(options) => Policy::read(&options.needs).and_then(|policy| {
             let tlc = Tlc::new(&options.checker)?;
             if let Some(out) = tlc.as_ref().and_then(|tlc| tlc.out.as_deref()) {
+                evidence::place(out)?;
                 report.ready(out)?;
             }
             Ok(if options.json {
@@ -247,13 +248,21 @@ impl<'a> Report<'a> {
         }
         let mut reader = self.code.reader();
         let [mut passed, mut failed] = [0, 0];
+        let (mut records, mut unread) = (Vec::new(), Vec::new());
+        let without = |of: &FoundSpec, why: String| {
+            println!("  {why}");
+            Unread {
+                module: of.value.module.clone(),
+                spec: of.value.named().to_owned(),
+                why,
+            }
+        };
         for of in &self.specs {
             println!("{}", title(of));
             let known = match self.read(&mut reader, of) {
                 Ok(read) => read,
                 Err(why) => {
-                    println!("  {}", self.say(&why, &Place::default()));
-                    failed += 1;
+                    unread.push(without(of, self.say(&why, &Place::default())));
                     continue;
                 }
             };
@@ -266,8 +275,7 @@ impl<'a> Report<'a> {
             let found = match self.found(tlc, &known, &mut reader) {
                 Ok(found) => found,
                 Err(why) => {
-                    println!("  {why}");
-                    failed += 1;
+                    unread.push(without(of, why));
                     continue;
                 }
             };
@@ -283,9 +291,11 @@ impl<'a> Report<'a> {
                 if let Some(why) = lacks.filter(|_| finding.is_good()) {
                     println!("        {why}");
                 }
+                records.push(self.recorded(&known, property, evidence, &mut reader));
             }
             extent(&found, spec);
         }
+        failed += unread.len();
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             println!("missing   {name}");
@@ -293,6 +303,18 @@ impl<'a> Report<'a> {
         failed += unchecked.len();
         if !self.specs.is_empty() || failed > 0 {
             println!("\n{passed} passed, {failed} failed");
+        }
+        let text = evidence::text(records, unread, tlc.map(Tlc::checker));
+        match evidence::keep(tlc, &text) {
+            Ok(Some(path)) if failed > 0 => println!(
+                "{}: `Flick: Open Result in Statechart` in VS Code leads through it",
+                path.display()
+            ),
+            Ok(_) => {}
+            Err(why) => {
+                println!("{why}");
+                return false;
+            }
         }
         failed == 0
     }
