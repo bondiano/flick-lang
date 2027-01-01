@@ -12,7 +12,10 @@ const RECORDS: u64 = 2 * 16;
 pub fn declared(
     modules: &[Compiled],
 ) -> impl Iterator<Item = ((String, String), Option<u64>)> + '_ {
-    modules.iter().flat_map(|module| {
+    let naming = |module: &&Compiled| {
+        (module.declarations.text()).is_none_or(|text| text.contains("\"Area\""))
+    };
+    modules.iter().filter(naming).flat_map(|module| {
         (module.declarations.exports.iter()).filter_map(|export| {
             let bytes = area(export.scheme.as_ref()?)?;
             Some(((module.name.clone(), export.entity.name.clone()), bytes))

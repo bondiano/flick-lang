@@ -2,15 +2,19 @@
 //! source and test roots, the module ↔ path mapping and installed packages.
 //! File access goes through [`Host`], so the core stays free of I/O.
 
+pub(crate) mod abi;
 pub(crate) mod builtins;
 #[cfg(feature = "native-project")]
 pub mod cache;
 #[cfg(all(feature = "contracts", feature = "native-project"))]
 pub mod comparison;
 pub mod config;
+#[cfg(feature = "native-project")]
+mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
+mod kept_interface;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
@@ -36,6 +40,7 @@ mod machine_system;
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
+mod module_ir;
 #[cfg(feature = "native-project")]
 mod package_manifests;
 #[cfg(feature = "native-project")]
@@ -71,6 +76,7 @@ pub use config::Config;
 #[cfg(not(slim))]
 pub use environment::official_backends;
 pub use environment::{BackendAxis, BackendTags, ResolvedEnvironment, TargetOverride};
+pub use kept_interface::KeptInterface;
 pub(crate) use load::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use load::prove_file;
@@ -108,6 +114,7 @@ pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,
     published as published_machine,
 };
+pub use module_ir::ModuleIr;
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

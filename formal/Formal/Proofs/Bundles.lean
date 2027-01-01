@@ -99,7 +99,7 @@ theorem head_steps {G : List Tm} : ∀ (k : Nat) (e v : Tm), head G k e = some v
       · simp at h
     | pair x y => simp only [head, Option.some.injEq] at h; subst h; exact .refl
     | lam a b => simp only [head, Option.some.injEq] at h; subst h; exact .refl
-    | var | unit | inl | inr | case => simp [head] at h
+    | var | unit | inl | inr | case | nil | cons | rec_ => simp [head] at h
 
 /-- Field `j` of the record `e` builds, read at its literal. -/
 def readField (G : List Tm) (k : Nat) : Nat → Tm → Option Tm

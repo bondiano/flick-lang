@@ -6,8 +6,8 @@ use super::{
 };
 use crate::codegen::{self, Known, Options, ReachedBuiltins, RuntimeLayout};
 use flick_backend::{
-    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, ModuleRole, Profile,
-    StepOutput, ToolchainStep,
+    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, JavascriptSource,
+    ModuleRole, Profile, StepOutput, ToolchainStep,
 };
 use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
 use flick_ir::Module;
@@ -441,6 +441,20 @@ pub(super) fn mapped(
     mapped_with_path(request, data, facts, &facts.output, output, artifacts);
 }
 
+/// How the source map of the file at `output` names `source`.
+fn source_from(output: &str, source: &JavascriptSource) -> String {
+    match source {
+        JavascriptSource::Named(name) => name.clone(),
+        JavascriptSource::FromOutput(path) => {
+            let path = codegen::relative(output, path);
+            match path.strip_prefix("./") {
+                Some(up) if up.starts_with("../") => up.to_owned(),
+                _ => path,
+            }
+        }
+    }
+}
+
 pub(super) fn mapped_with_path(
     request: &BuildRequest,
     data: &Data,
@@ -450,8 +464,8 @@ pub(super) fn mapped_with_path(
     artifacts: &mut Vec<Artifact>,
 ) {
     let base = file.rsplit('/').next().unwrap_or(file);
-    let paths = &data.source_paths[facts.source_paths as usize];
-    let source_path = |id: flick_ir::FileId| paths[id.index() as usize].clone();
+    let source_path =
+        |id: flick_ir::FileId| source_from(&facts.output, &data.source_paths[id.index() as usize]);
     let position = |span: flick_ir::Span| {
         let source = &request.sources[span.file.index() as usize];
         let text = &data.sources[span.file.index() as usize];
@@ -495,4 +509,24 @@ pub(super) fn package_json(request: &BuildRequest, typescript: bool) -> Artifact
         ArtifactKind::Metadata,
         format!("{{ \"type\": \"module\", \"sideEffects\": {side_effects} }}\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JavascriptSource, source_from};
+
+    #[test]
+    fn a_source_map_names_a_source_from_its_own_directory() {
+        for (output, path, expected) in [
+            ("Main.js", "../src/Main.fl", "../src/Main.fl"),
+            ("App/A/Main.js", "../src/Main.fl", "../../../src/Main.fl"),
+            ("App/Main.js", "App/Main.fl", "./Main.fl"),
+            ("App/Main.js", "Lib/Main.fl", "../Lib/Main.fl"),
+        ] {
+            let source = JavascriptSource::FromOutput(path.into());
+            assert_eq!(source_from(output, &source), expected, "{output}: {path}");
+        }
+        let named = JavascriptSource::Named("file:///Main.fl".into());
+        assert_eq!(source_from("App/Main.js", &named), "file:///Main.fl");
+    }
 }

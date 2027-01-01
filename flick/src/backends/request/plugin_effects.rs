@@ -7,7 +7,6 @@ use flick_core::{
     project::{Compilation, Project},
     types::Type,
 };
-use flick_ir::ItemKind;
 
 const COMPILER: &str = "wit:flick:plugin/compiler@0.7.0";
 const SERVICES: [(&str, &str, &str); 3] = [
@@ -40,10 +39,7 @@ pub(in crate::backends) fn plugin_effects(
     }
     let mut declared = BTreeMap::new();
     for module in &compilation.modules {
-        for item in &module.ir.items {
-            let ItemKind::Foreign(foreign) = &item.kind else {
-                continue;
-            };
+        for (_, foreign) in module.ir.foreign_items() {
             let Some((COMPILER, name)) = foreign.binding.module_export() else {
                 continue;
             };
@@ -54,7 +50,7 @@ pub(in crate::backends) fn plugin_effects(
         }
     }
     for module in compilation.modules.iter().filter(|m| m.package.is_none()) {
-        for export in &module.ir.exports.host {
+        for export in &module.ir.exports().host {
             let Some(ty) = module
                 .declarations
                 .exports

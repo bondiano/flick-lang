@@ -14,6 +14,8 @@ use crate::{
 use ciborium::ser::Error as SerializeError;
 use serde::Serialize;
 
+use path::Paths;
+
 /// Host limits, independent of a backend's claims about its capabilities.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -81,12 +83,12 @@ pub fn validate_output_paths<'a>(
     paths: impl IntoIterator<Item = &'a str>,
     limits: Limits,
 ) -> Result<(), String> {
-    let mut seen = BTreeSet::new();
+    let mut seen = Paths::default();
     for (n, name) in paths.into_iter().enumerate() {
         if n >= limits.files {
             return Err("backend output file count exceeds its limit".into());
         }
-        path::insert(name, &mut seen, limits)?;
+        seen.insert(name, limits)?;
     }
     Ok(())
 }

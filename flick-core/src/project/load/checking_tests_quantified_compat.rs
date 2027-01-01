@@ -353,7 +353,7 @@ let ext_run x = parent_run x
         .iter()
         .find(|m| m.name == "App.Parent")
         .expect("compiled App.Parent");
-    let parent_json = serde_json::to_string(&parent_compiled.ir).expect("parent IR json");
+    let parent_json = serde_json::to_string(&*parent_compiled.ir).expect("parent IR json");
     assert!(
         parent_json.contains("\"Lambda\""),
         "relocated inline module must keep Dict::Lambda: {parent_json}"

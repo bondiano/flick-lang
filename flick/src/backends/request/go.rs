@@ -14,7 +14,7 @@ use flick_core::codegen::{EffectBridge, go::is_relative};
 use flick_core::iface::{Interface, Namespace};
 use flick_core::project::{Compilation, Project};
 use flick_core::types;
-use flick_ir::{Binding as IrBinding, ItemKind};
+use flick_ir::Binding as IrBinding;
 
 use super::Prepared;
 use crate::builtins;
@@ -134,9 +134,8 @@ impl Prepared {
         // Go value-ABI identifier for `FLICK-F014` verification without sibling files.
         let mut seen_pkg_bindings = BTreeSet::new();
         for module in &compilation.modules {
-            for item in &module.ir.items {
-                if let ItemKind::Foreign(foreign) = &item.kind
-                    && let IrBinding::Module { from, .. } = &foreign.binding
+            for (_, foreign) in module.ir.foreign_items() {
+                if let IrBinding::Module { from, .. } = &foreign.binding
                     && !is_relative(from)
                     && !from.starts_with("flick:")
                     && seen_pkg_bindings.insert((module.name.as_str(), from.as_str()))

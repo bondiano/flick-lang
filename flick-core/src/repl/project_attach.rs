@@ -72,7 +72,7 @@ impl Session {
             let file = self.sources.add(virtual_path.display().to_string(), "");
             let mut private_view = build_private_view(&spec.interface, &spec.declarations);
             private_view.private = false;
-            let empty_ir = Arc::new(ir::Module {
+            let empty_ir = ir::Module {
                 builtin: false,
                 name: spec.name.clone(),
                 items: Vec::new(),
@@ -83,7 +83,7 @@ impl Session {
                 records: BTreeMap::new(),
                 package: spec.package.clone(),
                 exports: Exports::default(),
-            });
+            };
             self.loaded_modules.insert(
                 spec.name.clone(),
                 LoadedModuleState {
@@ -95,7 +95,7 @@ impl Session {
                     interface: spec.interface.clone(),
                     declarations: Arc::new(spec.declarations.clone()),
                     private_view,
-                    ir: empty_ir,
+                    ir: empty_ir.into(),
                 },
             );
         }
