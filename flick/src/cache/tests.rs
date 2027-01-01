@@ -305,3 +305,33 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     assert_eq!(load(&root, &first).expect("repaired build").0, files);
     fs::remove_dir_all(root).expect("cleanup");
 }
+
+#[test]
+fn a_trivia_invariant_key_names_the_exact_build_and_holds_no_copy() {
+    use super::{Said, Signed, entry_path, load_trivia, store, store_trivia, trivia_entry_path};
+    use crate::artifact::Artifact;
+    use flick_core::project::cache::Key;
+
+    let root = env::temp_dir().join(format!("flick-cache-trivia-{}", process::id()));
+    let signed = |source: &str| {
+        let mut key = Key::default();
+        key.add("source", source);
+        Signed::from(key)
+    };
+    let (exact, trivia, other) = (signed("exact"), signed("trivia"), signed("other"));
+    let files = [Artifact::source("out.js".into(), "x".repeat(10_000))];
+    let said = Said::default();
+    store(&root, &exact, (&files, &said));
+    store_trivia(&root, &trivia, &exact, &said);
+    assert_eq!(load_trivia(&root, &trivia).expect("the build").0, files);
+    let entry = trivia_entry_path(&root, &trivia);
+    let named = fs::read(&entry).expect("an entry");
+    assert!(named.len() < 1000, "{} bytes", named.len());
+    // an entry is of its own key only
+    fs::write(trivia_entry_path(&root, &other), &named).expect("misfiled entry");
+    assert!(load_trivia(&root, &other).is_none());
+    // and nothing without the build it names
+    fs::remove_file(entry_path(&root, &exact)).expect("the build is gone");
+    assert!(load_trivia(&root, &trivia).is_none());
+    fs::remove_dir_all(root).expect("cleanup");
+}

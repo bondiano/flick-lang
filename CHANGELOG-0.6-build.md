@@ -36,6 +36,9 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is
   already large.
+- A build writes its result into `.flick` once. Before, it wrote a second whole
+  copy, for a later build that differs only in comments; that entry now names
+  the first.
 - `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
   while the tests, their options and what they read stay the same: it shows
   what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the

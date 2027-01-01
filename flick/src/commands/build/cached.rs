@@ -204,7 +204,7 @@ impl BuildCommand {
         let root = state_root(project);
         cache::store(&root, key, built);
         if let Some(tk) = self.trivia_key(host, project, roots, output) {
-            cache::store_trivia(&root, &tk, built);
+            cache::store_trivia(&root, &tk, key, built.1);
         }
     }
 

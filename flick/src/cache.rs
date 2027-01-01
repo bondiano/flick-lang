@@ -348,19 +348,25 @@ fn trivia_entry_path(root: &Path, key: &str) -> PathBuf {
 
 const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
 
+/// The record of a trivia-invariant key: the exact key of its build.
+const TRIVIA_BUILD: &str = "trivia-build-v1";
+const TRIVIA_BYTES: usize = 1024;
+
 /// What a build wrote and the warnings it gave.
 pub type Built = (Vec<Artifact>, Said);
 
-fn load_from(path: &Path, key: &str) -> Option<Built> {
-    let bytes = verified::read(path, BUILD_ARTIFACTS, key, artifact::EXECUTABLE_CACHE_BYTES)?;
+/// The build cached under `key`.
+pub fn load(root: &Path, key: &str) -> Option<Built> {
+    let path = entry_path(root, key);
+    let bytes = verified::read(
+        &path,
+        BUILD_ARTIFACTS,
+        key,
+        artifact::EXECUTABLE_CACHE_BYTES,
+    )?;
     let built: Built = ciborium::from_reader(bytes.as_slice()).ok()?;
     artifact::validate(&built.0).ok()?;
     Some(built)
-}
-
-/// The build cached under `key`.
-pub fn load(root: &Path, key: &str) -> Option<Built> {
-    load_from(&entry_path(root, key), key)
 }
 
 /// Whether an exact cache file exists for `key` (even if damaged), so callers
@@ -369,9 +375,11 @@ pub(crate) fn entry_exists(root: &Path, key: &str) -> bool {
     entry_path(root, key).exists()
 }
 
-/// The build cached under a trivia-invariant fallback key (`#2550`).
+/// The build a trivia-invariant fallback key names.
 pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Built> {
-    load_from(&trivia_entry_path(root, key), key)
+    let path = trivia_entry_path(root, key);
+    let exact = verified::read(&path, TRIVIA_BUILD, key, TRIVIA_BYTES)?;
+    load(root, str::from_utf8(&exact).ok()?)
 }
 
 /// How many files of builds a project keeps: each state of its inputs
@@ -396,45 +404,38 @@ pub fn store_built(
     current
 }
 
-fn store_at(
-    root: &Path,
-    path: &Path,
-    key: &Signed,
-    built: (&[Artifact], &Said),
-    record_signed: bool,
-) {
+/// Caches `built` under `key`; a cache that cannot be written is only
+/// slower.
+pub fn store(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
     if artifact::validate(built.0).is_err() {
         return;
     }
     let mut bytes = Vec::new();
     if ciborium::into_writer(&built, &mut bytes).is_ok()
         && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
-        && verified::write(path, BUILD_ARTIFACTS, key, bytes).is_ok()
+        && write_entry(&entry_path(root, key), BUILD_ARTIFACTS, key, bytes)
     {
-        if record_signed {
-            signed::save(root, key);
-        }
-        if let Some(dir) = path.parent() {
-            saved::keep_newest(dir, KEPT);
-        }
+        signed::save(root, key);
     }
 }
 
-/// Caches `built` under `key`; a cache that cannot be written is only
-/// slower.
-pub fn store(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
-    let path = entry_path(root, key);
-    store_at(root, &path, key, built, true);
+/// Notes in `.flick/trivia-cache/` that the trivia-invariant fallback key
+/// `trivia` names the build cached under `key`. A comment moves the
+/// places of warnings, so a build that gave any has none.
+pub(crate) fn store_trivia(root: &Path, trivia: &Signed, key: &Signed, said: &Said) {
+    if said.is_empty() {
+        let path = trivia_entry_path(root, trivia);
+        write_entry(&path, TRIVIA_BUILD, trivia, key.as_bytes().to_vec());
+    }
 }
 
-/// Caches `built` under a trivia-invariant fallback key in `.flick/trivia-cache/`
-/// so `.flick/cache/` keeps exact 1:1 entries per exact build key (`#2550`).
-/// A comment moves the places of warnings, so a build that gave any has none.
-pub(crate) fn store_trivia(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
-    if built.1.is_empty() {
-        let path = trivia_entry_path(root, key);
-        store_at(root, &path, key, built, false);
+/// Writes an entry and removes the oldest of its directory. Says whether it did.
+fn write_entry(path: &Path, kind: &str, key: &str, bytes: Vec<u8>) -> bool {
+    let written = verified::write(path, kind, key, bytes).is_ok();
+    if written && let Some(dir) = path.parent() {
+        saved::keep_newest(dir, KEPT);
     }
+    written
 }
 
 /// Whether all cached files still have the bytes we published.
