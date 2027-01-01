@@ -382,7 +382,7 @@ let main () =
             "main" | "make_shape" | "area" | "make_res" | "read_res"
         )
     };
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let rel_out = go(&Input {
         own: &[&ir],

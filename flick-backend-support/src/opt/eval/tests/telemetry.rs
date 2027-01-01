@@ -24,8 +24,8 @@ fn run_telemetry(
     let known = Known::of(&[]);
     let ctx = OptimizeContext {
         exported: &|name| exported.contains(&name),
-        generics: &|_, _| None,
-        definitions: &|_, _| None,
+        generics: &|_: &str, _: &str| None,
+        definitions: &|_: &str, _: &str| None,
         arity: &|_, _| None,
         lang: &known,
         builtin: &|_| false,

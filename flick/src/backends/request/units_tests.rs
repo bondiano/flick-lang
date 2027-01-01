@@ -75,33 +75,36 @@ fn same(units: &BuildResult, whole: &BuildResult) {
 
 #[test]
 fn units_give_the_files_of_the_whole_program() {
-    for path in [
-        "tests/run/bootstrap/inline_nested.fl",
-        "tests/rt/owner_foreign_policy.fl",
+    for (path, release) in [
+        ("tests/run/bootstrap/inline_nested.fl", false),
+        ("tests/rt/owner_foreign_policy.fl", false),
+        ("tests/run/bootstrap/inline_nested.fl", true),
+        ("tests/rt/owner_foreign_policy.fl", true),
     ] {
         let (host, mut sources, compilation) = compile_fixture(path, true);
-        let (prepared, _) = prepare_fixture(&host, &mut sources, &compilation, false, false, true);
+        let (prepared, _) =
+            prepare_fixture(&host, &mut sources, &compilation, false, release, true);
         let kept = Kept::default();
         let expected = whole(&prepared);
-        let (cold, counts) = in_units(&prepared, &kept).expect("debug builds have units");
+        let (cold, counts) = in_units(&prepared, &kept).expect("the build has units");
         same(&cold, &expected);
         assert_eq!(counts.summarized, counts.modules);
         assert_eq!(counts.emitted, counts.units);
         assert!(counts.planned);
-        let (warm, counts) = in_units(&prepared, &kept).expect("debug builds have units");
+        assert_eq!(counts.concluded, release);
+        let (warm, counts) = in_units(&prepared, &kept).expect("the build has units");
         assert_eq!(warm, cold);
         let ran = (counts.summarized, counts.planned, counts.emitted);
-        assert_eq!(ran, (0, false, 0));
+        assert_eq!((ran, counts.concluded), ((0, false, 0), false));
     }
 }
 
 #[test]
 fn a_build_that_needs_the_whole_program_is_refused() {
     let path = "tests/run/bootstrap/inline_nested.fl";
-    for (typescript, release) in [(true, false), (false, true)] {
+    for release in [false, true] {
         let (host, mut sources, compilation) = compile_fixture(path, true);
-        let (prepared, _) =
-            prepare_fixture(&host, &mut sources, &compilation, typescript, release, true);
+        let (prepared, _) = prepare_fixture(&host, &mut sources, &compilation, true, release, true);
         assert!(in_units(&prepared, &Kept::default()).is_none());
     }
 }

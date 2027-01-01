@@ -1,0 +1,152 @@
+diff --git a/cubical/src/Flick/Protocol.agda b/cubical/src/Flick/Protocol.agda
+index 82eb318..31ae7a7 100644
+--- a/cubical/src/Flick/Protocol.agda
++++ b/cubical/src/Flick/Protocol.agda
+@@ -39,4 +39,5 @@ module Over (Input Command Reason View : Type) where
+       observe : S → View
+       terminal : S → Bool
++      waiting : S → Bool
+ 
+   open Protocol public
+@@ -50,4 +51,5 @@ module Over (Input Command Reason View : Type) where
+       on-observe : (s : S) → observe A s ≡ observe B (f s)
+       on-terminal : (s : S) → terminal A s ≡ terminal B (f s)
++      on-waiting : (s : S) → waiting A s ≡ waiting B (f s)
+ 
+   open Preserves public
+@@ -78,4 +80,5 @@ module Over (Input Command Reason View : Type) where
+       observe structure = ua→ {e = e} {B = λ _ → View} {f₁ = observe B} (on-observe keeps) i
+       terminal structure = ua→ {e = e} {B = λ _ → Bool} {f₁ = terminal B} (on-terminal keeps) i
++      waiting structure = ua→ {e = e} {B = λ _ → Bool} {f₁ = waiting B} (on-waiting keeps) i
+ 
+   -- A law speaks of a protocol, whatever its states are. Each holds on the
+diff --git a/cubical/src/Flick/Upload.agda b/cubical/src/Flick/Upload.agda
+index 5d513a5..d93d290 100644
+--- a/cubical/src/Flick/Upload.agda
++++ b/cubical/src/Flick/Upload.agda
+@@ -72,4 +72,7 @@ observe named s = s
+ terminal named (published , _) = true
+ terminal named _ = false
++waiting named (publishing , _) = true
++waiting named (uncertain , _) = true
++waiting named _ = false
+ 
+ -- Numbers: the rules by input, as an implementation might have them
+@@ -120,4 +123,10 @@ terminal coded (c , _) = at-the-end c
+   at-the-end c4 = true
+   at-the-end _ = false
++waiting coded (c , _) = asked c
++  where
++  asked : Code → Bool
++  asked c2 = true
++  asked c3 = true
++  asked _ = false
+ 
+ -- One code for each phase
+diff --git a/cubical/src/Flick/UploadLaws.agda b/cubical/src/Flick/UploadLaws.agda
+index 0895332..523d59d 100644
+--- a/cubical/src/Flick/UploadLaws.agda
++++ b/cubical/src/Flick/UploadLaws.agda
+@@ -81,4 +81,11 @@ same-end (uncertain , _) = refl
+ same-end (published , _) = refl
+ 
++same-wait : (s : Phase × Bytes) → waiting named s ≡ waiting coded (to-code s)
++same-wait (writing , _) = refl
++same-wait (sealed , _) = refl
++same-wait (publishing , _) = refl
++same-wait (uncertain , _) = refl
++same-wait (published , _) = refl
++
+ keeps : Preserves to-code named coded
+ on-initial keeps = refl
+@@ -86,4 +93,5 @@ on-step keeps = same-step
+ on-observe keeps = same-view
+ on-terminal keeps = same-end
++on-waiting keeps = same-wait
+ 
+ -- The laws, for a protocol with any states
+diff --git a/cubical/src/Flick/UploadSpare.agda b/cubical/src/Flick/UploadSpare.agda
+index 512e0f8..9f72ada 100644
+--- a/cubical/src/Flick/UploadSpare.agda
++++ b/cubical/src/Flick/UploadSpare.agda
+@@ -60,4 +60,8 @@ ended (just c) b = terminal coded (c , b)
+ ended nothing b = true
+ 
++asked : Maybe Code → Bytes → Bool
++asked (just c) b = waiting coded (c , b)
++asked nothing b = false
++
+ stored : Protocol (Bits × Bytes)
+ initial stored = c0 , fzero
+@@ -65,4 +69,5 @@ step stored (c , b) = run (read c) b
+ observe stored (c , b) = shown (read c) , b
+ terminal stored (c , b) = ended (read c) b
++waiting stored (c , b) = asked (read c) b
+ 
+ -- Each operation agrees on the codes that are a phase,
+@@ -73,4 +78,5 @@ on-step stored-keeps (c , b) i = cong (λ m → run m b i) (sym (read-fit c))
+ on-observe stored-keeps (c , b) = cong (λ m → shown m , b) (sym (read-fit c))
+ on-terminal stored-keeps (c , b) = cong (λ m → ended m b) (sym (read-fit c))
++on-waiting stored-keeps (c , b) = cong (λ m → asked m b) (sym (read-fit c))
+ 
+ -- and that is not enough for a path: `store` misses the last code,
+diff --git a/cubical/src/Flick/UploadWrong.agda b/cubical/src/Flick/UploadWrong.agda
+index a946969..b0a90f7 100644
+--- a/cubical/src/Flick/UploadWrong.agda
++++ b/cubical/src/Flick/UploadWrong.agda
+@@ -48,4 +48,5 @@ step (patched change) s i = change s i (coded-step s i)
+ observe (patched change) = observe coded
+ terminal (patched change) = terminal coded
++waiting (patched change) = waiting coded
+ 
+ still-ends : (change : Code × Bytes → Input → Outcome → Outcome) →
+diff --git a/formal/Formal/Representation.lean b/formal/Formal/Representation.lean
+index bcab61b..06d885f 100644
+--- a/formal/Formal/Representation.lean
++++ b/formal/Formal/Representation.lean
+@@ -36,4 +36,5 @@ structure Protocol (I C R V S : Type) where
+   observe : S → V
+   terminal : S → Bool
++  waiting : S → Bool
+ 
+ /-- `f` keeps each operation. It need not be one to one. -/
+@@ -43,4 +44,5 @@ structure Preserves (f : S → T) (A : Protocol I C R V S) (B : Protocol I C R V
+   observe : ∀ s, A.observe s = B.observe (f s)
+   terminal : ∀ s, A.terminal s = B.terminal (f s)
++  waiting : ∀ s, A.waiting s = B.waiting (f s)
+ 
+ /-! ## Laws of what can be seen
+diff --git a/formal/Formal/Representation/Upload.lean b/formal/Formal/Representation/Upload.lean
+index e9be50d..2a7ba94 100644
+--- a/formal/Formal/Representation/Upload.lean
++++ b/formal/Formal/Representation/Upload.lean
+@@ -62,4 +62,5 @@ def named : Protocol Input Command Reason View View where
+   observe s := s
+   terminal s := s.1 == .published
++  waiting s := s.1 == .publishing || s.1 == .uncertain
+ 
+ def name : Fin 5 → Phase
+@@ -94,4 +95,5 @@ def coded : Protocol Input Command Reason View (Fin 5 × Fin 5) where
+   observe s := (name s.1, s.2)
+   terminal s := s.1 == 4
++  waiting s := s.1 == 2 || s.1 == 3
+ 
+ def code : View → Fin 5 × Fin 5
+@@ -109,4 +111,5 @@ theorem keeps : Preserves code named coded where
+   observe := by decide
+   terminal := by decide
++  waiting := by decide
+ 
+ theorem reaches : ∀ t, ∃ s, code s = t := fun (c, b) =>
+@@ -219,4 +222,5 @@ def stored : Protocol Input Command Reason View (Fin 8 × Fin 5) where
+   observe s := if h : s.1.val < 5 then coded.observe (⟨s.1, h⟩, s.2) else (.writing, s.2)
+   terminal s := if h : s.1.val < 5 then coded.terminal (⟨s.1, h⟩, s.2) else true
++  waiting s := if h : s.1.val < 5 then coded.waiting (⟨s.1, h⟩, s.2) else false
+ 
+ def store (s : Fin 5 × Fin 5) : Fin 8 × Fin 5 := (s.1.castLE (by decide), s.2)
+@@ -227,4 +231,5 @@ theorem stored_keeps : Preserves store coded stored where
+   observe := fun s => by simp [stored, store]
+   terminal := fun s => by simp [stored, store]
++  waiting := fun s => by simp [stored, store]
+ 
+ theorem law_fails : ¬ stored.Holds EndRefuses := fun h =>

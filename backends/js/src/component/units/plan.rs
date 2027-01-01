@@ -8,35 +8,46 @@ use flick_backend::{
     BuildRequest, BuildResult, Diagnostic, Inputs, JavascriptFile, JavascriptProjection, ModuleRole,
 };
 use flick_backend_support::bridge_select;
+use flick_backend_support::opt::eval::ReviewedPrimitives;
 use flick_backend_support::reach::Key;
+use flick_ir::{Exports, Initialization, Item, Module};
 use serde::{Deserialize, Serialize};
 
 use super::super::data::Data;
 use super::super::emit::{known, package_json};
-use super::super::{failure, launch};
+use super::super::{failure, launch, optimize};
+use super::library::Closing;
 use super::summary::Named;
-use super::{decode, encode, supported};
-use crate::codegen::{self, EffectBridge, Known, Options, ReachModule, ReachedBuiltins, SyncCalls};
+use super::{decode, encode, release, supported};
+use crate::codegen::{self, EffectBridge, Known, Options, ReachModule, ReachedBuiltins};
 
-/// What the code of one module may know of the rest of the program. Each list
-/// holds only what the module's IR names, so a change elsewhere that it does
-/// not see leaves its facts, and its code, as they were.
-#[derive(Serialize, Deserialize)]
+/// What the code of one module may know of the rest of the program, apart from
+/// the offers it reads. A change elsewhere that it does not see leaves its
+/// facts, and its code, as they were.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Facts {
     /// Whether the adapter owns web and stream values; none without it.
-    bridge: Option<(bool, bool)>,
+    pub bridge: Option<(bool, bool)>,
     /// The items a built-in module keeps, by index.
     pub kept: Vec<usize>,
+    /// The names of a built-in module that others use, in a release build.
+    pub named: BTreeSet<String>,
     /// Its own items that get a stub, with the message.
     pub stubs: Vec<(String, String)>,
-    pub sync: Vec<(Key, usize, usize)>,
-    /// The names other modules export from the file of a lexical prefix.
-    pub layout: Vec<(Key, String)>,
-    /// The output path of each physical module.
-    pub files: Vec<(String, String)>,
-    pub packages: Vec<(String, String)>,
-    /// The modules compiled from source, where no lang item counts.
+    /// The modules of lang items that are compiled from source, where none
+    /// counts.
     pub sourced: Vec<String>,
+    pub release: Option<Release>,
+}
+
+/// What every module of a release build knows.
+// shortcut: another layout emits every module again; a fact of each module
+// once programs edit such functions often
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Release {
+    /// The type parameter a worker takes a typed array for.
+    pub layouts: Vec<(Key, usize)>,
+    pub primitives: ReviewedPrimitives,
 }
 
 impl Facts {
@@ -48,15 +59,12 @@ impl Facts {
 }
 
 struct Program<'a> {
-    request: &'a BuildRequest,
     modules: Vec<Named<'a>>,
-    by_name: HashMap<&'a str, usize>,
     bridge: EffectBridge,
     stubs: HashMap<Key, String>,
-    sync: SyncCalls,
-    reached: ReachedBuiltins,
-    /// The modules of lang items and those compiled from source.
-    lang_modules: BTreeSet<&'a str>,
+    /// The modules of lang items that are compiled from source.
+    sourced: Vec<String>,
+    release: Option<Release>,
 }
 
 pub(super) fn plan(
@@ -91,36 +99,101 @@ pub(super) fn plan(
     data.paths = physical_paths(request, &modules)?;
     data.check_entries(request)?;
     let lang = known(request, &data);
+    let roles: HashMap<_, _> = (request.modules.iter())
+        .map(|m| (m.name.as_str(), m.role))
+        .collect();
+    let lang_modules: BTreeSet<_> = (data.program.lang.iter())
+        .map(|l| l.module.as_str())
+        .collect();
+    let sourced = (lang_modules.into_iter())
+        .filter(|name| (roles.get(name)).is_some_and(|&role| role != ModuleRole::Builtin));
     let program = Program {
-        request,
-        by_name: (modules.iter().enumerate())
-            .map(|(i, m)| (m.name, i))
-            .collect(),
         bridge: data.bridge,
         stubs: stubs(&data, &modules),
-        sync: sync_calls(&data, &modules),
-        reached: reached(request, &modules, &lang),
-        lang_modules: data
-            .program
-            .lang
-            .iter()
-            .map(|l| l.module.as_str())
-            .collect(),
+        sourced: sourced.map(str::to_owned).collect(),
+        release: release(request).then(|| release_facts(request, &data, &modules, &lang)),
         modules,
     };
-    let units = (0..program.modules.len())
-        .map(|at| PlannedUnit {
-            module: program.modules[at].name.to_owned(),
-            facts: encode(&program.facts(at)),
-        })
-        .collect();
+    let rest = rest(request, &data, &lang)?;
+    let roots = own_modules(request).map(str::to_owned);
+    if program.release.is_some() {
+        return Ok(program.own_units(request, roots.collect(), rest));
+    }
+    let reached = reached(request, &program.modules, &exported(request), &lang);
+    let units = (program.modules.iter().enumerate()).map(|(at, module)| PlannedUnit {
+        module: module.name.to_owned(),
+        facts: encode(&Facts {
+            kept: reached.of_module(at, module).0,
+            ..program.facts(module)
+        }),
+    });
     Ok(EmissionPlan {
-        units,
-        roots: (own_modules(request).map(str::to_owned))
-            .chain(request.entries.iter().filter_map(|e| e.runner.clone()))
-            .collect(),
-        rest: Remainder::Known(rest(request, &data, &lang)?),
+        units: units.collect(),
+        roots: roots.chain(runners(request)).collect(),
+        rest: Remainder::Known(rest),
     })
+}
+
+pub(super) fn runners(request: &BuildRequest) -> impl Iterator<Item = String> {
+    request.entries.iter().filter_map(|e| e.runner.clone())
+}
+
+/// The names the host may use.
+pub(super) fn exported(request: &BuildRequest) -> Vec<Key> {
+    (request.exports.iter())
+        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
+        .collect()
+}
+
+fn release_facts(
+    request: &BuildRequest,
+    data: &Data,
+    modules: &[Named<'_>],
+    lang: &Known<'_>,
+) -> Release {
+    let facts: Vec<_> = (modules.iter())
+        .filter_map(|module| Some((module.name, module.summary.release.as_ref()?)))
+        .collect();
+    let makers: Vec<_> = (facts.iter())
+        .map(|(name, facts)| (*name, &facts.makers[..]))
+        .collect();
+    let mut layouts: Vec<_> = codegen::layouts_of(&makers).into_iter().collect();
+    layouts.sort();
+    let known =
+        (facts.iter()).filter_map(|(name, facts)| Some((*name, facts.primitives.as_ref()?)));
+    let (known, rows): (Vec<_>, Vec<_>) = known
+        .map(|(name, (items, rows))| (bare(name, items), (name, rows)))
+        .unzip();
+    Release {
+        layouts,
+        primitives: ReviewedPrimitives::for_js(
+            &known,
+            &|owner| optimize::builtin(request, owner),
+            lang,
+            data.rt,
+            data.bridge,
+            &|module, spec| {
+                let (_, rows) = rows.iter().find(|(name, _)| *name == module)?;
+                let (_, specifier) = rows.iter().find(|(from, _)| from == spec)?;
+                Some(specifier.as_str())
+            },
+        ),
+    }
+}
+
+fn bare(name: &str, items: &[Item]) -> Module {
+    Module {
+        name: name.to_owned(),
+        items: items.to_vec(),
+        types: vec![],
+        preambles: vec![],
+        labels: BTreeMap::new(),
+        initialization: Initialization::default(),
+        records: BTreeMap::new(),
+        package: None,
+        exports: Exports::default(),
+        builtin: true,
+    }
 }
 
 fn own_modules(request: &BuildRequest) -> impl Iterator<Item = &str> {
@@ -195,26 +268,17 @@ fn stubs(data: &Data, modules: &[Named<'_>]) -> HashMap<Key, String> {
     codegen::adapter_stubs(&items)
 }
 
-fn sync_calls(data: &Data, modules: &[Named<'_>]) -> SyncCalls {
-    if !data.rt {
-        return HashMap::new();
-    }
-    let calls = modules.iter().flat_map(|module| {
-        (module.summary.sync_candidates())
-            .filter(|c| c.holds(data.bridge))
-            .map(|c| ((module.name.to_owned(), c.name), (c.dicts, c.arity)))
-    });
-    calls.collect()
-}
-
-fn reached(request: &BuildRequest, modules: &[Named<'_>], lang: &Known<'_>) -> ReachedBuiltins {
+/// What the modules of the program reach of the library, and `seeds`.
+pub(super) fn reached(
+    request: &BuildRequest,
+    modules: &[Named<'_>],
+    seeds: &[Key],
+    lang: &Known<'_>,
+) -> ReachedBuiltins {
     let mut roots: HashSet<&str> = own_modules(request).collect();
     roots.extend(request.entries.iter().filter_map(|e| e.runner.as_deref()));
-    let seeds: Vec<Key> = (request.exports.iter())
-        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
-        .collect();
     let modules: Vec<_> = modules.iter().collect();
-    codegen::reachable_builtin_items(&modules, &|name| roots.contains(name), &seeds, lang)
+    codegen::reachable_builtin_items(&modules, &|name| roots.contains(name), seeds, lang)
 }
 
 /// The files that hold no module's code.
@@ -252,62 +316,49 @@ fn rest(
 }
 
 impl Program<'_> {
-    fn facts(&self, at: usize) -> Facts {
-        let module = &self.modules[at];
-        let meta = &self.request.modules[at];
-        let summary = &module.summary;
-        let mut named: BTreeSet<&str> = summary.modules.iter().map(String::as_str).collect();
-        named.insert(module.name);
-        let others = || {
-            named
-                .iter()
-                .filter_map(|name| self.by_name.get(name).copied())
-        };
-        let builtin = meta.role == ModuleRole::Builtin;
-        let sourced = named.union(&self.lang_modules).filter(|name| {
-            let role = self
-                .by_name
-                .get(*name)
-                .map(|&i| self.request.modules[i].role);
-            role.is_some_and(|role| role != ModuleRole::Builtin)
-        });
+    /// The units of a release build it starts with: what its own modules keep
+    /// of the library is known once they are optimized.
+    fn own_units(
+        self,
+        request: &BuildRequest,
+        roots: Vec<String>,
+        rest: BuildResult,
+    ) -> EmissionPlan {
+        let own: HashSet<&str> = own_modules(request).collect();
+        let units = (self.modules.iter().filter(|m| own.contains(m.name)))
+            .map(|module| PlannedUnit {
+                module: module.name.to_owned(),
+                facts: encode(&self.facts(module)),
+            })
+            .collect();
+        let library = (self.modules.iter().filter(|m| !own.contains(m.name)))
+            .map(|module| (module.name.to_owned(), self.facts(module)))
+            .collect::<Vec<_>>();
+        let summaries = (self.modules.into_iter().filter(|m| !own.contains(m.name)))
+            .map(|module| module.summary);
+        let library = (library.into_iter().zip(summaries))
+            .map(|((name, facts), summary)| (name, facts, summary))
+            .collect();
+        EmissionPlan {
+            units,
+            roots,
+            rest: Remainder::Closing(encode(&Closing {
+                library,
+                seeds: exported(request),
+                planned: false,
+                rest,
+            })),
+        }
+    }
+
+    fn facts(&self, module: &Named<'_>) -> Facts {
         Facts {
             bridge: (self.bridge.available()).then(|| (self.bridge.web(), self.bridge.stream())),
-            kept: (0..if builtin { module.items() } else { 0 })
-                .filter(|&item| self.reached.items.contains(&(at, item)))
-                .collect(),
+            kept: vec![],
+            named: BTreeSet::new(),
             stubs: self.stubs_of(module),
-            sync: (summary.keys.iter())
-                .filter_map(|key| {
-                    let &(dicts, arity) = self.sync.get(key)?;
-                    Some((key.clone(), dicts, arity))
-                })
-                .collect(),
-            layout: others()
-                .map(|i| &self.modules[i])
-                .flat_map(|m| {
-                    (m.summary.layout.iter()).map(|(symbol, location)| {
-                        ((m.name.to_owned(), symbol.clone()), location.clone())
-                    })
-                })
-                .collect(),
-            files: others()
-                .flat_map(|i| {
-                    let meta = &self.request.modules[i];
-                    let main = (meta.name.clone(), meta.output.clone());
-                    let prefixes = self.modules[i].summary.files.iter();
-                    [main]
-                        .into_iter()
-                        .chain(prefixes.filter(|(m, _)| *m != meta.name).cloned())
-                })
-                .collect(),
-            packages: others()
-                .filter_map(|i| {
-                    let meta = &self.request.modules[i];
-                    Some((meta.name.clone(), meta.package.clone()?))
-                })
-                .collect(),
-            sourced: sourced.map(|name| (*name).to_owned()).collect(),
+            sourced: self.sourced.clone(),
+            release: self.release.clone(),
         }
     }
 
