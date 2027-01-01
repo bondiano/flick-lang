@@ -5,16 +5,19 @@
 
 mod parts;
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 use flick_backend_support::specialize::{
-    DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedProgram, SymbolId,
+    DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
 use flick_ir::{
     Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, NoAlloc, RecordField, Span,
     StorageExpr, TypeRef,
 };
 
+use super::definitions::FEW;
+use crate::parallel::parallel;
 use parts::{
     binder_reps_to_types, spec_arm_to_ir, spec_dict_to_ir, spec_handler_to_ir, spec_param_to_ir,
     spec_pat_to_ir, spec_stmt_to_ir,
@@ -69,78 +72,139 @@ impl SymbolMap {
     }
 }
 
-pub(super) fn materialize_specialized_modules(
-    mut out: Vec<Module>,
+/// `modules` with the specialized definitions in them: each takes the place of
+/// the one of its name, or follows the others. A module without any is borrowed.
+pub(super) fn materialize_specialized_modules<'a>(
+    modules: &[&'a Module],
     specialized: &SpecializedProgram,
-) -> Vec<Module> {
+) -> Vec<Cow<'a, Module>> {
     let sym_map = SymbolMap::from_specialized(specialized);
-    let mut mod_index: BTreeMap<String, usize> = out
-        .iter()
-        .enumerate()
+    let definitions: Vec<_> = (specialized.definitions.iter())
+        .filter(|(_, def)| matches!(def.mode, DefMode::Specialized))
+        .collect();
+    let all: Vec<usize> = (0..definitions.len()).collect();
+    let translate = |i: usize| {
+        let (sym, def) = definitions[i];
+        Copied::new(def, sym_map.resolve_def(sym), &sym_map)
+    };
+    let copies: Vec<Copied> = if all.len() < FEW {
+        all.into_iter().map(translate).collect()
+    } else {
+        parallel(&all, translate)
+    };
+
+    let mut out: Vec<Cow<'a, Module>> = modules.iter().map(|m| Cow::Borrowed(*m)).collect();
+    let mut of_module: Vec<Vec<Copied>> = modules.iter().map(|_| Vec::new()).collect();
+    let mut places: HashMap<String, usize> = (modules.iter().enumerate())
         .map(|(i, m)| (m.name.clone(), i))
         .collect();
-
-    for (sym, def) in &specialized.definitions {
-        if !matches!(def.mode, DefMode::Specialized) {
-            continue;
+    for copy in copies {
+        let at = *places.entry(copy.module.clone()).or_insert_with(|| {
+            out.push(Cow::Owned(empty_module(copy.module.clone())));
+            of_module.push(Vec::new());
+            of_module.len() - 1
+        });
+        of_module[at].push(copy);
+    }
+    for (module, copies) in out.iter_mut().zip(of_module) {
+        if !copies.is_empty() {
+            *module = Cow::Owned(with_copies(module, copies));
         }
-        let (target_mod, target_name) = sym_map.resolve_def(sym);
-        let body = spec_expr_to_ir(&def.body, &sym_map);
-        let new_item = Item {
+    }
+    out
+}
+
+/// A specialized definition as an item of its module.
+struct Copied {
+    module: String,
+    name: String,
+    /// The function of the source it is a copy of.
+    source: String,
+    item: Item,
+}
+
+impl Copied {
+    fn new(def: &SpecializedDef, (module, name): (String, String), sym_map: &SymbolMap) -> Self {
+        let item = Item {
             span: def.span,
             kind: ItemKind::Value {
-                name: target_name.clone(),
+                name: name.clone(),
                 type_params: Vec::new(),
                 dicts: def.runtime_dicts.clone(),
                 dict_constraints: Vec::new(),
                 ty: def.ty.clone(),
                 inline: def.inline,
                 optimize: def.optimize,
-                body,
+                body: spec_expr_to_ir(&def.body, sym_map),
             },
         };
+        Self {
+            module,
+            name,
+            source: def.source.1.clone(),
+            item,
+        }
+    }
+}
 
-        let Some(&idx) = mod_index.get(&target_mod) else {
-            let idx = out.len();
-            mod_index.insert(target_mod.clone(), idx);
-            out.push(Module {
-                builtin: false,
-                name: target_mod,
-                items: vec![new_item],
-                types: Vec::new(),
-                preambles: Vec::new(),
-                labels: BTreeMap::new(),
-                initialization: Initialization::default(),
-                records: BTreeMap::new(),
-                package: None,
-                exports: Exports::default(),
-            });
-            continue;
-        };
+fn empty_module(name: String) -> Module {
+    Module {
+        builtin: false,
+        name,
+        items: Vec::new(),
+        types: Vec::new(),
+        preambles: Vec::new(),
+        labels: BTreeMap::new(),
+        initialization: Initialization::default(),
+        records: BTreeMap::new(),
+        package: None,
+        exports: Exports::default(),
+    }
+}
 
-        let module = &mut out[idx];
-        // each copy of a marked function is marked
-        let marks = module.exports.no_alloc.iter();
-        let marks = marks.filter(|mark| mark.item == def.source.1 && mark.item != target_name);
-        let copies: Vec<_> = marks
+/// `module` with `copies`, without a clone of what they replace.
+fn with_copies(module: &Module, copies: Vec<Copied>) -> Module {
+    let mut exports = module.exports.clone();
+    // each copy of a marked function is marked
+    for copy in &copies {
+        let marks: Vec<_> = (exports.no_alloc.iter())
+            .filter(|mark| mark.item == copy.source && mark.item != copy.name)
             .map(|mark| NoAlloc {
-                item: target_name.clone(),
+                item: copy.name.clone(),
                 span: mark.span,
             })
             .collect();
-        module.exports.no_alloc.extend(copies);
-        if let Some(existing) = module
-            .items
-            .iter_mut()
-            .find(|item| matches!(&item.kind, ItemKind::Value { name, .. } if name == &target_name))
-        {
-            *existing = new_item;
-        } else {
-            module.items.push(new_item);
-        }
+        exports.no_alloc.extend(marks);
     }
-
-    out
+    let (names, copies): (Vec<_>, Vec<_>) =
+        (copies.into_iter().map(|copy| (copy.name, Some(copy.item)))).unzip();
+    let mut copies: Vec<Option<Item>> = copies;
+    let places: HashMap<&str, usize> = (names.iter().enumerate())
+        .map(|(i, name)| (name.as_str(), i))
+        .collect();
+    let mut items = Vec::with_capacity(module.items.len() + copies.len());
+    for item in &module.items {
+        let copy = match &item.kind {
+            ItemKind::Value { name, .. } => {
+                (places.get(name.as_str())).and_then(|&i| copies[i].take())
+            }
+            _ => None,
+        };
+        items.push(copy.unwrap_or_else(|| item.clone()));
+    }
+    items.extend(copies.into_iter().flatten());
+    Module {
+        name: module.name.clone(),
+        items,
+        types: module.types.clone(),
+        preambles: module.preambles.clone(),
+        labels: module.labels.clone(),
+        initialization: module.initialization.clone(),
+        records: module.records.clone(),
+        package: module.package.clone(),
+        exports,
+        builtin: module.builtin,
+    }
 }
 
 fn wrap_dicts(

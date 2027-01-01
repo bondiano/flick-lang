@@ -9,6 +9,18 @@
     "format": { "const": "flick-evidence" },
     "version": { "const": 1 },
     "tool": { "description": "What made the file.", "$ref": "#/$defs/tool" },
+    "checker": {
+      "description": "The program outside Flick that was asked, with all that its answer depends on beside the module it was given. Absent when Flick searched by itself. A run that the program found is in the file as the machine makes it.",
+      "type": "object",
+      "required": ["name", "version", "digest", "runtime", "options"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "description": "As the program says it. Empty when it was asked nothing.", "type": "string" },
+        "digest": { "description": "Of the file of the program.", "type": "string" },
+        "runtime": { "description": "What the program runs on.", "type": "string" },
+        "options": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "unread": {
       "description": "The specs that could not be read. Nothing was checked of them, so a file with one does not pass.",
       "type": "array",

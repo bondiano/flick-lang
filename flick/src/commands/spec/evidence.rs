@@ -5,11 +5,12 @@ use std::path::Path;
 
 use flick_core::project::{Again, FoundSpec, KnownSpec};
 use flick_explore::{
-    At, Evidence, Explored, Form, Record, Report as File, Search, Tool, Unread, search,
+    At, Checker, Evidence, Explored, Form, Record, Report as File, Search, Tool, Unread, search,
 };
 use flick_spec::{Place, Reader};
 
 use super::policy::Policy;
+use super::tlc::Tlc;
 use super::{Report, whole};
 
 /// Reads a file. An error says why there is nothing in it to replay.
@@ -20,13 +21,14 @@ pub fn read(file: &Path) -> Result<File, String> {
 }
 
 /// Prints a file of these records.
-pub fn print(records: Vec<Record>, unread: Vec<Unread>) {
+pub fn print(records: Vec<Record>, unread: Vec<Unread>, checker: Option<Checker>) {
     let tool = Tool {
         name: "flick".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     };
     let file = File {
         unread,
+        checker,
         ..File::new(tool, records)
     };
     println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
@@ -51,13 +53,17 @@ impl Report<'_> {
 
     /// Prints a record of each property. Whether all of them are what `policy`
     /// asks for.
-    pub fn record(&self, mut policy: Policy) -> bool {
+    pub fn record(&self, mut policy: Policy, tlc: Option<&Tlc>) -> bool {
         let mut reader = self.code.reader();
         let mut records = Vec::new();
         let mut unread = Vec::new();
         let mut good = true;
         for spec in &self.specs {
-            let known = match self.known(&mut reader, spec) {
+            let known = (self.known(&mut reader, spec)).and_then(|known| {
+                let found = self.found(tlc, &known.spec, &mut reader)?;
+                Ok((known.spec, found))
+            });
+            let (known, found) = match known {
                 Ok(known) => known,
                 Err(why) => {
                     let spec_name = spec.value.named().to_owned();
@@ -71,9 +77,7 @@ impl Report<'_> {
                     continue;
                 }
             };
-            let known = known.spec;
             let model = Explored::of(known.machine, &known.spec);
-            let found = search(model, &mut reader, &known.spec);
             for (i, property) in known.spec.properties.iter().enumerate() {
                 let evidence = Evidence::new(model, &mut reader, &known.spec, &found, i);
                 if let Some(why) = policy.lacks(whole(spec), &property.name, &evidence) {
@@ -87,7 +91,7 @@ impl Report<'_> {
                 });
             }
         }
-        print(records, unread);
+        print(records, unread, tlc.map(Tlc::checker));
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             eprintln!("{name}: not checked");

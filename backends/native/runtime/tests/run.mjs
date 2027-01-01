@@ -68,7 +68,8 @@ const parRuntimeSources = [
   join(srcDir, "par_dyn_eff.c"),
   join(srcDir, "par_layer.c"),
   join(srcDir, "par_atomic.c"),
-  join(srcDir, "par_arena.c"),
+  join(srcDir, "storage_slots.c"),
+  join(srcDir, "storage_arena.c"),
   join(srcDir, "par_random.c"),
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];

@@ -475,6 +475,9 @@ pub enum Representation {
     /// What the last check of the module read, and what reads it, as JSON.
     /// Checks nothing.
     Deps,
+    /// What each `spec` of the module is checked on, as JSON: the first state,
+    /// the inputs that a search gives, the calls of services and what is asked.
+    System,
     Variance,
     Mapping,
     /// Inspect a recorded CBOR `flick.vm-profile` v1 file as deterministic JSON.

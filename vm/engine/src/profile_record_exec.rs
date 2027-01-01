@@ -20,6 +20,7 @@ use super::super::native::{self, BailoutHook, RegionBailoutHook, compile_prepare
 use super::super::opcode::{Instr, PoolNodeKind, PoolVal, PrepareError, PrepareOpts, Prepared};
 use super::super::prepare::prepare_inner;
 use super::super::profile::{Instrumentation, for_each_child_code_ref};
+use super::super::verify_bytecode::verify_bytecode;
 use super::{NativeAccel, ProfileRecordConfig, VmProfileRecorder};
 
 /// Resolves every bytecode function index in `prepared` to its owning logical
@@ -374,7 +375,14 @@ fn execute_prepared_recording_profile(
     config: &ProfileRecordConfig,
 ) -> Result<(ExecutionReport, VmProfile), PrepareError> {
     let prepared = match native_accel {
-        NativeAccel::Disabled => PreparedImage::Bytecode(Box::new(image)),
+        NativeAccel::Disabled => {
+            verify_bytecode(&image).map_err(|err| PrepareError::Unsupported {
+                code: 0,
+                operation: format!("bytecode verification failed: {err}"),
+                span: None,
+            })?;
+            PreparedImage::Bytecode(Box::new(image))
+        }
         NativeAccel::Enabled => PreparedImage::Native(compile_prepared(image)?),
     };
     let bytecode = prepared.bytecode();

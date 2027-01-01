@@ -27,6 +27,8 @@ mod machine_run;
 #[cfg(feature = "machines")]
 mod machine_source;
 #[cfg(feature = "machines")]
+mod machine_system;
+#[cfg(feature = "machines")]
 mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
@@ -97,6 +99,8 @@ pub use machine_review::{Named, Opened, Review, Standing};
 pub use machine_run::{Led, Replayed, replayed};
 #[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
+#[cfg(feature = "machines")]
+pub use machine_system::{Described, Domain, Input, Kind, Model, Source, SystemDescription};
 #[cfg(feature = "machines")]
 pub use machines::{
     Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,

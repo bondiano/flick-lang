@@ -776,9 +776,21 @@ diagnostics are the ones reported.
 
 The CLI keeps the answers in its content store, in a few packs for each project
 and target. `--timings` counts the modules summarized and the units emitted. The
-official `flick/js` component emits debug builds of applications in units;
-TypeScript, declarations, libraries, `--schema-aot` and release builds use the
-whole program.
+official `flick/js` and `flick/go` components emit debug builds of applications
+in units; TypeScript, declarations, libraries, `--schema-aot` and release builds
+use the whole program.
+
+Code of the host reaches the calls that read it. No provider tells which
+bindings of a file or a table a module uses, so an edit of one that nobody binds
+counts like any other:
+
+| Where a binding comes from | What depends on it | Of an edit |
+| - | - | - |
+| Go code beside the module | the module that binds it | that module is summarized and emitted |
+| a JavaScript file beside the module | the record of the build; the output imports the file where it is | no module is emitted |
+| an npm package | the record of the build, by the package's content | no module is emitted |
+| a binding table of a package (`src/go/*.txt`) | every module | all modules are summarized and emitted |
+| code in the module itself | the module | as of any edit of the module |
 
 ## Contract checks
 
