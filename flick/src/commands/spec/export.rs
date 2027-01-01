@@ -54,7 +54,11 @@ fn earlier(out: &Path, module: &str) -> Result<BTreeSet<String>, String> {
         let name = entry.map_err(|why| failed(out, &why))?.file_name();
         found.extend(name.into_string().ok().filter(|name| is_of(module, name)));
     }
-    let map = fs::read(out.join(format!("{module}.map.json"))).unwrap_or_default();
+    let map = out.join(format!("{module}.map.json"));
+    let map = match fs::read(&map) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(failed(&map, &why)),
+        read => read.unwrap_or_default(),
+    };
     let ours = serde_json::from_slice::<Map>(&map)
         .is_ok_and(|map| (&*map.format, map.version, &*map.module) == (FORMAT, VERSION, module));
     match found.first() {
@@ -180,12 +184,26 @@ mod tests {
     #[test]
     fn two_runs_at_once_leave_the_files_of_one() {
         let out = env::temp_dir().join(format!("flick-two-exports-{}", process::id()));
-        let map = format!(
-            r#"{{ "format": "{FORMAT}", "version": {VERSION}, "system": "", "spec": "", "module": "M",
-                "text": "", "config": "", "states": 0, "steps": 0, "graph": "", "max_depth": null,
-                "variables": [], "sampled": [], "untried": [], "inputs": [], "actions": [],
-                "properties": [], "left": [] }}"#
-        );
+        let map = Map {
+            format: FORMAT.to_owned(),
+            version: VERSION,
+            system: String::new(),
+            spec: String::new(),
+            module: "M".to_owned(),
+            text: String::new(),
+            config: String::new(),
+            table: None,
+            max_depth: None,
+            variables: Vec::new(),
+            sampled: Vec::new(),
+            untried: Vec::new(),
+            inputs: Vec::new(),
+            actions: Vec::new(),
+            properties: Vec::new(),
+            left: Vec::new(),
+            stops: Vec::new(),
+        };
+        let map = serde_json::to_string(&map).expect("a map has JSON");
         let file = |kind: &str, text: &str| Artifact::source(format!("M.{kind}"), text.to_owned());
         let good = [file("tla", "good"), file("map.json", &map)];
         let bad = [
