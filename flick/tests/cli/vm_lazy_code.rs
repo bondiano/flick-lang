@@ -114,7 +114,7 @@ fn code_that_cannot_stay_in_a_file_is_an_error() {
 /// The code is what a program with many functions takes most of its memory for.
 #[test]
 fn a_program_runs_in_less_memory_than_its_code_takes() {
-    let functions: String = (0..400)
+    let functions: Vec<String> = (0..400)
         .map(|n| {
             format!(
                 "f{n} : Int -> String\n\
@@ -122,7 +122,8 @@ fn a_program_runs_in_less_memory_than_its_code_takes() {
             )
         })
         .collect();
-    let choices: String = (0..400).map(|n| format!("  | {n} -> f{n} 2\n")).collect();
+    let choices: Vec<String> = (0..400).map(|n| format!("  | {n} -> f{n} 2\n")).collect();
+    let (functions, choices) = (functions.concat(), choices.concat());
     let main = format!(
         "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\n{functions}\
          pick : Int -> String\nlet pick n = match n with\n{choices}  | _ -> \"none\"\n\n\
