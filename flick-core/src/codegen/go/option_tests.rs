@@ -373,7 +373,7 @@ let main () = Platform.stdout_line (show (use_opt (List.length (Platform.args ()
     )
     .expect("lowers");
     let exported = |name: &str| matches!(name, "main" | "find_opt" | "use_opt");
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let out = go(&Input {
         own: &[&ir],

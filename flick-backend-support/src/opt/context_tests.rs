@@ -379,7 +379,7 @@ fn inline_declines_storage_borrow_bodies() {
     let known = Known::of(&[]);
     let ctx = super::OptimizeContext::minimal(
         &|_| false,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,

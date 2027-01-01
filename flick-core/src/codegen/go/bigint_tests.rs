@@ -253,7 +253,7 @@ fn bigint_and_bytesize_benchmarks_build_with_typed_go_signatures() {
         opt::optimize(
             &mut ir,
             &|name: &str| name == "main",
-            &|_, _| None,
+            &|_: &str, _: &str| None,
             &|_, _| None,
         );
         let out = go(&Input {

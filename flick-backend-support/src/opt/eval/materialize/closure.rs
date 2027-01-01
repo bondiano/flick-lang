@@ -76,7 +76,7 @@ pub(super) fn can_emit_global(
 ) -> bool {
     module == current_module
         || visible_external_globals.contains(global_key(module, name).as_str())
-        || export_generics(module, name).is_some()
+        || export_generics.head(module, name).is_some()
 }
 
 pub(super) fn dict_value_to_ir(

@@ -1,9 +1,9 @@
 //! Emission in units (`flick:backend/units@0.1.0`): a backend that exports it
-//! tells what a plan needs to know of each module, plans the emission from
+//! tells what the others need to know of each module, plans the emission from
 //! that and emits one module at a time, so a host keeps every answer by what
 //! its call was given and calls again only for what an edit changed.
 
-use crate::{Backend, BuildRequest, BuildResult, Diagnostic, Inputs, Severity};
+use crate::{Backend, BuildRequest, Diagnostic, Inputs, Severity};
 
 /// Capability prefix (version `0.1.0`): the backend emits a build of the
 /// profile that follows, `debug` or `release`, in units.
@@ -30,19 +30,34 @@ pub mod bindings {
 }
 
 pub use bindings::exports::flick::backend::units::{
-    EmissionPlan, EmittedUnit, ModuleSummary, PlannedUnit, Remainder, UnitReport,
+    Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, ModuleSummary, Offer, PlannedUnit,
+    Remainder, UnitReport,
 };
+
+/// The input an emission reads the offer `name` of `module` as.
+#[must_use]
+pub fn offer_input(module: &str, name: &str) -> String {
+    format!("{OFFER}{module}:{name}")
+}
+
+/// The module and the name of the offer the input `id` is, if it is one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn offer_of(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(OFFER)?.split_once(':')
+}
+
+const OFFER: &str = "offer:";
 
 /// The operations of `flick:backend/units@0.1.0`. An answer depends on nothing
 /// but what the call was given.
 pub trait BackendUnits: Backend {
     /// Checks the only module of `request`, its `module_root`, and tells what
-    /// a plan needs to know of it.
+    /// the others need to know of it.
     fn summarize(
         &self,
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
-    ) -> Result<Vec<u8>, Vec<Diagnostic>>;
+    ) -> Result<ModuleOutline, Vec<Diagnostic>>;
 
     /// Plans the emission of the modules of `request`, whose program has
     /// none, from their summaries in the same order. Its inputs are those no
@@ -54,7 +69,8 @@ pub trait BackendUnits: Backend {
         inputs: &mut dyn Inputs,
     ) -> Result<EmissionPlan, Vec<Diagnostic>>;
 
-    /// Emits the only module of `request`, its `module_root`.
+    /// Emits the only module of `request`, its `module_root`. It reads what
+    /// other modules offer as the inputs [`offer_input`] names.
     fn emit(
         &self,
         request: &BuildRequest,
@@ -63,14 +79,15 @@ pub trait BackendUnits: Backend {
     ) -> Result<EmittedUnit, Vec<Diagnostic>>;
 
     /// Makes the remainder of a plan that asked for it with
-    /// [`Remainder::Closing`]. A backend that never asks has nothing to add.
+    /// [`Remainder::Closing`], or plans more units. A backend that never asks
+    /// has nothing to add.
     fn conclude(
         &self,
         request: &BuildRequest,
         _facts: &[u8],
         _reports: &[UnitReport],
         _inputs: &mut dyn Inputs,
-    ) -> Result<BuildResult, Vec<Diagnostic>> {
+    ) -> Result<Conclusion, Vec<Diagnostic>> {
         let id = &request.backend.identity.id;
         Err(vec![Diagnostic {
             code: "P013".into(),
@@ -90,8 +107,10 @@ macro_rules! export_units {
         impl $crate::units::bindings::exports::flick::backend::units::Guest for $component {
             fn summarize(
                 request: $crate::BuildRequest,
-            ) -> ::std::result::Result<::std::vec::Vec<u8>, ::std::vec::Vec<$crate::Diagnostic>>
-            {
+            ) -> ::std::result::Result<
+                $crate::units::ModuleOutline,
+                ::std::vec::Vec<$crate::Diagnostic>,
+            > {
                 $crate::units::BackendUnits::summarize(&$backend, &request, &mut $inputs)
             }
             fn plan(
@@ -116,8 +135,10 @@ macro_rules! export_units {
                 request: $crate::BuildRequest,
                 facts: ::std::vec::Vec<u8>,
                 reports: ::std::vec::Vec<$crate::units::UnitReport>,
-            ) -> ::std::result::Result<$crate::BuildResult, ::std::vec::Vec<$crate::Diagnostic>>
-            {
+            ) -> ::std::result::Result<
+                $crate::units::Conclusion,
+                ::std::vec::Vec<$crate::Diagnostic>,
+            > {
                 $crate::units::BackendUnits::conclude(
                     &$backend,
                     &request,
