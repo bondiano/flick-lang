@@ -84,21 +84,7 @@ impl Loader<'_> {
             None => engine,
         };
         let engine = engine.as_ref();
-        #[cfg(feature = "native-project")]
-        known.alone.store(
-            self.mode == Mode::Check
-                && engine.is_some_and(|engine| checking.may_be_clear(engine, self.host)),
-            Ordering::Relaxed,
-        );
-        let before = said.clone();
-        let mut found = self.found_all(&checking, engine, &levels, edges, &mut said);
-        // what a module leads to takes the code of all others
-        #[cfg(feature = "native-project")]
-        if checking.asks_alone() && (found.iter().flatten().flatten()).any(|found| !found.clear) {
-            known.alone.store(false, Ordering::Relaxed);
-            said = before;
-            found = self.found_all(&checking, engine, &levels, edges, &mut said);
-        }
+        let found = self.found_clear_or_all(&checking, engine, &levels, edges, &mut said);
         let Some(found) = found else {
             (self.diagnostics, self.lowered) = (said, None);
             if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
@@ -404,10 +390,7 @@ impl Checking<'_> {
 
     /// Whether the run asks of each module only if it is clear.
     pub(super) fn asks_alone(&self) -> bool {
-        #[cfg(feature = "native-project")]
-        return self.known.alone.load(Ordering::Relaxed);
-        #[cfg(not(feature = "native-project"))]
-        return false;
+        self.known.alone.load(Ordering::Relaxed)
     }
 
     /// Whether the run needs all that the check of each module gave.
