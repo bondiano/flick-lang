@@ -4,7 +4,7 @@ module Debugger exposing (controls, debugger)
 
 import Act exposing (Handle)
 import Bits exposing (box, given, idle)
-import Chart exposing (Reading, rules_of)
+import Chart exposing (rules_of)
 import Control exposing (Control, Decision, Goal(..), Held, Phase(..), Step)
 import List
 import Model exposing (Model, Picked(..))

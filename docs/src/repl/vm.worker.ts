@@ -453,7 +453,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     }
     case "save_program":
       await ensureInit();
-      return JSON.parse(compiler!.save_program(req.text)) as SaveSourceResult;
+      return JSON.parse(compiler!.save_program(req.module, req.text)) as SaveSourceResult;
     case "reload_source": {
       await ensureInit();
       if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");

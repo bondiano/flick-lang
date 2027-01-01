@@ -28,15 +28,20 @@ fn session() -> ReplSession {
 
 #[test]
 fn a_program_with_a_machine_runs_under_the_debugger() {
-    let mut wasm = session();
-    assert_eq!(json(&wasm.save_program(UPLOADER))["module"], "Main");
-    let resolved = json(&wasm.debug_command(":break machine Main"));
-    assert_eq!(resolved["input"], ":break machine Main");
-    let run = json(&wasm.submit("Main.main ()"));
-    assert!(run["vm"]["memory_ir_cbor_b64"].is_string(), "{run}");
-    let sources = json(&wasm.debug_sources());
-    let mut sources = sources.as_array().expect("sources").iter();
-    assert!(sources.any(|one| one["path"] == "repl/Main.fl"));
+    for (name, file) in [("Main", "repl/Main.fl"), ("Shop.Desk", "repl/Shop/Desk.fl")] {
+        let mut wasm = session();
+        let program = UPLOADER.replace("module Main ", &format!("module {name} "));
+        assert_eq!(json(&wasm.save_program(name, &program))["module"], name);
+        let stop = format!(":break machine {name}");
+        assert_eq!(json(&wasm.debug_command(&stop))["input"], *stop);
+        for phrase in [format!("{name}.main"), format!("{name}.main ()")] {
+            let run = json(&wasm.submit(&phrase));
+            assert!(run["vm"]["memory_ir_cbor_b64"].is_string(), "{run}");
+        }
+        let sources = json(&wasm.debug_sources());
+        let mut sources = sources.as_array().expect("sources").iter();
+        assert!(sources.any(|one| one["path"] == file));
+    }
 }
 
 #[test]

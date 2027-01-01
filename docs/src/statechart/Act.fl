@@ -15,6 +15,7 @@ module Act exposing (
   input_id,
   lead,
   leave,
+  next_id,
   open_file,
   open_live,
   pause,
@@ -28,12 +29,13 @@ module Act exposing (
   set_follow,
   simulate,
   start,
+  start_id,
   switch,
   turn_to,
   zoom_by,
 )
 
-import Control exposing (Control, Goal(..))
+import Control exposing (Control, Goal(..), Phase(..))
 import Follow exposing (Follow)
 import Graph exposing (Place)
 import Model exposing (Model, Picked(..), Problem)

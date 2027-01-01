@@ -15,11 +15,12 @@ let code text = "`\{String.replace_all "`" backtick text}`"
 
 /// The text with what stands between backticks as code.
 coded : String -> List Ui
-let coded text =
-  let part i one =
-    let one = String.replace_all backtick "`" one
-    if i % 2 == 1 then Ui.tag "code" [] [Ui.text one] else Ui.text one
-  List.map_indexed part (String.split "`" text)
+let coded text = List.map_indexed part (String.split "`" text)
+
+part : Int -> String -> Ui
+let part i one =
+  let one = String.replace_all backtick "`" one
+  if i % 2 == 1 then Ui.tag "code" [] [Ui.text one] else Ui.text one
 
 line : String -> Ui
 let line text = Ui.paragraph (coded text)

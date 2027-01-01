@@ -88,7 +88,7 @@ const start = async (module: string, source: string): Promise<string> => {
   const seen = await running().request<{ readonly packages: ReadonlyArray<string> }>({ action: "select_packages", packages });
   const missing = packages.filter((name) => !seen.packages.includes(name));
   if (missing.length > 0) throw new Error(`the VM of a page cannot run a program with ${missing.join(", ")}`);
-  const saved = await running().request<SaveSourceResult>({ action: "save_program", text: source });
+  const saved = await running().request<SaveSourceResult>({ action: "save_program", module: main, text: source });
   if (!saved.ok) throw new Error(saved.diagnostics.find((one) => one.severity === "error")?.message ?? "the program does not check");
   // the VM has the code of the machine once a phrase has named `main`
   const loaded = await submit(`${main}.main`);

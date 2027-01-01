@@ -6,6 +6,7 @@ use std::path::Path;
 
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::project::module_path;
 use flick_core::repl::{
     BufferDiagnostic, SaveRefusal, SavedBuffer, TypePrintContext, VIEW_MODULE, WatchViews,
 };
@@ -19,7 +20,8 @@ use super::compile::{
 
 /// The pane's module file; its header must name `Scratch`.
 const SCRATCH: &str = "/repl/Scratch.fl";
-const PROGRAM: &str = "/repl/Main.fl";
+/// Where the files of the page are.
+const ROOT: &str = "/repl";
 
 #[wasm_bindgen]
 impl ReplSession {
@@ -33,10 +35,11 @@ impl ReplSession {
         save_json(&self.session.save_buffer(Path::new(SCRATCH), text))
     }
 
-    /// Saves `text` as the module `Main` of a program that a page runs under
+    /// Saves `text` as the module `name` of a program that a page runs under
     /// the debugger. The JSON of [`Self::save_source`].
-    pub fn save_program(&mut self, text: &str) -> String {
-        save_json(&self.session.save_buffer(Path::new(PROGRAM), text))
+    pub fn save_program(&mut self, name: &str, text: &str) -> String {
+        let path = Path::new(ROOT).join(module_path(name));
+        save_json(&self.session.save_buffer(&path, text))
     }
 
     /// Saves `text` as the pane's module with a full reload, as `:reload!`

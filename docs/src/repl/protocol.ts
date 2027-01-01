@@ -561,7 +561,7 @@ export type VmWorkerOperation =
       readonly limits?: PrintLimits | undefined;
     }
   | { readonly action: "save_source"; readonly text: string }
-  | { readonly action: "save_program"; readonly text: string }
+  | { readonly action: "save_program"; readonly module: string; readonly text: string }
   | { readonly action: "reload_source"; readonly text: string }
   | {
       readonly action: "run_watches";
