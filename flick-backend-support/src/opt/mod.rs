@@ -20,6 +20,7 @@ pub mod eval;
 mod fold;
 mod fuse;
 pub mod fuse_list;
+mod gather;
 mod inline;
 mod known;
 mod lazy;
@@ -240,6 +241,7 @@ fn optimize_inner(
 ) -> OptimizeReport {
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
+    gather::compose(module, ctx.lang);
     let preserve_types = cfg!(feature = "typed-ir") && preserve_types;
     let mut fresh = 0;
     let found: RefCell<HashMap<String, usize>> = RefCell::default();
