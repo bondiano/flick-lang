@@ -6,6 +6,10 @@
 pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(test)]
+    if let Some(seed) = schedule::SEED.get() {
+        return schedule::in_turn(items, &[], seed, f);
+    }
     let next = AtomicUsize::new(0);
     let take = || Some(next.fetch_add(1, Ordering::Relaxed)).filter(|&k| k < items.len());
     let left = || items.len().saturating_sub(next.load(Ordering::Relaxed));
@@ -21,6 +25,10 @@ pub fn parallel_after<T: Send>(
     before: &[Vec<usize>],
     f: impl Fn(usize) -> T + Sync,
 ) -> Vec<T> {
+    #[cfg(test)]
+    if let Some(seed) = schedule::SEED.get() {
+        return schedule::in_turn(items, before, seed, f);
+    }
     let queue = after::Queue::new(items, before);
     spread(items.len(), &|| queue.take(), &|| queue.left(), &|k| {
         let _done = queue.done(k);
@@ -84,6 +92,50 @@ fn spread<T: Send>(
     });
     results.sort_unstable_by_key(|(k, _)| *k);
     results.into_iter().map(|(_, t)| t).collect()
+}
+
+/// Orders of work that threads could come to, each again at will.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod schedule {
+    use std::cell::Cell;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    thread_local! {
+        pub(super) static SEED: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// `f` with the work of this thread done by it alone, in an order that
+    /// `seed` chooses; as always without one.
+    pub(crate) fn scheduled<T>(seed: Option<u64>, f: impl FnOnce() -> T) -> T {
+        let before = SEED.replace(seed);
+        let result = f();
+        SEED.set(before);
+        result
+    }
+
+    pub(super) fn in_turn<T>(
+        items: &[usize],
+        before: &[Vec<usize>],
+        seed: u64,
+        f: impl Fn(usize) -> T,
+    ) -> Vec<T> {
+        let mut left: Vec<usize> = (0..items.len()).collect();
+        let mut done = Vec::new();
+        while !left.is_empty() {
+            let waits = |place: usize| {
+                let first = before.get(items[place]).into_iter().flatten();
+                (first.copied()).any(|item| left.iter().any(|&place| items[place] == item))
+            };
+            let ready: Vec<usize> = (0..left.len()).filter(|&at| !waits(left[at])).collect();
+            let mut choice = DefaultHasher::new();
+            (seed, left.len()).hash(&mut choice);
+            let choice = choice.finish() as usize % ready.len();
+            let place = left.swap_remove(ready[choice]);
+            done.push((place, f(items[place])));
+        }
+        done.sort_unstable_by_key(|(place, _)| *place);
+        done.into_iter().map(|(_, result)| result).collect()
+    }
 }
 
 /// Items that wait for others.
@@ -212,9 +264,11 @@ pub fn parallel_after<T>(items: &[usize], _: &[Vec<usize>], f: impl Fn(usize) ->
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
 
+    use super::schedule::scheduled;
     use super::{parallel, parallel_after};
     use crate::world::{MAX, World, current_world, enter_world};
 
@@ -239,16 +293,26 @@ mod tests {
         let before = waiting(300);
         // every seventh is no item of this run, so nothing waits for it
         let items: Vec<usize> = (0..300).filter(|i| i % 7 != 0).collect();
-        let done: Vec<AtomicBool> = before.iter().map(|_| AtomicBool::new(false)).collect();
-        let worked = parallel_after(&items, &before, |i| {
-            let waits = before[i].iter().filter(|first| *first % 7 != 0);
-            let ready = waits.copied().all(|i| done[i].load(Ordering::SeqCst));
-            thread::yield_now();
-            assert!(!done[i].swap(true, Ordering::SeqCst), "{i} twice");
-            (i, ready)
-        });
         let expected: Vec<(usize, bool)> = items.iter().map(|&i| (i, true)).collect();
-        assert_eq!(worked, expected);
+        let orders = [None, Some(1), Some(1), Some(2)].map(|seed| {
+            let done: Vec<AtomicBool> = before.iter().map(|_| AtomicBool::new(false)).collect();
+            let order = Mutex::new(Vec::new());
+            let work = || {
+                parallel_after(&items, &before, |i| {
+                    let waits = before[i].iter().filter(|first| *first % 7 != 0);
+                    let ready = waits.copied().all(|i| done[i].load(Ordering::SeqCst));
+                    thread::yield_now();
+                    assert!(!done[i].swap(true, Ordering::SeqCst), "{i} twice");
+                    order.lock().expect("the order").push(i);
+                    (i, ready)
+                })
+            };
+            assert_eq!(scheduled(seed, work), expected, "{seed:?}");
+            order.into_inner().expect("the order")
+        });
+        assert_eq!(orders[1], orders[2], "a seed gives one order");
+        assert_ne!(orders[1], orders[3]);
+        assert_ne!(orders[1], items);
     }
 
     #[test]
