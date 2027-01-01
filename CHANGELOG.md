@@ -15,6 +15,11 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A callback that gets a handle of another function's private storage, as in
+  `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
+  the handle that it returns or stores is refused with `FLICK-T007` or
+  `FLICK-G001`. Before, such a closure read the storage after its block had
+  ended.
 - `:break machine Shop.Upload` in the REPL
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
