@@ -51,11 +51,12 @@ pub mod searches;
 pub mod service_implementation_contracts;
 #[cfg(feature = "native-project")]
 pub mod simulated;
-#[cfg(feature = "native-project")]
+#[cfg(all(feature = "contracts", feature = "native-project"))]
 pub mod simulations;
 pub mod source_package_layout;
 #[cfg(feature = "native-project")]
 pub mod specs;
+#[cfg(all(feature = "contracts", feature = "native-project"))]
 mod steps;
 #[cfg(feature = "native-project")]
 pub mod systems;

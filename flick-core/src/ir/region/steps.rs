@@ -148,50 +148,8 @@ impl Source<'_> {
                     _ => false,
                 };
                 if built > 0 || hosted {
-                    self.gives_states((ir, item), built, &builds, reader, states)?;
+                    gives_states((ir, item), built, &builds, reader, states)?;
                 }
-            }
-        }
-        Ok(())
-    }
-
-    /// Runs a function that builds states for all that it can be given.
-    fn gives_states(
-        &self,
-        (ir, item): (&Module, &Item),
-        built: usize,
-        builds: &impl Fn(&Constructor) -> bool,
-        reader: &mut Reader<'_>,
-        states: &States,
-    ) -> Result<(), Steps> {
-        let unknown = |name: &str| {
-            let why = format!("`{}.{name}` may make another state", ir.name);
-            Steps::Unknown(why)
-        };
-        let ItemKind::Value { name, ty, body, .. } = &item.kind else {
-            return Err(unknown("a function of the host or a class"));
-        };
-        if given_back(body, builds) != built {
-            return Err(unknown(name));
-        }
-        let mut runs = Runs(Vec::new());
-        let mut ty = ty.as_ref().ok_or_else(|| unknown(name))?;
-        while let IrType::Fun { param, result, .. } = &**ty {
-            runs.0
-                .push(states.values(param, reader).ok_or_else(|| unknown(name))?);
-            ty = result;
-        }
-        let function = reader.global(&ir.name, name, body.span);
-        for run in 0..runs.count()? {
-            let given = value(reader.value(&function, runs.run(run), body.span))?;
-            let mut waiting = vec![&given];
-            while let Some(part) = waiting.pop() {
-                let state = matches!(&*states.ty, IrType::Named { module, name, .. }
-                    if matches!(part, Term::Con(con, _) if (&con.module, &con.ty) == (module, name)));
-                if state && !states.digests.contains(&digest(part)) {
-                    return Err(unknown(name));
-                }
-                waiting.extend(part.children());
             }
         }
         Ok(())
@@ -236,6 +194,47 @@ impl Source<'_> {
         }
         Ok(runs)
     }
+}
+
+/// Runs a function that builds states for all that it can be given.
+fn gives_states(
+    (ir, item): (&Module, &Item),
+    built: usize,
+    builds: &impl Fn(&Constructor) -> bool,
+    reader: &mut Reader<'_>,
+    states: &States,
+) -> Result<(), Steps> {
+    let unknown = |name: &str| {
+        let why = format!("`{}.{name}` may make another state", ir.name);
+        Steps::Unknown(why)
+    };
+    let ItemKind::Value { name, ty, body, .. } = &item.kind else {
+        return Err(unknown("a function of the host or a class"));
+    };
+    if given_back(body, builds) != built {
+        return Err(unknown(name));
+    }
+    let mut runs = Runs(Vec::new());
+    let mut ty = ty.as_ref().ok_or_else(|| unknown(name))?;
+    while let IrType::Fun { param, result, .. } = &**ty {
+        runs.0
+            .push(states.values(param, reader).ok_or_else(|| unknown(name))?);
+        ty = result;
+    }
+    let function = reader.global(&ir.name, name, body.span);
+    for run in 0..runs.count()? {
+        let given = value(reader.value(&function, runs.run(run), body.span))?;
+        let mut waiting = vec![&given];
+        while let Some(part) = waiting.pop() {
+            let state = matches!(&*states.ty, IrType::Named { module, name, .. }
+                if matches!(part, Term::Con(con, _) if (&con.module, &con.ty) == (module, name)));
+            if state && !states.digests.contains(&digest(part)) {
+                return Err(unknown(name));
+            }
+            waiting.extend(part.children());
+        }
+    }
+    Ok(())
 }
 
 /// How many of the constructors in `e` that `is` names build a part of its

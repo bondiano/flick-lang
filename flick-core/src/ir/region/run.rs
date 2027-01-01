@@ -11,7 +11,7 @@ use std::fmt;
 
 use super::certified::{Accepted, Certified, Claim};
 use crate::ir::identity::ArtifactHash;
-use crate::project::{MachineSim, NotSimulated};
+use crate::ir::machine_sim::{MachineSim, NotSimulated};
 
 /// One search, whether it found something or not.
 #[derive(Debug, Clone, PartialEq)]
