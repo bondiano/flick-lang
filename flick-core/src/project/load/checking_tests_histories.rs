@@ -5,7 +5,7 @@ use std::process::Command;
 use std::{env, iter, thread};
 
 use super::*;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, codes};
 use crate::iface;
 use crate::project::TargetOverride;
 use crate::source::Span;
@@ -21,6 +21,8 @@ enum Edit {
     Proof,
     Target,
     Resource,
+    /// The environment lacks a module.
+    Gate,
     ClearCache,
     Undo,
 }
@@ -95,9 +97,14 @@ impl Revision {
             (PathBuf::from("/p/src/A/Use.fl"), user),
         ]);
         if !self.edits.contains(&Edit::Remove) {
+            let gate = if self.edits.contains(&Edit::Gate) {
+                "@when \"go\"\n"
+            } else {
+                ""
+            };
             files.insert(
                 "/p/src/A/Other.fl".into(),
-                "module A.Other exposing (value)\nvalue : Int\nlet value = 2\n".into(),
+                format!("{gate}module A.Other exposing (value)\nvalue : Int\nlet value = 2\n"),
             );
         }
         super::super::plugins_tests::history_host(
@@ -140,6 +147,7 @@ fn observe(
         .or_default()
         .fs_read
         .push("message.txt".into());
+    project.config.build.target = Some("js".into());
     let target = TargetOverride {
         rt: Some(!rev.edits.contains(&Edit::Target)),
         ..Default::default()
@@ -281,6 +289,7 @@ fn history(mut seed: u64) -> Vec<Edit> {
         Edit::Proof,
         Edit::Target,
         Edit::Resource,
+        Edit::Gate,
         Edit::ClearCache,
     ];
     for i in (1..edits.len()).rev() {
@@ -302,6 +311,25 @@ fn seeded_edits_match_independent_analysis_and_build_after_every_step() {
             "seed {seed}: {edits:?}"
         );
     }
+}
+
+/// A module that leads to one the environment lacks, and the way back.
+#[test]
+fn a_gate_that_opens_and_closes_matches_independent_runs() {
+    let edits = [
+        Edit::Import,
+        Edit::Gate,
+        Edit::Body,
+        Edit::Gate,
+        Edit::Undo,
+        Edit::Import,
+    ];
+    let gated = Revision {
+        edits: BTreeSet::from([Edit::Import, Edit::Gate]),
+    };
+    let said = observe(&gated, &gated.sources(), Mode::Check, None).diagnostics;
+    assert!(said.iter().any(|d| d.code == codes::P064), "{said:?}");
+    assert_eq!(first_difference(&edits, false), None);
 }
 
 #[test]
