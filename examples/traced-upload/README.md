@@ -33,3 +33,23 @@ Now change a rule of the uploader, such as `memory.written + size > 4` in
 `append`, record the run again, and the command shows the first step where the
 two differ. [Specs of state machines](https://flick-lang.dev/reference/machine-spec/#comparing-a-recorded-run)
 describes the record and the answers.
+
+## Every run of a model
+
+A record is one run. `Shop.Model` has the steps of the uploader and its disk
+without effects, `Shop.Related` takes each of them beside the machine, and
+`Shop.Rules` asks whether every step has a match:
+
+```sh
+flick spec verify UploaderFollows
+flick spec verify UploadRules --backend proof
+```
+
+Without a name the first command fails, as it should: the other specs are of
+uploaders with one fault, and of two disks that the uploader cannot work with.
+One of them does a rename after the uploader looked for the file and did not
+find it. The disk of `Shop.Main` never does that. A real one that hangs may, so
+a program that retries a rename needs a way to refuse the old one.
+
+[What was proved, tried and assumed](https://github.com/bondiano/flick-lang/blob/main/docs/formal/adapter-simulation.md)
+tells how much of this is about `Shop.Uploader` itself.

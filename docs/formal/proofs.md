@@ -330,3 +330,29 @@ Lean's checker gives each certificate the answer the Rust checker gave. The repl
 - **Refusals before the certificate.** A function with effects, dictionaries, recursion or a foreign part is refused before any certificate is read (`FLICK-T082`). The model has no such functions, and nothing here says that one is accepted.
 - **Types applied through a class parameter** have no form in the model. No contract admits one.
 - **The search.** Nothing here says that a true contract gets a certificate.
+
+## 13. The conditions of a machine
+
+`flick spec verify --backend proof` proves the invariants of a [`spec`](../src/content/docs/reference/machine-spec.md#proving-it-for-every-run) by induction over the steps of its machine. It adds no rule and no checker: it asks two questions of section 12 (`flick-core/src/project/machine_induction/`).
+
+| Function | Takes | `require` | `ensure` |
+| - | - | - | - |
+| `first` | nothing of the machine | | each condition on a state, of the first state |
+| `step` | any state and any input | each condition on a state, of the state before | of a decision to accept: each condition on a state, of the state after, and each condition on a step |
+
+A rejected input leaves the state, so its decision has nothing to show. `formal/Formal/Contract/Machine.lean` has both functions (`firstFn`, `stepFn`) for a machine and a list of conditions, and says what follows from their contracts:
+
+- **`reached_holds`:** each condition on a state is true of every state that the machine comes to (`Reached`), after any number of steps with any inputs.
+- **`step_holds`:** each condition on a step is true of every input that the machine accepts in such a state.
+
+Both are for any rules of arithmetic under which the contracts are met. What the prover does not look into, as whether two texts are equal, is a parameter of both functions. `Reached` allows any value for it at each step, so it has every run of the program and maybe more.
+
+**The replay** is `FormalCert/Gen/Machine.lean` (`machine_induction/tests/replay.rs`): an upload with a budget and a last phase, read from source as one of a user is.
+
+- `asked`: the two questions that Rust asked are the ones that Lean makes of the machine and its conditions. So another way to put them in Rust fails there.
+- `accepted`: Lean's checker accepts both certificates. With `reached_holds`, `FormalCert/Machine.lean` reads the result as a law of numbers: in every state of every run `used <= 1000`.
+- Four changes leave no proof: another first state, a guard that lets too much in, a step out of the last phase, and a spec without the condition that the others need. The old certificates are refused. Arguments at which a condition is false show that no other certificate helps.
+
+**What stays trusted**, besides what section 12 names: that the description of a machine (`flick-spec`) says what its `step` does, and that the two functions say what the description does. Tests compare each pair on many values (`flick-core/tests/compiler/`).
+
+**Limits.** A true condition may have no proof, as it may hold only of states that runs come to. Nothing is proved of a system around a machine, and nothing of what has to happen in the end.

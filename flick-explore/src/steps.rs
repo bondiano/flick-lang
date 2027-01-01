@@ -37,6 +37,14 @@ pub struct Moment {
 }
 
 impl Moment {
+    /// None when the view of the machine cannot be read.
+    pub(crate) fn of(model: Explored<'_>, reader: &mut Reader<'_>, state: &Term) -> Option<Moment> {
+        Some(Moment {
+            state: digest(state),
+            shown: model.show(reader, state).ok()?,
+        })
+    }
+
     pub(crate) fn new(machine: &Machine, state: &Term) -> Result<Moment, Unsupported> {
         Ok(Moment {
             state: digest(state),
@@ -78,12 +86,7 @@ pub fn walk_while(
     way: &[Occurrence],
     mut keeps: impl FnMut(&Reader<'_>, &Step, &Term) -> bool,
 ) -> Option<Walk> {
-    let moment = |state: &Term, reader: &mut Reader<'_>| {
-        Some(Moment {
-            state: digest(state),
-            shown: model.show(reader, state).ok()?,
-        })
-    };
+    let moment = |state: &Term, reader: &mut Reader<'_>| Moment::of(model, reader, state);
     let mut state = model.initial().clone();
     let mut before = moment(&state, reader)?;
     let (mut made, mut states) = (Vec::new(), Vec::new());

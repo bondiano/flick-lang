@@ -39,6 +39,7 @@ no `node_modules` and no other npm package.
 - **Flick: Show Language Server Output** (`flick.showOutput`) opens the Flick output channel.
 - **Flick: Find Proof** (`flick.searchProof`) previews checked proof terms for the goal at the cursor. Select a term to insert it.
 - **Flick: Show Statechart** (`flick.showStatechart`) draws the [state machines](https://github.com/bondiano/flick-lang/blob/main/docs/src/content/docs/reference/machine.md#the-chart-of-a-machine) of the active file beside the editor, runs one by hand, and goes through a counterexample or a recorded run.
+- **Flick: Open Result in Statechart** (`flick.openResult`) opens what `flick spec verify` or `flick spec trace` wrote, the active JSON file or one that you pick, [on the chart of its machine](https://github.com/bondiano/flick-lang/blob/main/docs/src/content/docs/reference/machine-spec.md#opening-what-was-found-on-the-chart) at the first condition that does not hold. It is also in the menu of an `evidence.json`.
 - **Flick: Start REPL** (`flick.repl.start`) attaches to the project's running `flick repl --listen` server or spawns `flick repl --listen stdio`.
 - **Flick: Send Phrase** (`flick.repl.sendPhrase`, `Shift+Enter`) sends the enclosing top-level declaration or expression at the cursor and shows the result inline and in the **Flick REPL** output channel.
 - **Flick: Send Selection** (`flick.repl.sendSelection`) evaluates the active selection (or phrase at cursor when empty).

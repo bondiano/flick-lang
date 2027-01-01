@@ -1,0 +1,277 @@
+/// What `Shop.Uploader` does, one step at a time and without effects, with the
+/// disk that it works with. It was written by hand from there, so a check of
+/// it is none of the uploader: `README.md` says what connects the two.
+module Shop.Model exposing (
+  Action(..),
+  Code(..),
+  Deed(..),
+  Disk(..),
+  Did,
+  Place(..),
+  Size(..),
+  Stage(..),
+  Try(..),
+  World,
+  act,
+  asks,
+  initial,
+)
+
+import Shop.Upload exposing (Command(..))
+
+/// A rename that the uploader asked for. It asks at most twice here.
+type Try = First | Second
+
+type Size = Two | Three
+
+/// What became of a rename.
+type Place =
+  | Unasked
+  /// The uploader stored that it asks, and did not ask yet.
+  | Intended
+  /// The disk has it and says nothing.
+  | Hanging
+  /// It took place, and the answer is on its way.
+  | Moved
+  /// It did not take place and never will, and the answer is on its way.
+  | Missed
+  | Answered
+
+/// The stages of the uploader.
+type Stage = Open | Closed | Waiting Try | Lost Try | Done
+
+type alias World = {
+  stage : Stage
+  written : Int
+  first : Place
+  second : Place
+  /// The file is where it belongs.
+  stored : Bool
+  /// How often the directory was removed.
+  removed : Int
+}
+
+/// What may happen next.
+type Action =
+  /// The program asks for more bytes, for the end of them or for the rename.
+  | Add Size
+  | Close
+  | Publish
+  /// The fiber of a rename runs.
+  | Start Try
+  /// The disk does the rename, or cannot.
+  | Move Try
+  | Miss Try
+  /// The answer comes out of the queue.
+  | Answer Try
+  /// The uploader waits no longer.
+  | Timeout
+  /// It looks whether the file is there.
+  | Look
+  /// The scope of the program ends, and the directory goes.
+  | Leave
+
+/// The uploader, or one with a fault.
+type Code =
+  | Right
+  /// It takes every answer, also one to a rename that it gave up on.
+  | AnyAnswer
+  /// It says of an answer that it is to the other rename.
+  | WrongName
+  /// It asks for a rename that it refuses.
+  | HastyCommand
+  /// It asks for a rename when it gives up on one, and the program did not.
+  | LateCommand
+  /// It removes the directory twice.
+  | TwoEnds
+  /// A rename that takes too long is started again, and nobody is told.
+  | SilentRetry
+
+/// The disk, or one that does not do what the uploader counts on.
+type Disk =
+  /// A rename that was looked for and not found never takes place.
+  | Fencing
+  /// It may still take place.
+  | Plain
+  /// It says of a rename that it took place, and did not do it.
+  | Eager
+
+/// What others see of a step.
+type Deed =
+  | Hidden
+  /// The program asked, and was taken or refused.
+  | Asked Action Bool
+  /// The uploader says that this is the answer to `named`. It is to `origin`.
+  | Heard { origin : Try; named : Try; renamed : Bool }
+  | GaveUp Try
+  | Found Try Bool
+  /// The disk did a rename.
+  | Stored Try
+  | Removed
+
+type alias Did = { world : World; deed : Deed; commands : List Command }
+
+initial : World
+let initial = {
+  stage = Open
+  written = 0
+  first = Unasked
+  second = Unasked
+  stored = false
+  removed = 0
+}
+
+place : Try -> World -> Place
+let place attempt world =
+  match attempt with
+  | First -> world.first
+  | Second -> world.second
+
+put : Try -> Place -> World -> World
+let put attempt at world =
+  match attempt with
+  | First -> { ...world; first = at }
+  | Second -> { ...world; second = at }
+
+other : Try -> Try
+let other attempt =
+  match attempt with
+  | First -> Second
+  | Second -> First
+
+quiet : World -> Option Did
+let quiet world = Some { world; deed = Hidden; commands = [] }
+
+seen : Deed -> World -> Option Did
+let seen deed world = Some { world; deed; commands = [] }
+
+/// The commands of a rename.
+asks : World -> List Command
+let asks world = [Audit, Commit world.written]
+
+bytes : Size -> Int
+let bytes size =
+  match size with
+  | Two -> 2
+  | Three -> 3
+
+/// The program asked, and what came of it.
+told : Action -> Bool -> List Command -> World -> Option Did
+let told action taken commands world = Some { world; deed = Asked action taken; commands }
+
+add : Size -> World -> Option Did
+let add size world =
+  let written = world.written + bytes size
+  let fits = world.stage == Open && written <= 4
+  told (Add size) fits [] (if fits then { ...world; written } else world)
+
+close : World -> Option Did
+let close world =
+  let some = world.stage == Open && world.written > 0
+  told Close some [] (if some then { ...world; stage = Closed } else world)
+
+/// The next rename, if one is left.
+next : World -> Option Try
+let next world =
+  match (world.first, world.second) with
+  | (Unasked, _) -> Some First
+  | (_, Unasked) -> Some Second
+  | _ -> None
+
+publish : Code -> World -> Option Did
+let publish code world =
+  match (world.stage, next world) with
+  | (Closed, Some attempt) ->
+    told Publish true (asks world) (put attempt Intended { ...world; stage = Waiting attempt })
+  | (Closed, None) -> None
+  | (Lost _, _) when code == HastyCommand -> told Publish false (asks world) world
+  | _ -> told Publish false [] world
+
+/// The fiber of a rename runs, and the disk gets it.
+start : Try -> World -> Option Did
+let start attempt world =
+  if place attempt world == Intended then quiet (put attempt Hanging world) else None
+
+move : Try -> World -> Option Did
+let move attempt world =
+  if place attempt world == Hanging && not world.stored then
+    seen (Stored attempt) (put attempt Moved { ...world; stored = true })
+  else
+    None
+
+miss : Try -> World -> Option Did
+let miss attempt world =
+  if place attempt world == Hanging then quiet (put attempt Missed world) else None
+
+/// The rename that an answer to `origin` is taken for.
+taken : Code -> Try -> World -> Option Try
+let taken code origin world =
+  match world.stage with
+  | Waiting named when named == origin -> Some (if code == WrongName then other origin else origin)
+  | Waiting named | Lost named when code == AnyAnswer -> Some named
+  | _ -> None
+
+/// An answer comes out of the queue. One that came late changes nothing.
+answer : Code -> Disk -> Try -> World -> Option Did
+let answer code disk origin world =
+  let at = place origin world
+  let renamed = at == Moved || (at == Hanging && disk == Eager)
+  let rest = put origin Answered world
+  if not renamed && at != Missed then
+    None
+  else
+    match taken code origin world with
+    | Some named ->
+      let over = { ...rest; stage = if renamed then Done else Closed }
+      seen (Heard { origin; named; renamed }) over
+    | None -> quiet rest
+
+/// The uploader waits no longer.
+timeout : Code -> World -> Option Did
+let timeout code world =
+  match world.stage with
+  | Waiting attempt when code == SilentRetry ->
+    let again = place attempt world == Hanging
+    quiet (if again then put attempt Intended world else world)
+  | Waiting attempt ->
+    let commands = if code == LateCommand then asks world else []
+    Some { world = { ...world; stage = Lost attempt }; deed = GaveUp attempt; commands }
+  | _ -> None
+
+/// It looks for the file. A disk that fences does no rename after that.
+look : Disk -> World -> Option Did
+let look disk world =
+  match world.stage with
+  | Lost attempt when world.stored -> seen (Found attempt true) { ...world; stage = Done }
+  | Lost attempt ->
+    let fenced = disk != Plain && place attempt world != Answered
+    let over = if fenced then put attempt Missed world else world
+    seen (Found attempt false) { ...over; stage = Closed }
+  | _ -> None
+
+/// The directory goes once, when nothing is waited for.
+leave : Code -> World -> Option Did
+let leave code world =
+  match world.stage with
+  | Waiting _ | Lost _ -> None
+  | _ when world.removed == 0 || (code == TwoEnds && world.removed == 1) ->
+    seen Removed { ...world; removed = world.removed + 1 }
+  | _ -> None
+
+/// The step, or `None` where the action cannot happen.
+act : Code -> Disk -> World -> Action -> Option Did
+let act code disk world action =
+  if world.removed > 0 && action != Leave then
+    None
+  else
+    match action with
+    | Add size -> add size world
+    | Close -> close world
+    | Publish -> publish code world
+    | Start attempt -> start attempt world
+    | Move attempt -> move attempt world
+    | Miss attempt -> miss attempt world
+    | Answer origin -> answer code disk origin world
+    | Timeout -> timeout code world
+    | Look -> look disk world
+    | Leave -> leave code world

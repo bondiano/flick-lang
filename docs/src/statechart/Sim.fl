@@ -205,7 +205,7 @@ let give choice s =
 
 /// Opens a file with a run.
 open_file : String -> Sim -> Sim
-let open_file text s = another { ...blank; file = Some { text; at = 0 } } (keeping s)
+let open_file text s = another { ...blank; file = Some { text; at = None } } (keeping s)
 
 /// Opens what a machine of a running program has told so far, or goes back to
 /// it when it is one of the runs.
@@ -214,7 +214,7 @@ let follow live text s =
   match List.find_index (_.live == Some live) s.lines with
   | Some line -> if line == s.line then { ...to_newest s; problem = None } else switch line s
   | None ->
-    let line = { ...blank; file = Some { text; at = 0 }; live = Some live }
+    let line = { ...blank; file = Some { text; at = None }; live = Some live }
     { ...another line (keeping s); newest = true }
 
 /// The files that running programs have now, each with what tells its machine
@@ -225,7 +225,7 @@ let heard files s =
     line.live |> Option.bind (fun live -> List.find (fun (one, _) -> one == live) files)
   let grown line =
     match text_of line with
-    | Some (_, text) -> { ...line; file = Some { text; at = 0 } }
+    | Some (_, text) -> { ...line; file = Some { text; at = None } }
     | None -> line
   let lines = List.map grown s.lines
   if (line_of { ...s; lines }).file == (line_of s).file then
@@ -251,7 +251,7 @@ record : Int -> Sim -> Sim
 let record at s =
   let change line = {
     ...blank
-    file = Option.map (fun file -> { ...file; at }) line.file
+    file = Option.map (fun file -> { ...file; at = Some at }) line.file
   }
   { ...keeping s; lines = with_line change s }
 
