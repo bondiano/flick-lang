@@ -590,7 +590,7 @@ impl Checking<'_> {
     pub(super) fn lowered(&self, name: &str) -> Option<&ir::Module> {
         (self.by_name.get(name))
             .and_then(|&i| self.known.ir[i].get().map(|ir| &**ir))
-            .or_else(|| self.precompiled.ir(name))
+            .or_else(|| self.precompiled.ir(name).map(|ir| &**ir))
     }
 
     /// The proofs of a module this run lowered.

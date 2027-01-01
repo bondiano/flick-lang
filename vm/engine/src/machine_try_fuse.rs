@@ -9,7 +9,6 @@
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::flat::cold::ColdObject;
@@ -29,8 +28,7 @@ use super::machine_scalar_handlers::{
 /// Speculative side-effect-free stack-register template for integer callees
 /// fused under `try`. Returns `Some((int_result, steps))` on pure integer `Ok`
 /// paths and `None` on any `Raise`/`Die`/non-scalar path.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScalarTryTemplate {
     pub(crate) num_captures: usize,
     pub(crate) arg_regs: Vec<u8>,

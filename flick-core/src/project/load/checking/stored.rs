@@ -121,9 +121,10 @@ pub(super) fn decode_body(file: FileId, bytes: Vec<u8>) -> Option<Body> {
     let projected = declared.end..length(1)?.checked_add(declared.end)?;
     let projections = serde_json::from_slice(bytes.get(projected.clone())?).ok()?;
     let bytes = Arc::new(bytes);
-    let ir = match bytes.len() - projected.end {
+    let code = projected.end..bytes.len();
+    let ir = match code.len() {
         0 => None,
-        length => Some(module_ir::decode(Arc::clone(&bytes), length, file)?),
+        _ => Some(module_ir::decode(Arc::clone(&bytes), code, file)?),
     };
     Some(Body {
         file,

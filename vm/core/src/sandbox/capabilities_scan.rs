@@ -1,6 +1,8 @@
 //! Static link-time capability verification over reachable memory-IR blocks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::slice;
 
 use flick_core::ir::memory::{
     Block, CodeId, Exit, Instruction, Intrinsic, MemorySpan, Name, Operation, Program,
@@ -37,6 +39,36 @@ pub fn check_program_capabilities(
     visit_reachable_operations(program, None, roots, &BTreeSet::new(), |op, span| {
         check_operation(op, span, capabilities)
     })
+}
+
+/// The capabilities that the code reachable from `entry` needs, in the order in
+/// which [`check_program_capabilities`] meets them.
+#[must_use]
+pub fn needed_capabilities(program: &Program, entry: &Name) -> Vec<CapabilityDeniedError> {
+    let mut needs = Vec::new();
+    let roots = Some(slice::from_ref(entry));
+    let Ok(()) = visit_reachable_operations(program, None, roots, &BTreeSet::new(), |op, span| {
+        note_capabilities(op, span, &mut needs);
+        Ok::<_, Infallible>(())
+    });
+    needs
+}
+
+/// Adds to `needs` the capabilities that `op` needs and that are not there yet,
+/// each with the place that asked for it first.
+pub fn note_capabilities(
+    op: &Operation,
+    span: Option<MemorySpan>,
+    needs: &mut Vec<CapabilityDeniedError>,
+) {
+    let mut noted = CapabilitySet::pure();
+    for need in needs.iter() {
+        noted.grant(need.capability);
+    }
+    while let Err(need) = check_operation(op, span, noted) {
+        noted.grant(need.capability);
+        needs.push(need);
+    }
 }
 
 /// Visit each operation reachable from the requested globals and snapshot

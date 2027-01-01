@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "4b27ae572c2917f6"
+source_hash: "61bec2eb49b7f90d"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -125,6 +125,7 @@ max-params = 4
 | `target.vm.tier` | `"reference"` или `"engine"`; уровень исполнения ВМ (`"engine"` исполняет проверенный регистровый байткод и используется по умолчанию в `flick run`, `flick test` и `flick build --target vm --exe`; `"reference"` выбирает оракул Эталон, исполняемую спецификацию, на которой всегда работает `flick repl`); значение, бывшее до переименования (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`), завершается ошибкой `FLICK-P058` с названием замены; переопределяется флагом `--vm-tier` / `--tier` | `"engine"` |
 | `target.vm.native` | логическое значение; исполняет ли Движок ещё и нативный код (циклы и чистые регионы, скомпилированные Cranelift); Эталон его не учитывает; переопределяется флагом `--native on\|off` | `true` с `native-regions`, иначе `false` |
 | `target.vm.exe` | логическое значение; собирать для каждого входа `flick build --target vm` самодостаточный исполняемый файл Quickbin (`flick-<entry>`) на базе рантайма `flick-vm` | `false` |
+| `target.vm.prepared` | логическое значение; записывать каждый вход `flick build --target vm` ещё и как [подготовленный образ](../vm/#подготовленные-образы-fvb) `<вход>.fvb`; с `exe` не действует | `false` |
 | `target.vm.capabilities` | `"all"`, `"pure"` или `"untrusted"`; базовый набор возможностей хоста для `flick run` и исполняемого файла `--exe` | `"all"` |
 | `target.vm.allow-capability` | список имён возможностей (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`), разрешаемых в `flick run` и `--exe` | `[]` |
 | `target.vm.deny-capability` | список имён возможностей, отзываемых в `flick run` и `--exe` | `[]` |

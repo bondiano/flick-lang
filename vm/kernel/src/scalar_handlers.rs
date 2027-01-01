@@ -2,7 +2,6 @@
 //! evaluation for straight-line/acyclic scalar integer `OpClass::Tail` handlers.
 
 use flick_core::numeric::{Arith, int_arith};
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use crate::value::KernelValue;
@@ -10,8 +9,7 @@ use crate::value::KernelValue;
 /// Maximum stack-allocated `i32` slots per folded scalar handler arm.
 pub const MAX_SCALAR_SLOTS: usize = 24;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IntCmpOp {
     Eq,
     NotEq,
@@ -34,8 +32,7 @@ impl IntCmpOp {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScalarSrc {
     Reg(u8),
     Const(i32),
@@ -50,8 +47,7 @@ impl ScalarSrc {
     }
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum UnfoldedScalarOp {
     Const {
         dst: u8,
@@ -118,8 +114,7 @@ pub enum UnfoldedScalarOp {
     Bail,
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScalarTailTemplate {
     pub arg_reg: u8,
     pub used_captures: Vec<usize>,
@@ -127,8 +122,7 @@ pub struct ScalarTailTemplate {
     pub ops: Vec<UnfoldedScalarOp>,
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum FoldedScalarOp {
     Const {
         dst: u8,

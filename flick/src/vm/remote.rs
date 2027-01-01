@@ -7,17 +7,15 @@
 
 use std::env;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use flick_core::ir::identity::{
-    ContentId, ContentStore, DecodeLimits, DirectoryHost, LayeredHost, StoreHost,
-};
+use flick_core::ir::identity::{ContentId, ContentStore, DirectoryHost, LayeredHost};
 use serde::Deserialize;
 use tracing::debug;
 
-use crate::package_cache::{plain_endpoint, remote_agent};
+use crate::package_cache::{HttpHost, plain_endpoint, remote_agent};
 
 const POLICY: &str = "FLICK_STORE_REMOTE_POLICY";
 
@@ -41,14 +39,6 @@ struct Policy {
 struct Remote {
     host: HttpHost,
     upload: Vec<String>,
-}
-
-/// Objects at `<endpoint>/<namespace>/cas/v1/objects/…`.
-#[derive(Clone)]
-pub(super) struct HttpHost {
-    base: String,
-    token: Option<String>,
-    agent: ureq::Agent,
 }
 
 /// Reads the policy once for the whole run, unless the run is offline.
@@ -99,7 +89,7 @@ fn configured(path: &Path) -> Result<Remote, String> {
     }
     let base = format!("{}/{namespace}", policy.endpoint.trim_end_matches('/'));
     Ok(Remote {
-        host: HttpHost { base, token, agent },
+        host: HttpHost::new(base, token, agent),
         upload: policy.upload,
     })
 }
@@ -114,73 +104,4 @@ pub(super) fn store(dir: &Path) -> ContentStore<LayeredHost<DirectoryHost, HttpH
         host,
         upload,
     ))
-}
-
-impl HttpHost {
-    fn url(&self, id: ContentId) -> String {
-        // the object's place in any store, with `/` on every host
-        let place = DirectoryHost::new(Path::new("")).path(id);
-        let parts: Vec<_> = place.iter().map(|part| part.to_string_lossy()).collect();
-        format!("{}/{}", self.base, parts.join("/"))
-    }
-
-    /// The response to `method` on the place of `id`, sending `body` if
-    /// any; `None` for no object.
-    fn call(
-        &self,
-        method: &str,
-        id: ContentId,
-        body: Option<&[u8]>,
-    ) -> io::Result<Option<ureq::Response>> {
-        let mut request = self.agent.request(method, &self.url(id));
-        if let Some(token) = &self.token {
-            request = request.set("Authorization", &format!("Bearer {token}"));
-        }
-        let refused = |kind, status| io::Error::new(kind, format!("status {status}"));
-        let response = match body {
-            Some(bytes) => request.send_bytes(bytes),
-            None => request.call(),
-        };
-        match response {
-            Ok(response) if response.status() < 300 => Ok(Some(response)),
-            Ok(response) => Err(refused(io::ErrorKind::InvalidData, response.status())),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(ureq::Error::Status(status @ (401 | 403), _)) => {
-                Err(refused(io::ErrorKind::PermissionDenied, status))
-            }
-            Err(ureq::Error::Status(status, _)) => Err(refused(io::ErrorKind::InvalidData, status)),
-            Err(ureq::Error::Transport(failure)) => Err(io::Error::other(failure.to_string())),
-        }
-    }
-}
-
-impl StoreHost for HttpHost {
-    fn contains(&self, id: ContentId) -> io::Result<bool> {
-        Ok(self.call("HEAD", id, None)?.is_some())
-    }
-
-    fn read(&self, id: ContentId) -> io::Result<Option<Vec<u8>>> {
-        let Some(response) = self.call("GET", id, None)? else {
-            return Ok(None);
-        };
-        let limit = DecodeLimits::DEFAULT.max_bytes;
-        let mut bytes = Vec::new();
-        (response.into_reader())
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("larger than {limit} bytes"),
-            ));
-        }
-        Ok(Some(bytes))
-    }
-
-    fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
-        match self.call("PUT", id, Some(bytes))? {
-            Some(_) => Ok(()),
-            None => Err(io::Error::new(io::ErrorKind::InvalidData, "status 404")),
-        }
-    }
 }

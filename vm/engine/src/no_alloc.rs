@@ -9,6 +9,7 @@ use flick_core::ir::memory::{DebugFunction, MemorySpan, NoAllocCode, Program};
 use super::flat_tables::sole_tags;
 use super::no_alloc_steps::{Refusal, Step, steps};
 use super::opcode::{Instr, PrepareError, Prepared, StackNeed};
+use super::verify_bytecode::BytecodeVerifyError;
 
 /// The calls of each function that a marked one reaches.
 type Calls = BTreeMap<usize, Vec<(Option<MemorySpan>, Step)>>;
@@ -39,22 +40,74 @@ pub fn confirm_no_alloc(program: &Program, prepared: &mut Prepared) -> Result<()
             walk(program, prepared, demand, root, &mut calls)?;
         }
     }
+    note_stack(prepared, &calls);
+    Ok(())
+}
+
+/// The most functions under the promise that a file may have: the proof follows
+/// their calls from each of them, one frame a call.
+const MOST_CONFIRMED: usize = 4096;
+
+/// Confirms that `functions` still keep the promise in bytecode read from a
+/// file, and notes the stack that each of them needs.
+///
+/// # Errors
+/// Names the function whose code does not keep it.
+pub(super) fn confirm_again(
+    prepared: &mut Prepared,
+    functions: &[usize],
+) -> Result<(), BytecodeVerifyError> {
+    let broken = |code: usize| {
+        BytecodeVerifyError::func(
+            code,
+            "is marked `@no_alloc`, but its code does not keep that",
+        )
+    };
+    let mut calls = Calls::new();
+    let mut pending = functions.to_vec();
+    while let Some(code) = pending.pop() {
+        if calls.contains_key(&code) {
+            continue;
+        }
+        if code >= prepared.functions.len() || calls.len() == MOST_CONFIRMED {
+            return Err(broken(code));
+        }
+        let found = steps(prepared, code, None).map_err(|_| broken(code))?;
+        pending.extend(found.iter().map(|(_, step)| step.target()));
+        calls.insert(code, found);
+    }
+    for (&code, found) in &calls {
+        if (found.iter()).any(|&(_, step)| comes_back(&calls, step, code)) {
+            return Err(broken(code));
+        }
+    }
+    note_stack(prepared, &calls);
+    Ok(())
+}
+
+/// Notes the stack that each function of `calls` needs, once all of them are
+/// known not to allocate.
+fn note_stack(prepared: &mut Prepared, calls: &Calls) {
     let mut needs = BTreeMap::new();
     for &code in calls.keys() {
-        stack_need(prepared, &calls, code, &mut needs);
+        stack_need(prepared, calls, code, &mut needs);
     }
     for (code, need) in needs {
         prepared.functions[code].reserve = Some(need);
     }
     prepared.flat_tables.sole_tags = sole_tags(prepared);
-    Ok(())
+}
+
+/// Whether a function is still running when `step` of it reaches it again.
+fn comes_back(calls: &Calls, step: Step, code: usize) -> bool {
+    matches!(step, Step::Call { .. }) && reaches(calls, step.target(), code)
 }
 
 /// Whether a confirmed function reads an item of a list as a value. A list that
 /// keeps the fields of its items side by side would need an object for that, so no
 /// list of such a program does.
 pub(super) fn reads_items(prepared: &Prepared) -> bool {
-    (prepared.functions.iter())
+    (prepared.functions.in_memory().flatten())
         .filter(|function| function.reserve.is_some())
         .flat_map(|function| &function.instructions)
         .any(|instr| matches!(instr, Instr::ListGetBranch { dst: Some(_), .. }))
@@ -95,7 +148,7 @@ fn walk(
     }
     for &code in reached.keys() {
         for &(at, step) in &calls[&code] {
-            if matches!(step, Step::Call { .. }) && reaches(calls, step.target(), code) {
+            if comes_back(calls, step, code) {
                 let why = "calls itself before its last step, so its stack has no bound";
                 return Err(refuse(&reached, code, at, why));
             }

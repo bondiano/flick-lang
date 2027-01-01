@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::checking::Saved;
-use super::{CachedModule, PackageCache};
+use super::{Fresh, PackageCache};
 use crate::diagnostics::Diagnostic;
 use crate::project::config::{TargetOption, TargetValue};
 use crate::source::Span;
@@ -283,17 +283,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
     };
     let (node, _) = check(Some("js/node"), Some(&empty));
     assert!(node.diagnostics.is_empty(), "{:?}", node.diagnostics);
-    let saved: BTreeMap<_, Vec<CachedModule>> = node
-        .fresh
-        .into_iter()
-        .map(|p| {
-            let bytes = serde_json::to_vec(&p.modules).expect("package serializes");
-            (
-                p.key,
-                serde_json::from_slice(&bytes).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(node.fresh);
     assert_eq!(saved.values().flatten().count(), 1, "Lib.Db was saved");
     let taken = AtomicUsize::new(0);
     let load = |key: &str| {

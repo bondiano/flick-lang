@@ -7,6 +7,7 @@ use std::{env, iter, thread};
 use super::*;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface;
+use crate::parallel::schedule::scheduled;
 use crate::project::TargetOverride;
 use crate::source::Span;
 
@@ -226,8 +227,13 @@ fn difference(warm: &Observation, cold: &Observation) -> Option<&'static str> {
 
 /// The first of `edits` after which a run that keeps its cache in memory, or
 /// one that starts from what earlier processes saved, differs from a run
-/// without a cache.
-fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)> {
+/// without a cache. Those with one check their modules in the order that
+/// `schedule` chooses, if any.
+fn first_difference(
+    edits: &[Edit],
+    stale: bool,
+    schedule: Option<u64>,
+) -> Option<(usize, &'static str)> {
     let mut current = Revision::default();
     let mut previous = Vec::new();
     let mut saved = Saved::default();
@@ -260,7 +266,7 @@ fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)
                     assert!(ir::print(&cold.modules["A.Resource"]).contains("\"initial\""));
                 }
             }
-            let warm = observe(&current, &host, mode, Some(cache));
+            let warm = scheduled(schedule, || observe(&current, &host, mode, Some(cache)));
             if let Some(what) = difference(&warm, &cold) {
                 return Some((step, what));
             }
@@ -268,7 +274,9 @@ fn first_difference(edits: &[Edit], stale: bool) -> Option<(usize, &'static str)
         // a check and then a build of it, each a process of its own
         for mode in [Mode::Check, Mode::Compile] {
             let mut process = ModuleCache::of_process("one", &saved);
-            let warm = observe(&current, &host, mode, Some(&mut process));
+            let warm = scheduled(schedule, || {
+                observe(&current, &host, mode, Some(&mut process))
+            });
             let cold = observe(&current, &host, mode, None);
             if let Some(what) = difference(&warm, &cold) {
                 return Some((step, what));
@@ -305,11 +313,13 @@ fn history(mut seed: u64) -> Vec<Edit> {
 fn seeded_edits_match_independent_analysis_and_build_after_every_step() {
     for seed in [42, 1451, 1502] {
         let edits = history(seed);
-        assert_eq!(
-            first_difference(&edits, false),
-            None,
-            "seed {seed}: {edits:?}"
-        );
+        for schedule in [None, Some(seed), Some(seed + 1)] {
+            assert_eq!(
+                first_difference(&edits, false, schedule),
+                None,
+                "seed {seed}, schedule {schedule:?}: {edits:?}"
+            );
+        }
     }
 }
 
@@ -329,7 +339,7 @@ fn a_gate_that_opens_and_closes_matches_independent_runs() {
     };
     let said = observe(&gated, &gated.sources(), Mode::Check, None).diagnostics;
     assert!(said.iter().any(|d| d.code == codes::P064), "{said:?}");
-    assert_eq!(first_difference(&edits, false), None);
+    assert_eq!(first_difference(&edits, false, None), None);
 }
 
 #[test]
@@ -337,24 +347,24 @@ fn a_stale_import_shrinks_to_one_replayable_edit() {
     const REPLAY: &str = "FLICK_TEST_STALE_IMPORT_REPLAY";
     if env::var(REPLAY).as_deref() == Ok("signature") {
         assert_eq!(
-            first_difference(&[Edit::Signature], true),
+            first_difference(&[Edit::Signature], true, None),
             Some((1, "diagnostics, spans or fixes"))
         );
         return;
     }
     let mut edits = vec![Edit::Body, Edit::Signature, Edit::Target];
-    let (step, what) = first_difference(&edits, true).expect("stale importer diverges");
+    let (step, what) = first_difference(&edits, true, None).expect("stale importer diverges");
     assert_eq!((step, what), (2, "diagnostics, spans or fixes"));
     edits.truncate(step);
     for i in (0..edits.len()).rev() {
         let mut shorter = edits.clone();
         shorter.remove(i);
-        if first_difference(&shorter, true).is_some() {
+        if first_difference(&shorter, true, None).is_some() {
             edits = shorter;
         }
     }
     assert_eq!(edits, [Edit::Signature]);
-    assert_eq!(first_difference(&edits, false), None);
+    assert_eq!(first_difference(&edits, false, None), None);
     let current = thread::current();
     let replay = Command::new(env::current_exe().expect("test program"))
         .args(["--exact", current.name().expect("test name")])
