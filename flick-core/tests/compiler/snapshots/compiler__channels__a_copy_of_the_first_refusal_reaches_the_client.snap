@@ -1,0 +1,40 @@
+---
+source: flick-core/tests/compiler/channels.rs
+expression: "both.join(\"\\n\\n\")"
+---
+the client looks whose it is: passed
+  Publish: Sealed { coming = []; issued = 0; recipient = { pending = []; pending_count = 0 }; refused_again = [] } -> Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] }
+  Wire (Create First Refused): Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Publish: Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] }
+  Wire (Repeat First): Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] } -> Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }, emits [StaleAttempt 1]
+  Publish: refused as Unhandled in Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+in doubt: passed
+  Publish: Sealed { coming = []; issued = 0; recipient = { pending = []; pending_count = 0 }; refused_again = [] } -> Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] }
+  Cancel: Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] } -> Uncertain { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] }
+  Wire (Create First Stored): Uncertain { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] } -> Uncertain { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [] }
+  Publish: refused as Unhandled in Uncertain { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [] }
+  Wire (Deliver First): Uncertain { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [] } -> Published { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [] }
+one outstanding commit: VerifiedFinite
+no deadlock: VerifiedFinite
+22 inputs, 215 states, 520 steps, 15 deep, Finished
+
+the client takes any answer: passed
+  Publish: Sealed { coming = []; issued = 0; recipient = { pending = []; pending_count = 0 }; refused_again = [] } -> Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] }
+  Wire (Create First Refused): Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Publish: Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] }
+  Wire (Repeat First): Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] } -> Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] } -> Sealed { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+  Publish: Sealed { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = []; issued = 3; recipient = { pending = [2, 3]; pending_count = 2 }; refused_again = [] }
+one outstanding commit: does not hold
+  Publish: Sealed { coming = []; issued = 0; recipient = { pending = []; pending_count = 0 }; refused_again = [] } -> Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] }
+  Wire (Create First Refused): Publishing { coming = []; issued = 1; recipient = { pending = [1]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] }
+  Publish: Sealed { coming = []; issued = 1; recipient = { pending = []; pending_count = 0 }; refused_again = [1] } -> Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] }
+  Wire (Repeat First): Publishing { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [1] } -> Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+  Wire (Deliver First): Publishing { coming = [1]; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] } -> Sealed { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] }
+  Publish: Sealed { coming = []; issued = 2; recipient = { pending = [2]; pending_count = 1 }; refused_again = [] } -> Publishing { coming = []; issued = 3; recipient = { pending = [2, 3]; pending_count = 2 }; refused_again = [] }
+no deadlock: VerifiedFinite
+22 inputs, 393 states, 956 steps, 15 deep, Finished

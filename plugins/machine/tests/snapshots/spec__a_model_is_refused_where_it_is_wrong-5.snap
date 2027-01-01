@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "after(\"  model Host.Clock = one\\n  model Clock = two\")"
+---
+refused `Clock`: the spec already has a model `clock`

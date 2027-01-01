@@ -1,0 +1,9 @@
+  invariant "nothing is sent before it is stored" on state =
+    List.all (fun (turn, _) -> List.any (== turn) state.stored) state.received
+
+  invariant "no command is lost" on state =
+    not (List.any (== 1) state.stored)
+      || List.all (fun name -> List.any (== name) (state.unsent ++ state.received)) [(1, 0), (1, 1)]
+
+  invariant "the audit goes first" on state =
+    not (List.any (== (1, 1)) state.received) || List.any (== (1, 0)) state.received
