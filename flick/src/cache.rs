@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use flick_core::iface::IFACE_VERSION;
+use flick_core::parallel::parallel;
 use flick_core::plugin::reach::{SNAPSHOTS, hash};
 use flick_core::project::cache::{self, Key, Manifest};
 use flick_core::project::lock::{LOCK_FILE, Lock};
@@ -26,6 +27,7 @@ use crate::publish;
 use crate::saved;
 use crate::toolchain;
 
+mod builds;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
@@ -103,7 +105,7 @@ pub fn key_from(
         "compiler-binary",
         toolchain::fingerprint().unwrap_or_default(),
     );
-    // a variable a plugin may read, by its SHA-256: the key's hash is weak
+    // a variable a plugin may read
     for name in project.config.plugins.values().flat_map(|g| &g.env) {
         let value = env::var(name).ok();
         key.add(
@@ -346,21 +348,12 @@ fn trivia_entry_path(root: &Path, key: &str) -> PathBuf {
         .join(format!("{key}.entry"))
 }
 
-const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
-
 /// What a build wrote and the warnings it gave.
 pub type Built = (Vec<Artifact>, Said);
 
-fn load_from(path: &Path, key: &str) -> Option<Built> {
-    let bytes = verified::read(path, BUILD_ARTIFACTS, key, artifact::EXECUTABLE_CACHE_BYTES)?;
-    let built: Built = ciborium::from_reader(bytes.as_slice()).ok()?;
-    artifact::validate(&built.0).ok()?;
-    Some(built)
-}
-
 /// The build cached under `key`.
 pub fn load(root: &Path, key: &str) -> Option<Built> {
-    load_from(&entry_path(root, key), key)
+    builds::read(&entry_path(root, key), key)
 }
 
 /// Whether an exact cache file exists for `key` (even if damaged), so callers
@@ -371,7 +364,7 @@ pub(crate) fn entry_exists(root: &Path, key: &str) -> bool {
 
 /// The build cached under a trivia-invariant fallback key (`#2550`).
 pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Built> {
-    load_from(&trivia_entry_path(root, key), key)
+    builds::read(&trivia_entry_path(root, key), key)
 }
 
 /// How many files of builds a project keeps: each state of its inputs
@@ -406,11 +399,7 @@ fn store_at(
     if artifact::validate(built.0).is_err() {
         return;
     }
-    let mut bytes = Vec::new();
-    if ciborium::into_writer(&built, &mut bytes).is_ok()
-        && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
-        && verified::write(path, BUILD_ARTIFACTS, key, bytes).is_ok()
-    {
+    if builds::write(path, key, built).is_some() {
         if record_signed {
             signed::save(root, key);
         }
@@ -439,10 +428,13 @@ pub(crate) fn store_trivia(root: &Path, key: &Signed, built: (&[Artifact], &Said
 
 /// Whether all cached files still have the bytes we published.
 pub fn artifacts_current(out_dir: &Path, artifacts: &[Artifact]) -> bool {
+    let all: Vec<usize> = (0..artifacts.len()).collect();
     artifact::validate_destination(out_dir, artifacts).is_ok()
-        && artifacts
-            .iter()
-            .all(|artifact| artifact.current(&out_dir.join(&artifact.path)))
+        && parallel(&all, |i| {
+            artifacts[i].current(&out_dir.join(&artifacts[i].path))
+        })
+        .into_iter()
+        .all(|current| current)
 }
 
 /// The obsolete build-owned files of `out_dir`, and the project manifest

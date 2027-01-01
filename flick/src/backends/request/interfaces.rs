@@ -30,7 +30,7 @@ pub(super) fn builtin_interfaces(
             types::builtins_of(stages_by_class)
                 .iter()
                 .map(|interface| {
-                    let bytes = iface::write(interface)?.into_bytes();
+                    let bytes = iface::write_compact(interface)?.into_bytes();
                     let sha256 = flick_backend::sha256(&bytes);
                     Ok(CachedBuiltinInterface {
                         module: interface.module.clone(),

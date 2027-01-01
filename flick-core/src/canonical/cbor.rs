@@ -52,7 +52,7 @@ pub use semantic::{
 pub use value::{CanonicalKey, CborValue};
 #[cfg(all(test, feature = "native-project"))]
 pub(crate) use verify::verify_canonical;
-pub(crate) use verify::verify_frame;
+pub(crate) use verify::{byte_payload, verify_frame};
 
 const MAJOR_UNSIGNED: u8 = 0;
 const MAJOR_NEGATIVE: u8 = 1;

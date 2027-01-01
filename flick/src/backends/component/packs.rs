@@ -53,7 +53,7 @@ impl Packs {
         let earlier = (store.as_ref()).and_then(|(store, key)| store.resolve_action(*key).ok());
         let loaded = (0..PACKS).map(|at| {
             let object = earlier.as_ref()?.outputs.get(&name(at))?;
-            decode(&object.payload()?, &root)
+            decode(object.payload()?, &root)
         });
         Self {
             loaded: loaded.map(Option::unwrap_or_default).collect(),

@@ -307,9 +307,6 @@ fn key_of(
 /// another file.
 fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
     let mut ir = (*compiled.ir).clone();
-    // saved as lowered: a module a cache kept has its exports and package
-    // filled by the run before, which every run that loads it fills again
-    (ir.exports.values, ir.exports.reexports, ir.package) = Default::default();
     let mut own = true;
     ir.each_span_mut(&mut |span| {
         own &= span.file == compiled.file;
@@ -323,8 +320,8 @@ fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
         path: compiled.path.strip_prefix(dir).ok()?.to_path_buf(),
         imports: compiled.imports.clone(),
         digest: exported_digest(&compiled.interface),
-        interface: compiled.interface.clone(),
-        declarations: compiled.declarations.clone(),
+        interface: Arc::clone(compiled.interface.shared()),
+        declarations: Arc::clone(compiled.declarations.shared()),
         ir,
         source: hash(text),
         source_text: compiled
@@ -361,7 +358,7 @@ impl Loader<'_> {
         }
         let (_, module) = &self.precompiled.saved[name];
         let imports = module.imports.clone();
-        let interface = Shared::Counted(Arc::clone(&module.interface));
+        let interface = Shared::Counted(Arc::clone(&module.interface).into());
         self.from_packages.insert(name.to_owned(), interface);
         self.precompiled.used.push(name.to_owned());
         for import in imports {
@@ -432,6 +429,9 @@ impl Loader<'_> {
                 let saved = self.saved_compiled();
                 compiled.extend(saved);
             }
+            // One order whether a package was checked or taken as saved: a
+            // program and the keys of its units follow it.
+            compiled.sort_by_cached_key(|m| m.package.as_ref().map(|_| m.name.clone()));
             fresh
         }
     }
@@ -483,9 +483,9 @@ impl Loader<'_> {
                 test: false,
                 package: Some(package.clone()),
                 imports: module.imports.clone(),
-                ir: Arc::new(ir),
-                declarations: module.declarations.clone(),
-                interface: module.interface.clone(),
+                ir: ir.into(),
+                declarations: module.declarations.clone().into(),
+                interface: module.interface.clone().into(),
                 expansion: None,
                 projections: module.projections.clone(),
                 #[cfg(not(slim))]

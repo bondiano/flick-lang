@@ -1,6 +1,5 @@
 use std::path::Path;
 use std::slice;
-use std::sync::Arc;
 
 use flick_ir::ItemKind;
 
@@ -169,7 +168,7 @@ fn assert_js_source_map_shifted_and_rehydratable(
         .expect("reused App.Main");
     let provenance = app_provenance();
     let answer_id = def_id_of(&module.interface, &provenance, Namespace::Value, "answer");
-    for item in &mut Arc::make_mut(&mut module.ir).items {
+    for item in &mut module.ir.make_mut().items {
         let owner = match &item.kind {
             ItemKind::Value { name, .. } if name == "compute" => &after.def_id,
             ItemKind::Value { name, .. } if name == "answer" => &answer_id,

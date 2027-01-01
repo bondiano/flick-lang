@@ -78,6 +78,11 @@ jobs:
       # and the fuzz run above has built the VM that way
       - if: ${{ !cancelled() }}
         run: cargo test --release -p flick-vm --test bounded_drops
+      # four histories of edits for each example; a pull request replays one
+      - if: ${{ !cancelled() }}
+        env:
+          FLICK_HISTORIES: 48
+        run: cargo test --profile e2e -p flick-core --lib -- --ignored long_histories_of_line_edits
 
   # the Lean certificates of a run of generated programs
   # (`docs/formal/certificates.md`), each checked by Lean; the pull requests

@@ -20,7 +20,7 @@ struct Provider<C: ?Sized> {
     inline: bool,
     same: fn(&Value, &Value) -> bool,
     run: fn(&Reads<'_, C>, &str, bool) -> Result<Made, Stopped>,
-    decode: fn(&C, &str, &[u8]) -> Option<Value>,
+    decode: fn(&C, &str, Vec<u8>) -> Option<Value>,
 }
 
 /// What a provider gave: the value, what tells it from another and, for a
@@ -415,7 +415,7 @@ impl<'g, C: ?Sized> Engine<'g, C> {
     /// The value an earlier process left as `kept`.
     fn decoded(&self, context: &C, id: u32, key: &str, kept: &Kept) -> Option<Value> {
         let kind = self.graph.lock().nodes[id as usize].kind;
-        let value = (self.provider(kind)?.decode)(context, key, &self.load(kept)?)?;
+        let value = (self.provider(kind)?.decode)(context, key, self.load(kept)?)?;
         #[cfg(feature = "native-project")]
         (self.graph.lock()).stands(kind, |stood| &mut stood.loaded);
         Some(value)
