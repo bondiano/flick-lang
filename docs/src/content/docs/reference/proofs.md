@@ -137,27 +137,71 @@ exactly the definitions it names: `unfolded identity x` proves
 `twice identity x = identity (identity x)`, not `twice identity x = x`, so
 `trans` adds the step that unfolds `identity`.
 
+## Lists and induction
+
+A `match` of a list parameter has two arms, `[]` and `[x, ...rest]`. In the
+second one the proof may use itself, by its own name, at `rest`: that is
+induction on the list, and the kernel checks that every use is at a shorter
+one. The other arguments are free. `cong` carries what the proof says of
+`rest` under the first element.
+
+```flick
+append : List a -> List a -> List a
+let append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ append rest ys
+
+proof append_empty (xs : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_empty rest)
+
+proof append_associative (xs : List a) (ys : List a) (zs : List a)
+where equal (append (append xs ys) zs) (append xs (append ys zs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_associative rest ys zs)
+```
+
+A use at the list itself, at a longer one or at the rest of another
+parameter proves nothing, and is `FLICK-T083`:
+
+```flick fail T083
+proof circular (xs : List a) where equal xs [] =
+  match xs with
+  | [] -> refl
+  | [_, ..._] -> circular xs
+```
+
+A definition that calls itself is unfolded in the same case: one of its
+parameters is a list, and each call passes there the `rest` that a `match`
+of that parameter gave. The kernel reads this from the body; no annotation
+says it. Two functions that call each other, or a call at `drop 1 rest`, stay
+outside the domain. So does `++` after a list that is not written out, as in
+`xs ++ ys`: a proof needs a function like `append` above.
+
 ## The domain
 
 A proof is about the values of `PureTotalV1`: pure, total functions over
-`Bool`, data types that do not contain themselves, tuples and functions. A
-statement that names something else is outside the domain, `FLICK-T082`,
-and the proof is not checked: recursion, recursive types such as `List`,
-foreign code, effects, primitive operations such as `+` on `Int`, records,
-and a method or definition that takes dictionaries.
+`Bool`, data types that do not contain themselves, lists, tuples and
+functions. A statement that names something else is outside the domain,
+`FLICK-T082`, and the proof is not checked: other recursion and recursive
+types, foreign code, effects, primitive operations such as `+` on `Int`,
+records, and a method or definition that takes dictionaries.
 
 ```flick fail T082
 proof add_zero (x : Int) where equal (x + 0) x = refl
 ```
 
 ```flick fail T082
-last : List a -> Option a
-let last = fun
-  | [] -> None
-  | [x] -> Some x
-  | [_, ...rest] -> last rest
+interleave : List a -> List a -> List a
+let interleave xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ interleave ys rest
 
-proof last_of_one (x : a) where equal (last [x]) (Some x) = refl
+proof nothing_first (ys : List Int) where equal (interleave [] ys) ys = refl
 ```
 
 Total means that a proof says nothing of a function that fails or loops: a

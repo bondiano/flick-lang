@@ -237,22 +237,29 @@ proved lemma keep different normal forms (`add_zero_right_open` in Lean,
 `no_global_rewrite` in the data), so conversion stays decidable by one
 normalization of each side and independent of which lemmas are in scope.
 
-**With induction over values** (#2437). λPT has every rule of §2 but the
-hypothesis, over the terms of a program instead of indices:
+**With induction over values** (#2437). λPT has every rule of §2, over the
+terms of a program instead of indices:
 
 | Here | λPT ([proofs.md §4](proofs.md#4-rules)) |
 | - | - |
 | `conv`, `symm`, `trans`, `cong` | `refl`, `symm`, `trans`, `cong` |
 | `use i ā` | a lemma of the module before this proof, at `ā` |
 | `ind x p̄` without the hypothesis | a case split of the variable `x` |
-| `hyp x` | missing: a premise that the split adds in the arm of a recursive field |
+| `hyp x` | the proof itself at `args`, where one argument is the rest of its list |
 | arguments of `use` are checked to be values | not needed: every term of λPT terminates with a value |
 | definitions by digest | definitions by their checked bodies, admitted again |
 
-So one rule can serve both: a case split that adds the goal at the immediate
-recursive field as a premise, over a leaf that is either λPT's normal forms or
-the conversion of indices. The rest of the split, coverage and the order of
-lemmas are the same check. Two things belong to indices alone: a leaf that
+The hypothesis differs in one way. Here `hyp x` is the goal itself at the
+recursive field, so the other parameters stay as they are. In λPT it is the
+whole statement at a shorter list, and the other parameters are free: a law of
+a function that gathers its result in an argument needs the hypothesis at
+another value of that argument. An index has no such function in the pilot, and
+the narrow rule is the wide one at the same arguments.
+
+So one rule can serve both: a use of the statement at a recursive field, over a
+leaf that is either λPT's normal forms or the conversion of indices. The split,
+coverage and the order of lemmas are the same check. Two things belong to
+indices alone: a leaf that
 retraces `Conversion`, and the check that an argument is a value, because
 `Nat` subtraction and the budget make index terms partial.
 
@@ -283,15 +290,13 @@ program that runs.
 
 ## 9. Recommendation
 
-**Reuse the pilot over values; add no isolated rule for indices, and defer
-production until that pilot exists.**
+**Reuse the induction over values; add no isolated rule for indices.**
 
 - *No isolated rule.* The rule is small and sound, but every part of it
-  besides the hypothesis exists in λPT already. A second copy in production
-  would be a second trusted implementation of coverage, lemma order and
-  substitution.
-- *Reuse.* When #2437 adds the hypothesis to λPT's case split, let the split
-  range over a parameter of a static kind too, keep `Conversion` as the leaf
+  exists in λPT already. A second copy in production would be a second trusted
+  implementation of coverage, lemma order and substitution.
+- *Reuse.* λPT has the hypothesis now ([proofs.md §4](proofs.md#4-rules)). Let
+  its split range over a parameter of a static kind too, keep `Conversion` as the leaf
   of a `same_type` goal, and carry over the check that an argument of a lemma
   is a value. The examples of `tests/index_induction` are then its acceptance
   tests for indices.

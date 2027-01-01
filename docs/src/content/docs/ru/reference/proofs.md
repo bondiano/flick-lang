@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: "cbdd814fb0f86235"
+source_hash: "2be64fdfa9fcbd15"
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -143,27 +143,71 @@ where equal (flat_map pure v) v =
 не `twice identity x = x`, поэтому `trans` добавляет шаг, раскрывающий
 `identity`.
 
+## Списки и индукция
+
+У `match` по параметру-списку две ветви: `[]` и `[x, ...rest]`. Во второй
+доказательство вправе сослаться на себя по собственному имени — для `rest`: это
+индукция по списку, и ядро проверяет, что каждое такое обращение относится к
+более короткому списку. Остальные аргументы могут быть любыми. `cong`
+переносит сказанное о `rest` под первый элемент.
+
+```flick
+append : List a -> List a -> List a
+let append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ append rest ys
+
+proof append_empty (xs : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_empty rest)
+
+proof append_associative (xs : List a) (ys : List a) (zs : List a)
+where equal (append (append xs ys) zs) (append xs (append ys zs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_associative rest ys zs)
+```
+
+Обращение к самому списку, к более длинному или к остатку другого параметра
+ничего не доказывает — это `FLICK-T083`:
+
+```flick fail T083
+proof circular (xs : List a) where equal xs [] =
+  match xs with
+  | [] -> refl
+  | [_, ..._] -> circular xs
+```
+
+Определение, которое вызывает себя, раскрывается в том же случае: один из его
+параметров — список, и каждый вызов передаёт на это место `rest`, который дал
+`match` этого параметра. Ядро видит это по телу, пометок не нужно. Две
+функции, вызывающие друг друга, и вызов на `drop 1 rest` остаются вне области.
+Вне её и `++` после списка, который не выписан, как в `xs ++ ys`: в
+доказательстве нужна функция вроде `append` выше.
+
 ## Область
 
 Доказательство говорит о значениях `PureTotalV1`: чистых тотальных функциях
-над `Bool`, типами данных, которые не содержат сами себя, кортежами и
-функциями. Утверждение, которое называет что-то другое, лежит вне области —
-`FLICK-T082`, и доказательство не проверяется: рекурсия, рекурсивные типы
-вроде `List`, внешний код, эффекты, примитивные операции вроде `+` над `Int`,
-записи, а также метод или определение, принимающие словари.
+над `Bool`, типами данных, которые не содержат сами себя, списками, кортежами
+и функциями. Утверждение, которое называет что-то другое, лежит вне области —
+`FLICK-T082`, и доказательство не проверяется: другая рекурсия и рекурсивные
+типы, внешний код, эффекты, примитивные операции вроде `+` над `Int`, записи,
+а также метод или определение, принимающие словари.
 
 ```flick fail T082
 proof add_zero (x : Int) where equal (x + 0) x = refl
 ```
 
 ```flick fail T082
-last : List a -> Option a
-let last = fun
-  | [] -> None
-  | [x] -> Some x
-  | [_, ...rest] -> last rest
+interleave : List a -> List a -> List a
+let interleave xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ interleave ys rest
 
-proof last_of_one (x : a) where equal (last [x]) (Some x) = refl
+proof nothing_first (ys : List Int) where equal (interleave [] ys) ys = refl
 ```
 
 Тотальность значит, что доказательство ничего не говорит о функции, которая
