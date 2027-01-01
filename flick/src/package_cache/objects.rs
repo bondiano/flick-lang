@@ -28,6 +28,7 @@ impl Objects {
     }
 
     /// The objects of the cache directory `root`.
+    #[cfg(any(test, feature = "wasm-backends"))]
     pub(crate) fn at(root: &Path) -> Self {
         Self::under(root, Arc::default())
     }
