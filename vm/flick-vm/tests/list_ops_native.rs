@@ -4,6 +4,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "list_ops_support/captures.rs"]
+mod captures;
 #[path = "list_ops_support/d09.rs"]
 mod d09;
 

@@ -88,8 +88,7 @@ impl Machine<'_, '_> {
     }
 
     /// Completes an `End::ListCb` return directly inside `run_fast_batch`, reusing
-    /// the frame and `Box<FlatListCbState>` in place for captureless binary and unary
-    /// closure callbacks.
+    /// the frame when the state can supply all the arguments of the next call.
     pub(super) fn finish_fast_list_cb_return(
         &mut self,
         reg: RegVal,
@@ -123,7 +122,8 @@ impl Machine<'_, '_> {
             &self.frames.last().expect("list cb frame").end,
             End::ListCb { state, .. } if matches!(
                 state.direct_entry(),
-                Some((code, false)) if !self.has_native_region_for(code)
+                Some((code, captured)) if (!captured || state.has_kept_capture())
+                    && !self.has_native_region_for(code)
             )
         );
         if is_fast_direct {
@@ -215,9 +215,20 @@ impl Machine<'_, '_> {
                 if self.registers.len() != target_len {
                     self.registers.resize_with(target_len, || FlatVal::UNINIT);
                 }
-                self.registers[base + func.params[0]] = arg0;
-                self.registers[base + func.params[1]] = arg1;
                 let top = self.frames.last_mut().expect("list cb frame");
+                let params = &func.params;
+                let offset = if params.len() == 3 {
+                    let End::ListCb { state, .. } = &mut top.end else {
+                        unreachable!("verified list callback");
+                    };
+                    self.registers[base + params[0]] =
+                        state.take_kept_capture().expect("direct fold capture");
+                    1
+                } else {
+                    0
+                };
+                self.registers[base + params[offset]] = arg0;
+                self.registers[base + params[offset + 1]] = arg1;
                 top.code = direct_code;
                 top.pc = 0;
                 if sync.budget == 0 || (self.attn.mask() & attn_mask) != 0 {

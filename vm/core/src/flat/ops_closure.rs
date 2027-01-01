@@ -132,6 +132,23 @@ impl FlatHeap {
         }
     }
 
+    /// Checks the identity of the only capture without cloning the environment.
+    #[must_use]
+    pub fn captures_only(&self, closure: FlatVal, value: FlatVal) -> bool {
+        let Ok(ptr) = self.check_ptr(closure) else {
+            return false;
+        };
+        let w0 = self.word0(ptr);
+        if word0_kind(w0) != OBJ_CLOSURE {
+            return false;
+        }
+        if word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD != 0 {
+            return matches!(self.cold_get(word1_aux_id(self.word1(ptr))),
+                Some(ColdObject::LargeClosure { captures, .. }) if captures.as_slice() == [value]);
+        }
+        word0_slot_count(w0) == 1 && self.slot(ptr, 0) == value
+    }
+
     /// Returns a cloned vector of unowned capture [`FlatVal`]s when `val` is a heap `OBJ_CLOSURE`.
     #[must_use]
     pub fn closure_captures(&self, val: FlatVal) -> Option<Vec<FlatVal>> {

@@ -18,7 +18,7 @@ use flick_vm_core::record_shapes::RecordShapeConfig;
 use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
 use super::flat_cold_boundary::flat_eval_cold_to_val;
-use super::machine::Machine;
+use super::machine::{End, Machine};
 use super::opcode::{Instr, ValueSource};
 
 impl Machine<'_, '_> {
@@ -387,7 +387,11 @@ impl Machine<'_, '_> {
                     return Err(err);
                 }
             };
-        if let Err(err) = self.heap.drop_val(list_val) {
+        let kept = match &mut self.frames.last_mut().expect("running frame").end {
+            End::ListCb { state, .. } => state.keep_list_capture(self.heap, list_val),
+            _ => false,
+        };
+        if !kept && let Err(err) = self.heap.drop_val(list_val) {
             if let Some(val) = found
                 && dst.is_some()
             {
