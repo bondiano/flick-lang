@@ -6,7 +6,7 @@ impl Lower<'_> {
         block: &mut Code,
         borrow_return: bool,
     ) -> Result<Option<Local>, LowerError> {
-        if self.aggregates.fallback_targets.is_empty() && self.higher_rank_locals.is_empty() {
+        if self.cx.aggregates.fallback_targets.is_empty() && self.higher_rank_locals.is_empty() {
             return Ok(None);
         }
         let mut args = Vec::new();
@@ -21,11 +21,11 @@ impl Lower<'_> {
         args.reverse();
         let target = match &head.kind {
             ExprKind::Global { module, name, .. } => {
-                self.aggregates.fallback_target(module, name).cloned()
+                self.cx.aggregates.fallback_target(module, name).cloned()
             }
             ExprKind::Dicts(inner, _) => match &inner.kind {
                 ExprKind::Global { module, name, .. } => {
-                    self.aggregates.fallback_target(module, name).cloned()
+                    self.cx.aggregates.fallback_target(module, name).cloned()
                 }
                 ExprKind::Local(name) => self.higher_rank_locals.get(name).cloned(),
                 _ => None,
@@ -44,13 +44,13 @@ impl Lower<'_> {
                 && arg
                     .ty
                     .as_ref()
-                    .is_some_and(|ty| self.aggregates.type_is_aggregate(ty))
+                    .is_some_and(|ty| self.cx.aggregates.type_is_aggregate(ty))
         });
         let unbox_return = target.poly_return
             && expr
                 .ty
                 .as_ref()
-                .is_some_and(|ty| self.aggregates.type_is_aggregate(ty));
+                .is_some_and(|ty| self.cx.aggregates.type_is_aggregate(ty));
         if !any_arg_boxes && !unbox_return {
             return Ok(None);
         }
@@ -91,14 +91,14 @@ impl Lower<'_> {
             && arg
                 .ty
                 .as_ref()
-                .is_some_and(|ty| self.aggregates.type_is_aggregate(ty));
+                .is_some_and(|ty| self.cx.aggregates.type_is_aggregate(ty));
         let (function, argument) = if *arg_first {
             let mut argument = self.expr(arg, env, block)?;
             if box_arg {
                 let layout = arg
                     .ty
                     .as_ref()
-                    .and_then(|ty| self.aggregates.cell_layout_for_type(ty));
+                    .and_then(|ty| self.cx.aggregates.cell_layout_for_type(ty));
                 argument = block.emit(
                     Operation::BoxAggregate {
                         value: argument,
@@ -116,7 +116,7 @@ impl Lower<'_> {
                 let layout = arg
                     .ty
                     .as_ref()
-                    .and_then(|ty| self.aggregates.cell_layout_for_type(ty));
+                    .and_then(|ty| self.cx.aggregates.cell_layout_for_type(ty));
                 argument = block.emit(
                     Operation::BoxAggregate {
                         value: argument,
@@ -140,7 +140,7 @@ impl Lower<'_> {
     ) -> Result<Local, LowerError> {
         // a record built right inside its C struct's constructor is the C struct
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(rep) = self.c_structs.record_rep(&con.module, &con.ty)
+        if let Some(rep) = self.cx.c_structs.record_rep(&con.module, &con.ty)
             && let ExprKind::App { func, arg, .. } = &expr.kind
             && matches!(func.kind, ExprKind::Con(_))
             && let ExprKind::Record(fields) = &arg.kind
@@ -176,9 +176,9 @@ impl Lower<'_> {
                     let mut value = self.expr(arg, env, block)?;
                     if box_gadt_fields
                         && let Some(arg_ty) = &arg.ty
-                        && self.aggregates.type_is_aggregate(arg_ty)
+                        && self.cx.aggregates.type_is_aggregate(arg_ty)
                     {
-                        let layout = self.aggregates.cell_layout_for_type(arg_ty);
+                        let layout = self.cx.aggregates.cell_layout_for_type(arg_ty);
                         value = block.emit(Operation::BoxAggregate { value, layout }, arg.span)?;
                     }
                     self.eval_con_spine(func, env, block, dicts_out, args_out, box_gadt_fields)?;
@@ -188,9 +188,9 @@ impl Lower<'_> {
                     let mut value = self.expr(arg, env, block)?;
                     if box_gadt_fields
                         && let Some(arg_ty) = &arg.ty
-                        && self.aggregates.type_is_aggregate(arg_ty)
+                        && self.cx.aggregates.type_is_aggregate(arg_ty)
                     {
-                        let layout = self.aggregates.cell_layout_for_type(arg_ty);
+                        let layout = self.cx.aggregates.cell_layout_for_type(arg_ty);
                         value = block.emit(Operation::BoxAggregate { value, layout }, arg.span)?;
                     }
                     args_out.push(value);

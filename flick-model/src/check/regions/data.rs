@@ -28,6 +28,15 @@ impl Checker<'_> {
     }
 
     fn can_hide(&self, t: &Type, seen: &mut Vec<Path>, mode: Storage) -> bool {
+        // What `^{}` bounds reaches nothing, whatever its variable stands for:
+        // each store into the field was held to that. Resolving a variable
+        // forgets the bound.
+        if mode == Storage::Private
+            && let Type::Bounded(_, bound) = t
+            && self.zonk_caps(bound).is_empty()
+        {
+            return false;
+        }
         match self.resolve(t) {
             // A cell reaches its owner and contents directly (§2.1).
             // It is not a stored function whose lifetime needs elision.

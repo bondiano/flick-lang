@@ -2,7 +2,7 @@ impl Checker<'_> {
     /// `Γ ⊢ e : τ ! φ`, `φ` joined into `self.stage`.
     pub(super) fn infer(&mut self, e: &Term) -> Check<Type> {
         let mut t = self.infer_node(e)?;
-        if !self.local_blocks.is_empty() && matches!(e, Term::Lam(..) | Term::Task(_)) {
+        if matches!(e, Term::Lam(..) | Term::Task(_)) {
             t = Self::qualify_hidden(t, &[self.captured_storage(e)]);
         }
         if self.trace.is_some() {
@@ -197,8 +197,10 @@ impl Checker<'_> {
                 let inner = mem::replace(&mut self.stage, outer);
                 checked?;
                 // a qualifier the expected type writes admits what it captures
+                let storage = Type::Caps(self.captured_storage(e));
                 for q in self.hidden_qualifiers(&full) {
                     self.capture_owner(body, &[x], &q);
+                    self.hold(slice::from_ref(&storage), &[], &q, "Cap-Storage");
                 }
                 self.close_within(&expected, &inner, &body_stage, Some(&full))
                     .map(drop)

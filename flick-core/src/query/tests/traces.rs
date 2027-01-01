@@ -414,6 +414,47 @@ mod saved {
     }
 
     #[test]
+    fn an_answer_that_both_graphs_have_takes_one_place() {
+        let shelf = Shelf::default();
+        let ask = |graph: &mut Graph, text: &str| {
+            let files = Files::of(&[("a", text)]);
+            let found = kept::<Number>(graph, &shelf, providers(), &files, "a");
+            assert_eq!(found.to_string(), text);
+        };
+        let of = |texts: [&str; 3]| {
+            let mut graph = Graph::default();
+            for text in texts {
+                ask(&mut graph, text);
+            }
+            reopened(&graph)
+        };
+        let mut both = of(["3", "2", "1"]);
+        both.adopt(of(["4", "3", "2"]));
+        for text in ["4", "3", "2", "1"] {
+            ask(&mut both, text);
+            assert_eq!(ran(&both), [""; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_graph_is_what_its_queries_read() {
+        let files =
+            Files::of(&[("own", "2"), ("lib", "+ deep"), ("deep", "1")]).with("main", "+ own lib");
+        let mut graph = Graph::default();
+        asked::<Number>(&mut graph, &files, "main");
+        let part = graph.save_of(|query, key| query == Number::NAME && key == "lib");
+        let part = Graph::restore(&part).expect("a saved graph");
+        for (key, kept) in [
+            ("lib", true),
+            ("deep", true),
+            ("own", false),
+            ("main", false),
+        ] {
+            assert_eq!(part.reads_of(Number::NAME, key).is_some(), kept, "{key}");
+        }
+    }
+
+    #[test]
     fn a_query_no_one_asks_for_leaves_after_a_while() {
         let files = Files::of(&[("a", "1"), ("b", "2")]);
         let mut graph = Graph::default();

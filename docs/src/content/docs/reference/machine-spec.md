@@ -190,7 +190,7 @@ machine and those parts together. Each thing that may happen next is an action,
 and `step` says what it does to all of them:
 
 ```flick
-module App.Line exposing (Action(..), Note(..), line)
+module App.Line exposing (Action(..), Note(..), line, sealed)
 
 import App.Upload as Upload exposing (Completion(..), Phase(..))
 import Machine exposing (Decision(..), Refusal(..))
@@ -336,6 +336,602 @@ in one that called it. An arm may call the service of a handler further out. An
 error goes to the arm that takes it, as in the program. A check says
 `cannot check` at a call of a `control` operation, and where an error comes in one
 branch of a condition that is not known.
+
+### A model of a service
+
+There the action brings the answer along. A model says what the service does by
+itself: what a call gets, what the call leaves behind and what may happen later.
+It is a value of `Machine.Service`, so a package can give one for its service:
+
+```flick
+module App.Answers exposing (Answers, Choice(..), Kept, answers)
+
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply)
+
+/// The answers on their way to the client, and those that it can read.
+type alias Kept packet = { coming : List packet; here : List packet; copies : Int }
+
+/// What may happen by itself: the next answer arrives, or a copy of it does.
+type Choice = Arrive | Repeat
+
+type alias Answers packet note =
+  Model
+    (Kept packet)
+    {
+      receive : Kept packet -> Unit -> (Change (Kept packet) note, Reply (Errors none) packet)
+    }
+    Choice
+    note
+    { unread : Int }
+    {}
+
+/// So many copies come in all.
+answers : { copies : Int } -> Answers packet note
+let answers { copies } =
+  Model {
+    initial = { coming = []; here = []; copies }
+    operations = {
+      receive = fun kept () ->
+        match kept.here with
+        | [first, ...rest] -> Service.returns { ...kept; here = rest } first
+        | [] -> Service.waits kept
+    }
+    happen = fun kept choice ->
+      match (choice, kept.coming) with
+      | (Arrive, [first, ...rest]) ->
+        Some { state = { ...kept; coming = rest; here = kept.here ++ [first] }; notes = [] }
+      | (Repeat, [first, ..._]) when kept.copies > 0 ->
+        let state = { ...kept; here = kept.here ++ [first]; copies = kept.copies - 1 }
+        Some { state; notes = [] }
+      | _ -> None
+    observe = ({ unread = List.length _.here })
+    actions = {}
+  }
+```
+
+A call returns, fails with an error of the operation, or waits. A choice that
+cannot happen now is `None`. Give each choice a limit that the state holds, as
+`copies` here: without one there is always another state to go to, and the search
+[ends at its limit](#invariants).
+
+`Service.run` runs a step of the client, and `Service.ask` answers its calls by
+the operations of a model:
+
+```flick
+module App.Reading exposing (Note(..), read)
+
+import App.Answers exposing (Answers, Kept)
+import App.Client as Client exposing (Packet, Taken, Wire)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type Note = Sent Int | Stale Int
+
+/// One step of the client: it waits for an answer and looks whose it is.
+read : Answers Packet Note -> Int -> Session (Kept Packet) -> Ran (Kept Packet) Note Taken
+let read (Model { operations }) issued session =
+  Service.run session (fun calls ->
+    provide Wire ({ receive = Service.ask calls operations.receive }) { Client.admit issued }
+  )
+```
+
+The world of the system holds the session, which begins as `Service.start model`:
+
+| Action of the system | What `step` does |
+| - | - |
+| `Read` | `read model world.issued world.wire`. `session` of the answer is the next one. `result` is `None` when the client waits |
+| `Wire Choice` | `Service.happen model world.wire choice`, or a refusal where that is `None` |
+
+The search finds the values of `Choice` by itself and tries them in every state.
+`send Wire Answers.Repeat` in a scenario takes one of them.
+
+- A client may wait in the middle of a step, after calls that were answered. The
+  session remembers the state at each of them. The step then starts anew, gets
+  the same answers up to that place, and nothing happens twice. Two sessions
+  that show the same in `observe` are still two states when they go on in
+  different ways.
+- These answers are of one client. When a second one calls the same service while
+  the first waits, give each a `before` of its own beside the same `now`:
+  `{ now = service.now; before = mine }`.
+- For two services in one step, keep the states of both in one record.
+  `Service.operation_at` and `Service.choice_at` take an operation and a choice
+  of one of them to its field. Services of one kind have a field each, so
+  neither answers for the other.
+- An error of an operation goes to the `try` around the `provide`. A `try` inside
+  the client does not see it, unlike with a [layer](../services/#layers-and-provide).
+- The same choices give the same results on every target, in a test as well as in
+  a check, and the service itself is never called.
+- A claim depends on the code of the model as on that of the system, also when
+  the model is of a package. Nothing compares it with the real service: that it
+  does the same is a promise of who wrote it.
+
+A call that nothing answers says `cannot check`, and so do the claims that need
+it. The program runs as before.
+
+### A channel
+
+`Machine.Channel` is the model that most clients need: requests go out, the one
+asked answers when it likes, answers pass one another, and a copy may come long
+after. Each message says whom it is from and what it is about, in an `Envelope`.
+The answer to a request keeps its `operation`, `attempt` and `command`, and so
+does a copy.
+
+```flick
+module App.Sender exposing (Action(..), Answer(..), Note(..), volatile)
+
+import App.Line exposing (sealed)
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import List
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.Channel as Channel exposing (Channel, Choice, Envelope, Exhausted(..))
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+import Machine.System as System exposing (System)
+
+type Party = Client | Store
+
+type Work = Save
+
+type Answer = Refused | Stored
+
+service Wire =
+  send : Envelope Party Work Unit ->{; Exhausted} Unit
+  receive : Unit -> Envelope Party Work Answer
+
+type Did = Sent | NoNumber | Took Answer | Old Int
+
+/// The program sends an attempt.
+save : Int ->{Wire; Exhausted} Did
+let save attempt =
+  Wire.send {
+    sender = Client
+    recipient = Store
+    operation = Save
+    attempt
+    command = 0
+    body = ()
+  }
+  Sent
+
+/// The program waits for an answer and looks whose it is.
+admit : Int ->{Wire} Did
+let admit issued =
+  let answer = Wire.receive ()
+  if answer.attempt == issued then Took answer.body else Old answer.attempt
+
+type Action = Publish | Wire (Choice Answer)
+
+type Note = Stale Int
+
+type alias Way = Channel Party Work Unit Answer Note
+
+type alias Traffic = Channel.Traffic Party Work Unit Answer
+
+type alias World = { client : Upload.State; issued : Int; wire : Session Traffic }
+
+type alias View = { phase : Phase; issued : Int; recipient : { pending_count : Int } }
+
+/// A step of the program, whose calls the channel answers.
+ran : Way -> Session Traffic -> (Unit ->{Wire; Exhausted} Did) -> Ran Traffic Note Did
+let ran (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let wire = {
+      send = Service.ask calls operations.send
+      receive = Service.ask calls operations.receive
+    }
+    try provide Wire wire { program () } with
+    | Exhausted _ -> NoNumber
+  )
+
+/// What arrived goes to the client at once.
+arrived : Way -> World -> Decision World Note Unit
+let arrived way world =
+  let { session; result } = ran way world.wire (fun () -> admit world.issued)
+  let next = { ...world; wire = session }
+  match result with
+  | Some (Old attempt) -> Accepted next [Stale attempt]
+  | Some (Took answer) ->
+    let completion = if answer == Stored then CommitConfirmed else CommitRejected
+    match Upload.complete world.client completion with
+    | Accepted client _ -> Accepted { ...next; client } []
+    | Rejected _ -> Accepted next []
+  | _ -> Accepted world []
+
+step : Way -> World -> Action -> Decision World Note Unit
+let step way world action =
+  match action with
+  | Wire choice ->
+    match Service.happen way world.wire choice with
+    | Some (wire, _) -> arrived way { ...world; wire }
+    | None -> Rejected Unhandled
+  | Publish ->
+    let issued = world.issued + 1
+    let { session; result } = ran way world.wire (fun () -> save issued)
+    match (Upload.step world.client Upload.Publish, result) with
+    | (Accepted client _, Some Sent) -> Accepted { client; issued; wire = session } []
+    | _ -> Rejected Unhandled
+
+seen : Way -> World -> View
+let seen (Model { observe }) world = {
+  phase = (Upload.observe world.client).phase
+  issued = world.issued
+  recipient = { pending_count = List.length (observe world.wire.now).pending }
+}
+
+/// The system takes its models in one record, by the names of the services.
+volatile : { wire : Way } -> System World Action Note Unit View
+let volatile models =
+  System.make {
+    initial = { client = sealed; issued = 0; wire = Service.start models.wire }
+    step = step models.wire
+    observe = seen models.wire
+    done = fun world ->
+      match (Upload.observe world.client).phase with
+      | Published -> true
+      | Sealed -> world.issued == 3
+      | _ -> false
+  }
+```
+
+A system that takes models is a function of one record. `model` clauses after
+`adapter` give it the fields, `wire` for `Wire`:
+
+```flick
+module App.SenderRules exposing (SenderRules)
+
+import App.Sender as Sender exposing (Answer(..))
+import App.Upload as Upload
+import Machine.Channel as Channel exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec SenderRules for Upload {
+  adapter Sender.volatile
+  model Wire = Channel.bounded { capacity = 2; attempts = 3; duplicates = true }
+
+  scenario "a copy of the first refusal" {
+    start
+    send Publish
+    send Wire (Create First Refused)
+    send Wire (Deliver First)
+    send Publish
+    send Wire (Repeat First)
+    send Wire (Deliver First)
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+
+  temporal "an attempt ends" =
+    phase Publishing leads_to (phase Sealed or phase Published)
+
+  fairness weak Wire.create
+  fairness weak Wire.deliver
+}
+```
+
+| Choice | What happens |
+| - | - |
+| `Create place reply` | the one asked answers one of its open requests |
+| `Deliver place` | an answer arrives, and `receive` returns it |
+| `Repeat place` | a copy of an answer sets out |
+| `Lose place` | an answer on its way is lost |
+
+The place, `First` to `Fourth`, counts from the oldest. So an answer passes three
+others at most. `Channel.bounded` loses nothing and delivers in any order.
+`Channel.make` also takes `in_order` and `losses`.
+
+- `capacity` counts the answers that the client did not read yet. While there is
+  no room, the one asked keeps its request and no copy comes.
+- `send` fails with `Exhausted` for an attempt after the last of `attempts`. No
+  number comes twice for want of new ones.
+- An answer is from the one that was asked. The model has no choice for a message of
+  somebody else.
+- The channel hands over old answers and copies as they are. Whether one is still
+  wanted is for the client to see, and that is what the spec checks.
+- What the one asked has open does not depend on what the client thinks of it.
+  `observe` of the model shows it as `pending`.
+- `fairness weak Wire.deliver` is a promise of the choices that the model calls
+  so, here all `Deliver`. A model names them in `actions`. The action of the
+  system with these choices has the name of the service: `Wire (Choice Answer)`.
+  That something is delivered does not say that someone answers: `Wire.create`
+  is a promise of its own.
+
+While a model is still to be written, `model Wire = todo` keeps the project
+working: the spec says `cannot check`, and the program runs.
+
+The model says what may happen, not what a real network does. Here `Publish` also
+hands the request to the one asked: a request that is late or lost is an answer
+that is late or never made.
+
+### Time
+
+`Machine.Clock` is the model of a clock and of the timers that a client sets. The
+reads are those of `Host.Clock`. The library has no service for timers, so the
+client declares one with the operations that it needs:
+
+```flick
+module App.Timed exposing (Seen, Way, limit, timed, wake)
+
+import Host
+import Machine.Clock exposing (Clock, NoTimer(..), Time)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+service Timer =
+  set : Int ->{; NoTimer} Int
+  cancel : Int -> Bool
+  fired : Unit -> Int
+
+/// A timer with the time at which it was read.
+type alias Seen = { number : Int; at : BigInt }
+
+/// The program waits a tenth of a second for an answer.
+limit : Unit ->{Host.Clock, Timer; NoTimer} Seen
+let limit () = { number = Timer.set 100; at = Host.Clock.monotonic_time_nanos () }
+
+/// The program looks which timer went off, and when that is.
+wake : Unit ->{Host.Clock, Timer} Seen
+let wake () = { number = Timer.fired (); at = Host.Clock.monotonic_time_nanos () }
+
+type alias Way = Clock String
+
+/// A step of the program, whose calls the clock answers.
+timed : Way -> Session Time -> (Unit ->{Host.Clock, Timer; NoTimer} a) -> Ran Time String (Option a)
+let timed (Model { operations }) session program =
+  Service.run
+    session
+    (fun calls ->
+      let clock = {
+        current_time_millis = Service.ask calls operations.current_time_millis
+        current_time_nanos = Service.ask calls operations.current_time_nanos
+        monotonic_time_nanos = Service.ask calls operations.monotonic_time_nanos
+      }
+      let timer = {
+        set = Service.ask calls operations.set
+        cancel = Service.ask calls operations.cancel
+        fired = Service.ask calls operations.fired
+      }
+      try provide Host.Clock clock, Timer timer { Some (program ()) } with
+      | NoTimer -> None)
+```
+
+The system takes the clock as it takes a channel, and its field is `clock`. That a
+timer went off and that the client looks are two actions, here `Clock (Fire First)`
+and `Wake`: between them the answer may come.
+
+```flick
+module App.TimedRules exposing (TimedRules)
+
+import App.TimedSender as Sender
+import App.Upload as Upload
+import Machine.Channel as Channel
+import Machine.Clock as Clock exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec TimedRules for Upload {
+  adapter Sender.timed
+  model Wire = Channel.bounded { capacity = 2; attempts = 2; duplicates = false }
+  model Host.Clock = Clock.virtual {
+    epoch = 0
+    moments = []
+    horizon = 1000
+    timers = 2
+    late = false
+  }
+
+  scenario "nobody answers" {
+    start
+    send Publish
+    send Clock Advance
+    send Clock (Fire First)
+    send Wake
+    expect phase Uncertain
+  }
+
+  temporal "it does not wait for ever" =
+    phase Publishing leads_to (phase Uncertain or phase Sealed or phase Published)
+
+  fairness weak Host.Clock.advance
+  fairness weak Host.Clock.fire
+  fairness weak Wake
+}
+```
+
+| Setting | What it says |
+| - | - |
+| `epoch` | when the clock starts, in seconds since 1970-01-01 UTC |
+| `moments` | where the clock may stop, in milliseconds from the start; it also stops when a timer is due |
+| `horizon` | the clock does not go past this |
+| `timers` | so many can be set in all; then `set` fails with `NoTimer` |
+| `late` | whether the clock may go on while a timer is due |
+
+- Time stands still while the client works. A read never moves it, and `Advance`
+  goes on to the next moment.
+- `Fire place` makes a timer go off that is due, `First` being the one that was due
+  first. Of two that are due at once either comes first, and so does an answer or a
+  deadline at the same moment: a check tries both.
+- No number of a timer comes twice. `cancel` gives `false` for one that went off
+  already, and `fired` still gives its number: a client that takes it for the timer
+  of the next attempt gives that one up at once.
+- That time is up does not say that nothing was stored. The answer may still come.
+- Times are whole milliseconds, and each read gives them exactly. A check does not
+  read other conversions of numbers, such as `Float.to_string`.
+- Three promises are three clauses: time goes on, a timer that is due goes off, and
+  the client looks. Without one of them the client may wait for ever.
+- A timer that is due after `horizon` never goes off, and a client that reads the
+  time sees only the `moments` and the times at which a timer is due. What was
+  `verified` is so for these runs and no others.
+- Whatever else happens, happens at one of these times too. An answer that comes
+  between two deadlines, and sets a timer or cancels one, is tried only when
+  `moments` has a time there.
+
+Nothing sleeps in a check, and nothing reads the clock of the computer. The moments
+are in the actions, so `flick spec replay` goes through the same ones.
+
+### A journal
+
+A program that ends between a step and its commands loses the commands. A journal
+stores the turn first: the input, the state after it and its commands, all of it or
+nothing. `Machine.Journal` is the model of such a store. The library has no service
+for it, so the client declares one with the operations that it needs:
+
+```flick
+module App.Keeper exposing (Failure(..), Seen(..), Turn, Way, kept, look, save)
+
+import App.Upload as Upload
+import Machine.Journal as Journal exposing (
+  Intent,
+  Journal,
+  Kept,
+  Save(..),
+  Unacknowledged(..),
+  Unwritten(..),
+)
+import Machine.Service as Service exposing (Model(..), Ran, Session)
+
+type alias Turn = Journal.Turn Upload.Event Upload.State Upload.Command
+
+service Store =
+  load : Unit -> Journal.Loaded Upload.State
+  commit : Turn ->{; Unwritten, Unacknowledged} Save
+  find : Int -> Option Int
+  pending : Unit -> List (Intent Upload.Command)
+  sent : (Int, Int) -> Unit
+
+type Seen =
+  | StoredAt Int
+  /// Another turn was first. The program loads the state again.
+  | Reload
+
+/// The program stores a turn, and runs none of its commands before that.
+save : Turn ->{Store; Unwritten, Unacknowledged} Seen
+let save turn =
+  match Store.commit turn with
+  | Stored -> StoredAt (turn.revision + 1)
+  | Conflict -> Reload
+
+/// No answer came. The program looks for the turn, and does not run it anew.
+look : Turn ->{Store} Option Int
+let look turn = Store.find turn.id
+
+type alias Way = Journal Upload.Event Upload.State Upload.Command String
+
+type alias Disk = Kept Upload.Event Upload.State Upload.Command
+
+type Failure = NotStored | NoAnswer
+
+/// A step of the program, whose calls the journal answers.
+kept :
+  Way ->
+  Session Disk ->
+  (Unit ->{Store; Unwritten, Unacknowledged} a) ->
+  Ran Disk String (Result Failure a)
+let kept (Model { operations }) session program =
+  Service.run session (fun calls ->
+    let store = {
+      load = Service.ask calls operations.load
+      commit = Service.ask calls operations.commit
+      find = Service.ask calls operations.find
+      pending = Service.ask calls operations.pending
+      sent = Service.ask calls operations.sent
+    }
+    try provide Store store { Ok (program ()) } with
+    | Unwritten -> Err NotStored
+    | Unacknowledged -> Err NoAnswer
+  )
+```
+
+The names in `received`, `stored` and `unsent` are those of the view that this
+client gives. A command is known by its turn and by its place in it:
+
+```flick
+module App.KeptRules exposing (KeptRules)
+
+import App.KeptSender as Sender exposing (Note(..))
+import App.Upload as Upload exposing (Command(..))
+import List
+import Machine.Journal as Journal exposing (Choice(..), Place(..))
+import Machine.Spec exposing (plugin spec)
+
+spec KeptRules for Upload {
+  adapter Sender.durable
+  model Store = Journal.atomic { turns = 2; crashes = 1; rivals = 1; failures = true }
+
+  scenario "the client ends before it sends" {
+    start
+    send Load
+    send Publish
+    send Store (Decide First)
+    send Store Crash
+    send Load
+    expect phase Publishing
+    send Send
+    expect commands [Ran Audit]
+  }
+
+  invariant "nothing is sent before it is stored" on state =
+    List.all (fun (turn, _) -> List.any (== turn) state.stored) state.received
+
+  invariant "no command is lost" on state =
+    not (List.any (== 1) state.stored)
+      || List.all
+        (fun name -> List.any (== name) (state.unsent ++ state.received))
+        [(1, 0), (1, 1)]
+}
+```
+
+| Setting | What it says |
+| - | - |
+| `turns` | so many turns of the client are stored in all; then `commit` fails with `Unwritten` |
+| `crashes` | so often the client ends at most |
+| `rivals` | so many turns of others come at most; they change the revision and never the state, so no check finds what a client does with a state that it does not expect |
+| `failures` | whether the store may be unable to write a turn, as when it has no encoding |
+
+| Choice | What happens |
+| - | - |
+| `Decide place` | the store takes the whole turn, or says that another was first; `First` is the turn that was handed over first |
+| `Refuse place` | the store cannot write the turn: `commit` fails with `Unwritten`, and what was stored is as it was |
+| `Answer` | the client gets the answer |
+| `Lose` | no answer comes: `commit` fails with `Unacknowledged` |
+| `Crash` | the client ends; the system drops what it had in memory and calls `Service.restarted` |
+| `Overtake` | a turn of another is stored first |
+
+- `commit` hands the turn over and waits. `Decide` is the moment from which the turn
+  outlasts everything, and `Answer` comes later. The client may end before the one,
+  between them and after both.
+- The state, the revision, the `id` of each stored turn and the commands outlast the
+  client. So do the turns that were handed over: the store may take one later, also
+  after `Unacknowledged` and after the end of the client. What waited for an answer
+  is gone.
+- A turn is another one as soon as anything in it differs. When a client gives a new
+  turn the `id` of one that it handed over before, the store may still take the old
+  one, and the client gets `Stored` for a turn that is not stored.
+- After `Unacknowledged` nobody knows. `find` gives the revision when the turn is
+  stored already, and `None` does not say that it never will be. A turn with the same
+  `id` is not stored twice: the store answers `Stored`.
+- `Conflict` and `Unwritten` leave the state, the revision and the commands as they
+  were. The client goes on from the state before its step. A turn that is stored is
+  not refused, but one that was handed over twice may be: `Unwritten` for the second
+  time, and the first one is stored later.
+- `pending` gives the commands that nobody confirmed, `sent` marks one, and
+  `confirmed` drops one. That a turn is stored once does not say that its commands
+  arrive once: a client that ends between `Send` and `sent` sends the command again,
+  and the recipient knows it by its name.
+- One model is the journal of one machine. No encoding and no disk is part of a check.
+
+What the same input does in memory and with the journal:
+
+| Action | In memory | With the journal |
+| - | - | - |
+| `Publish` | `Publishing`; `Audit` and `Commit` run | `Sealed`; the turn is handed over |
+| `Store (Decide First)` | | the turn and both commands are stored |
+| `Store Answer` | | `Publishing` |
+| `Send`, twice | | `Audit` runs, then `Commit` |
+
+The two are the same wherever no stored command is left to send: either nothing was
+stored and nothing ran, or both commands ran in their order. Between them the journal
+shows what the one step in memory hides, a client in `Publishing` whose commands did
+not run. A crash there is a real one, so what was `verified` for the client in memory
+does not hold for the client with a journal. It needs its own `spec`.
 
 ## What must happen in the end
 

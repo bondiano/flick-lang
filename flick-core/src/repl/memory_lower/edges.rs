@@ -1,8 +1,10 @@
 //! Static Perceus template edges connecting built-in modules to helpers
 //! synthesized during VM memory-IR lowering.
 
+use super::reachability::Names;
+
 #[allow(clippy::too_many_lines)]
-pub(super) fn push_template_edges(name: &str, out: &mut Vec<String>) {
+pub(super) fn push_template_edges(name: &str, out: &mut Names) {
     let edges: &[&str] = match name {
         "String" | "Symbol" => &["String.Case", "String.CaseData", "String.Text"],
         "Combiner" | "Reducer" => &["BigInt", "Float", "List.Core", "Record"],
@@ -383,5 +385,7 @@ pub(super) fn push_template_edges(name: &str, out: &mut Vec<String>) {
         ],
         _ => return,
     };
-    out.extend(edges.iter().map(|&edge| edge.to_owned()));
+    for edge in edges {
+        out.push(edge);
+    }
 }

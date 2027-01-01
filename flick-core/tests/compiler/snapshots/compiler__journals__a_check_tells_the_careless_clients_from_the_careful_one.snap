@@ -1,0 +1,51 @@
+---
+source: flick-core/tests/compiler/journals.rs
+expression: "found.join(\"\\n\\n\")"
+---
+eager
+the audit goes first: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+nothing is sent before it is stored: does not hold
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Send: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = [(1, 0)]; revision = 0; running = true; sent = []; stored = []; unsent = [] }, emits [Ran Audit]
+no command is lost: VerifiedFinite
+the audit goes first: VerifiedFinite
+no deadlock: VerifiedFinite
+17 inputs, 603 states, 1864 steps, 20 deep, Finished
+
+forgetful
+the audit goes first: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+nothing is sent before it is stored: VerifiedFinite
+no command is lost: VerifiedFinite
+the audit goes first: VerifiedFinite
+no deadlock: does not hold
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Crash: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Load: Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+17 inputs, 144 states, 314 steps, 18 deep, Finished
+
+swapped
+the audit goes first: expected the commands `[Ran Audit]`, but they are `[Ran (Commit 2)]`
+  at `expect commands [Ran Audit]`
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran (Commit 2)]
+nothing is sent before it is stored: VerifiedFinite
+no command is lost: VerifiedFinite
+the audit goes first: VerifiedFinite
+no deadlock: VerifiedFinite
+17 inputs, 205 states, 526 steps, 18 deep, Finished

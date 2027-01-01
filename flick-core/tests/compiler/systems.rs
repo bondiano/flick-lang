@@ -130,13 +130,13 @@ impl Slice {
 }
 
 /// The states and the labelled steps, each as often as there are such.
-type Graph = BTreeMap<String, usize>;
+pub type Graph = BTreeMap<String, usize>;
 
 fn count(graph: &mut Graph, line: String) {
     *graph.entry(line).or_default() += 1;
 }
 
-fn slice(correlate: bool) -> Graph {
+pub fn slice(correlate: bool) -> Graph {
     let first = Slice {
         phase: "Sealed",
         issued: 0,

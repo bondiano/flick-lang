@@ -62,15 +62,13 @@ impl Loader<'_> {
             graph = None;
         }
         #[cfg(feature = "native-project")]
-        let mut first = None;
+        let shared = store.map(|store| SharedPackages::new(&checking, store, &self.packages));
         #[cfg(feature = "native-project")]
-        if let (Some(store), Some(name), Some(graph)) = (store, &name, &mut graph) {
-            *graph = shared_packages::load(store, name).unwrap_or_else(|| {
-                let shared = SharedPackages::new(&checking, store, &self.packages);
-                let graph = shared.graph(store);
-                first = Some(shared);
-                graph
-            });
+        if let (Some(store), Some(name), Some(graph), Some(shared)) =
+            (store, &name, &mut graph, &shared)
+        {
+            *graph = shared_packages::load(store, name).unwrap_or_default();
+            shared.adopt(store, graph);
         }
         #[cfg(feature = "native-project")]
         if let Some(graph) = &mut graph {
@@ -122,11 +120,11 @@ impl Loader<'_> {
         if let (Some(cache), Some(graph)) = (&mut self.cache, graph) {
             #[cfg(feature = "native-project")]
             if let (Some(store), Some(name)) = (&cache.store, name)
-                && (first.is_some() || graph.answered())
+                && graph.answered()
             {
                 (store.save)(&name, &graph.save());
-                if let Some(shared) = first {
-                    shared.tell(store, &name);
+                if let Some(shared) = &shared {
+                    shared.tell(store, &graph);
                 }
             }
             cache.tell(&graph, &self.modules);

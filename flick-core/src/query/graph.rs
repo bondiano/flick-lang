@@ -241,10 +241,22 @@ impl Graph {
             .collect()
     }
 
+    /// Whether it has an answer to a query that is `asked` for, by its name
+    /// and key.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn has(&self, asked: impl Fn(&str, &str) -> bool) -> bool {
+        let state = self.lock();
+        (state.nodes.iter())
+            .filter(|node| node.answer.is_some())
+            .any(|node| asked(&state.kinds[usize::from(node.kind)].0, &node.key))
+    }
+
     /// Takes the answers of `other` too. They are of other projects, and like
     /// all of an earlier process count only once their reads are the same.
+    /// Saved without a request, they are a step nearer to being left out.
     #[cfg(feature = "native-project")]
     pub(crate) fn adopt(&mut self, other: Self) {
+        self.revision += 1;
         let state = (self.state.get_mut()).unwrap_or_else(PoisonError::into_inner);
         let other = (other.state.into_inner()).unwrap_or_else(PoisonError::into_inner);
         let kinds: Vec<u16> = (other.kinds.iter())
@@ -263,10 +275,14 @@ impl Graph {
                     })
                     .collect();
                 let answer = Answer { reads, ..answer };
-                match &at.answer {
-                    None => at.answer = Some(answer),
-                    Some(known) if known.reads == answer.reads => {}
-                    Some(_) => at.older.push(answer),
+                let mut known = at.answer.iter().chain(&at.older);
+                if known.any(|known| known.reads == answer.reads) {
+                    continue;
+                }
+                if at.answer.is_none() {
+                    at.answer = Some(answer);
+                } else {
+                    at.older.push(answer);
                 }
             }
             at.older.truncate(OLDER);

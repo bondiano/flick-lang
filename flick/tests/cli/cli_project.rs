@@ -480,7 +480,7 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
     assert_eq!(
         graphs.len(),
         3,
-        "a graph, the outlines and who uses the package `ui` tell of all: {err}"
+        "a graph of the project, one of `ui` and the outlines tell of all: {err}"
     );
 
     // Warm run in a separate CLI process restores all 4 modules without checking.

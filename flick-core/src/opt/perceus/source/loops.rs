@@ -9,6 +9,9 @@ use super::{
     SpannedBlock, SpannedFunction, ValueRep, free, lookup, memory,
 };
 
+/// What the label of a generated loop starts with; its number follows.
+pub(super) const LOOP: &str = "$loop#";
+
 pub(super) fn contains_direct_unwrap(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Unwrap(_) => true,
@@ -32,7 +35,7 @@ impl Lower<'_> {
     pub(super) fn fresh_loop_id(&mut self) -> String {
         let id = self.loop_counter;
         self.loop_counter += 1;
-        format!("$loop#{id}")
+        format!("{LOOP}{id}")
     }
 
     pub(super) fn function_boundary(
@@ -449,7 +452,7 @@ impl Lower<'_> {
             },
             span,
         )?;
-        let elem_rep = if self.aggregates.pattern_is_aggregate(pat) {
+        let elem_rep = if self.cx.aggregates.pattern_is_aggregate(pat) {
             ValueRep::Aggregate
         } else {
             ValueRep::Cell
