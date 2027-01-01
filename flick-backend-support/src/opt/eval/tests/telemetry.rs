@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use flick_ir::{Arith, BinOp, Expr, ExprKind, Item, Lit, Module, Num};
+use flick_ir::{Arith, BinOp, Expr, ExprKind, Item, Lit, Module, Num, Pat, Stmt};
 
 use super::{app, bin, empty_module, ex, ex_at, global, int, lam, local, sp, val_item};
 use crate::Known;
@@ -445,4 +445,24 @@ fn who_listens_to_the_phases_changes_no_decision() {
     let count = |name| counters.iter().find(|(n, _)| *n == name).expect(name).1;
     assert_eq!(count("evaluated"), report.report.eval.success);
     assert!(count("evaluated") > 0 && count("evaluation stopped: budget") > 0);
+}
+
+/// The pass also evaluates what a local name holds, which it records nowhere.
+#[test]
+fn steps_of_local_values_are_charged_to_the_module() {
+    let body = ex(ExprKind::Block(
+        vec![Stmt::Let {
+            pat: Pat::Bind("x".into()),
+            value: app(global("App", "sum_down"), int(5)),
+            binder_types: Vec::new(),
+        }],
+        Box::new(add_int(local("x"), add_int(local("y"), local("x")))),
+    ));
+    let module = empty_module(
+        "App",
+        vec![sum_down_item(), val_item("twice", lam(&["y"], body))],
+    );
+    let (_, report) = run_telemetry(module, &["twice"], &EvalConfig::default(), &NoInlineCost);
+    assert!(report.telemetry.eval.total_steps > 0);
+    assert!(report.report.eval.steps > report.telemetry.eval.total_steps);
 }

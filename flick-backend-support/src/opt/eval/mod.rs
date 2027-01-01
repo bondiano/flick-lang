@@ -121,6 +121,9 @@ pub enum EvalOutcome<'a> {
 /// Stores only integer counts — never collects user input strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EvalCounters {
+    /// Steps taken off the limit of the module, also by evaluations that only
+    /// learn the value of a local name and leave no record.
+    pub steps: u64,
     pub unknown_op: u64,
     pub unsafe_context: u64,
     pub budget: u64,

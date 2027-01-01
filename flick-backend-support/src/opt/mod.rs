@@ -326,6 +326,7 @@ fn optimize_inner(
     }
     let unsettled = dirty_seed.is_some_and(|changed| changed.contains(&true));
     state.worklist.modules_unsettled = usize::from(unsettled);
+    state.counters.steps = (ctx.eval_config.max_module_steps - state.module_steps).into();
     let _span = ctx.span(Phase::Finalize);
     finalize_module(module, ctx, &elsewhere, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);

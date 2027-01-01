@@ -66,7 +66,7 @@ impl OptimizeReport {
     /// What the optimizer did and why it stopped, by name. The names and their
     /// order are the same in every report.
     #[must_use]
-    pub fn counters(&self) -> [(&'static str, u64); 22] {
+    pub fn counters(&self) -> [(&'static str, u64); 23] {
         let (work, inline, eval) = (&self.worklist, &self.inline, &self.eval);
         let size = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         [
@@ -86,6 +86,7 @@ impl OptimizeReport {
                 inline.calls_declined_work_budget.into(),
             ),
             ("evaluated", eval.success),
+            ("evaluation steps", eval.steps),
             (
                 "bodies simplified after it",
                 size(work.eval_items_resimplified),
