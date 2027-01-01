@@ -79,8 +79,8 @@ let states =
 differences : Event -> (State -> Answer) -> Int
 let differences event candidate =
   states
-    |> List.filter (fun state -> candidate state != reference event state)
-    |> List.length
+  |> List.filter (fun state -> candidate state != reference event state)
+  |> List.length
 
 line : String -> Event -> (State -> Answer) ->{Host.Console} Unit
 let line name event candidate =
