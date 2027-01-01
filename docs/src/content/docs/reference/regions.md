@@ -482,6 +482,9 @@ what the memory holds. Each one takes no arguments and returns an `i32`:
 The stack has a range of its own below the data. A recursion too deep for it
 stops the instance and does not write into a block.
 
+`Scope.defer` learns here whether the scope succeeded or ended with an error.
+A defect stops the instance, so no finalizer runs after one.
+
 ### Buffer pools
 
 `BufferPool` reserves a fixed set of equal buffers in a budgeted arena and
@@ -512,8 +515,9 @@ A `Lease` is a `linear type`, released exactly once: dropping one is
 reaches a slot leaves its callback (`FLICK-T134`), and the lease is frozen
 while it is lent (`FLICK-T135`). A lease belongs to the scope that acquired
 it. When that scope closes without releasing it, cancelled or failed, the
-close returns the slot once, before the scope's own arenas close. So release
-the lease before you raise an error, or return it in the result: an error that
+close returns the slot once: after every finalizer of the scope, which still
+finds the slot taken, and before the scope's own arenas close. So release the
+lease before you raise an error, or return it in the result: an error that
 leaves a live lease behind keeps its slot taken until that close.
 
 The pool fills every slot when it is made. Ordinary leases keep the elements

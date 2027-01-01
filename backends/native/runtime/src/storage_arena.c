@@ -29,9 +29,8 @@ struct flick_par_bufpool {
     pthread_mutex_t mu;
     int32_t slot_count;
     int32_t free_count;
-    /* who took the last lease and has a finalizer that returns what it holds */
-    void *borrower;
     flick_par_abuf_t **slots;
+    /* the `flick_par_reclaim_t` of the scope with the slot, or this pool without a scope */
     void **holders;
     uint8_t *zero_on_return;
 };
@@ -101,24 +100,9 @@ void *flick_par_arena_support(int32_t code) {
     return flick_utf16_from_ascii(msg, (uint32_t)p);
 }
 
-static flick_par_arena_t *alloc_placed_arena(int32_t bytes, int attach_scope, void *scope_ptr) {
-    if (bytes < 1) return NULL;
-    uint8_t *blk = (uint8_t *)calloc(1u, (size_t)bytes);
-    if (blk == NULL) return NULL;
-    flick_par_arena_t *a = attach_scope
-        ? (flick_par_arena_t *)flick_par_arena_make(scope_ptr)
-        : (flick_par_arena_t *)flick_par_arena_make_detached();
-    FLICK_PAYLOAD_TAKEN(bytes);
-    a->block = blk;
-    a->budget = (int64_t)bytes;
-    a->offset = 0;
-    a->requests = 0;
-    return a;
-}
-
 void *flick_par_arena_make_in(void *scope_ptr, int32_t code, int32_t bytes) {
     if ((code != 0 && code != FLICK_LINEAR_LOCATION) || bytes < 1) return NULL;
-    return alloc_placed_arena(bytes, 1, scope_ptr);
+    return flick_par_arena_open(scope_ptr, false, bytes);
 }
 
 int32_t flick_par_arena_remaining(void *arena_ptr) {
@@ -377,7 +361,6 @@ static flick_par_bufpool_t *make_bufpool_on(
     pthread_mutex_init(&p->mu, NULL);
     p->slot_count = slot_count;
     p->free_count = slot_count;
-    p->borrower = NULL;
     p->slots = (flick_par_abuf_t **)calloc((size_t)slot_count, sizeof(flick_par_abuf_t *));
     p->holders = (void **)calloc((size_t)slot_count, sizeof(void *));
     p->zero_on_return = (uint8_t *)calloc((size_t)slot_count, sizeof(uint8_t));
@@ -410,7 +393,7 @@ void *flick_par_static_area(int32_t spec, int32_t elem_count, uint64_t fill_bits
     int32_t w = (code >= 0 && code < 7) ? g_elem_widths[code] : 1;
     int32_t bytes = 2 * FLICK_ARENA_SLOT_BYTES + (align > 0 ? align : 0) + elem_count * w;
     if (bytes < 32) bytes = 32;
-    flick_par_arena_t *a = alloc_placed_arena(bytes, 0, NULL);
+    flick_par_arena_t *a = flick_par_arena_open(NULL, true, bytes);
     if (a == NULL) abort();
     flick_par_bufpool_t *p = make_bufpool_on(a, spec, elem_count, 1, fill_bits);
     flick_rc_release(&a->header);
@@ -428,37 +411,40 @@ int32_t flick_par_bpool_free(void *pool_ptr) {
     return n;
 }
 
-typedef struct bpool_reclaim_box {
-    flick_header_t header;
-    flick_par_bufpool_t *pool;
-    void *holder;
-} bpool_reclaim_box_t;
-
-static void drop_reclaim_box(flick_header_t *hdr) {
-    bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)hdr;
-    if (rb->pool != NULL) { flick_rc_release(&rb->pool->header); rb->pool = NULL; }
-    FLICK_RECORD_GIVEN(sizeof(bpool_reclaim_box_t));
+static void drop_reclaim(flick_header_t *hdr) {
+    flick_rc_release((flick_header_t *)((flick_par_reclaim_t *)hdr)->pool);
+    FLICK_RECORD_GIVEN(sizeof(flick_par_reclaim_t));
 }
 
-/* Returns every slot the holder still has, when it closes. */
+/* Returns every slot its scope still has. */
 static void bpool_scope_reclaim(void *cl_ptr, void *exit_ptr) {
     (void)exit_ptr;
-    bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)cl_ptr;
-    if (rb == NULL || rb->pool == NULL) return;
-    flick_par_bufpool_t *p = rb->pool;
+    flick_par_bufpool_t *p = (flick_par_bufpool_t *)((flick_par_reclaim_t *)cl_ptr)->pool;
     pthread_mutex_lock(&p->mu);
-    if (p->borrower == rb->holder) p->borrower = NULL;
     for (int32_t i = 0; p->free_count < p->slot_count && i < p->slot_count; ++i) {
-        if (p->holders[i] == rb->holder) return_slot_locked(p, i);
+        if (p->holders[i] == cl_ptr) return_slot_locked(p, i);
     }
     pthread_mutex_unlock(&p->mu);
+}
+
+/* One for each scope and pool, so a scope that borrows again adds nothing. */
+static void *reclaim_of(flick_par_bufpool_t *p, void *scope) {
+    flick_par_reclaim_t *found = flick_par_scope_reclaim(scope, bpool_scope_reclaim, p);
+    if (found != NULL) return found;
+    flick_par_reclaim_t *reclaim = (flick_par_reclaim_t *)flick_rc_alloc(
+        (uint32_t)sizeof(flick_par_reclaim_t), FLICK_TAG_FOREIGN, drop_reclaim);
+    void *fin = reclaim != NULL ? flick_par_scope_fin(bpool_scope_reclaim, reclaim) : NULL;
+    if (fin == NULL) abort();
+    FLICK_RECORD_TAKEN(sizeof(flick_par_reclaim_t));
+    reclaim->pool = flick_rc_retain(&p->header);
+    flick_par_scope_add_post_close(scope, fin);
+    return reclaim;
 }
 
 void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
     flick_par_bufpool_t *p = (flick_par_bufpool_t *)pool_ptr;
     if (p == NULL) return NULL;
-    void *holder = scope_ptr != NULL ? scope_ptr : flick_par_scope_current();
-    void *holder_key = holder != NULL ? holder : (void *)p;
+    void *scope = scope_ptr != NULL ? scope_ptr : flick_par_scope_current();
     pthread_mutex_lock(&p->mu);
     int32_t found = -1;
     if (p->free_count > 0) {
@@ -475,24 +461,11 @@ void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
         zero_slot_locked(p->slots[found]);
         p->zero_on_return[found] = 1u;
     }
-    p->holders[found] = holder_key;
+    p->holders[found] = scope != NULL ? reclaim_of(p, scope) : (void *)p;
     p->free_count -= 1;
     flick_par_abuf_t *lease = p->slots[found];
     (void)flick_rc_retain(&lease->header);
-    int registers = holder != NULL && p->borrower != holder;
-    if (registers) p->borrower = holder;
     pthread_mutex_unlock(&p->mu);
-
-    if (registers) {
-        bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)flick_rc_alloc(
-            (uint32_t)sizeof(bpool_reclaim_box_t), FLICK_TAG_FOREIGN, drop_reclaim_box);
-        if (rb == NULL) abort();
-        FLICK_RECORD_TAKEN(sizeof(bpool_reclaim_box_t));
-        (void)flick_rc_retain(&p->header);
-        rb->pool = p;
-        rb->holder = holder;
-        flick_par_scope_add_close(holder, bpool_scope_reclaim, rb);
-    }
     flick_rc_release(&p->header);
     return lease;
 }

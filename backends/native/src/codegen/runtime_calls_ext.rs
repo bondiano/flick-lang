@@ -45,32 +45,7 @@ impl RuntimeEmitter {
     pub fn require_wasm_scope(&mut self, mw: &mut ModuleWriter) {
         self.require_wasm_err(mw);
         self.usage.mark_storage();
-        for (sym, decl) in [
-            (
-                "flick_par_scope_current",
-                "declare ptr @flick_par_scope_current() nounwind",
-            ),
-            (
-                "flick_par_scope_swap",
-                "declare ptr @flick_par_scope_swap(ptr) nounwind",
-            ),
-            (
-                "flick_par_scope_run",
-                "declare void @flick_par_scope_run(ptr, ptr, ptr)",
-            ),
-            (
-                "flick_par_arena_make",
-                "declare noalias ptr @flick_par_arena_make(ptr) nounwind",
-            ),
-            (
-                "flick_par_arena_alloc",
-                "declare noalias ptr @flick_par_arena_alloc(ptr, i64, i32)",
-            ),
-            (
-                "flick_par_arena_get",
-                "declare i64 @flick_par_arena_get(ptr)",
-            ),
-        ] {
+        for &(sym, decl) in super::runtime_decls::WASM_SCOPE_DECLS {
             mw.declare_extern(sym, decl);
         }
     }

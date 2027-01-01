@@ -39,7 +39,7 @@ static void *flick_wasm_alloc_raw(size_t raw) {
     if (alloc_sz < 16u) alloc_sz = 16u;
     wasm_free_block_t **prev = &g_wasm_freelist;
     for (wasm_free_block_t *cur = g_wasm_freelist; cur != NULL; cur = cur->next) {
-        if ((size_t)cur->size >= alloc_sz && (size_t)cur->size <= alloc_sz * 2u) {
+        if ((size_t)cur->size >= alloc_sz && (size_t)cur->size - alloc_sz <= alloc_sz) {
             *prev = cur->next; g_stats.pool_reuses += 1u; return ((unsigned char *)cur) + 16u;
         }
         prev = &cur->next;
