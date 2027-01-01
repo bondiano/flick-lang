@@ -2,7 +2,7 @@
 
 use super::error::CborError;
 use super::value::CborValue;
-use crate::ir::identity::address::SemanticRef;
+use crate::canonical::address::SemanticRef;
 
 /// Canonical IEEE 754 binary64 quiet `NaN` bit pattern (positive, zero payload).
 pub const CANONICAL_F64_NAN_BITS: u64 = 0x7ff8_0000_0000_0000;

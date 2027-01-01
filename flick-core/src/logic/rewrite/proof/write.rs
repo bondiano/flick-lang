@@ -30,7 +30,7 @@ use flick_ir::{Dict, Lit};
 
 use super::shape::{check, level};
 use super::{Graph, Malformed, PROOF_DOMAIN, PROOF_SCHEMA, Scope, Step};
-use crate::ir::identity::{CborValue, encode_canonical, encode_frame};
+use crate::canonical::cbor::{CborValue, encode_canonical, encode_frame};
 use crate::logic::{Ctor, Def, Equation, Literal, Pat, Term, Ty};
 
 type Row = Result<CborValue, Malformed>;

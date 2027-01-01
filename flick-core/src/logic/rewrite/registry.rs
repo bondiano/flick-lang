@@ -129,7 +129,7 @@ impl Permit {
 
 impl Registry {
     /// The registry that a test needs.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-project"))]
     pub(crate) const fn of(changes: &'static [Change]) -> Self {
         Self(changes)
     }

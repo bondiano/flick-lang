@@ -180,7 +180,7 @@ macro_rules! constructor {
     (structured) => {
         // The body and group encoders own their original structured CBOR payload.
         #[cfg(feature = "machines")]
-        pub(super) fn from_frame(bytes: &[u8]) -> Self {
+        pub(crate) fn from_frame(bytes: &[u8]) -> Self {
             Self(*blake3::hash(bytes).as_bytes())
         }
     };
@@ -196,7 +196,7 @@ macro_rules! addresses {
         }
 
         /// The frame domain string of a domain tag.
-        pub(super) fn domain_name(domain: u8) -> Option<&'static str> {
+        pub(crate) fn domain_name(domain: u8) -> Option<&'static str> {
             match domain {
                 $( $tag => Some($name::DOMAIN), )+
                 _ => None,
@@ -204,7 +204,7 @@ macro_rules! addresses {
         }
 
         /// The kind of object a domain tag names, such as `interface`.
-        pub(super) fn domain_kind(domain: u8) -> Option<&'static str> {
+        pub(crate) fn domain_kind(domain: u8) -> Option<&'static str> {
             match domain {
                 $( $tag => Some($domain), )+
                 _ => None,
@@ -219,7 +219,7 @@ macro_rules! addresses {
             impl $name {
                 /// Numeric domain tag in the v1 wire envelope.
                 pub const DOMAIN_TAG: u8 = $tag;
-                pub(super) const DOMAIN: &'static str = concat!("flick:", $domain, ":v", stringify!($schema));
+                pub(crate) const DOMAIN: &'static str = concat!("flick:", $domain, ":v", stringify!($schema));
                 /// The version of the domain's encoding in the wire envelope.
                 pub const SCHEMA: u8 = $schema;
 

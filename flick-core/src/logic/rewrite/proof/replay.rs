@@ -11,7 +11,7 @@ use std::slice;
 
 use super::env::{Env, environments};
 use super::{Application, Graph, Node, Proof, Scope, Step, write};
-use crate::ir::identity::ActionKey;
+use crate::canonical::address::ActionKey;
 use crate::logic::contract::LangTypes;
 use crate::logic::rewrite::Profile;
 use crate::logic::rewrite::typed::Typing;
