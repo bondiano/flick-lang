@@ -22,6 +22,7 @@ let linear bytes = scope {
 }
 
 // Each turn adds 1 to one of sixteen elements.
+@no_alloc
 turns : Writer u Int -> Int -> Int ->{mut u} Int
 let rec turns writer n last =
   if n == 0 then
@@ -54,6 +55,7 @@ let typed n = scope {
   | _ -> -9
 }
 
+@no_alloc
 counted : LocalBuffer.Mutable s Buffer.Managed 16 Int -> Int -> Int ->{mut s} Int
 let rec counted buffer n last =
   if n == 0 then

@@ -1223,6 +1223,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
  "wasmtime",
  "wat",
  "wit-component 0.262.0",
