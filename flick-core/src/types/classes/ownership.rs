@@ -18,7 +18,6 @@ use super::{Dict, args_of, has_metas};
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::types::Checker;
-use crate::types::ConName;
 use crate::types::elem::Elem;
 use crate::types::env::Form;
 use crate::types::gadt::scheme::built;
@@ -440,7 +439,7 @@ impl Checker<'_> {
         out
     }
 
-    pub(super) fn check_adt_ownership(
+    fn check_adt_ownership(
         &mut self,
         (module, constructors): (&str, &[String]),
         ty: &Type,
