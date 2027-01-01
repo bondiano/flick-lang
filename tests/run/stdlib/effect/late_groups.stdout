@@ -1,0 +1,8 @@
+map started: true
+handle started: true
+body
+map stopped
+handle stopped
+late handle started: false
+late map started: false
+first finalizer

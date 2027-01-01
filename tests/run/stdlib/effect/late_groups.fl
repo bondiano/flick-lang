@@ -1,0 +1,81 @@
+// A `FiberMap` and a `FiberHandle` stop their fibers before any finalizer of
+// their scope runs (C1). Made in a finalizer, they are closed from the start: a
+// task given to one does not run, and the finalizer goes on (§3.6).
+module App.Main exposing (main)
+
+import Deferred
+import Effect
+import Fiber
+import FiberHandle
+import FiberMap
+import Host
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+ping : Deferred.Deferred none Unit ->{State} Unit
+let ping d = ignore (Deferred.succeed () d)
+
+/// Says whether the fiber started before it ended.
+told : String -> Deferred.Deferred none Unit -> Fiber.Fiber none Unit ->{IO, Async} Unit
+let told name started fiber =
+  let ran =
+    race_first
+      (task {
+        Deferred.await_ started
+        true
+      })
+      (task {
+        ignore (Fiber.await_ fiber)
+        false
+      })
+  say (name ++ " started: " ++ show ran)
+
+in_a_map : String ->{IO, Scope s, Async} Unit
+let in_a_map name =
+  let map : FiberMap.FiberMap s String none Unit = FiberMap.make ()
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let fiber =
+    FiberMap.run
+      { onlyIfMissing = false; propagateInterruption = false; startImmediately = true }
+      "key"
+      (task {
+        Effect.ensuring
+          (task { say (name ++ " stopped") })
+          (task {
+            ping started
+            Effect.never ()
+          })
+      })
+      map
+  told name started fiber
+
+in_a_handle : String ->{IO, Scope s, Async} Unit
+let in_a_handle name =
+  let handle : FiberHandle.FiberHandle s none Unit = FiberHandle.make ()
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let fiber =
+    FiberHandle.run
+      { onlyIfMissing = false; propagateInterruption = false; startImmediately = true }
+      (task {
+        Effect.ensuring
+          (task { say (name ++ " stopped") })
+          (task {
+            ping started
+            Effect.never ()
+          })
+      })
+      handle
+  told name started fiber
+
+main : Unit ->{IO, Async; AppError} Unit
+let main () = scope owner {
+  Scope.add_finalizer (task { say "first finalizer" })
+  in_a_map "map"
+  in_a_handle "handle"
+  Scope.add_finalizer (task { in_a_map "late map" })
+  Scope.add_finalizer (task { in_a_handle "late handle" })
+  say "body"
+}
