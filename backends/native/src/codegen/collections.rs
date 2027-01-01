@@ -87,7 +87,7 @@ pub(super) fn emit_array_element_load(
     lower.fw.start_block(&l_box);
     let bp = lower.fw.fresh_reg("aloadb");
     lower.fw.emit(&format!(
-        "{bp} = call ptr @flick_array_load_ptr_retained(ptr {}, i32 {})",
+        "{bp} = call ptr @flick_array_load_box(ptr {}, i32 {})",
         arr.repr, idx.repr
     ));
     let box_out = super::unboxed::emit_unbox_value(

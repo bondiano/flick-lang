@@ -135,7 +135,7 @@ void *flick_par_arena_place(void *arena_ptr, uint64_t val_bits, uint32_t val_is_
             flick_rc_release((flick_header_t *)(uintptr_t)val_bits);
         }
         flick_rc_release(&a->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     int64_t rem = a->budget - a->offset - (int64_t)FLICK_ARENA_SLOT_BYTES * a->requests;
     if (rem < (int64_t)FLICK_ARENA_SLOT_BYTES) {
@@ -188,7 +188,7 @@ void *flick_par_arena_buffer_in(void *arena_ptr, int32_t spec, int32_t count, ui
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
         flick_rc_release(&a->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     flick_par_abuf_t *b = arena_buffer_in_locked(a, spec, count, fill_bits);
     pthread_mutex_unlock(&a->mu);
@@ -256,16 +256,16 @@ int32_t flick_par_abuf_alignment(const void *buf_ptr) {
 
 uint64_t flick_par_abuf_read_u64(const void *buf_ptr, int32_t idx) {
     const flick_par_abuf_t *b = (const flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     if (idx < 0 || idx >= b->count) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena buffer index out of range", 31u));
+        flick_defect_ascii("arena buffer index out of range");
     }
     uint64_t v = abuf_read_raw_locked(a->block, b->start + idx * g_elem_widths[b->code], b->code);
     pthread_mutex_unlock(&a->mu);
@@ -274,16 +274,16 @@ uint64_t flick_par_abuf_read_u64(const void *buf_ptr, int32_t idx) {
 
 void flick_par_abuf_write_u64(void *buf_ptr, int32_t idx, uint64_t val_bits) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     if (idx < 0 || idx >= b->count) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena buffer index out of range", 31u));
+        flick_defect_ascii("arena buffer index out of range");
     }
     abuf_write_raw_locked(a->block, b->start + idx * g_elem_widths[b->code], b->code, val_bits);
     pthread_mutex_unlock(&a->mu);
@@ -291,12 +291,12 @@ void flick_par_abuf_write_u64(void *buf_ptr, int32_t idx, uint64_t val_bits) {
 
 void *flick_par_abuf_elements(const void *buf_ptr) {
     const flick_par_abuf_t *b = (const flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     uint32_t w = (uint32_t)g_elem_widths[b->code];
     uint32_t n = (uint32_t)b->count;
@@ -339,7 +339,7 @@ static flick_par_bufpool_t *make_bufpool_on(
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     int64_t rem = a->budget - a->offset - (int64_t)FLICK_ARENA_SLOT_BYTES * a->requests;
     int64_t at = a->offset;
@@ -474,7 +474,7 @@ void flick_par_bpool_release(void *lease_ptr) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)lease_ptr;
     if (b == NULL || b->pool == NULL || b->pool_slot_idx < 0) {
         if (b != NULL) flick_rc_release(&b->header);
-        flick_effect_die(flick_utf16_from_ascii("the lease belongs to no pool", 28u));
+        flick_defect_ascii("the lease belongs to no pool");
     }
     flick_par_bufpool_t *p = b->pool;
     int32_t idx = b->pool_slot_idx;
@@ -482,7 +482,7 @@ void flick_par_bpool_release(void *lease_ptr) {
     if (p->holders[idx] == NULL) {
         pthread_mutex_unlock(&p->mu);
         flick_rc_release(&b->header);
-        flick_effect_die(flick_utf16_from_ascii("the lease is not held", 21u));
+        flick_defect_ascii("the lease is not held");
     }
     return_slot_locked(p, idx);
     pthread_mutex_unlock(&p->mu);
