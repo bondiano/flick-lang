@@ -8,7 +8,7 @@ use flick_core::source::SourceMap;
 
 use crate::args::{
     AgentArguments, AgentQuery, CheckArguments, CommandArguments, Commands, GlobalArguments,
-    MigrateArguments, Migration, ProveArguments, StoreCommand,
+    InspectArguments, MigrateArguments, Migration, ProveArguments, Representation, StoreCommand,
 };
 use crate::command::{Outcome, finish as report, run_command};
 use crate::commands::{
@@ -54,8 +54,8 @@ fn watch(run: impl Fn() -> ExitCode, global: &GlobalArguments, proofs: bool) -> 
     let mut watcher = Watcher::of_project(global, proofs);
     loop {
         let before = watcher.settled();
-        let _ = run();
-        timings::report(global);
+        let code = run();
+        timings::report(global, timings::Status::of(code == ExitCode::SUCCESS));
         // once a build has used a backend, a signal cancels it instead of ending `flick`
         while !child::interrupted() && !watcher.changed(&before) {
             watcher.pause();
@@ -114,7 +114,7 @@ fn main() -> ExitCode {
         timings::install();
     }
     let code = run(args, &raw_argv);
-    timings::report(&global);
+    timings::report(&global, timings::Status::of(code == ExitCode::SUCCESS));
     code
 }
 
@@ -218,6 +218,10 @@ fn needs_upfront_std(cmd: &Commands) -> bool {
             | Commands::Doctor(_)
             | Commands::Session(_)
             | Commands::External(_)
+            | Commands::Inspect(InspectArguments {
+                emit: Representation::Deps,
+                ..
+            })
             | Commands::Agent(AgentArguments {
                 query: AgentQuery::Init(_) | AgentQuery::Fix(_),
                 ..
@@ -253,6 +257,10 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::Doctor(_)
             | Commands::Session(_)
             | Commands::External(_)
+            | Commands::Inspect(InspectArguments {
+                emit: Representation::Deps,
+                ..
+            })
             | Commands::Agent(AgentArguments {
                 query: AgentQuery::Init(_) | AgentQuery::Fix(_),
                 ..

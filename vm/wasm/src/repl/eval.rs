@@ -155,6 +155,7 @@ impl ReplVmSession {
                 "status": "stopped",
                 "report": stop.report,
                 "location": stop.location,
+                "step": stop.step,
                 "stdout": stop.stdout,
             })
             .to_string(),

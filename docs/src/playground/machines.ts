@@ -3,6 +3,7 @@
 import type { AskProgram, Host, Place } from "../statechart/statechart.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
 import { machines, simulate } from "./compiler.ts";
+import { controlled } from "./control.ts";
 import { onCursor, showRange } from "./editor.ts";
 
 let opening: Promise<Host> | undefined;
@@ -42,7 +43,7 @@ const open = async (): Promise<Host> => {
   if (root === null) throw new Error("The playground has no place for a statechart");
   const host = openStatechart(root, document.documentElement.lang === "ru", (source, start, end) => {
     showRange(source, offset(source, start), offset(source, end));
-  }, simulate, askProgram);
+  }, simulate, askProgram, controlled);
   onCursor((source, at) => host.cursor(source, place(source, at)));
   return host;
 };

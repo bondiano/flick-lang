@@ -399,7 +399,9 @@ mod unix_server {
         if let Some(summary) = summary {
             stderr.push_str(&summary);
         }
-        if let Some(timing_text) = timings::take_formatted(global) {
+        if let Some(timing_text) =
+            timings::take_formatted(global, timings::Status::of(exit_code == 0))
+        {
             stderr.push_str(&timing_text);
         }
         timings::begin_session_request(false);

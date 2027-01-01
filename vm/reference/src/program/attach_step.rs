@@ -36,6 +36,28 @@ impl SuspendedMainReference {
             .map_or_default(|state| state.host_services.active_resource_summaries())
     }
 
+    /// Where the task keeps its debugger, while it has frames.
+    pub fn debug_slot(&mut self) -> Option<&mut Option<Box<DebugRun>>> {
+        self.state.as_deref_mut().map(|state| &mut state.debug)
+    }
+
+    #[must_use]
+    pub fn debug_run(&self) -> Option<&DebugRun> {
+        self.state.as_deref()?.debug.as_deref()
+    }
+
+    #[must_use]
+    pub fn debug_snapshot(
+        &self,
+        heap: &Heap,
+        program: &Program,
+        frame: usize,
+        limited_fuel: bool,
+    ) -> Option<DebugSnapshot> {
+        let state = self.state.as_deref()?;
+        Some(state.debug_snapshot(heap, program, frame, limited_fuel))
+    }
+
     /// Hands the native HTTP servers of this `main` the new values of swapped
     /// handler bindings.
     pub fn relink_host_handlers(
