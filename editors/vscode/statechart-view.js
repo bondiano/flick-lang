@@ -45,7 +45,9 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
   let pending;
   let running;
   let listeners = [];
-  const control = createAttachControl();
+  // the question whose answer the page shows
+  let driven;
+  const control = createAttachControl((why) => post({ about: "lost", number: driven, why }));
 
   const post = (message) => {
     if (ready) void panel?.webview.postMessage(message);
@@ -148,6 +150,7 @@ function createStatechartView(vscode, { getClient, logError, extensionUri }) {
 
   /** Controls a program for the page, which may open no socket. */
   async function drive({ number, asked }) {
+    if (asked.what !== "pause") driven = number;
     try {
       const reply = await control.drive(asked);
       if (reply) post({ about: "halted", number, reply: JSON.stringify(reply) });

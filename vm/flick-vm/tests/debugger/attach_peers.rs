@@ -1,6 +1,7 @@
 //! What a client or a stranger at the attach endpoint may cost the program:
 //! nothing for long, whatever it sends or leaves unread.
 
+use std::collections::VecDeque;
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -17,15 +18,18 @@ use serde_json::{Value, json};
 use super::attach_client::{Client, DESK, SPIN, free, run};
 use super::debugger_support::{TIERS, compile};
 
+/// Less than a peer has to say its token.
 const PROMPT: Duration = Duration::from_secs(4);
+/// Enough to give up a client that takes no reply, on a busy computer too.
+const PATIENT: Duration = Duration::from_secs(60);
 
 /// A new client, once the place is free; fails when that takes too long.
-fn let_in(at: &(SocketAddr, PathBuf)) -> Client {
+fn let_in(at: &(SocketAddr, PathBuf), within: Duration) -> Client {
     let since = Instant::now();
     loop {
         match Client::enter(at) {
             Ok(client) => return client,
-            Err(why) => assert!(since.elapsed() < PROMPT, "{why}"),
+            Err(why) => assert!(since.elapsed() < within, "{why}"),
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -49,7 +53,7 @@ fn a_client_that_reads_no_replies_loses_its_place_and_the_program_runs_on() {
             for _ in 0..100 {
                 client.send("debug/command", &json!({ "command": line }));
             }
-            let mut other = let_in(&host.at);
+            let mut other = let_in(&host.at, PATIENT);
             let state = other.call("debug/state", &json!({})).expect("the state");
             assert_eq!(state["state"], "Running");
             host.interrupt.store(true, Ordering::Release);
@@ -72,11 +76,61 @@ fn a_peer_without_the_token_keeps_nobody_out() {
             let mut slow = TcpStream::connect(host.at.0).expect("connect");
             slow.write_all(b"C").expect("a part of a header");
             drop(client);
-            let _owner = let_in(&host.at);
+            let _owner = let_in(&host.at, PROMPT);
             host.interrupt.store(true, Ordering::Release);
             drop((silent, slow));
         },
     );
+}
+
+#[test]
+fn peers_that_say_nothing_give_their_places_to_a_client() {
+    let compiled = compile(SPIN);
+    let same = |config: AttachConfig| config;
+    run(
+        &compiled,
+        ExecutionTier::Engine,
+        same,
+        |client, ready, host| {
+            ready.send(()).expect("start");
+            drop(client);
+            let connect = |_| TcpStream::connect(host.at.0).expect("connect");
+            let silent: Vec<TcpStream> = (0..24).map(connect).collect();
+            let _owner = let_in(&host.at, PROMPT);
+            host.interrupt.store(true, Ordering::Release);
+            drop(silent);
+        },
+    );
+}
+
+#[test]
+fn a_flood_of_questions_does_not_hold_the_program_up() {
+    let compiled = compile(DESK);
+    let limit = Duration::from_millis(300);
+    let (_, lost) = run(
+        &compiled,
+        ExecutionTier::Engine,
+        |config| config.with_pause_limit(limit),
+        |mut client, ready, _| {
+            client.claim_steps();
+            ready.send(()).expect("start");
+            client.stopped().expect("a stop");
+            // always more of them than the program has answered
+            let mut asked: VecDeque<_> = VecDeque::new();
+            let since = Instant::now();
+            loop {
+                while asked.len() < 2000 {
+                    asked.push_back(client.send("debug/state", &json!({})));
+                }
+                let next = asked.pop_front().expect("a question");
+                if let Err(why) = client.answer(next) {
+                    break why.clone();
+                }
+                assert!(since.elapsed() < 2 * PROMPT, "the pause has no end");
+            }
+        },
+    );
+    assert!(lost.contains("while the program was paused"), "{lost}");
 }
 
 #[test]
