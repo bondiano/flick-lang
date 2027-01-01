@@ -1,6 +1,6 @@
 # Proofs: statements over the pure, total domain
 
-Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. §12 is about function contracts: what Lean proves of their arithmetic. Each rule says where it is checked.
+Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. §12 is about function contracts: what Lean proves of their arithmetic. Each rule says where it is checked. The checker of optimizer rewrites uses the same kernel: [`rewrites.md`](rewrites.md).
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 
