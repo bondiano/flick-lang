@@ -165,6 +165,14 @@ three separate, explicit stages — no stage widens capabilities silently:
    (`backends/native/runtime/src/wasm_cabi.c`), Perceus RC heap (`rc.c`), and
    UTF-16/Bytes/Array runtime slices, keeping private `flick_header_t` layouts
    strictly disjoint from `cabi_realloc` buffers and `flick_arena_mark`/`reset`.
+   Each raw call moves its managed values, unlike in the direct backend: an
+   argument of an import and a result of an export bring one ownership token for
+   the host, and an argument of an export takes one from it. `bytesOf` of the
+   [loader](../../backends/native/src/component/loader.mjs) does this for `Bytes`.
+   It asks `flick_cabi_bytes_data` for the address of the bytes, which answers 0
+   unless a live value with all its bytes inside the memory is there. An
+   allocation that the host refuses traps, as address 0 is memory too. A lent
+   `Range` has no contiguous bytes here, so an import that takes one is refused.
    Async callback/cancellation tickets (`flick_cabi_cb_*`) are exported **only**
    when `--wasm-async-callbacks` is explicitly declared.
 2. **Wrap as a WIT or WASI component (`wit-component`):**

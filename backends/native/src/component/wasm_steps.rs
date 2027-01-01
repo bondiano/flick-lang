@@ -12,17 +12,7 @@ use super::policy::{BuildPolicy, DebugInfoPolicy};
 use super::steps::{BOUNDED_LINKER_THREADS, UnitLinkInput, find_tool};
 use crate::codegen::EmittedModule;
 
-const WASM_LOADER_MJS: &str = r"export async function instantiate(source, imports = {}) {
-    const bytes = source instanceof URL
-        ? await (await fetch(source)).arrayBuffer()
-        : source;
-    if (bytes instanceof WebAssembly.Module) {
-        return (await WebAssembly.instantiate(bytes, imports)).exports;
-    }
-    const { instance } = await WebAssembly.instantiate(bytes, imports);
-    return instance.exports;
-}
-";
+const WASM_LOADER_MJS: &str = include_str!("loader.mjs");
 
 const WASM_CABI_EXPORTS: &[&str] = &[
     "cabi_realloc",
@@ -57,6 +47,13 @@ const WASM_STORAGE_EXPORTS: &[&str] = &[
     "flick_storage_payload_peak_bytes",
     "flick_storage_record_bytes",
     "flick_storage_record_peak_bytes",
+];
+
+/// What `bytesOf` of the loader calls.
+const WASM_BYTES_EXPORTS: &[&str] = &[
+    "flick_bytes_len",
+    "flick_cabi_bytes_data",
+    "flick_cabi_bytes_new",
 ];
 
 const WASM_ASYNC_CALLBACK_EXPORTS: &[&str] = &[
@@ -213,7 +210,7 @@ pub(super) fn append_wasm_link(
                 args.push(format!("--export={}", exp.export_name));
             }
             if emitted.runtime_usage.has_wasm_cabi() {
-                for sym in WASM_CABI_EXPORTS {
+                for sym in WASM_CABI_EXPORTS.iter().chain(WASM_BYTES_EXPORTS) {
                     args.push(format!("--export={sym}"));
                 }
                 for sym in WASM_STORAGE_EXPORTS {

@@ -51,7 +51,7 @@ static bool ensure_cabi_slab(uint32_t min_bytes) {
         sz <<= 1u;
     }
     if (sz < min_bytes) {
-        return false;
+        sz = min_bytes;
     }
 #ifdef __wasm__
     uint8_t *mem = (uint8_t *)flick_wasm_page_alloc((size_t)sz);
@@ -82,7 +82,7 @@ static uint8_t *alloc_from_arena(uint32_t align, uint32_t size) {
             uintptr_t raw = (uintptr_t)g_slabs[i].base + (uintptr_t)off;
             uintptr_t aligned = (raw + (uintptr_t)(align - 1u)) & ~(uintptr_t)(align - 1u);
             uint32_t pad = (uint32_t)(aligned - raw);
-            if (off + pad + size <= g_slabs[i].cap) {
+            if ((uint64_t)off + pad + size <= g_slabs[i].cap) {
                 g_last_mark_before = g_cabi_mark;
                 g_cabi_mark = prefix + off + pad + size;
                 g_last_ptr = (uint8_t *)aligned;
@@ -94,7 +94,10 @@ static uint8_t *alloc_from_arena(uint32_t align, uint32_t size) {
         }
         prefix = slab_end;
     }
-    if (!ensure_cabi_slab(size + align)) {
+    if (size > (uint32_t)INT32_MAX || !ensure_cabi_slab(size + align)) {
+#ifdef __wasm__
+        __builtin_trap(); /* address 0 is memory too: the caller would write there */
+#endif
         return NULL;
     }
     return alloc_from_arena(align, size);
