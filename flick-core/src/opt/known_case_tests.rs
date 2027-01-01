@@ -80,3 +80,17 @@ noted : Int ->{Host.Console} List Task\nlet noted n = List.map Hear [note n, not
     let [first, second] = ["note(n)", "note(n + 1"].map(|call| noted.find(call).expect(call));
     assert!(first < second && !noted.contains("map"), "{noted}");
 }
+
+/// A record that holds a large function leaves only the call of it: the
+/// pattern that took the record apart surely matches it.
+#[test]
+fn a_record_taken_apart_where_it_is_built_leaves_nothing() {
+    let js = js("\
+type Box = Box { run : Int -> Int; name : String }\n\n\
+large : Int -> Int\nlet large n =\n\
+\x20 if n > 10 then n * 2 + 7 - scale n else n * n * n + n * 5 - 3 + scale (n + 1)\n\n\
+scale : Int -> Int\nlet scale n = if n > 5 then n * 3 + 1 else scale (n + 2)\n\n\
+start : Int -> Int\nlet start n =\n  let (Box box) = Box { run = large; name = \"t\" }\n  box.run (n + 3)\n");
+    let start = decl(&js, "start");
+    assert!(start.contains("=> large(n + 3 | 0)"), "{start}");
+}

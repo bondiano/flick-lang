@@ -86,8 +86,14 @@ told :
 let told machine asked state event =
   match Machine.step machine state event with
   | Accepted next commands ->
-    "\{Machine.observe machine next} [\{String.join ", " (List.map asked commands)}]"
+    "\{Machine.observe machine next} [\{joined (List.map asked commands)}]"
   | Rejected _ -> "refused"
+
+joined : List String -> String
+let joined = fun
+  | [] -> ""
+  | [text] -> text
+  | [text, ...rest] -> "\{text}, \{joined rest}"
 
 after : List Event -> State
 let after = List.fold_left taken initial _
@@ -118,5 +124,5 @@ let main () =
   // the machine itself still shows its bytes
   Platform.stdout_line (told (Machine.map_view (show _.bytes) model) command_name sealed Publish)
   let { state; commands } = Machine.start started
-  Platform.stdout_line "\{show state} [\{String.join ", " (List.map task_name commands)}]"
+  Platform.stdout_line "\{show state} [\{joined (List.map task_name commands)}]"
   Platform.stdout_line (told (Machine.map_view show started) task_name state ())

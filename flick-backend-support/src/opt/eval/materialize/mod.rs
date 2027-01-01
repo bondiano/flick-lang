@@ -25,7 +25,7 @@ use super::defs::join_nul;
 use super::value::{Callable, FIELD_BYTES, SLOT_BYTES, Value};
 use super::{EvalConfig, StopReason};
 use crate::Known;
-use crate::opt::inline::WRAPPER;
+use crate::opt::inline::SHAPED;
 use crate::opt::walk::size;
 
 /// Result of successfully materializing a [`Value`] into portable Flick IR.
@@ -317,7 +317,7 @@ fn materialize_inner<'v>(
                             named: Some(site),
                             body,
                             ..
-                        } if size(body) > WRAPPER && can_name(site, ctx, cctx) => {
+                        } if size(body) > SHAPED && can_name(site, ctx, cctx) => {
                             acc.charge(1, 0)?;
                             let mut function = (*site).clone();
                             function.span = span;
