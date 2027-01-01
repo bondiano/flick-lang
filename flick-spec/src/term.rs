@@ -194,6 +194,16 @@ impl Term {
             // the program runs the left side whatever the right one is
             (BinOp::And, _, Some(false)) if left.unknown().is_none() => return Term::bool(false),
             (BinOp::Or, _, Some(true)) if left.unknown().is_none() => return Term::bool(true),
+            // unknown code on the right runs only where the left side asks for it
+            (BinOp::And | BinOp::Or, ..)
+                if matches!(right, Term::Unsupported(_)) && left.unknown().is_none() =>
+            {
+                let (yes, no) = match op {
+                    BinOp::And => (right, Term::bool(false)),
+                    _ => (Term::bool(true), right),
+                };
+                return Term::If(Box::new(left), Box::new(yes), Box::new(no));
+            }
             _ => {}
         }
         match (op, left, right) {
@@ -381,7 +391,8 @@ impl Term {
         }
     }
 
-    fn children(&self) -> Vec<&Term> {
+    /// The terms that it is made of, from the left to the right.
+    pub fn children(&self) -> Vec<&Term> {
         match self {
             Term::Given(_) | Term::Lit(_) | Term::Function(_) | Term::Unsupported(_) => Vec::new(),
             Term::Con(_, terms) | Term::Tuple(terms) | Term::List(terms) => terms.iter().collect(),
@@ -430,37 +441,6 @@ impl Term {
 
     pub(crate) fn holds_function(&self) -> bool {
         matches!(self, Term::Function(_)) || self.children().into_iter().any(Term::holds_function)
-    }
-
-    /// How many terms it is made of.
-    pub(crate) fn size(&self) -> usize {
-        1 + self.children().into_iter().map(Term::size).sum::<usize>()
-    }
-
-    /// About how much memory a value takes: a byte for a letter and 100 for a
-    /// part, the same on every computer.
-    pub fn bytes(&self) -> usize {
-        100 + match self {
-            Term::Lit(Lit::String(text) | Lit::BigInt(text)) => text.len(),
-            _ => self.children().into_iter().map(Term::bytes).sum(),
-        }
-    }
-
-    /// Whether a file can hold it. Readers of JSON stop at 128 levels, and a
-    /// rule of an interface stands at the 11th.
-    pub(crate) fn is_flat(&self) -> bool {
-        self.levels() <= 110
-    }
-
-    /// How deep the JSON of the term nests.
-    fn levels(&self) -> usize {
-        let own = if matches!(self, Term::Con(..) | Term::Record(_)) {
-            3
-        } else {
-            2
-        };
-        let held = self.children().into_iter().map(Term::levels).max();
-        own + held.unwrap_or(0)
     }
 }
 

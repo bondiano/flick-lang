@@ -1,0 +1,79 @@
+/// What a reading of rules for states that are not known may get wrong: an
+/// error whose arm a part of the state chooses, a list longer than a walk
+/// takes, and code that a condition runs only in some states.
+module App.Client exposing (..)
+
+import App.Upload as Upload exposing (Phase(..))
+import Fail
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+import std.List as List
+
+type Side = Lost | Late
+
+type Packet = Left Side | Right Side
+
+type error Bad = Bad Side
+
+type Action = Judge | Turn | Put | Take | Guess | Uniq | Seal
+
+type Note = Said Int
+
+type alias World = { packet : Packet; n : Int; xs : List Int }
+
+type alias View = { phase : Phase; n : Int; count : Int }
+
+open_it : Packet ->{; Bad} Int
+let open_it packet =
+  match packet with
+  | Left side | Right side -> Fail.fail (Bad side)
+
+judge : Packet -> Int
+let judge packet =
+  try open_it packet with
+  | Bad Lost -> 1
+  | Bad _ -> 2
+
+has : Int -> List Int -> Bool
+let has x xs =
+  match xs with
+  | [] -> false
+  | [y, ...rest] -> y == x || has x rest
+
+uniq : List Int -> List Int
+let uniq xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> if has x rest then uniq rest else [x] ++ uniq rest
+
+put : World -> List Int -> Decision World Note Upload.Reason
+let put w xs = if w.n > 90 then Rejected GuardFailed else Accepted { ...w; xs } []
+
+seal : World -> Decision World Note Upload.Reason
+let seal w =
+  match Upload.step Upload.initial Upload.Seal with
+  | Accepted _ _ -> Accepted w []
+  | Rejected why -> Rejected why
+
+step : World -> Action -> Decision World Note Upload.Reason
+let step w action =
+  match action with
+  | Seal -> seal w
+  | Judge -> Accepted { ...w; n = judge w.packet } []
+  | Turn -> Accepted { ...w; packet = Right Lost } []
+  | Put ->
+    if List.length w.xs >= 11 then Rejected GuardFailed else Accepted { ...w; xs = w.xs ++ [1] } []
+  | Take ->
+    match w.xs with
+    | [] -> Rejected GuardFailed
+    | [_, ...rest] -> Accepted { ...w; xs = rest } []
+  | Guess -> if w.n > 90 && List.sum w.xs > 3 then Accepted w [Said w.n] else Accepted { ...w; n = 0 } []
+  | Uniq -> if List.length w.xs > 6 then Rejected GuardFailed else put w (uniq w.xs)
+
+let caught : System World Action Note Upload.Reason View =
+  System.make {
+    initial = { packet = Left Late; n = 0; xs = [] }
+    step
+    observe = fun w -> { phase = Sealed; n = w.n; count = List.length w.xs }
+    done = fun _ -> true
+  }

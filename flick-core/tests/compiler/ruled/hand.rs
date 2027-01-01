@@ -83,7 +83,8 @@ fn a_letter_goes_when_it_would_by_hand() {
         ("strong Rest", "Rests", waits),
     ] {
         let fair = fair.split(", ").filter(|fair| !fair.is_empty());
-        let fair: String = fair.map(|fair| format!("  fairness {fair}\n")).collect();
+        let fair: Vec<_> = fair.map(|fair| format!("  fairness {fair}\n")).collect();
+        let fair = fair.concat();
         let rules = format!(
             "import App.Turns as Turns\n\nspec Rules for Upload {{\n  adapter Turns.turns\n  temporal \"sent\" = eventually state.first\n{fair}}}\n"
         );

@@ -1,7 +1,7 @@
 //! What a spec is checked on: a machine by itself, or the system that has it
 //! as a part. Both decide an input in a state and show something of it.
 
-use flick_ir::{TypeDecl, TypeRef};
+use flick_ir::{BinOp, TypeDecl, TypeRef};
 use flick_spec::{Channel, Decision, Machine, Place, Reader, System, Term, Unsupported};
 
 use crate::scenario::undecided;
@@ -88,11 +88,20 @@ impl<'m> Explored<'m> {
     }
 
     /// What the model makes of an input in a state that is not known: an
-    /// `Accepted` with the next state and the commands, or a `Rejected`.
-    pub fn rule_for(self, reader: &mut Reader<'_>, channel: Channel, input: &Term) -> Term {
+    /// `Accepted` with the next state and the commands, or a `Rejected`. `from`
+    /// is where the reading begins, and then the way that served.
+    pub fn rule_for(
+        self,
+        reader: &mut Reader<'_>,
+        from: &mut usize,
+        channel: Channel,
+        input: &Term,
+    ) -> Term {
         match self {
             Explored::Machine(machine) => machine.rule_for(channel, input),
-            Explored::System(system) => opened(reader, |reader| system.rule_for(reader, input)),
+            Explored::System(system) => {
+                opened_from(from, reader, |reader| system.rule_for(reader, input))
+            }
         }
     }
 
@@ -119,36 +128,76 @@ impl<'m> Explored<'m> {
 }
 
 /// How many items a list may have that the code of a model takes apart, when
-/// its length is not known: the first number for which the code is not too
-/// much. What is made of a longer list is unknown code.
-const LONGEST: [usize; 3] = [8, 4, 3];
+/// its length is not known, and whether the parts of a value are read each for
+/// itself: the first way for which the code is not too much. What is made of a
+/// longer list is unknown code.
+const WAYS: [(usize, bool); 6] = [
+    (8, false),
+    (4, false),
+    (3, false),
+    (8, true),
+    (4, true),
+    (3, true),
+];
 
 /// What `read` gives of values that are not known, their lists among them: the
 /// shortest way to say it, and a longer one only where that misses something.
-pub fn opened(reader: &mut Reader<'_>, mut read: impl FnMut(&mut Reader<'_>) -> Term) -> Term {
-    let mut ways = [false, true]
-        .into_iter()
-        .flat_map(|parts| LONGEST.map(|longest| (longest, parts)))
-        .map(|(longest, parts)| {
-            (reader.longest, reader.parts) = (Some(longest), parts);
-            read(reader)
-        });
-    let first = ways.next().expect("a way");
-    let found = if misses(&first) {
-        ways.find(|term| !misses(term)).unwrap_or(first)
-    } else {
-        first
-    };
-    (reader.longest, reader.parts) = (None, false);
-    found
+pub fn opened(reader: &mut Reader<'_>, read: impl FnMut(&mut Reader<'_>) -> Term) -> Term {
+    opened_from(&mut 0, reader, read)
 }
 
-/// Whether the term has unknown code for a reason other than a long list.
-fn misses(term: &Term) -> bool {
-    let mut misses = false;
-    let _ = term.clone().rebuilt(&mut |term| {
-        misses |= matches!(term, Term::Unsupported(why) if !why.is_length());
-        None
-    });
-    misses
+/// The same, from a way on that served something like it.
+pub fn opened_from(
+    from: &mut usize,
+    reader: &mut Reader<'_>,
+    mut read: impl FnMut(&mut Reader<'_>) -> Term,
+) -> Term {
+    let mut first = None;
+    let mut served = None;
+    for (i, (longest, parts)) in WAYS.into_iter().enumerate().skip(*from) {
+        (reader.longest, reader.parts) = (Some(longest), parts);
+        let term = read(reader);
+        if !misses(&term, longest, false) {
+            *from = i;
+            served = Some(term);
+            break;
+        }
+        first.get_or_insert(term);
+    }
+    (reader.longest, reader.parts) = (None, false);
+    served.or(first).expect("a way")
+}
+
+/// Whether the term has unknown code for a reason other than a long list, or
+/// gives that reason for a list that may be short. Of a state with a `long`
+/// list only the conditions before this term tell.
+fn misses(term: &Term, longest: usize, long: bool) -> bool {
+    match term {
+        Term::Unsupported(why) => !(long && why.is_length()),
+        Term::If(test, yes, no) => {
+            let [with, without] =
+                [true, false].map(|holds| long || says_long(test, longest, holds));
+            misses(test, longest, long)
+                || misses(yes, longest, with)
+                || misses(no, longest, without)
+        }
+        Term::Binary(op @ (BinOp::And | BinOp::Or), left, right) => {
+            let asked = long || says_long(left, longest, *op == BinOp::And);
+            misses(left, longest, long) || misses(right, longest, asked)
+        }
+        term => (term.children().into_iter()).any(|part| misses(part, longest, long)),
+    }
+}
+
+/// Whether a list is longer than `longest` where the condition holds, or where
+/// it does not.
+fn says_long(test: &Term, longest: usize, holds: bool) -> bool {
+    match (test, holds) {
+        (Term::Not(test), _) => says_long(test, longest, !holds),
+        (Term::Binary(BinOp::And, left, right), true)
+        | (Term::Binary(BinOp::Or, left, right), false) => {
+            [left, right].map(|one| says_long(one, longest, holds)) != [false; 2]
+        }
+        (test, holds) => !holds && test.most().is_some_and(|(_, most)| most >= longest),
+    }
 }

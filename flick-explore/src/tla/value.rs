@@ -10,15 +10,25 @@ use serde_json::{Value, json};
 /// The expression for a term. `state` stands for what a condition is given.
 /// An error names what TLA+ cannot say, or TLC cannot compute.
 pub fn expression(term: &Term, state: &str) -> Result<String, String> {
-    let stops = None;
-    Words { state, stops }.of(term)
+    let (stops, first) = (None, None);
+    Words {
+        state,
+        stops,
+        first,
+    }
+    .of(term)
 }
 
 /// The expression for what a program computes, which ends the run of TLC where
-/// it comes to something without one. Gives the reasons for that too.
-pub fn computed(term: &Term, state: &str) -> (String, Vec<String>) {
-    let stops = Some(Vec::new());
-    let mut words = Words { state, stops };
+/// it comes to something without one. Gives the reasons for that too. `first`
+/// is one of the states.
+pub fn computed(term: &Term, state: &str, first: &Term) -> (String, Vec<String>) {
+    let (stops, first) = (Some(Vec::new()), Some(first));
+    let mut words = Words {
+        state,
+        stops,
+        first,
+    };
     let text = words.of(term).unwrap_or_else(|why| stop(&why));
     (text, words.stops.unwrap_or_default())
 }
@@ -36,9 +46,18 @@ struct Words<'s> {
     state: &'s str,
     /// What had no expression. None where nothing may be without one.
     stops: Option<Vec<String>>,
+    /// A state that shows what is a text.
+    first: Option<&'s Term>,
 }
 
 impl Words<'_> {
+    /// shortcut: a text that this state does not have is not seen, and TLC ends
+    /// there without a reason of ours. Terms with their types would tell.
+    fn is_text(&self, term: &Term) -> bool {
+        let value = |first| term.clone().given(Given::State, first);
+        (self.first).is_some_and(|first| matches!(value(first), Term::Lit(Lit::String(_))))
+    }
+
     fn of(&mut self, term: &Term) -> Result<String, String> {
         match (self.say(term), &mut self.stops) {
             (Err(why), Some(stops)) => {
@@ -106,6 +125,11 @@ impl Words<'_> {
             {
                 let op = if *op == Arith::Add { "Plus" } else { "Minus" };
                 format!("{op}({}, {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, left, right)
+                if self.is_text(left) || self.is_text(right) =>
+            {
+                return Err("an order of texts, which TLC does not compute".to_owned());
             }
             Term::Binary(op, left, right) => {
                 let op = match op {

@@ -15,6 +15,9 @@ use crate::spec::{Fair, Property, Rule, Spec, Where, given, is_like};
 pub struct Writer<'f, 'r, 'a> {
     /// What the module lists. None for a module of rules, which lists nothing.
     pub found: Option<&'f Search>,
+    /// What the states show that the conditions are tried on: all that there
+    /// are, or the first one.
+    pub shown: &'f [Term],
     pub given: &'f Inputs,
     /// How many steps from the start no input comes any more.
     pub depth: Option<usize>,
@@ -103,13 +106,13 @@ impl Writer<'_, '_, '_> {
     /// That a state is like one of `ways`: a formula of what it shows, or the
     /// list of these states.
     fn like(&mut self, ways: &[Where], listed: &mut Option<String>) -> Result<String, String> {
-        let states = self.found.map(|found| &found.reached.states[..]);
+        let states = self.shown;
         let formula = ways.iter().map(|way| match way {
             Where::Phase(phase) => Ok(format!("(shown.phase = {})", expression(phase, "")?)),
             Where::Such(holds) => {
                 let holds = self.formula(holds, vec![Term::Given(Given::State)]);
                 let parts = measured(&holds);
-                if !(states.into_iter().flatten()).all(|state| is_computed(&parts, state)) {
+                if !states.iter().all(|state| is_computed(&parts, state)) {
                     return Err(BEYOND.to_owned());
                 }
                 expression(&holds, "shown")
@@ -119,9 +122,9 @@ impl Writer<'_, '_, '_> {
             Ok(formula) => return Ok(format!("({})", formula.join(" \\/ "))),
             Err(why) => why,
         };
-        let Some(states) = states else {
+        if self.found.is_none() {
             return Err(why);
-        };
+        }
         let states = (states.iter().zip(1..)).filter_map(|(shown, n)| {
             match is_like(self.reader, ways, shown).as_bool() {
                 Some(true) => Some(Ok(n)),
@@ -160,12 +163,17 @@ impl Writer<'_, '_, '_> {
         };
         let names = ["before", "event", "after", "commands"].map(str::to_owned);
         let parts = measured(&formula);
-        let computed = reached.is_none_or(|reached| {
-            let given = |step| names.clone().into_iter().zip(given(reached, step));
-            let whole = |step| Term::record(given(step).collect());
-            let mut steps = reached.steps.iter();
-            parts.is_empty() || steps.all(|step| is_computed(&parts, &whole(step)))
-        });
+        let whole = |given: [Term; 4]| Term::record(names.clone().into_iter().zip(given).collect());
+        let computed = parts.is_empty()
+            || match reached {
+                Some(reached) => (reached.steps.iter())
+                    .all(|step| is_computed(&parts, &whole(given(reached, step)))),
+                None => inputs.iter().all(|input| {
+                    let [before, after] = [0; 2].map(|first| self.shown[first].clone());
+                    let none = Term::List(Vec::new());
+                    is_computed(&parts, &whole([before, event(input), after, none]))
+                }),
+            };
         let written = if computed {
             expression(&formula, "step")
         } else {
@@ -222,7 +230,8 @@ impl Writer<'_, '_, '_> {
         let Some(reached) = self.found.map(|found| &found.reached) else {
             let state = Term::Given(Given::State);
             let done = opened(self.reader, |reader| done(reader, &state));
-            let (given, formula, whys) = rules::goes_on(&done, self.depth, self.given.all.len());
+            let (given, formula, whys) =
+                rules::goes_on(&done, model.initial(), self.depth, self.given.all.len());
             self.body.push_str(&given);
             if !whys.is_empty() {
                 self.stops.push(Stops { input: None, whys });

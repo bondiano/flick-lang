@@ -104,10 +104,10 @@ fn ordered(rest: &mut &str) -> String {
         *rest = &rest[c.len_utf8()..];
         let part = parts.last_mut().expect("a part");
         match c {
-            '[' => part.push_str(&format!("[{}]", ordered(rest))),
+            '[' => *part += &["[", &ordered(rest), "]"].concat(),
             '<' => {
                 *rest = rest.strip_prefix('<').expect("a list");
-                part.push_str(&format!("<<{}>>", ordered(rest)));
+                *part += &["<<", &ordered(rest), ">>"].concat();
             }
             '>' if rest.starts_with('>') => {
                 *rest = &rest[1..];
@@ -264,14 +264,14 @@ fn tlc_finds_in_the_rules_what_it_finds_in_the_states() {
     let compared = |(i, case): (usize, &Case)| {
         let [table, rules] = both(case);
         let named = |of: &str| place(&format!("{i} {} {of}", case.name));
-        let [listed, ruled] = [named("table"), named("rules")];
+        let [states, rules_dir] = [named("table"), named("rules")];
         assert_eq!(table.map.actions, rules.map.actions, "{}", case.name);
-        let (own, found) = (graph_of(&listed, &table), graph_of(&ruled, &rules));
+        let (own, found) = (graph_of(&states, &table), graph_of(&rules_dir, &rules));
         assert_eq!(own, found, "{}", case.name);
         assert!(!own.is_empty(), "{}: nothing to compare", case.name);
         let (own, mut found) = (
-            answers(&listed, case, &table),
-            answers(&ruled, case, &rules),
+            answers(&states, case, &table),
+            answers(&rules_dir, case, &rules),
         );
         // the table knows that a condition says nothing of these states
         let asks = |name: &str| !table.map.left.iter().any(|left| left.property == name);
