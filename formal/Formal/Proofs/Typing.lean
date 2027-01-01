@@ -36,6 +36,10 @@ inductive Typed (GT : List Ty) : List Ty → Tm → Ty → Prop where
   | case : Typed GT Γ e (.sum a b) → Typed GT (a :: Γ) l t → Typed GT (b :: Γ) r t →
       Typed GT Γ (.case e l r) t
   | let_ : Typed GT Γ e a → Typed GT (a :: Γ) c t → Typed GT Γ (.let_ e c) t
+  | nil : Typed GT Γ (.nil d) (.list a)
+  | cons : Typed GT Γ x a → Typed GT Γ y (.list a) → Typed GT Γ (.cons x y) (.list a)
+  | rec_ : Typed GT Γ l (.list a) → Typed GT Γ n t →
+      Typed GT Γ f (.arrow a (.arrow (.list a) (.arrow t t))) → Typed GT Γ (.rec_ l n f) t
 
 /-- A substitution of a typed term reads only the variables of its context. -/
 theorem Typed.subst_agree {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty}
@@ -51,10 +55,12 @@ theorem Typed.subst_agree {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty}
   | var hn =>
     intro σ τ hστ
     exact hστ _ (List.getElem?_eq_some_iff.mp hn).1
-  | glob | unit => intro _ _ _; rfl
+  | glob | unit | nil => intro _ _ _; rfl
   | lam _ ih => intro σ τ h; simp only [Tm.subst]; rw [ih (up h)]
   | app _ _ ihf ihx => intro σ τ h; simp only [Tm.subst]; rw [ihf h, ihx h]
-  | pair _ _ ihx ihy => intro σ τ h; simp only [Tm.subst]; rw [ihx h, ihy h]
+  | pair _ _ ihx ihy | cons _ _ ihx ihy =>
+    intro σ τ h; simp only [Tm.subst]; rw [ihx h, ihy h]
+  | rec_ _ _ _ ihl ihn ihf => intro σ τ h; simp only [Tm.subst]; rw [ihl h, ihn h, ihf h]
   | split _ _ ihe ihb => intro σ τ h; simp only [Tm.subst]; rw [ihe h, ihb (up (up h))]
   | inl _ ih | inr _ ih => intro σ τ h; simp only [Tm.subst]; rw [ih h]
   | case _ _ _ ihe ihl ihr => intro σ τ h; simp only [Tm.subst]; rw [ihe h, ihl (up h), ihr (up h)]
@@ -82,6 +88,9 @@ theorem Typed.weaken_globals {GT GT' : List Ty} {Γ : List Ty} {e : Tm} {t : Ty}
   | inr _ ih => exact .inr ih
   | case _ _ _ ihe ihl ihr => exact .case ihe ihl ihr
   | let_ _ _ ihe ihb => exact .let_ ihe ihb
+  | nil => exact .nil
+  | cons _ _ ihx ihy => exact .cons ihx ihy
+  | rec_ _ _ _ ihl ihn ihf => exact .rec_ ihl ihn ihf
 
 /-- A renaming that keeps the types of the variables keeps a term typed. -/
 theorem Typed.ren {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (h : Typed GT Γ e t) :
@@ -106,6 +115,9 @@ theorem Typed.ren {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (h : Typed GT 
   | inr _ ih => intro Δ ξ h; exact .inr (ih h)
   | case _ _ _ ihe ihl ihr => intro Δ ξ h; exact .case (ihe h) (ihl (up h)) (ihr (up h))
   | let_ _ _ ihe ihc => intro Δ ξ h; exact .let_ (ihe h) (ihc (up h))
+  | nil => intro Δ ξ _; exact .nil
+  | cons _ _ ihx ihy => intro Δ ξ h; exact .cons (ihx h) (ihy h)
+  | rec_ _ _ _ ihl ihn ihf => intro Δ ξ h; exact .rec_ (ihl h) (ihn h) (ihf h)
 
 /-- A substitution of typed terms for the variables keeps a term typed. -/
 theorem Typed.subst {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (h : Typed GT Γ e t) :
@@ -131,6 +143,9 @@ theorem Typed.subst {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (h : Typed G
   | inr _ ih => intro Δ σ h; exact .inr (ih h)
   | case _ _ _ ihe ihl ihr => intro Δ σ h; exact .case (ihe h) (ihl (up h)) (ihr (up h))
   | let_ _ _ ihe ihc => intro Δ σ h; exact .let_ (ihe h) (ihc (up h))
+  | nil => intro Δ σ _; exact .nil
+  | cons _ _ ihx ihy => intro Δ σ h; exact .cons (ihx h) (ihy h)
+  | rec_ _ _ _ ihl ihn ihf => intro Δ σ h; exact .rec_ (ihl h) (ihn h) (ihf h)
 
 theorem Typed.inst {GT : List Ty} {Γ : List Ty} {a t : Ty} {b v : Tm}
     (hb : Typed GT (a :: Γ) b t) (hv : Typed GT Γ v a) : Typed GT Γ (b.inst v) t :=
@@ -169,6 +184,9 @@ theorem Typed.tsubst {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (h : Typed 
   | inr _ ih => exact .inr ih
   | case _ _ _ ihe ihl ihr => exact .case ihe ihl ihr
   | let_ _ _ ihe ihc => exact .let_ ihe ihc
+  | nil => exact .nil
+  | cons _ _ ihx ihy => exact .cons ihx ihy
+  | rec_ _ _ _ ihl ihn ihf => exact .rec_ ihl ihn ihf
 
 /-- The type `infer` gives a term, where it has one. -/
 def infer (GT : List Ty) : List Ty → Tm → Option Ty
@@ -201,6 +219,16 @@ def infer (GT : List Ty) : List Ty → Tm → Option Ty
     match infer GT Γ e with
     | some a => infer GT (a :: Γ) c
     | none => none
+  | _, .nil a => some (.list a)
+  | Γ, .cons x y =>
+    match infer GT Γ x, infer GT Γ y with
+    | some a, some b => if b = .list a then some (.list a) else none
+    | _, _ => none
+  | Γ, .rec_ l n f =>
+    match infer GT Γ l, infer GT Γ n, infer GT Γ f with
+    | some (.list a), some t, some s =>
+      if s = .arrow a (.arrow (.list a) (.arrow t t)) then some t else none
+    | _, _, _ => none
 
 theorem infer_sound {GT : List Ty} : ∀ {Γ : List Ty} {e : Tm} {t : Ty},
     infer GT Γ e = some t → Typed GT Γ e t := by
@@ -254,6 +282,23 @@ theorem infer_sound {GT : List Ty} : ∀ {Γ : List Ty} {e : Tm} {t : Ty},
     split at h
     · rename_i a he; exact .let_ (ihe he) (ihc h)
     · cases h
+  | nil a => intro t h; simp only [infer] at h; cases h; exact .nil
+  | cons x y ihx ihy =>
+    intro t h; simp only [infer] at h
+    split at h
+    · rename_i a b hx hy
+      split at h
+      · cases h; rename_i hEq; subst hEq; exact .cons (ihx hx) (ihy hy)
+      · cases h
+    · cases h
+  | rec_ l n f ihl ihn ihf =>
+    intro t h; simp only [infer] at h
+    split at h
+    · rename_i a t' s hl hn hf
+      split at h
+      · cases h; rename_i hEq; subst hEq; exact .rec_ (ihl hl) (ihn hn) (ihf hf)
+      · cases h
+    · cases h
 
 /-- A program: the body and the scheme of each global, in order. -/
 abbrev Prog := List (Tm × Ty)
@@ -273,6 +318,8 @@ inductive Value : Tm → Prop where
   | pair : Value v → Value w → Value (.pair v w)
   | inl : Value v → Value (.inl v b)
   | inr : Value v → Value (.inr a v)
+  | nil : Value (.nil a)
+  | cons : Value v → Value w → Value (.cons v w)
 
 /-- `e ⇓ v` with the bodies `G` of the globals. -/
 inductive Eval (G : List Tm) : Tm → Tm → Prop where
@@ -287,6 +334,11 @@ inductive Eval (G : List Tm) : Tm → Tm → Prop where
   | caseL : Eval G e (.inl v b) → Eval G (l.inst v) u → Eval G (.case e l r) u
   | caseR : Eval G e (.inr a v) → Eval G (r.inst v) u → Eval G (.case e l r) u
   | let_ : Eval G e v → Eval G (c.inst v) u → Eval G (.let_ e c) u
+  | nil : Eval G (.nil a) (.nil a)
+  | cons : Eval G x v → Eval G y w → Eval G (.cons x y) (.cons v w)
+  | recN : Eval G l (.nil a) → Eval G n u → Eval G (.rec_ l n f) u
+  | recC : Eval G l (.cons v w) → Eval G (.app (.app (.app f v) w) (.rec_ w n f)) u →
+      Eval G (.rec_ l n f) u
 
 theorem Eval.value {G : List Tm} {e v : Tm} (h : Eval G e v) : Value v := by
   induction h with
@@ -295,8 +347,10 @@ theorem Eval.value {G : List Tm} {e v : Tm} (h : Eval G e v) : Value v := by
   | pair _ _ ihx ihy => exact .pair ihx ihy
   | inl _ ih => exact .inl ih
   | inr _ ih => exact .inr ih
+  | nil => exact .nil
+  | cons _ _ ihx ihy => exact .cons ihx ihy
   | glob _ _ ih | app _ _ _ _ _ ih | split _ _ _ ih | caseL _ _ _ ih | caseR _ _ _ ih
-  | let_ _ _ _ ih => exact ih
+  | let_ _ _ _ ih | recN _ _ _ ih | recC _ _ _ ih => exact ih
 
 theorem Value.eval {G : List Tm} {v : Tm} (h : Value v) : Eval G v v := by
   induction h with
@@ -305,6 +359,8 @@ theorem Value.eval {G : List Tm} {v : Tm} (h : Value v) : Eval G v v := by
   | pair _ _ ihv ihw => exact .pair ihv ihw
   | inl _ ih => exact .inl ih
   | inr _ ih => exact .inr ih
+  | nil => exact .nil
+  | cons _ _ ihv ihw => exact .cons ihv ihw
 
 theorem Eval.det {G : List Tm} {e v : Tm} (h : Eval G e v) : ∀ {w}, Eval G e w → v = w := by
   induction h with
@@ -335,5 +391,17 @@ theorem Eval.det {G : List Tm} {e v : Tm} (h : Eval G e v) : ∀ {w}, Eval G e w
   | let_ _ _ ihe ihb =>
     intro w h; cases h with
     | let_ he hb => cases ihe he; exact ihb hb
+  | nil => intro w h; cases h; rfl
+  | cons _ _ ihx ihy =>
+    intro w h; cases h with
+    | cons hx hy => rw [ihx hx, ihy hy]
+  | recN _ _ ihl ihn =>
+    intro w h; cases h with
+    | recN hl hn => cases ihl hl; exact ihn hn
+    | recC hl _ => cases ihl hl
+  | recC _ _ ihl ihf =>
+    intro w h; cases h with
+    | recN hl _ => cases ihl hl
+    | recC hl hf => cases ihl hl; exact ihf hf
 
 end Flick.PT
