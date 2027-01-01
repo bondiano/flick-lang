@@ -13,7 +13,21 @@ use wasmtime::{
 use super::super::common::{flick_in, project};
 use super::{NATIVE_TOOLS, require_llvm_tools};
 
-const SOURCE: &str = include_str!("bytes/Bounds.fl");
+#[path = "bytes/memory.rs"]
+mod memory;
+
+/// One module with the world that it has as a component.
+struct Program {
+    file: &'static str,
+    source: &'static str,
+    world: &'static str,
+}
+
+const BOUNDS: Program = Program {
+    file: "src/Bounds.fl",
+    source: include_str!("bytes/Bounds.fl"),
+    world: include_str!("bytes/world.wit"),
+};
 const PROFILES: [&str; 2] = ["debug", "release"];
 
 fn payload(count: i32) -> Vec<u8> {
@@ -47,13 +61,13 @@ fn manifest(environment: &str) -> String {
 }
 
 /// The project, built for `place` of `native` once for each profile.
-fn built(name: &str, place: &str, profile: &str) -> PathBuf {
+fn built(name: &str, program: &Program, place: &str, profile: &str) -> PathBuf {
     let root = project(
         &format!("{name}_{profile}"),
         &[
             ("flick.toml", &manifest(&format!("native/{place}"))),
-            ("world.wit", include_str!("bytes/world.wit")),
-            ("src/Bounds.fl", SOURCE),
+            ("world.wit", program.world),
+            (program.file, program.source),
             ("host.mjs", include_str!("bytes/host.mjs")),
         ],
     );
@@ -63,8 +77,8 @@ fn built(name: &str, place: &str, profile: &str) -> PathBuf {
     root
 }
 
-fn component(name: &str, profile: &str) -> Vec<u8> {
-    let root = built(name, "wasm32-component", profile);
+fn component(name: &str, program: &Program, profile: &str) -> Vec<u8> {
+    let root = built(name, program, "wasm32-component", profile);
     fs::read(root.join("dist/component.wasm")).expect("a component")
 }
 
@@ -82,7 +96,7 @@ fn a_core_host_reads_bytes_in_place_while_it_may() {
         return;
     }
     for profile in PROFILES {
-        let root = built("native_core_bytes", "wasm32-node", profile);
+        let root = built("native_core_bytes", &BOUNDS, "wasm32-node", profile);
         let run = Command::new("node")
             .arg(root.join("host.mjs"))
             .output()
@@ -101,7 +115,7 @@ fn a_module_without_memory_stops() -> wasmtime::Result<()> {
         return Ok(());
     }
     for profile in PROFILES {
-        let root = built("native_bytes_memory", "wasm32-node", profile);
+        let root = built("native_bytes_memory", &BOUNDS, "wasm32-node", profile);
         let engine = Engine::default();
         let module = Module::new(&engine, fs::read(root.join("dist/module.wasm"))?)?;
         let mut linker = Linker::new(&engine);
@@ -160,7 +174,7 @@ fn a_component_copies_bytes_and_keeps_none() -> wasmtime::Result<()> {
     }
     for profile in PROFILES {
         let engine = Engine::default();
-        let component = Component::new(&engine, component("native_wit_bytes", profile))?;
+        let component = Component::new(&engine, component("native_wit_bytes", &BOUNDS, profile))?;
         let mut linker = ComponentLinker::new(&engine);
         let mut host = linker.instance("host")?;
         host.func_wrap("see", |_, (bytes, depth): (Vec<u8>, i32)| {
@@ -263,7 +277,10 @@ fn each_side_of_wit_copies_the_bytes_once_per_crossing() -> wasmtime::Result<()>
     }
     for profile in PROFILES {
         let engine = Engine::default();
-        let module = Module::new(&engine, program(&component("native_wit_copies", profile)))?;
+        let module = Module::new(
+            &engine,
+            program(&component("native_wit_copies", &BOUNDS, profile)),
+        )?;
         let mut linker = Linker::<Vec<usize>>::new(&engine);
         linker.func_wrap(
             "cm32p2|host",

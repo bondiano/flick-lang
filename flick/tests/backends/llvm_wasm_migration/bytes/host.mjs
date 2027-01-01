@@ -140,6 +140,11 @@ const checks = {
     source.fill(9);
     assert.equal(call("sum", bytes.lend(mine)), 18);
     assert.deepEqual([...mine.bytes], [5, 6, 7]);
+    // `set` would take nothing, or other numbers, from these
+    for (const other of [new ArrayBuffer(4), new DataView(new ArrayBuffer(4)), new Blob(["abc"]), "123", [1, 2, 300], new Uint16Array([1, 300]), {}, null, undefined]) {
+      assert.throws(() => bytes.copy(other), /^TypeError: `copy` takes a `Uint8Array` or a view/);
+    }
+    bytes.copy(Buffer.from([1])).release();
     assert.equal(call("sum", bytes.give(mine)), 18);
     assert.throws(() => mine.bytes, over);
     assert.throws(() => bytes.give(mine), over);

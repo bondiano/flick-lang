@@ -9,8 +9,12 @@ the storage that a foreign function or a WebAssembly host gets.
   reads `Bytes` in the memory of the module: `program.mjs` exports `bytesOf`,
   whose views check the address, the length and who owns the value.
 - A `native/wasm32` module stops when its host gives it no more memory. Before, it
-  wrote at address 0 and went on with wrong values. A `list<u8>` of a component
-  may now be larger than 16 MiB; before, that wrote there as well.
+  wrote at address 0 and went on with wrong values, such as broken JSON or a tree
+  that was freed already.
+- A call of a `native/wasm32` component takes any number of lists of any size that
+  fit in its memory. Before, 17 lists of 60,000 bytes ended it, and a list of more
+  than 16 MiB was written at address 0. A list that ends outside the memory is
+  refused, whatever its items are.
 - **Refused now:** an import of a `native/wasm32` core module that takes a `Range`
   or a `Writer` is `FLICK-P012`. Its host got the address of an object that
   nothing described.

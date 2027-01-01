@@ -5,6 +5,7 @@
 #include "flick_native_ext.h"
 
 #ifdef __wasm__
+#define abort __builtin_trap
 static void bytes_memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -13,6 +14,7 @@ static void bytes_memcpy(void *dst, const void *src, size_t n) {
     }
 }
 #else
+#include <stdlib.h>
 #include <string.h>
 static void bytes_memcpy(void *dst, const void *src, size_t n) {
     if (n > 0u) {
@@ -26,9 +28,10 @@ static uint32_t bytes_total_size(uint32_t len) {
 }
 
 flick_bytes_t *flick_bytes_alloc_uninit(uint32_t len) {
-    /* a length is an `Int`, and the size of more would wrap */
+    /* A length is an `Int`, and the size of more would wrap. NULL reads as no
+     * bytes at all, so the program stops here. */
     if (len > (uint32_t)INT32_MAX) {
-        return NULL;
+        abort();
     }
     flick_bytes_t *b = (flick_bytes_t *)flick_rc_alloc(
         bytes_total_size(len),
@@ -64,19 +67,15 @@ const uint8_t *flick_bytes_data(const flick_bytes_t *b) {
 }
 
 #ifdef __wasm__
-static bool in_memory(uint32_t address, uint32_t len) {
-    return (uint64_t)address + len <= (uint64_t)__builtin_wasm_memory_size(0) * 65536u;
-}
-
 /* The data of the `Bytes` at `address`, a number of the host; NULL when no live
  * value is there. */
 const uint8_t *flick_cabi_bytes_data(uint32_t address) {
-    if (address == 0u || address % 4u != 0u || !in_memory(address, sizeof(flick_bytes_t))) {
+    if (address == 0u || address % 4u != 0u || !flick_wasm_in_memory(address, sizeof(flick_bytes_t))) {
         return NULL;
     }
     const flick_bytes_t *b = (const flick_bytes_t *)(uintptr_t)address;
     if (b->header.tag != FLICK_TAG_BYTES || b->header.rc == 0u
-        || !in_memory((uint32_t)(uintptr_t)b->data, b->len)) {
+        || !flick_wasm_in_memory((uint32_t)(uintptr_t)b->data, b->len)) {
         return NULL;
     }
     return b->data;
@@ -84,17 +83,13 @@ const uint8_t *flick_cabi_bytes_data(uint32_t address) {
 
 /* Room for `len` bytes that the host writes. */
 flick_bytes_t *flick_cabi_bytes_new(uint32_t len) {
-    flick_bytes_t *b = flick_bytes_alloc_uninit(len);
-    if (b == NULL) {
-        __builtin_trap();
-    }
-    return b;
+    return flick_bytes_alloc_uninit(len);
 }
 
 /* The `list<u8>` of a WIT caller. The room for it makes memory grow, so the
  * range is checked before. */
 flick_bytes_t *flick_cabi_lift_bytes(uint32_t address, uint32_t len) {
-    if (!in_memory(address, len)) {
+    if (!flick_wasm_in_memory(address, len)) {
         __builtin_trap();
     }
     flick_bytes_t *b = flick_cabi_bytes_new(len);

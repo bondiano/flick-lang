@@ -171,7 +171,10 @@ three separate, explicit stages — no stage widens capabilities silently:
    [loader](../../backends/native/src/component/loader.mjs) does this for `Bytes`.
    It asks `flick_cabi_bytes_data` for the address of the bytes, which answers 0
    unless a live value with all its bytes inside the memory is there. An
-   allocation that the host refuses traps, as address 0 is memory too. A lent
+   allocation that the host refuses traps, as address 0 is memory too; only
+   storage that reports it, such as an arena with a budget, asks with
+   `flick_wasm_try_calloc`. The adapter checks that a list is inside the memory
+   before it allocates its value, as that allocation makes memory grow. A lent
    `Range` has no contiguous bytes here, so an import that takes one is refused.
    Async callback/cancellation tickets (`flick_cabi_cb_*`) are exported **only**
    when `--wasm-async-callbacks` is explicitly declared.

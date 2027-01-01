@@ -96,6 +96,10 @@ export function bytesOf(guest) {
             }
         },
         copy(source) {
+            // `set` takes nothing from an `ArrayBuffer`, and cuts other numbers
+            if (!(source instanceof BytesView) && source?.[Symbol.toStringTag] !== "Uint8Array") {
+                throw new TypeError("`copy` takes a `Uint8Array` or a view");
+            }
             const { length } = source;
             const made = view(guest.flick_cabi_bytes_new(length), false);
             // read only now: the allocation can move a source in this memory
