@@ -160,22 +160,18 @@ pub(crate) fn package_inputs(
         value: "true".into(),
     });
     options.extend(backend_options.iter().cloned());
-    let Ok(report) = packages::report(&backend, &project.root, &[], &options) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = if report.inputs.is_empty() {
+    // one that cannot be read now is still an input
+    let (inputs, sources) = packages::report(&backend, &project.root, &[], &options)
+        .map_or_default(|report| (report.inputs, report.sources));
+    let mut files: Vec<PathBuf> = if inputs.is_empty() {
         packages::named(&project.root, &patterns)
             .into_iter()
             .map(|p| project.root.join(p))
             .collect()
     } else {
-        report
-            .inputs
-            .into_iter()
-            .map(|p| project.root.join(p))
-            .collect()
+        (inputs.into_iter()).map(|p| project.root.join(p)).collect()
     };
-    for package in report.sources {
+    for package in sources {
         if packages::is_safe_relative(&package.root) {
             let dir = project.root.join(&package.root);
             let mut sources = Vec::new();
@@ -319,7 +315,16 @@ pub(crate) fn check_runtime_with(
         value: real_path(root),
     });
     options.extend(backend_options.iter().cloned());
-    let report = packages::report(backend, root, &[], &options).ok()?;
+    let report = match packages::report(backend, root, &[], &options) {
+        Ok(report) => report,
+        Err(why) => {
+            return Some(Diagnostic::new(
+                codes::P013,
+                Severity::Error,
+                format!("cannot check the runtime of the project: {why}"),
+            ));
+        }
+    };
     report
         .diagnostics
         .into_iter()
@@ -359,8 +364,9 @@ pub(crate) fn doctor_packages(
             value: real_path(root),
         },
     ];
-    let Ok(report) = packages::report(backend, root, &[], &options) else {
-        return Vec::new();
+    let report = match packages::report(backend, root, &[], &options) {
+        Ok(report) => report,
+        Err(why) => return vec![(Some(false), "packages".into(), why)],
     };
     report
         .diagnostics
