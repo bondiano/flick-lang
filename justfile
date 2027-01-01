@@ -702,6 +702,7 @@ e2e-postgres: e2e-prepare
 # the `tla2tools.jar` of TLC 1.8.0 in `FLICK_TLC`. The nightly run has both.
 e2e-tlc:
     cargo test -p flick --test cli tlc_ -- --ignored
+    cargo test -p flick-core --test compiler tlc_ -- --ignored
 
 # The Conduit example's Go server against the official RealWorld API suite:
 # needs Docker, Go and hurl (`nix shell nixpkgs#hurl -c just conduit-api`)

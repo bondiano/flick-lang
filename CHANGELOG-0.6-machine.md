@@ -35,6 +35,8 @@ and the tools for state machines.
   takes a turn with its commands.
 - `flick spec export` writes a `spec` as
   [a module of TLA+](docs/src/content/docs/reference/machine-spec.md#checking-a-spec-with-tlc),
+  with its states or, with `--symbolic`, with
+  [the rules of the program](docs/src/content/docs/reference/machine-spec.md#rules-in-place-of-states),
   and `flick spec verify --backend tlc` has TLC check it. `flick inspect --emit system`
   prints what a spec is checked on.
 - A release build takes a known machine apart. `Machine.step` of a `model` changed by

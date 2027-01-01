@@ -130,7 +130,12 @@ fn a_flood_of_questions_does_not_hold_the_program_up() {
             }
         },
     );
-    assert!(lost.contains("while the program was paused"), "{lost}");
+    // The server leaves with questions unread, so a reset may come before its reason.
+    let ended = lost == "the server is gone";
+    assert!(
+        ended || lost.contains("while the program was paused"),
+        "{lost}"
+    );
 }
 
 #[test]

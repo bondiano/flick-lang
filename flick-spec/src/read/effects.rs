@@ -121,14 +121,24 @@ impl<'a> Reader<'a> {
 
     /// What the arm for an error gives, if there is one.
     fn caught(&mut self, error: &Term, arms: &'a [Arm], env: &Env, at: Span) -> Option<Term> {
-        for arm in arms {
+        for (i, arm) in arms.iter().enumerate() {
             let mut bound = Vec::new();
-            let test = self.pattern(&arm.pat, error, &mut bound);
-            let env = with(env, bound);
-            let test = match test {
-                Ok(test) => self.guarded(test, arm.guard.as_ref(), &env, at),
-                Err(condition) => condition,
+            let test = match self.pattern(&arm.pat, error, &mut bound) {
+                Ok(test) => test,
+                // the pattern asks about a value that a condition chooses
+                Err(condition) => {
+                    let test = self.settled(condition.clone());
+                    if let Some(holds) = test.as_bool() {
+                        let error = error.clone().branch(&condition, holds);
+                        return self.caught(&error, &arms[i..], env, at);
+                    }
+                    let unknown = Term::unsupported("an error that one branch chooses", at);
+                    return Some(unknown.after(&test));
+                }
             };
+            let env = with(env, bound);
+            let test = self.guarded(test, arm.guard.as_ref(), &env, at);
+            let test = self.settled(test);
             match test.as_bool() {
                 Some(true) => return Some(self.expr(&arm.body, &env)),
                 Some(false) => {}
