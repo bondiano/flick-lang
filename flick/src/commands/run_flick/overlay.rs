@@ -121,4 +121,8 @@ impl Host for OverlayHost<'_> {
         self.base
             .check_target(project, compilation, sources, environment, stages_by_class)
     }
+
+    fn checks_programs(&self, backend: &str) -> bool {
+        self.base.checks_programs(backend)
+    }
 }
