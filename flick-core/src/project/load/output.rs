@@ -184,6 +184,7 @@ pub(super) fn collect_compiled(
     failed: bool,
     interfaces: Vec<Option<KeptInterface>>,
     modules: &[Loaded],
+    own_package: Option<&str>,
 ) -> Vec<Compiled> {
     match lowered {
         Some(lowered) if !failed => lowered
@@ -197,23 +198,20 @@ pub(super) fn collect_compiled(
                 let interface = interface?;
                 let lowered = lowered.or_else(|| {
                     interface.outline().parameterized.as_ref()?;
-                    Some((
-                        ModuleIr::from(ir::Module {
-                            builtin: false,
-                            name: m.name.clone(),
-                            items: Vec::new(),
-                            preambles: Vec::new(),
-                            labels: BTreeMap::new(),
-                            initialization: Initialization::default(),
-                            types: Vec::new(),
-                            records: BTreeMap::new(),
-                            package: None,
-                            exports: Exports::default(),
-                        }),
-                        interface.clone(),
-                        Vec::new(),
-                        Vec::new(),
-                    ))
+                    let mut template = ir::Module {
+                        builtin: false,
+                        name: m.name.clone(),
+                        items: Vec::new(),
+                        preambles: Vec::new(),
+                        labels: BTreeMap::new(),
+                        initialization: Initialization::default(),
+                        types: Vec::new(),
+                        records: BTreeMap::new(),
+                        package: m.package(own_package).map(str::to_owned),
+                        exports: Exports::default(),
+                    };
+                    ir::fill_exports(&mut template, &interface);
+                    Some((template.into(), interface.clone(), Vec::new(), Vec::new()))
                 })?;
                 Some(compiled(m, lowered, interface))
             })
