@@ -17,7 +17,7 @@ default = ["wasm-backends", "wasm-plugins", "vm", "http", "window"]
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
-wasm-backends = ["flick-backend-support/specialize", "dep:flick-wasmtime-host", "dep:wasmtime", "dep:wasm-encoder", "dep:wit-component", "flick-backend/host"]
+wasm-backends = ["flick-backend-support/specialize", "dep:flick-wasmtime-host", "dep:wasmtime", "dep:wasm-encoder", "dep:wasmparser", "dep:wit-component", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
 vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
 # Optional VM capability sub-features forwarded to flick-vm; a `vm` without
@@ -57,6 +57,7 @@ reedline = "=0.53.0"
 tachyonfx = { version = "0.25.2", default-features = false, features = ["std-duration"] }
 wasmtime = { workspace = true, optional = true }
 wasm-encoder = { version = "=0.262.0", optional = true }
+wasmparser = { version = "=0.262.0", default-features = false, features = ["std", "component-model"], optional = true }
 wit-component = { version = "=0.262.0", optional = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 serde = { version = "1.0.229", features = ["derive"] }

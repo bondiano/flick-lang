@@ -42,6 +42,7 @@ flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str);
 
 /* Owned list concatenation with geometric capacity growth (`runtime/src/array.c`). */
 flick_array_t *flick_array_concat_owned(flick_array_t *lhs, const flick_array_t *rhs);
+flick_header_t *flick_array_load_box(const flick_array_t *arr, uint32_t index);
 void flick_array_set_len(flick_array_t *arr, uint32_t new_len);
 void flick_array_set_box(flick_array_t *arr, flick_elem_box_fn elem_box);
 void flick_array_set_unbox(flick_array_t *arr, flick_elem_unbox_fn elem_unbox);
