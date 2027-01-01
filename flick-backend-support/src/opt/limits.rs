@@ -64,12 +64,9 @@ impl OptimizeTelemetryReport {
     /// in [`OptimizeContext::limits`].
     #[must_use]
     pub fn work(&self) -> [(&'static str, u64); 4] {
-        let inline = &self.report.inline;
+        let (eval, inline) = (&self.report.eval, &self.report.inline);
         [
-            (
-                "evaluation: steps of a module",
-                self.telemetry.eval.total_steps,
-            ),
+            ("evaluation: steps of a module", eval.steps),
             ("inline: trials", inline.trials_run.into()),
             ("inline: nodes of trials", inline.trial_work_used.into()),
             ("inline: nodes of growth", inline.inline_node_growth.into()),

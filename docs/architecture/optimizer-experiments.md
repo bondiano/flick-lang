@@ -106,7 +106,7 @@ limit in the record:
 
 | Unit | One is | Limit | When it is charged |
 | - | - | - | - |
-| evaluation: steps of a module | a step of the evaluator | 20,000 | Before the step. What a refused trial used stays charged. |
+| evaluation: steps of a module | a step of the evaluator | 20,000 | Before the step, also where the evaluator only learns what a local name holds. What a refused trial used stays charged. |
 | evaluation: steps of a trial | the same | 2,000 | With the step of the module. |
 | inline: trials | a call whose function is tried in its place | 512 | Before the trial. |
 | inline: nodes of trials | a node of the function, and of what the trial gives | 16,384 | The function before the trial, the result after it, so the last trial may go past the limit by the size of its result. |
