@@ -414,7 +414,7 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | `1` | `manifest` | Optional entry and root service layer, ordered module list, external import fingerprints, and `CodeId` ownership. |
 | `2` | `interfaces` | Closed `Interface` records, import fingerprints, and module-private `foreign_schemes` (validated as closed interfaces so embedders can check private `from "host"` bindings). |
 | `3` | `memory-ir` | Validated `flick_ir::memory::Program`. |
-| `4` | `prepared` (optional) | Engine preparation metadata bound by SHA-256 to the exact `memory-ir` section bytes. |
+| `4` | `memory-ir-digest` | The SHA-256 of the `memory-ir` section: `32` bytes, not CBOR. Loading refuses an image whose code does not match it. |
 | `5` | `globals` | Global initializers and optional pre-initialized values for warm snapshots. |
 | `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
@@ -512,6 +512,8 @@ Untrusted `.fvm` images and Engine bytecode pass structural verification before 
 | Maximum Engine tail-call arguments / synthesized functions | `MAX_TAIL_ARGS` / `MAX_SYNTH_FUNCTIONS` | `8` / `1_024` |
 
 `verify_bytecode` checks every function table, slot/register bound, branch target, terminator, constant/global/loop index, call arity, and handler frame invariant before the Engine executes it or compiles it to native code.
+
+Loading an image checks its memory IR and prepares no bytecode. Each run prepares the bytecode of its entry and verifies it before the first instruction, so bytecode that does not pass is an error of the run, not of the load.
 
 Violations produce structured typed outcomes rather than panics: `SandboxError::CapabilityDenied { capability, binding, span }`, `SandboxError::ImageVerification(ImageVerifyError)`, `SandboxError::BytecodeVerification(BytecodeVerifyError)`, `EvalOutcome::CapabilityDenied`, `EvalOutcome::LimitExceeded { kind: LimitKind, .. }`, and embedder `CallOutcome::CapabilityDenied` / `CallOutcome::LimitExceeded(LimitKind)`. Hitting a resource limit unwinds open scopes and runs LIFO finalizers cleanly with zero heap leaks while leaving the session intact.
 

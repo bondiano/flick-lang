@@ -104,6 +104,31 @@ fn doc_runs_an_example_that_succeeds() {
     assert!(!dir.join("src/Lib/Demo.fl").exists());
 }
 
+/// An example is no module of the project, so a run of it adds none to the
+/// graphs that later checks start from.
+#[test]
+fn doc_keeps_nothing_of_what_it_found_in_an_example() {
+    let api = page("/// main : Unit -> Unit\n/// let main () = ()");
+    let files = [("flick.toml", LIB), ("src/Lib/Api.fl", api.as_str())];
+    let dir = project("doc_run_graphs", &files);
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["doc", "--out-dir", "api", "--check-examples"])
+        .current_dir(&dir)
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .output()
+        .expect("flick runs");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let graphs: Vec<Vec<u8>> = (fs::read_dir(dir.join("cache/flick/graphs")).expect("graphs"))
+        .map(|entry| fs::read(entry.expect("a graph").path()).expect("a graph"))
+        .collect();
+    let names = |file: &str| {
+        let holds = |graph: &Vec<u8>| graph.windows(file.len()).any(|at| at == file.as_bytes());
+        graphs.iter().any(holds)
+    };
+    assert!(names("Api.fl"));
+    assert!(!names("Demo.fl"));
+}
+
 #[test]
 fn doc_fails_an_example_that_throws_at_runtime() {
     let dir = project(

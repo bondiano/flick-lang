@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use flick_core::ir::identity::{
     ArtifactHash, ContentId, ContentStore, DirectoryHost, SemanticRef, VerifiedObject,
 };
-use flick_core::project::{ModuleCache, ModuleStore, Values};
+use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, Values};
 
 use crate::cache::verified;
 use crate::saved;
@@ -24,6 +24,10 @@ const LIMIT: usize = 256 << 20;
 /// How many graphs the cache keeps, one for each project and kind of check:
 /// those written last.
 const KEPT: usize = 64;
+
+/// The same for the graphs of packages. One project may take many, and they
+/// are to leave no graph of a project out.
+const KEPT_PACKAGES: usize = 256;
 
 /// The size of the objects the cache keeps.
 const OBJECTS: u64 = 2 << 30;
@@ -66,22 +70,36 @@ impl Graphs {
         }
     }
 
-    fn dir(&self) -> PathBuf {
-        self.root.join("graphs")
+    /// Where the graphs of projects are, and those of packages.
+    fn dirs(&self) -> [(PathBuf, usize); 2] {
+        [("graphs", KEPT), ("package-graphs", KEPT_PACKAGES)]
+            .map(|(dir, kept)| (self.root.join(dir), kept))
+    }
+
+    fn files(&self) -> impl Fn(&str) -> PathBuf + Send + Sync + 'static {
+        let ([(graphs, _), (packages, _)], binary) = (self.dirs(), self.binary.clone());
+        move |name| {
+            let dir = if name.starts_with(PACKAGE_GRAPH) {
+                &packages
+            } else {
+                &graphs
+            };
+            dir.join(format!("{binary}{name}"))
+        }
     }
 
     /// A cache that starts from what earlier processes kept.
     pub(super) fn cache(&self, salt: String) -> ModuleCache {
-        let (dir, binary) = (self.dir(), self.binary.clone());
+        let file = self.files();
         let (read, kept) = (Arc::clone(&self.pending), Arc::clone(&self.pending));
         ModuleCache::stored(ModuleStore {
             salt,
             load: Box::new(move |name| {
                 let pending = read.lock().unwrap_or_else(PoisonError::into_inner);
-                pending.get(name).cloned().or_else(|| {
-                    let path = dir.join(format!("{binary}{name}"));
-                    verified::read(&path, RECORD, name, LIMIT)
-                })
+                pending
+                    .get(name)
+                    .cloned()
+                    .or_else(|| verified::read(&file(name), RECORD, name, LIMIT))
             }),
             save: Box::new(move |name, bytes| {
                 let mut pending = kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -95,18 +113,19 @@ impl Graphs {
     /// still the ones it read. Values name their own bytes, so those of a
     /// run that is not are only of no use.
     pub(super) fn publish(self, valid: impl FnOnce() -> bool) {
-        let dir = self.dir();
+        let file = self.files();
         let pending = (self.pending.lock()).unwrap_or_else(PoisonError::into_inner);
         if pending.is_empty() || !valid() {
             return;
         }
         for (name, bytes) in &*pending {
-            let path = dir.join(format!("{}{name}", self.binary));
-            let _ = verified::write(&path, RECORD, name, bytes.clone());
+            let _ = verified::write(&file(name), RECORD, name, bytes.clone());
         }
         // other compilers' graphs are stale once this one writes its own
-        saved::evict_others(&dir, PREFIX, &self.binary);
-        saved::keep_newest(&dir, KEPT);
+        for (dir, kept) in self.dirs() {
+            saved::evict_others(&dir, PREFIX, &self.binary);
+            saved::keep_newest(&dir, kept);
+        }
         if saved::is_due(&self.root.join("cas").join("trimmed")) {
             DirectoryHost::new(&self.root).trim(OBJECTS);
         }
