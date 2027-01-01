@@ -1,10 +1,12 @@
 # Rewrites: when one part of a program may stand for another
 
 Status: **contract** of the checker of optimizer rewrites. The admission of a
-region is implemented in `flick-core/src/logic/rewrite.rs`, and how it is read
-from a program in `flick-core/src/ir/region.rs`. Certificates and the rules that
-use them are not yet: [the catalog](rewrite-catalog.md) lists the
-rules and says when a proof may apply one. [Changing the release
+region is implemented in `flick-core/src/logic/rewrite.rs`, how it is read from a
+program in `flick-core/src/ir/region.rs`, the stored proof of §7 in
+`flick-core/src/logic/rewrite/proof.rs`, and the answer of §8 in
+`flick-core/src/logic/rewrite/decide.rs`. No pass uses them yet.
+[The catalog](rewrite-catalog.md) lists the rules and says when a proof may apply
+one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
 this checker.
 
@@ -150,38 +152,99 @@ checked, it changes nothing. So a checked replacement outlives an edit elsewhere
 in the program, and no edit of what it speaks about. The new body has to pass the
 validation of the IR, as the result of every pass.
 
-## 7. Evidence and answers
+## 7. The stored proof
 
-`Admission::decide` answers whether a candidate stands for its region. The
-proposer chooses what to offer, and no answer rests on its word:
+A proof is a list of steps in canonical CBOR, `"flick:rewrite-proof:v1"`. Each
+step has a scope, a profile and an equation, and says why the equation holds:
 
-| Offered | The checker | Can answer |
+| Step | Gives the equation from |
+| - | - |
+| Compute | nothing: both sides have one normal form |
+| Flip | a step with the sides exchanged |
+| Chain | two steps with a common middle |
+| Under | a step, and a term with a hole: each side stands in the hole |
+| Pointwise | a step about the two functions at a new local |
+| Cases | a step for each form of one local |
+| Given | a fact of the place, by its name |
+| Apply | a rule in one version, a type and a term for each of its variables, and a step for each of its premises |
+
+The first scope has the locals and the facts of the place. Another one adds a
+local of any value, or says which constructor a local has and names its fields. A
+step uses steps of its own scope and of those around it. Only Pointwise and Cases
+use a step of an inner scope, and only of the one that they open. So nothing that
+is known in one case is used in another.
+
+**The header** has the key of the [claim](../architecture/semantic-code-identities.md#rewrite-tasks-and-claims-v1)
+and the version of the registry. Nothing in a proof says that it was checked.
+
+**One form.** A local is a number, and so is a name that a term binds. Equal
+terms, types, scopes and steps are written once. Steps that nothing uses are
+dropped, and the others stand in the order of a walk from the last one. So the
+names that a prover chose and the order of its work do not change the address of
+a proof. A reader refuses any other form of the same steps.
+
+**Limits.** A step uses only steps before it, so there are no cycles. A reader
+accepts at most 1 MiB, a depth of 256 and 262,144 items, and checks that before it
+builds anything. A proof has at most 4,096 steps, 16,384 uses of a step and a
+chain of 1,024 of them. A scope has at most 256 locals. A term is written once and
+can be used by each step, so the sum over all uses is limited too, to 1,048,576
+items.
+
+**Replay** checks a proof against a question: the claim, the registry, the
+profile and the statement that `Admission::statement` built from the program. The
+locals, the facts and the last equation have to be the same. Then each term is
+typed in its scope and each step is asked of the kernel, with the steps it uses as
+premises. Steps meet only in terms that are written the same. A rule is looked up
+by its name and version, and the proof cannot bring one. The answer is one of
+four: accepted, another question, a step that does not follow, or too much work.
+The last one says nothing about the proof.
+
+## 8. Evidence and answers
+
+`Source::replace` takes a region, the
+[task](../architecture/semantic-code-identities.md#rewrite-tasks-and-claims-v1) it
+was taken for, and an offer: a candidate, the facts of the place that it relies on,
+and some evidence. It makes the new module, or says why the region stays. What
+the offer says is not believed:
+
+- The task has to be about this region: the place, the code, the declarations and
+  the version of the semantics are compared with what was taken.
+- The equation, the locals and their types come from the program, as in §2.
+- The address of the candidate and the key of the claim are computed here.
+
+| Evidence | The checker | Can answer |
 | - | - | - |
-| `Proof`, a certificate | asks the kernel | equal (`Kernel`) |
+| `Proof`, a stored proof | checks every step again (§7) | equal (`Kernel`) |
 | `EveryCase`, nothing | runs both sides on every value of the locals, when there are at most 4,096 | equal (`Cases`), different |
 | `Samples`, some values of the locals | checks their types and the facts of the place, then runs both sides | different |
 
+A proof may apply a rule in the version that the task allows, if the registry of
+the checker admits it too, both as it was for the task and as it is now. The
+theorem of the rule comes from the checker.
+
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses
-  a certificate, that says nothing about the two sides.
+  a proof, that says nothing about the two sides.
 - **Samples prove nothing**, even if they are all the values there are. They end as
   `Tested`, which is no answer.
 - **No answer** has a reason, and the reasons stay apart: the question is outside the
-  domain (`Refused`), the evidence is not about it (`Invalid`), the checker has no way
+  domain (`Refused`), the proof is about something else or a step does not follow
+  (`Invalid`), a sample does not fit the locals (`Sample`), the checker has no way
   to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
   Trying again with more work can help only with the last one.
 
-`Source::replace` makes the new module after the answer *equal*. In every other case
-it gives the reason, and the program is the one it was given.
+Only the answer *equal* changes the program.
 
-## 8. What is trusted
+## 9. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).
 - That the locals, their types and the facts of a region are those of its place.
   Only `Source::take` makes one from a program, and a plan cannot write to it.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
+- For a stored proof (§7), that one step of it is one question to the kernel: the
+  check of the types of its terms and the way its steps are put together.
 
-Checked by: `flick-core/src/logic/rewrite/tests.rs`,
-`flick-core/src/logic/rewrite/tests/decide.rs` and
-`flick-core/src/ir/region_tests.rs`.
+Checked by: `cargo test -p flick-core --lib -- logic::rewrite ir::region`. For the
+stored proof, one test changes every number, text and row of four proofs, one at a
+time, and all changed proofs are refused.

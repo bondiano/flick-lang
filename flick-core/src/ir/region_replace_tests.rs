@@ -12,7 +12,7 @@ use crate::ir::identity::{
 };
 use crate::ir::region::{Kept, Offer, Source, Stale, Taken};
 use crate::logic::rewrite::proof::{Application, Graph, Node, Proof, Rejected, Scope, Step};
-use crate::logic::rewrite::registry::{Change, Mode, REGISTRY, Registry, Variant};
+use crate::logic::rewrite::registry::{Change, Mode, Permit, REGISTRY, Registry, Variant};
 use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Rulebook, Undecided};
 use crate::logic::{Ctor, Def, Equation, Failure, Goal, Lemma, Pat, Statement, Term, Ty, term};
 
@@ -201,10 +201,7 @@ impl<'a> Place<'a> {
             assumes: &[],
             evidence,
         };
-        let theorem = |permit: &_| {
-            let _: &crate::logic::rewrite::registry::Permit = permit;
-            (permit.variant().name == ROUND).then_some(&round)
-        };
+        let theorem = |permit: &Permit| (permit.variant().name == ROUND).then_some(&round);
         let book = Rulebook {
             registry,
             theorem: &theorem,

@@ -21,7 +21,7 @@ use crate::source::Span;
 
 /// What one term may cost: a match can ask for a number of cases that is
 /// exponential in its size.
-const STEPS: u32 = 100_000;
+const STEPS: u64 = 100_000;
 
 const WILD: &Pat = &Pat::Wild;
 /// The constructor of a tuple.
@@ -40,24 +40,13 @@ pub(super) fn check(
     (program, lang): (&dyn Program, &LangTypes),
     span: Span,
 ) -> Result<(), Refused> {
-    let mut typing = Typing {
-        program,
-        lang,
-        data,
-        locals: Vec::new(),
-        defs: Vec::new(),
-        solved: Vec::new(),
-        steps: STEPS,
-    };
-    let found = typing.define(defs).and_then(|()| {
-        typing.locals = locals.to_vec();
-        let found = typing.infer(t)?;
-        typing.same(&found, ty)
-    });
-    found.map_err(|why| Refused { span, why })
+    let mut typing = Typing::new(data, (program, lang), STEPS);
+    (typing.define(defs))
+        .and_then(|()| typing.holds((t, ty), locals))
+        .map_err(|why| Refused { span, why })
 }
 
-struct Typing<'a> {
+pub(super) struct Typing<'a> {
     program: &'a dyn Program,
     lang: &'a LangTypes,
     data: &'a mut Data,
@@ -68,7 +57,7 @@ struct Typing<'a> {
     /// The types not known at first. Number `n` is written as the variable
     /// `?n`, a name that no source spells.
     solved: Vec<Option<Ty>>,
-    steps: u32,
+    steps: u64,
 }
 
 /// One case of a type.
@@ -77,14 +66,47 @@ enum Case {
     Con(String),
 }
 
-impl Typing<'_> {
-    fn define(&mut self, defs: &Admitted) -> Result<(), String> {
+impl<'a> Typing<'a> {
+    pub(super) fn new(
+        data: &'a mut Data,
+        (program, lang): (&'a dyn Program, &'a LangTypes),
+        steps: u64,
+    ) -> Self {
+        Typing {
+            program,
+            lang,
+            data,
+            locals: Vec::new(),
+            defs: Vec::new(),
+            solved: Vec::new(),
+            steps,
+        }
+    }
+
+    /// Finds the types of `defs`, which the terms to check may name.
+    pub(super) fn define(&mut self, defs: &Admitted) -> Result<(), String> {
         for (def, body) in defs.defs() {
             let ty = self.infer(body)?;
             let ty = self.known(&ty)?;
             self.defs.push((def.clone(), ty));
         }
         Ok(())
+    }
+
+    /// Whether `t` has the type `ty` where `locals` are bound.
+    pub(super) fn holds(
+        &mut self,
+        (t, ty): (&Term, &Ty),
+        locals: &[(Rc<str>, Ty)],
+    ) -> Result<(), String> {
+        self.locals = locals.to_vec();
+        let found = self.infer(t)?;
+        self.same(&found, ty)
+    }
+
+    /// How much more it may cost. Nothing is known once this is zero.
+    pub(super) fn left(&self) -> u64 {
+        self.steps
     }
 
     fn step(&mut self) -> Result<(), String> {

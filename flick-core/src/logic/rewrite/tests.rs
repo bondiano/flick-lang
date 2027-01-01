@@ -21,7 +21,7 @@ use crate::source::{SourceMap, Span};
 
 /// `same x = x`, `twin x = x`, `spin x = spin x`, and the foreign `measure`, whose type
 /// says that it is pure.
-struct Module(Vec<(&'static str, Item)>);
+pub(super) struct Module(Vec<(&'static str, Item)>);
 
 impl Program for Module {
     fn item(&self, module: &str, name: &str) -> Option<&Item> {
@@ -35,7 +35,7 @@ impl Program for Module {
     }
 }
 
-fn span() -> Span {
+pub(super) fn span() -> Span {
     Span::new(SourceMap::default().add("m.fl", ""), 0, 0)
 }
 
@@ -62,7 +62,7 @@ fn call(f: Expr, a: Expr) -> Expr {
     Expr::new(kind, span())
 }
 
-fn module() -> Module {
+pub(super) fn module() -> Module {
     let value = |name: &str, body: Expr| Item {
         span: span(),
         kind: ItemKind::Value {
@@ -115,7 +115,7 @@ fn module() -> Module {
     ])
 }
 
-fn data() -> Data {
+pub(super) fn data() -> Data {
     let mut data = Data::new();
     let field = Ty::Fun(Box::new(Ty::Bool), Box::new(Ty::Bool));
     data.insert(
@@ -129,26 +129,26 @@ fn data() -> Data {
     data
 }
 
-fn def(name: &str) -> Term {
+pub(super) fn def(name: &str) -> Term {
     Term::Def(Rc::new(Def::Value {
         module: "M".into(),
         name: name.into(),
     }))
 }
 
-fn var(x: &str) -> Term {
+pub(super) fn var(x: &str) -> Term {
     Term::Var(x.into())
 }
 
-fn app(f: Term, a: Term) -> Term {
+pub(super) fn app(f: Term, a: Term) -> Term {
     Term::App(Rc::new(f), Rc::new(a))
 }
 
-fn truth() -> Term {
+pub(super) fn truth() -> Term {
     Term::Lit(Literal(Lit::Bool(true)))
 }
 
-fn equation(left: Term, right: Term) -> Equation {
+pub(super) fn equation(left: Term, right: Term) -> Equation {
     Equation {
         ty: Ty::Bool,
         left,
@@ -157,7 +157,7 @@ fn equation(left: Term, right: Term) -> Equation {
 }
 
 /// `same x = x`, for every `x`.
-fn law(runs: Runs) -> Law {
+pub(super) fn law(runs: Runs) -> Law {
     Law {
         runs,
         lemma: Lemma {
@@ -365,16 +365,16 @@ fn a_candidate_is_held_to_what_its_region_is() {
 }
 
 /// `match scrutinee with | pat -> body …`
-fn choice(scrutinee: Term, arms: Vec<(Pat, Term)>) -> Term {
+pub(super) fn choice(scrutinee: Term, arms: Vec<(Pat, Term)>) -> Term {
     let arms = arms.into_iter().map(|(pat, body)| Arm { pat, body });
     Term::Match(Rc::new(scrutinee), arms.collect())
 }
 
-fn pair(a: Term, b: Term) -> Term {
+pub(super) fn pair(a: Term, b: Term) -> Term {
     app(app(Term::Con(tuple(2)), a), b)
 }
 
-fn bool_pat(value: bool) -> Pat {
+pub(super) fn bool_pat(value: bool) -> Pat {
     Pat::Lit(Literal(Lit::Bool(value)))
 }
 

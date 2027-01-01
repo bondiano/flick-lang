@@ -2248,5 +2248,5 @@ A reader accepts at most 1 MiB, 65,536 items and a depth of 8, and the writer
 refuses what the reader would. Tables are sorted by name, and a name is not empty.
 
 The key of a claim says which question was asked. It is no answer: an answer found
-under it has to be a certificate that is checked again, whose address is a
-`ProofHash`. The two types do not convert into each other.
+under it has to be a [proof](../formal/rewrites.md#7-the-stored-proof) that is
+checked again, whose address is a `ProofHash`. The two types do not convert into each other.

@@ -245,12 +245,12 @@ impl<'a> Source<'a> {
     /// # Errors
     ///
     /// When nothing shows that they are equal. The program is as it was.
-    pub fn replace(
+    pub fn replace<'b>(
         &self,
         taken: &Taken,
-        task: &RewriteTask,
+        task: &'b RewriteTask,
         offer: &Offer<'_>,
-        book: Rulebook<'_>,
+        book: Rulebook<'b>,
     ) -> Result<(Module, Basis), Kept> {
         asks(task, taken)?;
         let outside = |refused| Kept::Undecided(Undecided::Refused(refused));
