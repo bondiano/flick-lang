@@ -3,6 +3,8 @@
 
 #[path = "quantified_cache_bounds.rs"]
 mod bounds;
+#[path = "quantified_cache_captures.rs"]
+mod captures;
 #[path = "quantified_cache_unit.rs"]
 mod unit;
 

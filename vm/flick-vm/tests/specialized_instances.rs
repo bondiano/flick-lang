@@ -3,8 +3,12 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "specialized_instances/captures.rs"]
+mod captures;
+
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{Name, Program};
@@ -172,12 +176,12 @@ const FUNCTIONS: [&str; 11] = [
 
 const FUEL: u64 = 50_000_000;
 
-struct MemHost;
+struct MemHost<'a>(&'a str);
 
-impl project::Host for MemHost {
+impl project::Host for MemHost<'_> {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
         if p == Path::new("/Main.fl") {
-            Ok(SRC.as_bytes().to_vec())
+            Ok(self.0.as_bytes().to_vec())
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
@@ -190,9 +194,26 @@ impl project::Host for MemHost {
 
 /// The program without copies and the one with them.
 fn programs() -> (Program, Program) {
+    let entries: Vec<_> = (FUNCTIONS.into_iter().chain(["many"]))
+        .map(|function| Name::new(MODULE, function))
+        .collect();
+    let (a, b, _) = compile_pair(SRC, &entries, |_| {});
+    (a, b)
+}
+
+fn compile_pair(
+    source: &str,
+    entries: &[Name],
+    inspect: impl FnOnce(&[Module]),
+) -> (Program, Program, [Duration; 2]) {
+    let start = Instant::now();
     let mut sources = SourceMap::default();
-    let (diags, comp) =
-        project::compile(&MemHost, &mut sources, None, &[PathBuf::from("/Main.fl")]);
+    let (diags, comp) = project::compile(
+        &MemHost(source),
+        &mut sources,
+        None,
+        &[PathBuf::from("/Main.fl")],
+    );
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -201,9 +222,6 @@ fn programs() -> (Program, Program) {
         .map(|m| (*m.ir).clone())
         .chain(build::builtin_modules().iter().cloned())
         .collect();
-    let entries: Vec<_> = (FUNCTIONS.into_iter().chain(["many"]))
-        .map(|function| Name::new(MODULE, function))
-        .collect();
     let roots: Vec<_> = entries.iter().collect();
     let lower = |modules: &[Module]| {
         let declarations = (comp.modules.iter())
@@ -211,15 +229,26 @@ fn programs() -> (Program, Program) {
             .chain(build::builtin_declarations().iter().map(AsRef::as_ref));
         perceus::lower_roots_with_declarations(modules, declarations, &roots).expect("lower")
     };
+    // Both builds start from the same typed modules. Charge the shared
+    // frontend to each and keep the IR assertions outside the measurement.
+    let frontend = start.elapsed();
+    let start = Instant::now();
+    let passed = lower(&modules);
+    let pass_time = frontend + start.elapsed();
+    let start = Instant::now();
     let all: Vec<&Module> = modules.iter().collect();
     let copied = perceus::specialize_for_vm(&all, &roots).expect("specialize");
-    (lower(&modules), lower(&copied))
+    let specialized = lower(&copied);
+    let copy_time = frontend + start.elapsed();
+    inspect(&copied);
+    (passed, specialized, [pass_time, copy_time])
 }
 
 fn run_reference(program: &Program, entry: &Name, n: i32) -> (String, String) {
     let mut heap = Heap::new();
     let args = vec![Value::Int(n)];
     let report = reference::execute_program_outcome(&mut heap, program, entry, args, FUEL);
+    assert!(report.stderr.is_empty(), "{}", report.stderr);
     (finish(heap, report.outcome, entry), report.stdout)
 }
 
@@ -233,6 +262,7 @@ fn run_native(program: &Program, entry: &Name, n: i32) -> (String, String, Execu
         HostMode::Deterministic,
         RegionBailoutHook::None,
     );
+    assert!(run.report.stderr.is_empty(), "{}", run.report.stderr);
     let text = finish(heap, run.report.outcome, entry);
     (text, run.report.stdout, run.counters)
 }
