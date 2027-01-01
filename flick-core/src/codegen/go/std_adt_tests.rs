@@ -37,7 +37,7 @@ fn fn_body<'a>(go_src: &'a str, full_name: &str) -> &'a str {
 fn build_release(text: &str) -> Output {
     let mut ir = lower_text("App", text).expect("lowers");
     let exported = |name: &str| name == "main";
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     go(&Input {
         own: &[&ir],

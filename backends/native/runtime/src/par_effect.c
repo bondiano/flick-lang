@@ -12,6 +12,7 @@
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define STATIC_EXIT_HDR { 1u, (uint16_t)FLICK_TAG_FOREIGN, (uint16_t)FLICK_FLAG_STATIC, (uint32_t)sizeof(flick_par_exit_t), 0u, NULL }
 static flick_par_exit_t g_exit_ok = { STATIC_EXIT_HDR, 0, 0u, 0u, 0u, NULL, 0.0, 0, NULL };
@@ -131,6 +132,10 @@ static void run_release_tramp(void *raw) {
 
 void flick_effect_die(void *msg_utf16) {
     flick_err_throw((uint64_t)(uintptr_t)msg_utf16, FLICK_ERR_PTR_BIT | FLICK_ERR_DIE_BIT);
+}
+
+void flick_defect_ascii(const char *message) {
+    flick_effect_die(flick_utf16_from_ascii(message, (uint32_t)strlen(message)));
 }
 
 void flick_effect_never(void) {

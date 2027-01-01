@@ -72,7 +72,12 @@ fn lowered(body: &str) -> flick_ir::Module {
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "pre-opt: {problems:?}");
     let mut optimized = module.clone();
-    optimize(&mut optimized, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(
+        &mut optimized,
+        &|_| true,
+        &|_: &str, _: &str| None,
+        &|_, _| None,
+    );
     let problems = validate_module(&optimized);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
     module

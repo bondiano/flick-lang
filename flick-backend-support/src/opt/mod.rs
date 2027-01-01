@@ -102,7 +102,26 @@ const NO_ARITY: usize = usize::MAX;
 /// The values of the other modules of the build, by module and name: their
 /// type and dictionary parameters and body, when the body names only what
 /// its module exports.
-pub type Generics<'a> = &'a dyn Fn(&str, &str) -> Option<Generic>;
+pub type Generics<'a> = &'a dyn Bodies;
+
+/// The functions, values, methods and superclass dictionaries of the modules
+/// of a build, as [`names_only`] names them.
+pub trait Bodies {
+    fn body(&self, module: &str, name: &str) -> Option<Generic>;
+
+    /// The same where its code may be left out: for what the rest of it
+    /// decides alone. Who keeps the answers of a build learns from it that a
+    /// module does not depend on the code.
+    fn head(&self, module: &str, name: &str) -> Option<Generic> {
+        self.body(module, name)
+    }
+}
+
+impl<F: Fn(&str, &str) -> Option<Generic>> Bodies for F {
+    fn body(&self, module: &str, name: &str) -> Option<Generic> {
+        self(module, name)
+    }
+}
 
 /// Optimizes `module` in place; `exported` tells the values importers see,
 /// `generics` what [`specialize`] may copy, [`inline`] may inline and the

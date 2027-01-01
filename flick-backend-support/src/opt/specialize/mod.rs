@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(feature = "typed-ir")]
 use flick_ir::IrType;
 use flick_ir::{Constraint, Dict, InlineHint, Projection, Span, TypeRef};
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "typed-ir")]
 use operators::PRIMITIVE_TYPES;
@@ -33,7 +34,7 @@ use crate::ir::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 
 /// A generic function or method offered across modules: its quantified type
 /// parameters, dictionary parameters, dictionary constraints, and body.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Generic {
     pub type_params: Vec<String>,
     pub dicts: Vec<String>,
@@ -115,9 +116,10 @@ pub(super) fn specialize_with_types(
         found
             .entry((m.to_owned(), name.to_owned()))
             .or_insert_with(|| {
-                generics(m, name).filter(|g| {
-                    g.optimize != Some(flick_ir::OptimizeMode::None) && !g.dicts.is_empty()
-                })
+                let head = generics.head(m, name)?;
+                let wanted =
+                    head.optimize != Some(flick_ir::OptimizeMode::None) && !head.dicts.is_empty();
+                if wanted { generics.body(m, name) } else { None }
             })
             .clone()
     };

@@ -118,6 +118,7 @@ mod pipes;
 mod proof_bundles;
 mod proof_data;
 mod proof_decls;
+mod proof_lemmas;
 mod proofs;
 mod qualified;
 pub(crate) use qualified::unknown_module_named;

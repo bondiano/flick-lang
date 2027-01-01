@@ -409,7 +409,7 @@ let main () =
 ";
     let mut app = lower_text("App", source).expect("lowers");
     let exported = |name: &str| matches!(name, "main" | "make_record" | "step");
-    opt::optimize(&mut app, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut app, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let items = lang_items();
     let lang = Known::of(&items);
@@ -490,7 +490,7 @@ let main () =
     // Check release-optimized IR (where `make_box` inlines into `Block(..., Record)`).
     let mut app = lower_text("App", source).expect("lowers");
     let exported = |name: &str| name == "main";
-    opt::optimize(&mut app, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut app, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let items = lang_items();
     let lang = Known::of(&items);

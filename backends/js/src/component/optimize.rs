@@ -4,10 +4,94 @@ use super::data::Data;
 use crate::codegen::{self, Known, Worker};
 use crate::effects::runtime_specifier;
 use flick_backend::{BuildRequest, ModuleRole, Profile};
-use flick_backend_support::dict_norm::ModuleSliceLookup;
+use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, instance_summary};
 use flick_backend_support::opt;
 use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
+
+/// What the optimizer asks of the modules of the program.
+pub(super) trait Modules: InstanceLookup {
+    /// The body of `name` of `owner` for the evaluator, which runs it, or
+    /// only one that may be `copied` elsewhere.
+    fn body(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic>;
+    /// The same without the code.
+    fn head(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic> {
+        self.body(owner, name, copied)
+    }
+    fn arity(&self, owner: &str, name: &str) -> Option<usize>;
+    fn builtin(&self, owner: &str) -> bool;
+}
+
+/// The bodies `modules` has, all or those that may be `copied`.
+struct Given<'a> {
+    modules: &'a dyn Modules,
+    copied: bool,
+}
+
+impl opt::Bodies for Given<'_> {
+    fn body(&self, module: &str, name: &str) -> Option<opt::Generic> {
+        self.modules.body(module, name, self.copied)
+    }
+
+    fn head(&self, module: &str, name: &str) -> Option<opt::Generic> {
+        self.modules.head(module, name, self.copied)
+    }
+}
+
+/// The whole program, for the optimization of `current`.
+struct Whole<'a> {
+    request: &'a BuildRequest,
+    data: &'a Data,
+    current: &'a str,
+}
+
+impl Whole<'_> {
+    fn module(&self, owner: &str) -> Option<&Module> {
+        self.data.program.modules.iter().find(|m| m.name == owner)
+    }
+}
+
+impl InstanceLookup for Whole<'_> {
+    fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
+        instance_summary(self.module(module)?, name)
+    }
+
+    fn is_value_reachable(&self, module: &str, name: &str) -> bool {
+        module == self.current
+            || (self.data.facts.get(module)).is_some_and(|f| f.exports.iter().any(|e| e == name))
+    }
+}
+
+impl Modules for Whole<'_> {
+    fn body(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic> {
+        let module = self.module(owner)?;
+        if !copied {
+            return opt::names_only(module, name, &|_| true);
+        }
+        let facts = self.data.facts.get(owner)?;
+        opt::names_only(module, name, &|name| {
+            facts.exports.iter().any(|e| e == name)
+        })
+    }
+
+    fn arity(&self, owner: &str, name: &str) -> Option<usize> {
+        (self.module(owner)?.items.iter())
+            .filter_map(opt::arity)
+            .find_map(|(n, arity)| (n == name).then_some(arity))
+    }
+
+    fn builtin(&self, owner: &str) -> bool {
+        builtin(self.request, owner)
+    }
+}
+
+pub(super) fn builtin(request: &BuildRequest, owner: &str) -> bool {
+    let mut roles = (request.modules.iter())
+        .filter(|m| m.name == owner)
+        .map(|m| m.role)
+        .peekable();
+    roles.peek().is_some() && roles.all(|role| role == ModuleRole::Builtin)
+}
 
 pub(super) type Exports = (
     HashMap<(String, String), Worker>,
@@ -56,19 +140,9 @@ pub(super) fn primitives(
     data: &Data,
     lang: &Known<'_>,
 ) -> opt::eval::ReviewedPrimitives {
-    let builtin = |owner: &str| {
-        !request
-            .modules
-            .iter()
-            .any(|m| m.name == owner && m.role != ModuleRole::Builtin)
-            && request
-                .modules
-                .iter()
-                .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
-    };
     opt::eval::ReviewedPrimitives::for_js(
         &data.program.modules,
-        &builtin,
+        &|owner| builtin(request, owner),
         lang,
         data.rt,
         data.bridge,
@@ -89,11 +163,32 @@ pub(super) fn module(
     primitives: &dyn opt::eval::PrimitiveEval,
     extra_exports: Option<&HashSet<(String, String)>>,
 ) -> Module {
+    let modules = Whole {
+        request,
+        data,
+        current: &module.name,
+    };
+    let named = |name: &str| {
+        extra_exports.is_some_and(|refs| refs.iter().any(|(m, n)| m == &module.name && n == name))
+    };
+    module_among(request, data, module, lang, primitives, &named, &modules)
+}
+
+/// `module`, of which others use the names `named` says besides those it
+/// exports, optimized among `modules`.
+pub(super) fn module_among(
+    request: &BuildRequest,
+    data: &Data,
+    module: &Module,
+    lang: &Known<'_>,
+    primitives: &dyn opt::eval::PrimitiveEval,
+    named: &dyn Fn(&str) -> bool,
+    modules: &dyn Modules,
+) -> Module {
     let mut result = module.clone();
     let exported = |name: &str| {
         data.facts[&module.name].exports.iter().any(|e| e == name)
-            || extra_exports
-                .is_some_and(|refs| refs.iter().any(|(m, n)| m == &module.name && n == name))
+            || named(name)
             || module.exports.host.iter().any(|h| h.name == name)
             || request
                 .exports
@@ -105,40 +200,10 @@ pub(super) fn module(
                 .iter()
                 .any(|p| p.bindings.iter().any(|n| n == name))
     };
-    let generics = |owner: &str, name: &str| {
-        let module = data.program.modules.iter().find(|m| m.name == owner)?;
-        let facts = data.facts.get(owner)?;
-        opt::names_only(module, name, &|name| {
-            facts.exports.iter().any(|e| e == name)
-        })
-    };
-    let definitions = |owner: &str, name: &str| {
-        let module = data.program.modules.iter().find(|m| m.name == owner)?;
-        opt::names_only(module, name, &|_| true)
-    };
-    let arity = |owner: &str, name: &str| {
-        let module = data.program.modules.iter().find(|m| m.name == owner)?;
-        module
-            .items
-            .iter()
-            .filter_map(opt::arity)
-            .find_map(|(n, arity)| (n == name).then_some(arity))
-    };
-    let builtin = |owner: &str| {
-        !request
-            .modules
-            .iter()
-            .any(|m| m.name == owner && m.role != ModuleRole::Builtin)
-            && request
-                .modules
-                .iter()
-                .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
-    };
-    let instances = ModuleSliceLookup::new(&data.program.modules, &module.name, |owner, name| {
-        data.facts
-            .get(owner)
-            .is_some_and(|f| f.exports.iter().any(|e| e == name))
-    });
+    let given = |copied| Given { modules, copied };
+    let (generics, definitions) = (given(true), given(false));
+    let arity = |owner: &str, name: &str| modules.arity(owner, name);
+    let builtin = |owner: &str| modules.builtin(owner);
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
         exported: &exported,
@@ -150,7 +215,7 @@ pub(super) fn module(
         eval_config: &config,
         primitives,
         inline_cost: &opt::NoInlineCost,
-        instances: &instances,
+        instances: modules,
     };
     let _ = opt::optimize_with_cost(&mut result, &ctx);
     result
