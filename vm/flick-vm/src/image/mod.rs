@@ -3,7 +3,7 @@
 //!
 //! A [`VmImage`] captures a selected set of modules (or an entire live
 //! [`crate::session::VmSession`]): closed type interfaces, memory-IR slices,
-//! optional Engine prepared bytecode metadata, global table entries, and a
+//! the digest of that memory IR, global table entries, and a
 //! sharing- and cycle-preserving snapshot of heap values reachable from those
 //! globals.
 
@@ -50,7 +50,6 @@ pub use plugins::{
     execute_sandboxed_image_main_native_with_plugins, execute_sandboxed_image_main_with_plugins,
     link_image_plugins, load_image_plugins,
 };
-pub(crate) use save::prepare_counted;
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
     save_session_modules,
@@ -105,6 +104,7 @@ pub fn memory_ir_hash() -> ImageHash {
         b"memory-ir:Program(functions,globals,op_spans,op_evidence,c_structs,sole_tags,no_alloc:v1)\0",
     );
     hasher.update(b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0");
+    hasher.update(b"memory-ir-digest:v1\0");
     hasher.update(b"heap-snap:v1\0");
     hasher.update(b"host-http:v1\0");
     hasher.update(b"native-c-ffi:v1\0");
@@ -142,24 +142,6 @@ pub struct ModuleRecord {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub foreign_schemes: BTreeMap<String, Type>,
-}
-
-/// Optional Engine preparation metadata bundled when the entry is Engine-preparable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PreparedMetadata {
-    pub entry: Name,
-    /// Stored under the key images were written with before the tiers were
-    /// renamed, so the image encoding is unchanged.
-    #[serde(rename = "tier1_version")]
-    pub engine_version: u32,
-    pub functions: usize,
-    pub instructions: usize,
-    pub fused_compute: usize,
-    pub fused_compare_branch: usize,
-    pub fused_update_cell: usize,
-    pub fused_match_flag: usize,
-    pub fused_tail_calls: usize,
-    pub memory_ir_digest: ImageHash,
 }
 
 /// Global binding entry stored in a [`VmImage`].
@@ -238,7 +220,6 @@ pub struct VmImage {
     pub(crate) manifest: ImageManifest,
     pub(crate) interfaces: Vec<ModuleRecord>,
     pub(crate) program: Program,
-    pub(crate) prepared: Option<PreparedMetadata>,
     pub(crate) globals: Vec<GlobalEntry>,
     pub(crate) heap: HeapSnapshot,
     pub(crate) repl_meta: Option<Vec<u8>>,
@@ -286,12 +267,6 @@ impl VmImage {
     #[must_use]
     pub const fn program(&self) -> &Program {
         &self.program
-    }
-
-    /// Returns optional Engine prepared bytecode metadata if present.
-    #[must_use]
-    pub fn prepared(&self) -> Option<&PreparedMetadata> {
-        self.prepared.as_ref()
     }
 
     /// Returns the `[package] vm-plugin` components bundled into this image.

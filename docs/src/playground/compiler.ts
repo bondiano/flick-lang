@@ -308,6 +308,10 @@ export const selectPackages = (selected: ReadonlyArray<string>): void => {
   selectedPackages = [...selected];
 };
 
+/** The official packages that the editor's module sees, and whether it has no other modules beside it. */
+export const surroundings = (): { readonly packages: ReadonlyArray<string>; readonly alone: boolean } =>
+  ({ packages: selectedPackages, alone: project.files.length === 0 });
+
 /** Whether the editor has a file of the project that is no module. */
 const isData = (): boolean => project.active !== "" && !project.active.endsWith(".fl");
 

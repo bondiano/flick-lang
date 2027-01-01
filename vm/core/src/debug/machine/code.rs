@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{
-    CodeId, DebugFunctionKind, DebugSite, Exit, Instruction, Local, Operation, Program,
+    CodeId, DebugFunction, DebugFunctionKind, DebugSite, Exit, Instruction, Local, Operation,
+    Program,
 };
 
 /// The functions of a block that decide a step, as `plugins/machine` names
@@ -12,6 +13,11 @@ use flick_core::ir::memory::{
 /// `machine` is on another value and does not lead to them.
 const STEP: &str = "step";
 const CALLED: [&str; 2] = ["State$select", "State$decide"];
+
+fn decides(function: &DebugFunction) -> bool {
+    let name = function.name.name.as_str();
+    function.kind == DebugFunctionKind::Entry && (name == STEP || CALLED.contains(&name))
+}
 
 /// The debugger's name of the parameter `State$state` of generated code. The
 /// name of a parameter in a source starts with a small letter.
@@ -71,6 +77,19 @@ pub struct MachineCode {
     library: Arc<BTreeSet<CodeId>>,
 }
 
+/// The modules of `program` whose `machine` block has code to stop in.
+#[must_use]
+pub fn machines(program: &Program) -> Vec<String> {
+    let steps: BTreeSet<&str> = (program.debug.functions.values())
+        .filter(|function| decides(function))
+        .map(|function| function.name.module.as_str())
+        .collect();
+    (steps.into_iter())
+        .filter(|module| MachineCode::of(program, module).is_ok())
+        .map(str::to_owned)
+        .collect()
+}
+
 impl MachineCode {
     /// The code of the block in `module`, which has at most one.
     ///
@@ -86,11 +105,7 @@ impl MachineCode {
             return Err(format!("the code of `{module}` has no debug names"));
         }
         let deciders: Vec<_> = named(module)
-            .filter(|(_, function)| {
-                let name = function.name.name.as_str();
-                function.kind == DebugFunctionKind::Entry
-                    && (name == STEP || CALLED.contains(&name))
-            })
+            .filter(|(_, function)| decides(function))
             .filter_map(|(&entry, _)| Decider::applied(program, module, entry))
             .collect();
         if deciders.is_empty() {

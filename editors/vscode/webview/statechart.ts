@@ -1,6 +1,6 @@
 // The page of the statechart panel: it hands the view what the extension
 // sends, and the extension what the reader picks.
-import { openStatechart, type Place, type Problem } from "../../../docs/src/statechart/statechart.ts";
+import { openStatechart, type Drive, type Place, type Problem } from "../../../docs/src/statechart/statechart.ts";
 import "./statechart.css";
 
 type Message =
@@ -11,6 +11,8 @@ type Message =
   | { readonly about: "stuck"; readonly number: number; readonly why: string }
   | { readonly about: "fed"; readonly number: number; readonly reply: string }
   | { readonly about: "unfed"; readonly number: number; readonly why: string }
+  | { readonly about: "halted"; readonly number: number; readonly reply: string }
+  | { readonly about: "lost"; readonly number: number; readonly why: string }
   | { readonly about: "cursor"; readonly at: Place }
   | { readonly about: "problems"; readonly problems: ReadonlyArray<Problem> };
 
@@ -29,6 +31,7 @@ interface Asked {
 const nothing: Asked = { number: 0, resolve: () => undefined, reject: () => undefined };
 let run = nothing;
 let program = nothing;
+let controlled = nothing;
 
 const next = (before: Asked): readonly [Asked, Promise<string>] => {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -54,6 +57,20 @@ const host = openStatechart(
     editor.postMessage({ about: "ask", number: asked.number, address, question });
     return reply;
   },
+  {
+    here: false,
+    drive: (drive: Drive) => {
+      if (drive.what === "pause" || drive.what === "leave") {
+        // the question before is the one that is answered
+        editor.postMessage({ about: "drive", number: controlled.number, asked: drive });
+        return Promise.resolve("");
+      }
+      const [asked, reply] = next(controlled);
+      controlled = asked;
+      editor.postMessage({ about: "drive", number: asked.number, asked: drive });
+      return reply;
+    },
+  },
 );
 
 /** The last text that came: the extension sends the cursor after it. */
@@ -76,6 +93,10 @@ addEventListener("message", ({ data }: MessageEvent<Message>) => {
       return data.number === program.number ? program.resolve(data.reply) : undefined;
     case "unfed":
       return data.number === program.number ? program.reject(new Error(data.why)) : undefined;
+    case "halted":
+      return data.number === controlled.number ? controlled.resolve(data.reply) : undefined;
+    case "lost":
+      return data.number === controlled.number ? controlled.reject(new Error(data.why)) : undefined;
     case "cursor":
       return host.cursor(text, data.at);
     case "problems":

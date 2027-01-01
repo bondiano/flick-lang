@@ -129,6 +129,58 @@ impl Graph {
         !self.lock().ran.is_empty()
     }
 
+    /// Whether it has an answer to a query that is `asked` for, by its name
+    /// and key.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn has(&self, asked: impl Fn(&str, &str) -> bool) -> bool {
+        let state = self.lock();
+        (state.nodes.iter())
+            .filter(|node| node.answer.is_some())
+            .any(|node| asked(&state.kinds[usize::from(node.kind)].0, &node.key))
+    }
+
+    /// Takes the answers of `other` too. They are of other projects, and like
+    /// all of an earlier process count only once their reads are the same.
+    /// They are a step nearer to being left out.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn adopt(&mut self, other: Self) {
+        let state = (self.state.get_mut()).unwrap_or_else(PoisonError::into_inner);
+        let other = (other.state.into_inner()).unwrap_or_else(PoisonError::into_inner);
+        let kinds: Vec<u16> = (other.kinds.iter())
+            .map(|(name, version)| state.kind(name, *version))
+            .collect();
+        let places: Vec<u32> = (other.nodes.iter())
+            .map(|node| state.node(kinds[usize::from(node.kind)], &node.key))
+            .collect();
+        for (node, &place) in other.nodes.into_iter().zip(&places) {
+            let at = &mut state.nodes[place as usize];
+            for answer in node.answer.into_iter().chain(node.older) {
+                let reads = (answer.reads.iter())
+                    .map(|read| Read {
+                        node: places[read.node as usize],
+                        ..*read
+                    })
+                    .collect();
+                let idle = answer.idle.saturating_add(1);
+                let answer = Answer {
+                    reads,
+                    idle,
+                    ..answer
+                };
+                let mut known = at.answer.iter().chain(&at.older);
+                if known.any(|known| known.reads == answer.reads) {
+                    continue;
+                }
+                if at.answer.is_none() {
+                    at.answer = Some(answer);
+                } else {
+                    at.older.push(answer);
+                }
+            }
+            at.older.truncate(OLDER);
+        }
+    }
+
     /// Forgets the answers of queries that `keep` does not want.
     pub(crate) fn retain(&mut self, keep: impl Fn(&str, &str) -> bool) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
