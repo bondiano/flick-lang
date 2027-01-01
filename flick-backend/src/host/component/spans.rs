@@ -1,5 +1,6 @@
 //! The host's side of the spans: its clock, and who listens.
 
+use std::result;
 use std::time::{Duration, Instant};
 
 use wasmtime::{Error, ResourceLimiter, Result};
@@ -36,7 +37,7 @@ impl State {
     /// Tells the log of this call, if there is one.
     fn told<T: Default>(
         &mut self,
-        tell: impl FnOnce(&mut SpanLog, Duration) -> std::result::Result<T, &'static str>,
+        tell: impl FnOnce(&mut SpanLog, Duration) -> result::Result<T, &'static str>,
     ) -> Result<T> {
         let Some(listener) = &mut self.listener else {
             return Ok(T::default());

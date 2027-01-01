@@ -179,10 +179,11 @@ impl WasmBackend {
                 first.input_digests,
                 first.request_size_checks,
             );
-            *self
+            (self
                 .last_call
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = first.parts.clone();
+                .unwrap_or_else(PoisonError::into_inner))
+            .clone_from(&first.parts);
             return (first, None);
         }
         // the replay is not timed, so it also proves that timing changes nothing
@@ -215,10 +216,11 @@ impl WasmBackend {
             (first.join(), replay)
         });
         let first = first.unwrap_or_else(|panic| panic::resume_unwind(panic));
-        *self
+        (self
             .last_call
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = replay.parts.clone();
+            .unwrap_or_else(PoisonError::into_inner))
+        .clone_from(&replay.parts);
         (first, Some(replay))
     }
 

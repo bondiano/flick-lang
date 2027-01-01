@@ -2,11 +2,13 @@
 
 use std::time::Duration;
 
+#[cfg(unix)]
+use rustix::time::{ClockId, clock_gettime};
+
 /// The time this thread has run so far, where the system says it.
 #[cfg(unix)]
 pub(super) fn thread_time() -> Option<Duration> {
-    let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
-    Duration::try_from(time).ok()
+    Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).ok()
 }
 
 #[cfg(not(unix))]
@@ -22,17 +24,21 @@ mod tests {
 
     use super::thread_time;
 
+    fn ran_since(before: Duration) -> Duration {
+        thread_time().expect("a clock").saturating_sub(before)
+    }
+
     /// How long `work` took, and how long its thread ran.
     fn measured(work: impl FnOnce()) -> (Duration, Duration) {
-        let (started, before) = (Instant::now(), thread_time().expect("a clock"));
+        let (started, before) = (Instant::now(), ran_since(Duration::ZERO));
         work();
-        let ran = thread_time().expect("a clock") - before;
+        let ran = ran_since(before);
         (started.elapsed(), ran)
     }
 
     fn busy(time: Duration) {
-        let before = thread_time().expect("a clock");
-        while thread_time().expect("a clock") - before < time {
+        let before = ran_since(Duration::ZERO);
+        while ran_since(before) < time {
             black_box(0);
         }
     }
