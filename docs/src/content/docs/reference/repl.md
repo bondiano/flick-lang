@@ -572,7 +572,8 @@ backends:
   it loaded, and those the tests read from disk.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
-  tasks when the replacement scheme subsumes the old one); `:set redef-mode
+  tasks when the replacement scheme subsumes the old one and has the same class
+  constraints; without a signature the old one is kept where it fits); `:set redef-mode
   <shadow|hotswap>` (alias `:set redef <off|on>`) switches default redefinition
   behavior with a `flick[redef]> ` prompt marker; `:redef type ... with <fn>`
   and `:migrate <cell> <fn>` atomically migrate live state cells with a pure

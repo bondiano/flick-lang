@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{CodeId, Name, Program};
-use flick_core::types::hot_swap::check_scheme_subsumes;
+use flick_core::types::hot_swap::check_replacement;
 
 use crate::engine::native::Prepared as NativePrepared;
 #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
@@ -114,7 +114,7 @@ impl VmSession {
             if let Some(new_scheme) = &target.new_scheme
                 && let Some(old_scheme) = self.binding_scheme(&target.name)
                 && let Err(compatibility) =
-                    check_scheme_subsumes(new_scheme, old_scheme, interfaces, built)
+                    check_replacement(new_scheme, old_scheme, interfaces, built)
             {
                 let dependents = self
                     .program

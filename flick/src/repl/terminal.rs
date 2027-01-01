@@ -14,6 +14,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::engine::ReplEngine;
+use super::hangup::or_hangup;
 use super::output::current_terminal_width;
 
 pub(super) fn available() -> bool {
@@ -30,7 +31,7 @@ pub(super) fn with_terminal<T>(run: impl FnOnce(&mut Screen) -> io::Result<T>) -
     let mut guard = AlternateScreen { active: true };
     let result = execute!(io::stdout(), EnterAlternateScreen)
         .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())))
-        .and_then(|mut terminal| run(&mut terminal));
+        .and_then(|mut terminal| or_hangup(|| run(&mut terminal)));
     let restored = guard.restore();
     result.and_then(|value| restored.map(|()| value))
 }
