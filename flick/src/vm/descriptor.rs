@@ -76,6 +76,15 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[Verb::Build],
             "Pack the VM image onto the prebuilt `flick-vm` runtime as a standalone executable.",
         ),
+        opt(
+            "prepared",
+            ValueKind::Flag,
+            false,
+            Some("false"),
+            &[],
+            &[Verb::Build],
+            "Also write each entry as `<entry>.fvb`, bytecode that `flick-vm run` starts without preparing it.",
+        ),
         // No fixed choices: a tier name from before the rename gets an error
         // that names its replacement, not a list of choices.
         opt(

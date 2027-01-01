@@ -10,6 +10,7 @@ use flick_core::ir::memory::Name;
 
 use flick_vm_core::DictLabelId;
 
+use super::functions::Functions;
 use super::lean_cert_instr::instr;
 use super::lean_cert_ir::LeanIds;
 use super::lean_cert_samples::samples;
@@ -31,7 +32,7 @@ fn lean_constructors(source: &str, type_name: &str) -> BTreeSet<String> {
 /// A program without functions.
 pub(super) fn image() -> Prepared {
     Prepared {
-        functions: Vec::new(),
+        functions: Functions::default(),
         record_read_sites: 0,
         ir_codes: vec![7],
         code_indices: BTreeMap::new(),
