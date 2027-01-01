@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::identity::ArtifactHash;
@@ -304,8 +303,8 @@ fn publish(mut modules: Vec<Module>, files: &[FileId], compilation: &mut Compila
     let mut by_name: HashMap<String, Module> =
         (modules.into_iter()).map(|m| (m.name.clone(), m)).collect();
     for m in &mut compilation.modules {
-        if let Some(rewritten) = by_name.remove(&m.ir.name) {
-            m.ir = Arc::new(rewritten);
+        if let Some(rewritten) = by_name.remove(m.ir.name()) {
+            m.ir = rewritten.into();
         }
     }
 }

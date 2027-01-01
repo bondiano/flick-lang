@@ -83,7 +83,7 @@ fn is_error_compatible(types: &TypeIndex<'_>, ty: &IrType) -> bool {
     let IrType::Named { module, name, .. } = ty else {
         return false;
     };
-    if let Some(decl) = types.type_decls.get(&(module.as_str(), name.as_str())) {
+    if let Some(decl) = types.type_decl(module, name) {
         return decl.error;
     }
     !NON_ERROR_LANGS
@@ -95,7 +95,7 @@ pub(super) fn unfold_opaque_alias(types: &TypeIndex<'_>, ty: &IrType) -> Option<
     let IrType::Named { module, name, args } = ty else {
         return None;
     };
-    let decl = types.type_decls.get(&(module.as_str(), name.as_str()))?;
+    let decl = types.type_decl(module, name)?;
     let body = decl.alias.as_ref()?;
     if args.len() != decl.params.len() {
         return None;

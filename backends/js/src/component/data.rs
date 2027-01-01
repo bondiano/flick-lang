@@ -8,8 +8,8 @@ use crate::{exports, foreign_meta, inline};
 use flick_backend::spans::Spans;
 use flick_backend::{
     BuildRequest, Diagnostic, Inputs, JAVASCRIPT_SOURCE_PATHS, JavascriptProjection,
-    JavascriptSourcePaths, ModuleRole, Severity, Span, TypescriptModuleProjection,
-    validate_source_spans,
+    JavascriptSource, JavascriptSourcePaths, ModuleRole, Severity, Span,
+    TypescriptModuleProjection, validate_source_spans,
 };
 use flick_backend_support::bridge_select;
 use flick_ir::{Expr, ExprKind, OpClass, Program};
@@ -23,8 +23,8 @@ use std::iter;
 pub(super) struct Data {
     pub program: Program,
     pub facts: BTreeMap<String, JavascriptProjection>,
-    /// The source path tables the files of `facts` index.
-    pub source_paths: Vec<Vec<String>>,
+    /// Where each file of the program is.
+    pub source_paths: Vec<JavascriptSource>,
     pub paths: BTreeMap<String, String>,
     pub typed: BTreeMap<String, Typed>,
     typed_paths: BTreeMap<String, String>,
@@ -112,7 +112,7 @@ impl Data {
         let source_paths = if facts.is_empty() {
             Vec::new()
         } else {
-            source_path_tables(inputs)?
+            source_paths(inputs)?
         };
         let paths = physical_paths(request, &facts)?;
         let sources = request
@@ -237,11 +237,9 @@ impl Data {
                 ))
             })?;
             let mut names = BTreeSet::new();
+            let covered = self.source_paths.len() == self.sources.len();
             for file in &facts.files {
-                let table = self.source_paths.get(file.source_paths as usize);
-                if !names.insert(&file.module)
-                    || table.is_none_or(|paths| paths.len() != self.sources.len())
-                {
+                if !names.insert(&file.module) || !covered {
                     return Err(failure(
                         "inconsistent JavaScript file layout or source map paths",
                     ));
@@ -382,14 +380,14 @@ fn foreign_bindings(request: &BuildRequest) -> Result<Vec<Resolved>, Vec<Diagnos
     Ok(foreign)
 }
 
-/// The shared source path tables of `flick.javascript@0.2.0`.
-fn source_path_tables(inputs: &mut dyn Inputs) -> Result<Vec<Vec<String>>, Vec<Diagnostic>> {
+/// The shared source paths of `flick.javascript@0.2.0`.
+fn source_paths(inputs: &mut dyn Inputs) -> Result<Vec<JavascriptSource>, Vec<Diagnostic>> {
     let bytes = inputs
         .read(JAVASCRIPT_SOURCE_PATHS)
         .map_err(|e| failure(format!("JS source paths input: {e:?}")))?;
     let read: JavascriptSourcePaths =
         ciborium::from_reader(&bytes[..]).map_err(|e| failure(format!("JS source paths: {e}")))?;
-    Ok(read.tables)
+    Ok(read.paths)
 }
 
 fn physical_paths(

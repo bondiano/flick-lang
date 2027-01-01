@@ -6,11 +6,18 @@
 pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::panic;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
     use std::thread;
+    use std::time::Duration;
 
     use crate::world::{current_world, enter_world};
     // the checker recurses deeply, like on the main thread
     const STACK: usize = 8 << 20;
+    /// Threads wait for each other when they ask the system for memory, so a
+    /// few are done with light work before many have started.
+    const FEW: usize = 6;
+    /// Work that takes longer gets all cores.
+    const LIGHT: Duration = Duration::from_millis(2);
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(items.len());
@@ -21,25 +28,34 @@ pub fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<
     // each worker checks against the built-in modules of this thread's world
     let world = current_world();
     let mut results: Vec<(usize, T)> = thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                thread::Builder::new()
-                    .stack_size(STACK)
-                    .spawn_scoped(scope, || {
-                        enter_world(world);
-                        reserve_heap();
-                        let mut done = Vec::new();
-                        loop {
-                            let k = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&i) = items.get(k) else {
-                                return done;
-                            };
-                            done.push((k, f(i)));
-                        }
-                    })
-                    .expect("spawn a checker thread")
-            })
+        let spawn = |working: Option<Sender<()>>| {
+            let (next, f) = (&next, &f);
+            thread::Builder::new()
+                .stack_size(STACK)
+                .spawn_scoped(scope, move || {
+                    let _working = working;
+                    enter_world(world);
+                    reserve_heap();
+                    let mut done = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&i) = items.get(k) else {
+                            return done;
+                        };
+                        done.push((k, f(i)));
+                    }
+                })
+                .expect("spawn a checker thread")
+        };
+        let (working, all_done) = mpsc::channel();
+        let mut handles: Vec<_> = (0..workers.min(FEW))
+            .map(|_| spawn(Some(working.clone())))
             .collect();
+        drop(working);
+        if workers > FEW && all_done.recv_timeout(LIGHT) == Err(RecvTimeoutError::Timeout) {
+            let left = items.len().saturating_sub(next.load(Ordering::Relaxed));
+            handles.extend((FEW..workers).take(left).map(|_| spawn(None)));
+        }
         handles
             .into_iter()
             .flat_map(|h| h.join().unwrap_or_else(|e| panic::resume_unwind(e)))

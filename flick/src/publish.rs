@@ -14,6 +14,7 @@ use std::{io, process};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use flick_core::parallel::parallel;
 use flick_core::project::store::cache_dir;
 
 use crate::artifact::Artifact;
@@ -66,8 +67,10 @@ pub(crate) fn commit_if<'a>(
     let _lock = lock(out)?;
     let journal = out.join(JOURNAL);
     recover_locked(out, &journal)?;
-    let writes: Vec<&Artifact> = (writes.into_iter())
-        .filter(|a| !a.current(&out.join(&a.path)))
+    let all: Vec<usize> = (0..writes.len()).collect();
+    let current_files = parallel(&all, |i| writes[i].current(&out.join(&writes[i].path)));
+    let writes: Vec<&Artifact> = (writes.into_iter().zip(current_files))
+        .filter_map(|(artifact, current)| (!current).then_some(artifact))
         .collect();
     let removes: Vec<String> = (removes.iter())
         .filter(|p| fs::symlink_metadata(out.join(p)).is_ok())

@@ -26,8 +26,10 @@ mod strip;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
+#[cfg(feature = "native-project")]
+pub(crate) use file::Built;
 use file::publication_error;
-pub use file::{read, write};
+pub use file::{read, write, write_compact};
 pub use invariant::{CheckOf, Invariant};
 #[cfg(feature = "machines")]
 pub use machine::MachineModel;
@@ -250,6 +252,16 @@ pub struct Interface {
     /// Which of `proofs` certify a named dictionary, for module contracts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificates: Vec<Certificate>,
+    /// The exported declarations a tag marks, by tag, each with its path or
+    /// metadata: names of this module, or an imported module's name with its
+    /// defining module.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
+    /// for the reference model; always empty in published `.iface` files.
+    #[cfg(not(slim))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_schemes: Vec<LocalScheme>,
     /// How compiled code represents what the module defines; written by a build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<Abi>,
@@ -260,25 +272,55 @@ pub struct Interface {
     /// a build, so editors find a declaration in a published package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The exported declarations a tag marks, by tag, each with its path or
-    /// metadata: names of this module, or an imported module's name with its
-    /// defining module.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// The targets a build compiled the module for; empty in an interface
     /// no build wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Target>,
-    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
-    /// for the reference model; always empty in published `.iface` files.
-    #[cfg(not(slim))]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub local_schemes: Vec<LocalScheme>,
     /// The state machines the module declares; written by a build. They have
     /// a digest of their own and are no part of the fingerprint.
     #[cfg(feature = "machines")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<MachineModel>,
+}
+
+#[cfg(feature = "native-project")]
+impl Interface {
+    /// The interface without its types, instances and comments, for all that
+    /// asks only for names: `None` of one that says more than that by it.
+    pub(crate) fn outline(&self) -> Option<Self> {
+        let whole = self.modules.is_empty()
+            && self.parameterized.is_none()
+            && self.template.is_none()
+            && self.pure_impls.is_empty()
+            && self.abi.is_none()
+            && self.dependencies.is_empty()
+            && self.source.is_none()
+            && self.targets.is_empty();
+        let export = |export: &Export| Export {
+            entity: export.entity.clone(),
+            decl: export.decl,
+            parent: export.parent.clone(),
+            scheme: None,
+            definition: None,
+            blocked: export.blocked.clone(),
+            at: export.at,
+            #[cfg(not(slim))]
+            via: export.via.clone(),
+        };
+        whole.then(|| Self {
+            module: self.module.clone(),
+            package: self.package.clone(),
+            signature_explicit: self.signature_explicit,
+            member_of: self.member_of.clone(),
+            private: self.private,
+            when: self.when.clone(),
+            incomplete: self.incomplete,
+            exports: self.exports.iter().map(export).collect(),
+            qualifiers: self.qualifiers.clone(),
+            tags: self.tags.clone(),
+            ..Self::default()
+        })
+    }
 }
 
 // serde's predicate receives a reference to the serialized field.
@@ -291,8 +333,38 @@ fn is_false(value: &bool) -> bool {
 /// compiled against one are valid against the other.
 /// Returns an error when the projected interface contains a checker-local type.
 pub fn fingerprint(interface: &Interface) -> Result<String, String> {
+    Ok(Print::of(interface)?.with(&interface.targets))
+}
+
+/// The fingerprint of an interface but for its targets, which a build says
+/// last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Print(u64);
+
+impl Print {
+    pub fn of(interface: &Interface) -> Result<Self, String> {
+        let json = bare_json(interface)?;
+        Ok(Self(0xcbf2_9ce4_8422_2325).then(&json))
+    }
+
+    fn then(self, text: &str) -> Self {
+        Self(text.bytes().fold(self.0, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        }))
+    }
+
+    /// The fingerprint of the interface compiled for `targets`.
+    pub fn with(self, targets: &[Target]) -> String {
+        let named = serde_json::to_string(targets).expect("names of targets");
+        format!("{:016x}", self.then(&named).0)
+    }
+}
+
+/// What importers read of an interface, without its targets.
+fn bare_json(interface: &Interface) -> Result<String, String> {
     let mut bare = interface.clone();
     bare.dependencies.clear();
+    bare.targets.clear();
     // where declarations are written, and their comments, change nothing for importers
     bare.source = None;
     bare.docs.clear();
@@ -318,11 +390,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
         }
     }
     strip::strip_param_names(&mut bare);
-    let json = serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))?;
-    let hash = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Ok(format!("{hash:016x}"))
+    serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))
 }
 
 /// The tag of the makers of an interface.
