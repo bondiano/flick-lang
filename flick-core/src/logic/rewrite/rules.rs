@@ -124,7 +124,7 @@ impl Rules {
     }
 
     /// One rule that a test needs.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-project"))]
     pub(crate) fn of(variant: Variant, lemma: Lemma, premises: &[Premise]) -> Self {
         Self(vec![Rule {
             variant,
@@ -134,7 +134,7 @@ impl Rules {
     }
 
     /// The rules as a writer has them that does not know their premises.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-project"))]
     pub(crate) fn careless(mut self) -> Self {
         self.0.iter_mut().for_each(|rule| rule.premises.clear());
         self

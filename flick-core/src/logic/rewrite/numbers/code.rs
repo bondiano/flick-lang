@@ -3,7 +3,7 @@
 use flick_ir::{Arith, BinOp, Lit, Num};
 
 use super::{Fold, Folds, Operator, held, integer};
-use crate::ir::identity::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
+use crate::canonical::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
 
 const DOMAIN: &str = "flick:number-folds:v1";
 
