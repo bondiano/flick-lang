@@ -77,7 +77,7 @@ test("closing runs the hooks, stops the children, awaits supervisors, settles ca
   await root(() =>
     scopeRun(function* (owner: Owner): Run {
       yield addFinalizer(say("finalizer"));
-      owner.closing.add(say("hook"));
+      owner.onClose(say("hook"));
       fiberSpawn(
         owner,
         function* (): Run {
@@ -225,10 +225,35 @@ test("join gives the child's value or its failure; a stopped child reports a shu
   assert.deepEqual(shut, [true]);
 });
 
+test("a call that starts as the last one settles is waited for before the finalizers", async () => {
+  // the close sees no call left some turns after the last one settled
+  for (let turns = 0; turns < 16; turns++) {
+    const { seen, say } = logger();
+    // oxlint-disable-next-line no-await-in-loop -- one close at a time
+    await root(() =>
+      scopeRun(function* (owner: Owner): Run {
+        yield addFinalizer(say("finalizer"));
+        const first = new Promise((resolve) => setTimeout(resolve, 1));
+        owner.track(first);
+        void first.then(async () => {
+          // oxlint-disable-next-line no-await-in-loop -- each await is one turn
+          for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+          if (owner.finalizing) return;
+          owner.track(new Promise((resolve) => setTimeout(resolve, 2)).then(say("settled")));
+          seen.push("started");
+        });
+        return undefined;
+      }),
+    );
+    const all = seen.includes("started") ? ["started", "settled", "finalizer"] : ["finalizer"];
+    assert.deepEqual(seen, all, `after ${turns} turns`);
+  }
+});
+
 test("the failures of hooks and finalizers join the body's: hooks and body by combine, finalizers by concat", async () => {
   const exit = await root(() =>
     scopeRun(function* (owner: Owner): Run {
-      owner.closing.add(() => {
+      owner.onClose(() => {
         return raise(die("hook"));
       });
       yield addFinalizer(() => {
