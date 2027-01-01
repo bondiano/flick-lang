@@ -15,6 +15,11 @@ of its type when it is related to itself.
 
 namespace Flick.PT
 
+/-- Two lists of one length whose elements `r` relates in turn. -/
+inductive RList (r : Tm → Tm → Prop) : Tm → Tm → Prop where
+  | nil : RList r (.nil d₁) (.nil d₂)
+  | cons : r v w → RList r x y → RList r (.cons v x) (.cons w y)
+
 def R (G : List Tm) : Ty → Tm → Tm → Prop
   | .unit, .unit, .unit => True
   | .prod a b, .pair v₁ w₁, .pair v₂ w₂ => R G a v₁ v₂ ∧ R G b w₁ w₂
@@ -22,6 +27,7 @@ def R (G : List Tm) : Ty → Tm → Tm → Prop
   | .sum _ b, .inr _ v, .inr _ w => R G b v w
   | .arrow a b, .lam _ b₁, .lam _ b₂ => ∀ v w, R G a v w →
       ∃ v' w', Eval G (b₁.inst v) v' ∧ Eval G (b₂.inst w) w' ∧ R G b v' w'
+  | .list a, v, w => RList (R G a) v w
   | _, _, _ => False
 
 /-- Both terms evaluate, to equal values at `t`. -/
@@ -42,6 +48,11 @@ theorem R.value {t : Ty} : ∀ {v w : Tm}, R G t v w → Value v ∧ Value w := 
     · exact ⟨.inl (iha h).1, .inl (iha h).2⟩
     · exact ⟨.inr (ihb h).1, .inr (ihb h).2⟩
   | arrow a b _ _ => intro v w h; cases v <;> cases w <;> simp only [R] at h; exact ⟨.lam, .lam⟩
+  | list a ih =>
+    intro v w h; simp only [R] at h
+    induction h with
+    | nil => exact ⟨.nil, .nil⟩
+    | cons hv _ ihs => exact ⟨.cons (ih hv).1 ihs.1, .cons (ih hv).2 ihs.2⟩
 
 theorem R.symm {t : Ty} : ∀ {v w : Tm}, R G t v w → R G t w v := by
   induction t with
@@ -58,6 +69,11 @@ theorem R.symm {t : Ty} : ∀ {v w : Tm}, R G t v w → R G t w v := by
     intro x y hxy
     obtain ⟨v', w', hv, hw, hr⟩ := h y x (iha hxy)
     exact ⟨w', v', hw, hv, ihb hr⟩
+  | list a ih =>
+    intro v w h; simp only [R] at h ⊢
+    induction h with
+    | nil => exact .nil
+    | cons hv _ ihs => exact .cons (ih hv) ihs
 
 theorem R.trans {t : Ty} : ∀ {u v w : Tm}, R G t u v → R G t v w → R G t u w := by
   induction t with
@@ -84,6 +100,11 @@ theorem R.trans {t : Ty} : ∀ {u v w : Tm}, R G t u v → R G t v w → R G t u
     obtain ⟨v'', w', hv', hw, hvw⟩ := k y y hyy
     cases hv.det hv'
     exact ⟨u', w', hu, hw, ihb huv hvw⟩
+  | list a ih =>
+    intro u v w h k; simp only [R] at h k ⊢
+    induction h generalizing w with
+    | nil => cases k; exact .nil
+    | cons hv _ ihs => cases k with | cons hw hs => exact .cons (ih hv hw) (ihs hs)
 
 theorem E.symm {t : Ty} {x y : Tm} : E G t x y → E G t y x
   | ⟨v, w, hx, hy, h⟩ => ⟨w, v, hy, hx, h.symm⟩

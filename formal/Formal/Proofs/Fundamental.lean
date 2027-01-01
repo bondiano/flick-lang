@@ -47,16 +47,19 @@ theorem R.arrow_lam {a t : Ty} {f g : Tm} (h : R G (.arrow a t) f g) :
   cases f <;> cases g <;> simp only [R] at h
   exact ⟨_, _, _, _, rfl, rfl, h⟩
 
-theorem compat_app {Γ : List Ty} {a t : Ty} {f₁ f₂ x₁ x₂ : Tm}
-    (hf : Equiv G Γ f₁ f₂ (.arrow a t)) (hx : Equiv G Γ x₁ x₂ a) :
-    Equiv G Γ (.app f₁ x₁) (.app f₂ x₂) t := by
-  intro θ γ₁ γ₂ hγ
-  obtain ⟨vf₁, vf₂, ef₁, ef₂, rf⟩ := hf θ γ₁ γ₂ hγ
-  obtain ⟨vx₁, vx₂, ex₁, ex₂, rx⟩ := hx θ γ₁ γ₂ hγ
-  simp only [Ty.subst] at rf
+/-- An application of related terms. -/
+theorem E.app {a t : Ty} {f₁ f₂ x₁ x₂ : Tm} (hf : E G (.arrow a t) f₁ f₂) (hx : E G a x₁ x₂) :
+    E G t (.app f₁ x₁) (.app f₂ x₂) := by
+  obtain ⟨vf₁, vf₂, ef₁, ef₂, rf⟩ := hf
+  obtain ⟨vx₁, vx₂, ex₁, ex₂, rx⟩ := hx
   obtain ⟨_, b₁, _, b₂, rfl, rfl, hb⟩ := R.arrow_lam rf
   obtain ⟨v, w, ev, ew, r⟩ := hb vx₁ vx₂ rx
   exact ⟨v, w, .app ef₁ ex₁ ev, .app ef₂ ex₂ ew, r⟩
+
+theorem compat_app {Γ : List Ty} {a t : Ty} {f₁ f₂ x₁ x₂ : Tm}
+    (hf : Equiv G Γ f₁ f₂ (.arrow a t)) (hx : Equiv G Γ x₁ x₂ a) :
+    Equiv G Γ (.app f₁ x₁) (.app f₂ x₂) t :=
+  fun θ γ₁ γ₂ hγ => (hf θ γ₁ γ₂ hγ).app (hx θ γ₁ γ₂ hγ)
 
 theorem compat_unit {Γ : List Ty} : Equiv G Γ .unit .unit .unit :=
   fun _ _ _ _ => ⟨_, _, .unit, .unit, by simp only [Ty.subst, R]⟩
@@ -120,6 +123,53 @@ theorem compat_let {Γ : List Ty} {a t : Ty} {e₁ e₂ c₁ c₂ : Tm}
   · rw [Tm.subst_up_inst]; exact eu
   · rw [Tm.subst_up_inst]; exact ew
 
+theorem compat_nil {Γ : List Ty} {a d₁ d₂ : Ty} : Equiv G Γ (.nil d₁) (.nil d₂) (.list a) :=
+  fun _ _ _ _ => ⟨_, _, .nil, .nil, by simp only [Ty.subst, R]; exact .nil⟩
+
+theorem compat_cons {Γ : List Ty} {a : Ty} {x₁ x₂ y₁ y₂ : Tm}
+    (hx : Equiv G Γ x₁ x₂ a) (hy : Equiv G Γ y₁ y₂ (.list a)) :
+    Equiv G Γ (.cons x₁ y₁) (.cons x₂ y₂) (.list a) := by
+  intro θ γ₁ γ₂ hγ
+  obtain ⟨v₁, v₂, e₁, e₂, r⟩ := hx θ γ₁ γ₂ hγ
+  obtain ⟨w₁, w₂, f₁, f₂, s⟩ := hy θ γ₁ γ₂ hγ
+  simp only [Ty.subst, R] at s
+  exact ⟨_, _, .cons e₁ f₁, .cons e₂ f₂, by simp only [Ty.subst, R]; exact .cons r s⟩
+
+/-- Recursion over related lists, by induction on the lists: each has an end. -/
+theorem E.rec_ {a t : Ty} {n₁ n₂ f₁ f₂ : Tm} (hn : E G t n₁ n₂)
+    (hf : E G (.arrow a (.arrow (.list a) (.arrow t t))) f₁ f₂) {l₁ l₂ : Tm}
+    (hl : RList (R G a) l₁ l₂) : E G t (.rec_ l₁ n₁ f₁) (.rec_ l₂ n₂ f₂) := by
+  induction hl with
+  | nil =>
+    obtain ⟨v, w, ev, ew, r⟩ := hn
+    exact ⟨v, w, .recN .nil ev, .recN .nil ew, r⟩
+  | @cons v w x y hv hs ih =>
+    have hr : R G (.list a) x y := by simp only [R]; exact hs
+    have hc : R G (.list a) (.cons v x) (.cons w y) := by simp only [R]; exact .cons hv hs
+    obtain ⟨u₁, u₂, e₁, e₂, r⟩ := ((hf.app hv.E).app hr.E).app ih
+    exact ⟨u₁, u₂, .recC hc.value.1.eval e₁, .recC hc.value.2.eval e₂, r⟩
+
+/-- Recursion over a term is recursion over the list it evaluates to. -/
+theorem Eval.rec_of {l v n f u : Tm} (hl : Eval G l v) (h : Eval G (.rec_ v n f) u) :
+    Eval G (.rec_ l n f) u := by
+  cases h with
+  | recN hv hn => exact .recN (by cases hv.det hl.value.eval; exact hl) hn
+  | recC hv hf => exact .recC (by cases hv.det hl.value.eval; exact hl) hf
+
+theorem E.rec_of {t : Ty} {l v n f x : Tm} (hl : Eval G l v) :
+    E G t x (.rec_ v n f) → E G t x (.rec_ l n f)
+  | ⟨u, w, eu, ew, r⟩ => ⟨u, w, eu, hl.rec_of ew, r⟩
+
+theorem compat_rec {Γ : List Ty} {a t : Ty} {l₁ l₂ n₁ n₂ f₁ f₂ : Tm}
+    (hl : Equiv G Γ l₁ l₂ (.list a)) (hn : Equiv G Γ n₁ n₂ t)
+    (hf : Equiv G Γ f₁ f₂ (.arrow a (.arrow (.list a) (.arrow t t)))) :
+    Equiv G Γ (.rec_ l₁ n₁ f₁) (.rec_ l₂ n₂ f₂) t := by
+  intro θ γ₁ γ₂ hγ
+  obtain ⟨v₁, v₂, ev₁, ev₂, rv⟩ := hl θ γ₁ γ₂ hγ
+  simp only [Ty.subst, R] at rv
+  obtain ⟨u, w, eu, ew, r⟩ := E.rec_ (hn θ γ₁ γ₂ hγ) (hf θ γ₁ γ₂ hγ) rv
+  exact ⟨u, w, ev₁.rec_of eu, ev₂.rec_of ew, r⟩
+
 /-- A global evaluates as its body, whatever instance it is written at. -/
 theorem compat_glob₂ {GT : List Ty} {Γ : List Ty} {g : Nat} {σ : Ty} (l₁ l₂ : List Ty)
     (θ' : Nat → Ty) (hG : GlobOK G GT) (h : GT[g]? = some σ) :
@@ -145,6 +195,9 @@ theorem fundamental {GT : List Ty} {Γ : List Ty} {e : Tm} {t : Ty} (hG : GlobOK
   | inr _ ih => exact compat_inr ih
   | case _ _ _ ihe ihl ihr => exact compat_case ihe ihl ihr
   | let_ _ _ ihe ihc => exact compat_let ihe ihc
+  | nil => exact compat_nil
+  | cons _ _ ihx ihy => exact compat_cons ihx ihy
+  | rec_ _ _ _ ihl ihn ihf => exact compat_rec ihl ihn ihf
 
 /-- The globals of a well-formed program are related to themselves. -/
 theorem Prog.WF.globOK {P : Prog} (hP : P.WF) : GlobOK P.bodies P.schemes := by
