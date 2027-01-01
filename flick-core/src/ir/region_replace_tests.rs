@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use flick_ir::{Expr, Module};
 
-use super::{Built, LIGHTS, TURN, build, light, local, problems};
+use super::{Built, LIGHTS, TURN, build, build_all, light, local, problems};
 use crate::ir::identity::{
     ActionKey, ArtifactHash, FactHash, Obligation, RewriteClaim, RewriteMode, RewritePolicy,
     RewriteTarget, RewriteTask, SemanticProfile,
@@ -390,4 +390,61 @@ fn a_task_is_about_one_region_of_one_program() {
     let edited = build(&LIGHTS.replacen("back (next light)", "next (back light)", 1));
     at.source = edited.source();
     assert_eq!(try_it(&at), Some(Kept::Stale(Stale::Region)));
+}
+
+/// A colour as it is has the value of `turn light`, and so has every call of a
+/// function that gives `turn light`. With such a call in it, `turn` never ends.
+#[test]
+fn a_new_part_does_not_reach_the_function_that_it_stands_in() {
+    let source = format!(
+        "{LIGHTS}
+same : Light -> Light
+let same light = turn light
+
+twice : Light -> Light
+let twice light = same light
+
+class Turns a =
+  turned : a -> a
+
+instance Turns Light =
+  let turned light = same light
+
+method : Light -> Light
+let method light = turned light
+"
+    );
+    let built = build(&source);
+    let at = Place::new(&built);
+    for calls in ["same", "twice", "method"] {
+        let candidate = at.source.lights((calls, &[0])).expect("a region");
+        let found = at.offer(candidate.region().body, Evidence::EveryCase, REGISTRY);
+        assert_eq!(found.err(), Some(Kept::Stale(Stale::Recursive)), "{calls}");
+    }
+    // the other way round there is an end
+    let at = Place::at(&built, ("twice", &[0]));
+    let candidate = at.source.lights(("same", &[0])).expect("a region");
+    let found = at.offer(candidate.region().body, Evidence::EveryCase, REGISTRY);
+    assert_eq!(found.map(|(_, basis)| basis), Ok(Basis::Cases(3)));
+}
+
+/// A module starts after all that it imports.
+#[test]
+fn a_new_part_names_no_module_that_needs_its_own() {
+    let main = "\
+module Main exposing (..)
+
+import Lights exposing (Light(..))
+
+same : Light -> Light
+let same light = light
+
+again : Light -> Light
+let again light = same light
+";
+    let built = build_all(&[("src/Lights.fl", LIGHTS), ("src/Main.fl", main)]);
+    let at = Place::new(&built);
+    let candidate = at.source.take("Main", "again", &[0]).expect("a region");
+    let found = at.offer(candidate.region().body, Evidence::EveryCase, REGISTRY);
+    assert_eq!(found.err(), Some(Kept::Stale(Stale::Cycle)));
 }

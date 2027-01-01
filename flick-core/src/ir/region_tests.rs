@@ -104,9 +104,14 @@ struct Built {
 }
 
 fn build(source: &str) -> Built {
-    let files = [("src/Lights.fl", source)];
+    build_all(&[("src/Lights.fl", source)])
+}
+
+/// The last file is the entry.
+fn build_all(files: &[(&str, &str)]) -> Built {
+    let entry = files.last().expect("a file").0;
     let (_, _, program, sidecar) =
-        materialize_fixture(Path::new("/region"), "ex/app", &files, &["src/Lights.fl"]);
+        materialize_fixture(Path::new("/region"), "ex/app", files, &[entry]);
     let closed = close_modules(&program.modules, &sidecar.provenance);
     Built {
         program,
