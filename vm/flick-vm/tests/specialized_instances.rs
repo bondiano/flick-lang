@@ -3,6 +3,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -213,6 +214,8 @@ fn programs() -> (Program, Program) {
     };
     let all: Vec<&Module> = modules.iter().collect();
     let copied = perceus::specialize_for_vm(&all, &roots).expect("specialize");
+    assert!(copied.iter().any(|m| matches!(m, Cow::Borrowed(_))));
+    let copied: Vec<Module> = copied.into_iter().map(Cow::into_owned).collect();
     (lower(&modules), lower(&copied))
 }
 
