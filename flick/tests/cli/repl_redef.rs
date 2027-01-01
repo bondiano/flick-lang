@@ -160,3 +160,43 @@ Ref.get counter
         "expected :migrate result, stdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+/// A compiled call passes the evidence of a class as an argument, so the
+/// definition behind it has to take the same.
+#[test]
+fn repl_redef_keeps_the_evidence_that_callers_pass() {
+    let phrases = [
+        "label : Int -> String\nlet label turns = \"old \" ++ show turns",
+        "let twice n = label n ++ label n",
+        "twice 3",
+        ":redef let label turns = \"new \" ++ show turns",
+        ":t label",
+        "twice 3",
+        ":redef label : Show a => a -> String\nlet label turns = \"any \" ++ show turns",
+        "twice 4",
+    ];
+    let mut args = vec!["--target", "vm", "--keep-going"];
+    args.extend(phrases.iter().flat_map(|phrase| ["--eval", phrase]));
+    let output = run_repl_piped("", &args);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let results: Vec<_> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("redefined "))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "\"old 3old 3\" : String",
+            "Int -> String",
+            "\"new 3new 3\" : String",
+            "\"new 4new 4\" : String",
+        ],
+        "{stderr}"
+    );
+    let reason = "code compiled before passes no evidence, and the new definition takes `Show Int`";
+    assert!(
+        stderr.contains("refused `:redef` for `label`") && stderr.contains(reason),
+        "{stderr}"
+    );
+}

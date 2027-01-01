@@ -231,6 +231,9 @@ entries there.
   [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- `:redef` and `:reload` no longer replace a definition by one that takes other
+  class evidence: callers that were compiled before called it with the wrong
+  arguments. A `:redef` without a signature keeps the old one where it fits.
 - `flick repl` ends when its terminal is gone. Under `nohup` it kept a CPU core
   busy for ever.
 - In the browser REPL, Stop works for a phrase sent right after another one was

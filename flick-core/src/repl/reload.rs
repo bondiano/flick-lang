@@ -13,7 +13,7 @@ use crate::iface::{Export, Interface, Namespace};
 use crate::project::{Compilation, Compiled, Host, normalize};
 use crate::sort::filled;
 use crate::source::FileId;
-use crate::types::hot_swap::check_scheme_subsumes;
+use crate::types::hot_swap::check_replacement;
 use crate::types::{Type, builtins_of, show_signature};
 
 /// Monotonic revision counter for accepted project / `:load` state in a REPL [`Session`].
@@ -454,7 +454,7 @@ pub(super) fn diff_module(
             });
             continue;
         };
-        if let Err(err) = check_scheme_subsumes(new_scheme, old_scheme, all_interfaces, builtins) {
+        if let Err(err) = check_replacement(new_scheme, old_scheme, all_interfaces, builtins) {
             incompatible.push(IncompatibleDef {
                 module: new.name.clone(),
                 name: name.clone(),
