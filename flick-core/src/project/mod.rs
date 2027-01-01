@@ -321,6 +321,13 @@ pub trait Host {
         let _ = (project, compilation, sources, environment, stages_by_class);
         Vec::new()
     }
+    /// Whether [`Host::check_target`] has something to check of a program for
+    /// `backend`. Without it a check reads no code of modules that stand.
+    #[cfg(feature = "native-project")]
+    fn checks_programs(&self, backend: &str) -> bool {
+        let _ = backend;
+        true
+    }
 }
 
 /// What a backend reports of its ecosystem's packages: the project's own

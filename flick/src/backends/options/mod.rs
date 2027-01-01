@@ -164,6 +164,12 @@ pub(crate) const OFFICIAL_WASM: &str = "flick/wasm";
 pub(crate) const OFFICIAL_NATIVE: &str = "flick/native";
 pub(crate) const OFFICIAL_VM: &str = "flick/vm";
 
+/// Whether the check of a project for the backend `id` is also one of its
+/// program: the compiler itself checks the modules for JS and Go.
+pub(crate) fn checks_programs(id: &str) -> bool {
+    !matches!(id, OFFICIAL_JS | OFFICIAL_GO)
+}
+
 /// The short name of a backend id (`flick/js` -> `js`, `test/literal` -> `literal`).
 pub(crate) fn short_name(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or(id)
