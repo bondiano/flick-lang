@@ -6,14 +6,13 @@ use std::collections::HashMap;
 
 use flick_backend::JavascriptEntry;
 use flick_backend_support::bridge_select::{BridgeItem, Needs};
+use flick_backend_support::opt::eval::ReviewedPrimitives;
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{Item, ItemKind, Module};
 use serde::{Deserialize, Serialize};
 
 use super::super::data::Data;
-use crate::codegen::{
-    ReachModule, StubItem, SyncCandidate, lexical_rows, stub_items, sync_candidates,
-};
+use crate::codegen::{Known, Maker, ReachModule, StubItem, makers, stub_items};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Summary {
@@ -26,9 +25,38 @@ pub(super) struct Summary {
     /// Its physical files, by physical module.
     pub files: Vec<(String, String)>,
     pub entries: Vec<JavascriptEntry>,
-    /// The names it exports from a physical file of a lexical prefix.
-    pub layout: Vec<(String, String)>,
-    pub sync: Vec<(String, usize, usize, Option<Key>)>,
+    pub release: Option<Release>,
+}
+
+/// What the plan of a release build asks besides.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Release {
+    /// The functions that may make arrays of a type parameter.
+    pub makers: Vec<Maker>,
+    /// Its bindings and constructors, and what the build gives for the foreign
+    /// modules they name, when the evaluator may know some of them.
+    pub primitives: Option<(Vec<Item>, Specifiers)>,
+}
+
+/// What a build gives for the foreign modules, by the name they are asked by.
+type Specifiers = Vec<(String, String)>;
+
+impl Release {
+    pub(super) fn of(module: &Module, data: &Data) -> Self {
+        let lang = Known::of(&data.program.lang);
+        let known = ReviewedPrimitives::looks_at(&module.name, &lang);
+        Self {
+            makers: makers(&module.items),
+            primitives: known.then(|| {
+                let bound = |item: &&Item| {
+                    matches!(item.kind, ItemKind::Foreign(_) | ItemKind::Constructor(_))
+                };
+                let rows = (data.foreign.iter()).map(|r| (r.spec.clone(), r.specifier.clone()));
+                let items = module.items.iter().filter(bound).cloned();
+                (items.collect(), rows.collect())
+            }),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -97,7 +125,6 @@ impl Summary {
             }
         });
         let facts = &data.facts[&module.name];
-        let sync = |c: SyncCandidate| (c.name, c.dicts, c.arity, c.binding);
         Self {
             keys: keys.keys,
             items,
@@ -107,20 +134,8 @@ impl Summary {
                 .map(|f| (f.module.clone(), f.output.clone()))
                 .collect(),
             entries: facts.entries.clone(),
-            layout: lexical_rows(module),
-            sync: (sync_candidates(module, &data.foreign).into_iter())
-                .map(sync)
-                .collect(),
+            release: None,
         }
-    }
-
-    pub(super) fn sync_candidates(&self) -> impl Iterator<Item = SyncCandidate> {
-        (self.sync.iter().cloned()).map(|(name, dicts, arity, binding)| SyncCandidate {
-            name,
-            dicts,
-            arity,
-            binding,
-        })
     }
 
     /// The items as the choice of the bridge reads them.

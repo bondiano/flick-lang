@@ -50,7 +50,7 @@ fn optimization_preference_is_local_to_the_caller() {
     let eval = EvalConfig::default();
     let ctx = OptimizeContext::minimal(
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &lang,
         &|_| false,
@@ -99,7 +99,7 @@ fn speed_keeps_work_and_growth_limits_and_size_rejects_target_growth() {
         };
         let mut ctx = OptimizeContext::minimal(
             &|_| true,
-            &|_, _| None,
+            &|_: &str, _: &str| None,
             &|_, _| None,
             &lang,
             &|_| false,

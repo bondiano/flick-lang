@@ -120,7 +120,7 @@ fn emit_js_pair(module: &ir::Module, builtins: &[ir::Module]) -> (String, String
     opt::optimize(
         &mut opt_mod,
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &lang,
         &|m| builtin_names.contains(&m),
@@ -169,9 +169,14 @@ fn emit_go_pair(own: &[ir::Module], builtins: &[ir::Module], entry: &str) -> (St
     let builtin_names: Vec<&str> = builtins.iter().map(|m| m.name.as_str()).collect();
     let mut opt_own: Vec<ir::Module> = own.to_vec();
     for m in &mut opt_own {
-        opt::optimize(m, &|_| true, &|_, _| None, &|_, _| None, &lang, &|name| {
-            builtin_names.contains(&name)
-        });
+        opt::optimize(
+            m,
+            &|_| true,
+            &|_: &str, _: &str| None,
+            &|_, _| None,
+            &lang,
+            &|name| builtin_names.contains(&name),
+        );
     }
     let opt_refs: Vec<&ir::Module> = opt_own.iter().collect();
     let rel_input = GoInput {

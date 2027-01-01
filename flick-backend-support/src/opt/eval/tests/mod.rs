@@ -250,7 +250,7 @@ fn formula_price_10_evaluates_to_37() {
     let counters = optimize_with_eval(
         &mut module,
         &|name| name == "price" || name == "total",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,
