@@ -2,7 +2,7 @@
 //! copied, what stays a call, and what the copies may not take from others.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::spec_command::{LIB, PACKAGES};
@@ -109,41 +109,57 @@ fn printed(command: &mut Command) -> String {
     String::from_utf8(out.stdout).expect("text")
 }
 
-#[test]
-fn a_copy_names_only_what_its_module_exports() {
+/// A project with `Boxed`, whose private function is small after the optimizer
+/// has seen it, and one where it is large. With what each of them prints.
+fn boxed(test: &str) -> [(PathBuf, &'static str); 2] {
+    let large = BOXED.replace("f1 y 5 + f1 (y + 1) 7", "f3 y 5");
     let app = LIB.replace("kind = \"lib\"", "kind = \"app\"\nentry = \"Main\"");
-    // the second one is large enough to stay, and no name says so outside
-    let other = BOXED.replace("f1 y 5 + f1 (y + 1) 7", "f3 y 5");
-    for (name, boxed, lines) in [
-        ("small", BOXED, "19\n23\n27\n43\n"),
-        ("large", &other, "10\n17\n24\n52\n"),
-    ] {
-        let dir = project(
-            &format!("known-case-{name}"),
+    let of = |name: &str, boxed: &str| {
+        let manifest = format!("{app}{PACKAGES}[tools]\n\"flick/go\" = [\"go\"]\n");
+        project(
+            &format!("known-case-{test}-{name}"),
             &[
-                (
-                    "flick.toml",
-                    &format!("{app}{PACKAGES}[tools]\n\"flick/go\" = [\"go\"]\n"),
-                ),
+                ("flick.toml", &manifest),
                 ("src/Boxed.fl", boxed),
                 ("src/Main.fl", MAIN),
             ],
-        );
+        )
+    };
+    [
+        (of("small", BOXED), "19\n23\n27\n43\n"),
+        (of("large", &large), "10\n17\n24\n52\n"),
+    ]
+}
+
+#[test]
+fn a_copy_names_only_what_its_module_exports() {
+    for (dir, _) in boxed("names") {
         release(&dir, "js");
-        let js = printed(Command::new("node").arg(dir.join("dist/flick-main.js")));
-        assert_eq!(js, lines, "{name}");
+        let main = fs::read_to_string(dir.join("dist/Main.js")).expect("the module");
+        for private in ["$m_Boxed.f1", "$m_Boxed.f3"] {
+            assert!(!main.contains(private), "{main}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Node and Go"]
+fn a_program_with_a_copy_runs() {
+    for (dir, lines) in boxed("runs") {
+        release(&dir, "js");
+        let node = printed(Command::new("node").arg(dir.join("dist/flick-main.js")));
+        assert_eq!(node, lines);
         release(&dir, "go");
         assert_eq!(
-            printed(&mut Command::new(dir.join("dist/go/main"))),
-            lines,
-            "{name}"
+            printed(&mut Command::new(dir.join("dist/flick-main"))),
+            lines
         );
     }
 }
 
 #[test]
 fn a_call_that_comes_back_to_itself_and_a_hint_are_kept() {
-    let many: String = (0..50)
+    let many: Vec<String> = (0..50)
         .map(|n| {
             format!(
                 "\nu{n} : Int -> Int -> Int\nlet u{n} a b = Hinted.update (a + {n}) (M{} b) * 2\n",
@@ -152,8 +168,9 @@ fn a_call_that_comes_back_to_itself_and_a_hint_are_kept() {
         })
         .collect();
     let many = format!(
-        "module Many exposing (..)\n\nimport Hinted exposing (Msg(..))\n{many}
-last : Int -> Int -> Int\nlet last a b = Hinted.hinted (a * 3) b + Hinted.hinted b (a * 5)\n"
+        "module Many exposing (..)\n\nimport Hinted exposing (Msg(..))\n{}
+last : Int -> Int -> Int\nlet last a b = Hinted.hinted (a * 3) b + Hinted.hinted b (a * 5)\n",
+        many.concat()
     );
     let dir = project(
         "known-case-limits",

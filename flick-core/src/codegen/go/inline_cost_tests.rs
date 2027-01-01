@@ -316,36 +316,6 @@ let main () =
     );
 }
 
-/// A callee that is small enough for the cost of a call, and saves none, is
-/// still expanded where the call names its case.
-#[test]
-fn a_known_case_is_expanded_whatever_the_call_costs() {
-    let src = "module App exposing (Cmd(..), main, mid, use_mid)
-
-import Host
-import Platform
-
-type Cmd = | Add Int | Sub Int | Stop
-
-mid : Int -> Cmd -> Int
-let mid n cmd =
-  match cmd with
-  | Add k -> n + k * 2 + k
-  | Sub k -> n - k * 3
-  | Stop -> n
-
-use_mid : Int -> Int -> Int
-let use_mid a b = mid (a * b) (Add b)
-
-main : Unit ->{Host.Console} Unit
-let main () = Platform.stdout_line (show (use_mid 2 3))
-";
-    let built = compile_go_with_cost("App", src, true);
-    let code = main_go_file(&built.output, "m_App.go");
-    let used = fn_block(code, "func V_App__use_mid(");
-    assert!(!used.contains("V_App__mid"), "{used}");
-}
-
 fn sorted_fl_paths(rel_dir: &str) -> Vec<PathBuf> {
     fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {

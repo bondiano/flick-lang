@@ -190,7 +190,9 @@ pub(super) fn decide_call_site(
     let try_always = callee.flags.is_always();
     let try_cost =
         (st.env.cost_enabled || st.optimize.is_some()) && callee.flags.is_cost_eligible();
+    // a callee that the cost of a call is for is weighed by that cost alone
     let try_case = !try_always
+        && !try_cost
         && callee.flags.has_cases()
         && st.may_try_a_case()
         && gives_a_known_case(&callee.takes_apart_params, &raw.args, data);
