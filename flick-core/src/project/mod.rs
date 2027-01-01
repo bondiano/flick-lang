@@ -77,8 +77,8 @@ pub use load::{
 };
 #[cfg(feature = "native-project")]
 pub use load::{
-    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, QueryCount, Question, Renewed,
-    SidecarMetadataMode, SidecarOptions, dependencies, graphs_of,
+    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, PACKAGE_GRAPH, QueryCount,
+    Question, Renewed, SidecarMetadataMode, SidecarOptions, dependencies, graphs_of,
 };
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,

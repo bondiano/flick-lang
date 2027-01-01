@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use flick_core::ir::identity::{
     ArtifactHash, ContentId, ContentStore, DirectoryHost, SemanticRef, VerifiedObject,
 };
-use flick_core::project::{ModuleCache, ModuleStore, Values, graphs_of};
+use flick_core::project::{ModuleCache, ModuleStore, PACKAGE_GRAPH, Values, graphs_of};
 use tracing::debug;
 
 use super::Saved;
@@ -29,6 +29,10 @@ const LIMIT: usize = 256 << 20;
 /// How many graphs the cache keeps, one for each project and kind of check:
 /// those used last.
 const KEPT: usize = 64;
+
+/// The same for the graphs of packages. One project may take many, and they
+/// are to leave no graph of a project out.
+const KEPT_PACKAGES: usize = 256;
 
 /// The size of the objects the cache keeps.
 const OBJECTS: u64 = 2 << 30;
@@ -124,20 +128,34 @@ impl Graphs {
         }
     }
 
-    fn dir(&self) -> PathBuf {
-        self.root.join("graphs")
+    /// Where the graphs of projects are, and those of packages.
+    fn dirs(&self) -> [(PathBuf, usize); 2] {
+        [("graphs", KEPT), ("package-graphs", KEPT_PACKAGES)]
+            .map(|(dir, kept)| (self.root.join(dir), kept))
+    }
+
+    fn files(&self) -> impl Fn(&str) -> PathBuf + Send + Sync + 'static {
+        let ([(graphs, _), (packages, _)], binary) = (self.dirs(), self.binary.clone());
+        move |name| {
+            let dir = if name.starts_with(PACKAGE_GRAPH) {
+                &packages
+            } else {
+                &graphs
+            };
+            dir.join(format!("{binary}{name}"))
+        }
     }
 
     /// A cache that starts from what earlier processes kept.
     pub(super) fn cache(&self, salt: String) -> ModuleCache {
-        let (dir, binary) = (self.dir(), self.binary.clone());
+        let file = self.files();
         let (read, kept) = (Arc::clone(&self.pending), Arc::clone(&self.pending));
         ModuleCache::stored(ModuleStore {
             salt,
             load: Box::new(move |name| {
                 let pending = read.lock().unwrap_or_else(PoisonError::into_inner);
                 pending.get(name).cloned().or_else(|| {
-                    let path = dir.join(format!("{binary}{name}"));
+                    let path = file(name);
                     let bytes = verified::read(&path, RECORD, name, LIMIT)?;
                     // one that is used stays, also when it has nothing new
                     let _ = File::open(&path).and_then(|f| f.set_modified(SystemTime::now()));
@@ -155,7 +173,8 @@ impl Graphs {
     /// The graph of the project at `root` that a run used last.
     pub(super) fn last_of(&self, root: &Path) -> Option<Vec<u8>> {
         let start = graphs_of(root);
-        let files = fs::read_dir(self.dir()).ok()?.flatten();
+        let [(graphs, _), _] = self.dirs();
+        let files = fs::read_dir(&graphs).ok()?.flatten();
         let (_, name) = files
             .filter_map(|file| {
                 let name = file.file_name().into_string().ok()?;
@@ -164,7 +183,7 @@ impl Graphs {
                 name.starts_with(&start).then_some((used, name))
             })
             .max()?;
-        let path = self.dir().join(format!("{}{name}", self.binary));
+        let path = graphs.join(format!("{}{name}", self.binary));
         verified::read(&path, RECORD, &name, LIMIT)
     }
 
@@ -173,18 +192,19 @@ impl Graphs {
     /// run that is not are only of no use.
     pub(super) fn publish(self, valid: impl FnOnce() -> bool) {
         self.traffic.tell();
-        let dir = self.dir();
+        let file = self.files();
         let pending = (self.pending.lock()).unwrap_or_else(PoisonError::into_inner);
         if pending.is_empty() || !valid() {
             return;
         }
         for (name, bytes) in &*pending {
-            let path = dir.join(format!("{}{name}", self.binary));
-            let _ = verified::write(&path, RECORD, name, bytes.clone());
+            let _ = verified::write(&file(name), RECORD, name, bytes.clone());
         }
         // other compilers' graphs are stale once this one writes its own
-        saved::evict_others(&dir, PREFIX, &self.binary);
-        saved::keep_newest(&dir, KEPT);
+        for (dir, kept) in self.dirs() {
+            saved::evict_others(&dir, PREFIX, &self.binary);
+            saved::keep_newest(&dir, kept);
+        }
         if saved::is_due(&self.root.join("cas").join("trimmed")) {
             DirectoryHost::new(&self.root).trim(OBJECTS);
         }
