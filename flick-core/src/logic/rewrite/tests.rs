@@ -172,6 +172,7 @@ pub(super) fn law(runs: Runs) -> Law {
                 goal: Goal::Equal(equation(app(def("same"), var("x")), var("x"))),
             },
             order: vec![("x".into(), false)],
+            own: false,
         },
     }
 }

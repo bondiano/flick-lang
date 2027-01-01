@@ -26,7 +26,7 @@ pub struct Run {
 pub struct Request {
     /// The package of the plugin.
     pub plugin: String,
-    /// The digest of its component. A replay does not need the component.
+    /// The digest of its component. A replay compares it and does not run it.
     pub component: ArtifactHash,
     /// The bytes of the program that it got, or [`MachineSim::input`].
     pub input: ArtifactHash,
@@ -100,6 +100,10 @@ pub struct Coverage {
 /// Why a build goes on without a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outdated {
+    /// Another plugin made it.
+    Plugin,
+    /// Another version of the plugin made it.
+    Component,
     /// The program is another one now.
     Input,
     /// The evidence does not hold here.
@@ -109,19 +113,31 @@ pub enum Outdated {
 }
 
 impl Run {
-    /// The program of the run for a build that has the program `input`, or `None`
-    /// when the run found none. `check` is the checker of this process.
+    /// The program of the run for a build that would ask for `wanted`, or `None`
+    /// when the run found none. `check` is the checker of this process. Nobody can
+    /// check that there is nothing to find: who uses a `None` has to say so.
     ///
     /// # Errors
     ///
     /// When the run is no answer for this build.
     pub fn replay(
         &self,
-        input: &[u8],
+        wanted: &Request,
         check: impl FnOnce(&Certified) -> Result<Accepted, String>,
     ) -> Result<Option<Accepted>, Outdated> {
-        if self.request.input != ArtifactHash::from_payload(input) {
-            return Err(Outdated::Input);
+        let Request {
+            plugin,
+            component,
+            input,
+        } = &self.request;
+        for (same, why) in [
+            (*plugin == wanted.plugin, Outdated::Plugin),
+            (*component == wanted.component, Outdated::Component),
+            (*input == wanted.input, Outdated::Input),
+        ] {
+            if !same {
+                return Err(why);
+            }
         }
         let (result, claims) = match &self.outcome {
             Outcome::Program { result, claims } => (result, claims),
@@ -164,6 +180,8 @@ impl Run {
 impl fmt::Display for Outdated {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Plugin => f.write_str("another plugin made it"),
+            Self::Component => f.write_str("another version of the plugin made it"),
             Self::Input => f.write_str("the program changed since then"),
             Self::Refused(why) => f.write_str(why),
             Self::Claims => f.write_str("the code or the rules that it relies on changed"),

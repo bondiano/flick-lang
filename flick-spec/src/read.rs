@@ -33,6 +33,9 @@ use ways::Way;
 /// How much one decision may take: an expression is one, and a local as much
 /// as the term it stands for, since the term is written out at each use.
 const FUEL: usize = 200_000;
+
+/// What a reading takes of [`Reader::work`] besides its code.
+const READING: u64 = 100;
 /// How deep expressions, calls and undecided arms may nest.
 const DEPTH: usize = 200;
 
@@ -95,6 +98,8 @@ pub struct Reader<'a> {
     /// conditions go. Code that only some ways run may then raise an error or
     /// write what the code after it reads, and the ways are more.
     pub parts: bool,
+    /// What all readings together may still take.
+    pub work: u64,
     way: Option<Way>,
 }
 
@@ -117,6 +122,7 @@ impl<'a> Reader<'a> {
             unbounded: false,
             longest: None,
             parts: false,
+            work: u64::MAX,
             way: None,
         }
     }
@@ -169,6 +175,7 @@ impl<'a> Reader<'a> {
         } else {
             FUEL
         };
+        self.work = self.work.saturating_sub(READING);
         self.left = None;
         self.unknown = None;
     }
@@ -349,7 +356,9 @@ impl<'a> Reader<'a> {
 
     /// One step deeper, unless the code is more than a reading takes.
     fn within(&mut self, cost: usize, at: Span, read: impl FnOnce(&mut Self) -> Term) -> Term {
-        if self.fuel < cost || self.depth == DEPTH {
+        let work = self.work.checked_sub(cost as u64);
+        self.work = work.unwrap_or(0);
+        if work.is_none() || self.fuel < cost || self.depth == DEPTH {
             return Term::unsupported("more code than one reading takes", at);
         }
         self.fuel -= cost;

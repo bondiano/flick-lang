@@ -105,16 +105,21 @@ fn report() -> Report {
     }
 }
 
+/// What a build of the program would ask the plugin for.
+fn request(built: &Built) -> Request {
+    Request {
+        plugin: "calls".into(),
+        component: ArtifactHash::from_payload(b"component"),
+        input: ArtifactHash::from_payload(&built.program.to_cbor()),
+    }
+}
+
 fn run(built: &Built) -> Run {
     let rules = rules();
     let result = result(built);
     let accepted = check(built, &result, &Terms::of_build(&rules, "flick"));
     Run {
-        request: Request {
-            plugin: "calls".into(),
-            component: ArtifactHash::from_payload(b"component"),
-            input: ArtifactHash::from_payload(&built.program.to_cbor()),
-        },
+        request: request(built),
         outcome: Outcome::Program {
             claims: accepted.expect("evidence").claims().to_vec(),
             result,
@@ -130,9 +135,7 @@ fn replay(built: &Built, run: &Run) -> Result<Option<Accepted>, Outdated> {
     assert_eq!(&read, run);
     let rules = rules();
     let terms = Terms::of_build(&rules, "flick");
-    read.replay(&built.program.to_cbor(), |result| {
-        check(built, result, &terms)
-    })
+    read.replay(&request(built), |result| check(built, result, &terms))
 }
 
 fn why(found: Result<Option<Accepted>, Outdated>) -> Outdated {
@@ -155,6 +158,40 @@ fn a_run_is_replayed_from_its_bytes() {
     assert!(answer.is_none());
     let other = places(("let alone light = light", "let alone light = next light"));
     assert_eq!(why(replay(&other, &nothing)), Outdated::Input);
+}
+
+/// Also a run that found nothing: there is no evidence in it that would say more.
+#[test]
+fn a_run_is_an_answer_of_one_plugin_in_one_version() {
+    let found = run(&BUILT_PLACES);
+    let outcomes = [
+        Outcome::Nothing("nothing is smaller".into()),
+        found.outcome.clone(),
+    ];
+    for outcome in outcomes {
+        let of = |request| {
+            let (outcome, report) = (outcome.clone(), found.report.clone());
+            why(replay(
+                &BUILT_PLACES,
+                &Run {
+                    request,
+                    outcome,
+                    report,
+                },
+            ))
+        };
+        let own = request(&BUILT_PLACES);
+        let plugin = "others".into();
+        assert_eq!(
+            of(Request {
+                plugin,
+                ..own.clone()
+            }),
+            Outdated::Plugin
+        );
+        let component = ArtifactHash::from_payload(b"an older component");
+        assert_eq!(of(Request { component, ..own }), Outdated::Component);
+    }
 }
 
 /// An estimate and a measurement are kept apart from each other and from the
@@ -257,14 +294,14 @@ fn no_byte_of_a_file_makes_another_program() {
     let bytes = found.encode().expect("bytes");
     let rules = rules();
     let terms = Terms::of_build(&rules, "flick");
-    let input = BUILT_PLACES.program.to_cbor();
+    let wanted = request(&BUILT_PLACES);
     let mut refused = 0;
     for at in (0..bytes.len()).step_by(71) {
         let mut changed = bytes.clone();
         changed[at] ^= 1;
         let answer = Run::decode(&changed).ok().and_then(|run| {
             let check = |result: &_| check(&BUILT_PLACES, result, &terms);
-            run.replay(&input, check).ok()?
+            run.replay(&wanted, check).ok()?
         });
         match answer {
             Some(accepted) => assert_eq!(accepted.program(), expected, "{at}"),

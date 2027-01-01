@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{PhaseTime, SpanLog, Spans};
+use super::{PhaseTime, SpanLog, SpanReport, Spans};
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -89,4 +89,28 @@ fn what_a_component_reports_is_checked() {
     let many = vec![String::new(); 65];
     assert!(SpanLog::default().begin(many, Vec::new(), ms(0)).is_err());
     assert!(!().begin(&["outer"], &[]));
+}
+
+#[test]
+fn two_calls_of_a_component_are_one_report_by_the_names_of_their_phases() {
+    let mut both = SpanReport {
+        phases: vec![phase("read", 1, 2, 8), phase("print", 1, 2, 8)],
+        rest: phase("", 0, 1, 4),
+        counters: vec![("turns".into(), 3)],
+    };
+    both.add(SpanReport {
+        phases: vec![phase("print", 2, 5, 1), phase("map", 1, 5, 0)],
+        rest: phase("", 0, 2, 0),
+        counters: vec![("turns".into(), u64::MAX), ("stops".into(), 1)],
+    });
+    let sum = SpanReport {
+        phases: vec![
+            phase("read", 1, 2, 8),
+            phase("print", 3, 7, 9),
+            phase("map", 1, 5, 0),
+        ],
+        rest: phase("", 0, 3, 4),
+        counters: vec![("turns".into(), u64::MAX), ("stops".into(), 1)],
+    };
+    assert_eq!(both, sum);
 }

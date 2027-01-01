@@ -235,7 +235,7 @@ impl<'a> Machine<'a> {
             Pat::Wild => Matched::Yes(Vec::new()),
             Pat::Bind(x) => Matched::Yes(vec![(x.clone(), v.clone())]),
             Pat::Lit(l) => match self.whnf(v.clone()) {
-                Value::Lit(m) if m == *l => Matched::Yes(Vec::new()),
+                Value::Lit(m) if l.takes(&m) => Matched::Yes(Vec::new()),
                 Value::Lit(_) => Matched::No,
                 _ => Matched::Unknown,
             },

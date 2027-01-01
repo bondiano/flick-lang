@@ -1,7 +1,7 @@
 //! The result of an IR hook in a file of the project: a build checks it and
 //! takes it from there, and `flick build --freeze` writes it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fmt, fs};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -11,7 +11,7 @@ use flick_core::ir::region::run::{Estimate, Outcome, Report, Request, Run};
 use flick_core::project::Project;
 use flick_ir::{ItemKind, Module};
 
-use super::ir::{Evidence, Given, Made, certified};
+use super::ir::{Evidence, Given, Made, certified, installed};
 
 /// The file that `[plugins.<package>]` names.
 pub(super) struct Frozen<'a> {
@@ -34,28 +34,47 @@ impl<'a> Frozen<'a> {
         })
     }
 
-    /// The program of the file, `None` when the plugin had nothing to change.
+    /// The program of the file, if the installed `component` made it of the program
+    /// of this build. Nobody runs the component.
     ///
     /// # Errors
     ///
-    /// What the build says of a file that is no answer for it. Nobody runs the
-    /// plugin then.
-    pub(super) fn replay(&self, given: &Given) -> Result<Option<Made>, Vec<Diagnostic>> {
+    /// What the build says of a file that gives it no program: it is no answer
+    /// for this build, or the plugin found nothing to change.
+    pub(super) fn replay(
+        &self,
+        component: Option<&Path>,
+        given: &Given,
+    ) -> Result<Made, Vec<Diagnostic>> {
         let read = || {
             let bytes = fs::read(&self.path).map_err(|why| format!("it cannot be read: {why}"))?;
             let run = Run::decode(&bytes).map_err(|why| format!("it is damaged: {why}"))?;
+            let component = installed(component)
+                .map_err(|why| format!("the plugin of the package cannot be read: {why}"))?;
+            let wanted = self.request(component, given);
             let check = |result: &_| certified(result, given);
-            let accepted = (run.replay(given.input, check)).map_err(|why| why.to_string())?;
+            let accepted = (run.replay(&wanted, check)).map_err(|why| why.to_string())?;
             Ok::<_, String>((run, accepted))
         };
         let (run, accepted) = read().map_err(|why| vec![self.unused(&why)])?;
-        let made = match (run.outcome, accepted) {
+        match (run.outcome, accepted) {
             (Outcome::Program { result, .. }, Some(accepted)) => {
-                Made::checked(run.request.component, Evidence { result, accepted })
+                let evidence = Evidence { result, accepted };
+                Ok(Made::checked(run.request.component, evidence))
             }
-            _ => return Ok(None),
-        };
-        Ok(Some(made))
+            (Outcome::Nothing(why), _) => Err(vec![self.nothing(&why)]),
+            (Outcome::Program { .. }, None) | (Outcome::Machines(_), _) => {
+                unreachable!("a replay gives the program that it checked")
+            }
+        }
+    }
+
+    fn request(&self, component: ArtifactHash, given: &Given) -> Request {
+        Request {
+            plugin: self.package.into(),
+            component,
+            input: ArtifactHash::from_payload(given.input),
+        }
     }
 
     /// Writes what the plugin made of the program, once it was checked.
@@ -69,11 +88,7 @@ impl<'a> Frozen<'a> {
         };
         let claims = accepted.claims().to_vec();
         let run = Run {
-            request: Request {
-                plugin: self.package.into(),
-                component: made.component,
-                input: ArtifactHash::from_payload(given.input),
-            },
+            request: self.request(made.component, given),
             report: report(given, accepted),
             outcome: if claims.is_empty() {
                 Outcome::Nothing("the plugin changed nothing".into())
@@ -99,6 +114,13 @@ impl<'a> Frozen<'a> {
             "`{name}` was not written: plugin `{package}` gave no result with evidence that holds"
         );
         Diagnostic::new(codes::P047, Severity::Warning, message)
+    }
+
+    /// That the file changes nothing. Nobody can check that there is nothing to
+    /// find, so the build says what it goes by.
+    fn nothing(&self, why: &str) -> Diagnostic {
+        let message = format!("{self} replaced nothing in the IR of this build: it says `{why}`");
+        Diagnostic::new(codes::P048, Severity::Note, message)
     }
 
     fn unused(&self, why: &str) -> Diagnostic {

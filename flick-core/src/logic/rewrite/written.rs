@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::slice;
 
-use super::binders;
+use crate::logic::term::binders;
 use crate::logic::{Pat, Term};
 
 /// Whether `t` is `side` with `values` for its variables. Names of what a term

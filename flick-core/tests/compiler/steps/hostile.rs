@@ -3,7 +3,10 @@
 
 use std::sync::LazyLock;
 
-use flick_ir::{BinOp, EnumLit, Expr, ExprKind, ItemKind, Lit, Rep};
+use flick_core::ir::region::certified::Terms;
+use flick_core::logic::rewrite::Rules;
+use flick_core::source::{FileId, Span};
+use flick_ir::{BinOp, EnumLit, Expr, ExprKind, IrType, ItemKind, Lit, Rep, TypeRef};
 
 use super::{Built, KNOWN};
 use crate::simulations::UPLOAD;
@@ -82,7 +85,18 @@ fn a_state_that_one_change_brings_is_seen_by_the_others() {
 #[test]
 fn ir_that_no_source_gives_is_not_read_as_what_it_looks_like() {
     let at = BUILT.body("is_first").span;
-    let e = |kind: ExprKind| Expr::new(kind, at);
+    let named = |name: &str| {
+        TypeRef::new(IrType::Named {
+            module: "Prelude".into(),
+            name: name.into(),
+            args: Vec::new(),
+        })
+    };
+    let e = |kind: ExprKind, ty: TypeRef| {
+        let mut made = Expr::new(kind, at);
+        made.ty = Some(ty);
+        made
+    };
     let initial = BUILT.body("seal_starts_again");
     let mut first = None;
     initial.walk_preorder(&mut |e| {
@@ -90,19 +104,25 @@ fn ir_that_no_source_gives_is_not_read_as_what_it_looks_like() {
             first = Some(e.clone());
         }
     });
-    let tag = |of: Expr| Box::new(e(ExprKind::Field(Box::new(of), "_tag".into())));
+    let tag = |of: Expr| {
+        let field = ExprKind::Field(Box::new(of), "_tag".into());
+        Box::new(e(field, named("String")))
+    };
+    let compared = |one, other| e(ExprKind::Binary(BinOp::Same, one, other), named("Bool"));
     // the tags are equal in every state, whatever the states hold
-    let tags = e(ExprKind::Binary(
-        BinOp::Same,
-        tag(e(ExprKind::Local("state".into()))),
-        tag(first.expect("the first state")),
-    ));
+    let state = first.expect("the first state");
+    let local = ExprKind::Local("state".into());
+    let tags = compared(
+        tag(e(local, state.ty.clone().expect("its type"))),
+        tag(state),
+    );
     let pair = || {
-        let one = e(ExprKind::Lit(Lit::Int(1)));
-        Box::new(e(ExprKind::Tuple(vec![one.clone(), one])))
+        let one = e(ExprKind::Lit(Lit::Int(1)), named("Int"));
+        let ty = TypeRef::new(IrType::Tuple(vec![named("Int"), named("Int")]));
+        Box::new(e(ExprKind::Tuple(vec![one.clone(), one]), ty))
     };
     // two objects, however equal
-    let same = e(ExprKind::Binary(BinOp::Same, pair(), pair()));
+    let same = compared(pair(), pair());
     // a command that is another one where it runs
     let lie = changed(BUILT.body("audit").clone(), |e| {
         if let ExprKind::Con(con) = &mut e.kind {
@@ -148,4 +168,32 @@ foreign pure other from inline \"() => null\"
     }
     // the type says that it gives back only what it was given
     assert_eq!(said("a -> a", ""), "18 states");
+}
+
+#[test]
+fn the_steps_of_all_changes_share_one_limit_of_work() {
+    let reach = BUILT.reach().expect("the states");
+    let bodies = ["reported", "sealed"].map(|function| (function, BUILT.optimized(function)));
+    let changes = bodies.each_ref().map(|(function, body)| (*function, body));
+    let rules = Rules::new(Span::new(FileId::new(0), 0, 0));
+    let within = |work, changes: &[(&str, &Expr)]| {
+        let mut terms = Terms::of_build(&rules, "flick");
+        terms.work = work;
+        BUILT.check_for(&BUILT.offer_all(changes, &reach), &terms)
+    };
+    // the least that one change needs
+    let (mut short, mut enough) = (0, Terms::of_build(&rules, "flick").work);
+    while enough - short > 1 {
+        let middle = u64::midpoint(short, enough);
+        match within(middle, &changes[..1]) {
+            Ok(_) => enough = middle,
+            Err(why) => {
+                assert!(why.contains("the work for all of them is done"), "{why}");
+                short = middle;
+            }
+        }
+    }
+    let why = within(enough, &changes).expect_err("no work is left for the second");
+    assert!(why.ends_with("is done at `App.Upload.sealed`"), "{why}");
+    assert!(within(2 * enough, &changes).is_ok());
 }

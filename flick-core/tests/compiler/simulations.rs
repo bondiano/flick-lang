@@ -151,7 +151,7 @@ fn a_run_keeps_two_machines() {
     let mut another = run.clone();
     another.request.input = ArtifactHash::from_payload(b"another");
     assert_eq!(replayed(&another, UPLOAD), Err(Outdated::Input));
-    let built = run.replay(b"", |_| Err("never asked".into()));
+    let built = run.replay(&run.request, |_| Err("never asked".into()));
     assert!(built.is_err());
 }
 

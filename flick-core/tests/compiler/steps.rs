@@ -161,7 +161,8 @@ impl Built {
     }
 
     /// The body that the release optimizer gives a function, with the constants
-    /// that it keeps beside the function back in their places.
+    /// that it keeps beside the function back in their places. The names that it
+    /// made up are names of a source now, as a plugin has to write them.
     fn optimized(&self, function: &str) -> Expr {
         let builtin = builtin_modules().iter().cloned();
         let all: Vec<Module> = self
@@ -192,7 +193,24 @@ impl Built {
                 *e = constant(name).expect("the constant").clone();
             }
         });
-        body
+        let mut names = Vec::new();
+        body.each_binder(&mut |name| names.push(name.to_owned()));
+        let mut program = self.program.clone();
+        set(&mut program, function, &body);
+        let mut bytes = program.to_cbor();
+        for name in names.iter().filter(|name| name.contains('$')) {
+            // of one length, so the bytes around it stay as they are
+            let plain = name.replace('$', "_").to_ascii_lowercase();
+            for at in 0..=bytes.len() - name.len() {
+                if bytes[at..].starts_with(name.as_bytes()) {
+                    bytes[at..at + name.len()].copy_from_slice(plain.as_bytes());
+                }
+            }
+        }
+        let program = Program::from_cbor(&bytes).expect("a program");
+        let mut modules = program.modules.iter();
+        let module = modules.find(|ir| ir.name == MACHINE.0);
+        self::body(module.expect("the module"), function).clone()
     }
 }
 

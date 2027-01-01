@@ -10,13 +10,13 @@ use std::{fmt, iter};
 use flick_ir::{Expr, Pat as IrPat};
 
 pub use decide::{
-    Asked, Assignment, Basis, Evidence, Reach, Rulebook, Undecided, Verdict, Witness,
+    Asked, Assignment, Basis, Evidence, RESULT_STEPS, Reach, Rulebook, Undecided, Verdict, Witness,
 };
 pub use premise::{Premise, Theorem};
 pub use rules::Rules;
 
 use super::contract::LangTypes;
-use super::term::{Pat, Refused, Term, pat, term};
+use super::term::{Pat, Refused, Term, free, pat, term};
 use super::{
     Data, Equation, Goal, Lemma, Program, Statement, TUPLES, Ty, admit as admit_definitions,
 };
@@ -175,6 +175,8 @@ pub struct Admission {
     facts: Vec<(Rc<str>, Equation)>,
     lemmas: Vec<Lemma>,
     data: Data,
+    /// How much work it took to find this out.
+    cost: u64,
 }
 
 /// Whether `plan` may be tried on `region`. Everything about the region is
@@ -223,24 +225,26 @@ pub fn admit(
         facts,
         lemmas: plan.laws.iter().map(|law| law.lemma.clone()).collect(),
         data: data.clone(),
+        cost: 0,
     };
     let facts = (admission.facts.iter()).flat_map(|(_, f)| [(&f.left, &f.ty), (&f.right, &f.ty)]);
     let mut data = data.clone();
+    let mut cost = 0;
     for side in iter::once((&admission.region, &admission.ty)).chain(facts) {
-        admission.total(side, &mut data, (program, lang))?;
+        cost += admission.total(side, &mut data, (program, lang))?;
     }
-    admission.data = data;
+    (admission.data, admission.cost) = (data, cost);
     Ok(admission)
 }
 
 /// The one value that `pattern` matches, over the names it binds. `None` when it
-/// leaves a part of the value open.
+/// leaves a part of the value open: `0.0` matches `-0.0` too.
 pub fn matched(pattern: &IrPat, span: Span) -> Option<Term> {
     fn value(pattern: &Pat) -> Option<Term> {
         Some(match pattern {
-            Pat::Wild => return None,
             Pat::Bind(name) => Term::Var(name.clone()),
-            Pat::Lit(literal) => Term::Lit(literal.clone()),
+            Pat::Lit(literal) if literal.is_only() => Term::Lit(literal.clone()),
+            Pat::Wild | Pat::Lit(_) => return None,
             Pat::Con(constructor, fields) => {
                 let constructor = Term::Con(constructor.clone());
                 (fields.iter()).try_fold(constructor, |built, field| {
@@ -250,13 +254,6 @@ pub fn matched(pattern: &IrPat, span: Span) -> Option<Term> {
         })
     }
     value(&pat(pattern, span).ok()?)
-}
-
-/// Whether `t` reads the local `name`.
-pub fn reads(t: &Term, name: &str) -> bool {
-    let mut used = Vec::new();
-    free(t, &mut Vec::new(), &mut used);
-    used.iter().any(|local| &**local == name)
 }
 
 impl Admission {
@@ -281,8 +278,18 @@ impl Admission {
         candidate: Term,
         names: (&dyn Program, &LangTypes),
     ) -> Result<(Statement, Data), Refusal> {
+        let (statement, data, _) = self.stated(candidate, names)?;
+        Ok((statement, data))
+    }
+
+    /// As [`Self::statement`], with how much work that took.
+    fn stated(
+        &self,
+        candidate: Term,
+        names: (&dyn Program, &LangTypes),
+    ) -> Result<(Statement, Data, u64), Refusal> {
         let mut data = self.data.clone();
-        self.total((&candidate, &self.ty), &mut data, names)?;
+        let cost = self.total((&candidate, &self.ty), &mut data, names)?;
         let mut used = Vec::new();
         for side in [&self.region, &candidate]
             .into_iter()
@@ -304,19 +311,19 @@ impl Admission {
                 right: candidate,
             }),
         };
-        Ok((statement, data))
+        Ok((statement, data, cost))
     }
 
     /// Whether `t` ends with a value of `ty` in every run: its definitions are
     /// of the domain, its locals are bound here and hold nothing that may not
     /// end, it has the type and covers every case of its matches. The data types
-    /// that it names are added to `data`.
+    /// that it names are added to `data`. Gives back how much work that took.
     fn total(
         &self,
         (t, ty): (&Term, &Ty),
         data: &mut Data,
         (program, lang): (&dyn Program, &LangTypes),
-    ) -> Result<(), Refusal> {
+    ) -> Result<u64, Refusal> {
         let defs = admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
         let mut used = Vec::new();
         free(t, &mut Vec::new(), &mut used);
@@ -401,51 +408,4 @@ fn any_field(
     };
     seen.push(key);
     (decl.constructors.iter().flat_map(|(_, fields)| fields)).any(|field| found(field, data, seen))
-}
-
-/// The locals `t` reads that `bound` and its own binders do not give.
-fn free(t: &Term, bound: &mut Vec<Rc<str>>, out: &mut Vec<Rc<str>>) {
-    match t {
-        Term::Var(x) => {
-            if !bound.contains(x) && !out.contains(x) {
-                out.push(x.clone());
-            }
-        }
-        Term::Lit(_) | Term::Con(_) | Term::Def(_) => {}
-        Term::Lam(x, body) => under([x.clone()], body, bound, out),
-        Term::App(f, a) => {
-            free(f, bound, out);
-            free(a, bound, out);
-        }
-        Term::Let(x, value, body) => {
-            free(value, bound, out);
-            under([x.clone()], body, bound, out);
-        }
-        Term::Match(scrutinee, arms) => {
-            free(scrutinee, bound, out);
-            for arm in arms.iter() {
-                under(binders(&arm.pat), &arm.body, bound, out);
-            }
-        }
-    }
-}
-
-fn binders(p: &Pat) -> Vec<Rc<str>> {
-    match p {
-        Pat::Wild | Pat::Lit(_) => Vec::new(),
-        Pat::Bind(x) => vec![x.clone()],
-        Pat::Con(_, fields) => fields.iter().flat_map(binders).collect(),
-    }
-}
-
-fn under(
-    names: impl IntoIterator<Item = Rc<str>>,
-    body: &Term,
-    bound: &mut Vec<Rc<str>>,
-    out: &mut Vec<Rc<str>>,
-) {
-    let depth = bound.len();
-    bound.extend(names);
-    free(body, bound, out);
-    bound.truncate(depth);
 }

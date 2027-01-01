@@ -8,13 +8,15 @@ use super::{Built, LIGHTS, build};
 use crate::ir::identity::ArtifactHash;
 use crate::ir::region::certified::{Certified, Change, Claim, Denied, Offered, Terms, digest};
 use crate::ir::region::chain::{Chain, Step};
-use crate::ir::region::{Kept, NotTaken, part_mut};
+use crate::ir::region::{Kept, NotTaken, Stale, part_mut};
 use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::{Basis, NUMBERS, PURE_VALUE, Rules, Undecided};
 use crate::source::{FileId, Span};
 
 #[path = "region_run_tests.rs"]
 mod run;
+#[path = "region_strict_tests.rs"]
+mod strict;
 
 const PLACES: &str = "
 called : Light -> Light
@@ -39,6 +41,24 @@ let one_more_after a =
 
 one_more_below : Int -> Int
 let one_more_below a = if a <= 10 then a + 1 else a
+
+flip : Bool -> Bool
+let flip b = if b then false else true
+
+flop : Bool -> Bool
+let flop b = if b then false else true
+
+calls_flip : Bool -> Bool
+let calls_flip b = flip b
+
+calls_flop : Bool -> Bool
+let calls_flop b = flop b
+
+calls_twice : Bool -> Bool
+let calls_twice b = calls_flip b
+
+repeated : Int -> Light -> Light
+let rec repeated n light = if n < 1 then turn light else repeated (n - 1) light
 ";
 
 static BUILT: LazyLock<Built> = LazyLock::new(|| build(&format!("{LIGHTS}{PLACES}")));
@@ -109,6 +129,12 @@ impl Plugin {
         let proof = source.certify(&taken, &terms.task(&taken, &PURE_VALUE), after, terms.book);
         let proof = Offered::Proof(proof.expect("a proof"));
         self.change(("called", &[0]), after.kind.clone(), proof)
+    }
+
+    /// The body of `after` in the place of that of `function`.
+    fn body(self, function: &str, after: &str) -> Self {
+        let body = body_of(&BUILT, after);
+        self.change((function, &[0]), body, Offered::EveryCase)
     }
 
     fn change(mut self, at: (&str, &[u32]), after: ExprKind, evidence: Offered) -> Self {
@@ -221,6 +247,44 @@ fn one_change_without_evidence_that_holds_refuses_all_of_them() {
     let mut assuming = Plugin::new().fold("wraps", &[0]);
     assuming.changes[0].assumes.push("branch 1".into());
     assert!(matches!(evidence(taken(assuming)), Kept::Undecided(_)));
+}
+
+/// In the old program `flip b` has the value of the whole body of `flip`. The
+/// new one would never end.
+#[test]
+fn the_new_program_ends_where_the_old_one_did() {
+    let endless = |function: &str| {
+        Err(Denied::Evidence {
+            function: format!("Lights.{function}"),
+            why: Box::new(Kept::Stale(Stale::Recursive)),
+        })
+    };
+    assert_eq!(
+        taken(Plugin::new().body("flip", "calls_flip")),
+        endless("flip")
+    );
+
+    // each of the two is right alone
+    let (one, other) = (("flip", "calls_flop"), ("flop", "calls_flip"));
+    for (function, after) in [one, other] {
+        let claims = taken(Plugin::new().body(function, after)).expect("equal");
+        assert_eq!(claims[0].basis, Basis::Cases(2));
+    }
+    let both = Plugin::new().body(one.0, one.1).body(other.0, other.1);
+    assert_eq!(taken(both), endless("flip"));
+
+    // and here one is right only with the other
+    let calls = || Plugin::new().body("flip", "calls_twice");
+    assert_eq!(taken(calls()), endless("flip"));
+    let both = calls().body("calls_flip", "calls_flop");
+    assert_eq!(taken(both).map(|claims| claims.len()), Ok(2));
+
+    // a recursive function may have a new part that does not call it
+    let light = BUILT.source().lights(("turn", &[0, 1, 1]));
+    let light = light.expect("a region").region().body.kind.clone();
+    let inner = Plugin::new().change(("repeated", &[0, 1]), light, Offered::EveryCase);
+    let claims = taken(inner).expect("equal");
+    assert_eq!(claims[0].basis, Basis::Cases(3));
 }
 
 #[test]

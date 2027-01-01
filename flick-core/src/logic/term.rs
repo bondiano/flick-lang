@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use flick_ir::{BinOp, Dict, Expr, ExprKind, Lit, Param, Pat as IrPat, Stage, Stmt};
+use fln_literals::bigint_to_decimal;
 
 use crate::source::Span;
 
@@ -17,27 +18,39 @@ pub struct Ctor {
     pub arity: usize,
 }
 
-/// A literal, compared by what it spells: a `Float` by its bits.
+/// A literal, compared by its value: `0x10n` is `16n`, and `0.0` is not `-0.0`.
+/// No program can tell one `NaN` from another.
 #[derive(Debug, Clone)]
 pub struct Literal(pub Lit);
 
+impl Literal {
+    /// Whether a pattern of this literal takes `value`, as `==` of a program
+    /// compares them: `0.0` takes `-0.0`, and the two are not equal.
+    pub fn takes(&self, value: &Literal) -> bool {
+        match (&self.0, &value.0) {
+            (Lit::Float(0.0), Lit::Float(0.0)) | (Lit::Float32(0.0), Lit::Float32(0.0)) => true,
+            _ => self == value,
+        }
+    }
+
+    /// Whether a pattern of this literal takes nothing but the literal.
+    pub fn is_only(&self) -> bool {
+        !matches!(self.0, Lit::Float(0.0) | Lit::Float32(0.0))
+    }
+}
+
 impl PartialEq for Literal {
     fn eq(&self, other: &Self) -> bool {
+        let value = |digits: &str| {
+            let (sign, digits) = (digits.strip_prefix('-')).map_or((false, digits), |n| (true, n));
+            let decimal = bigint_to_decimal(digits)?;
+            Some((sign && decimal != "0", decimal))
+        };
         match (&self.0, &other.0) {
-            (Lit::Int(a), Lit::Int(b)) => a == b,
-            (Lit::Int8(a), Lit::Int8(b)) => a == b,
-            (Lit::Int16(a), Lit::Int16(b)) => a == b,
-            (Lit::Int64(a), Lit::Int64(b)) => a == b,
-            (Lit::UInt8(a), Lit::UInt8(b)) => a == b,
-            (Lit::UInt16(a), Lit::UInt16(b)) => a == b,
-            (Lit::UInt32(a), Lit::UInt32(b)) => a == b,
-            (Lit::UInt64(a), Lit::UInt64(b)) => a == b,
-            (Lit::Float(a), Lit::Float(b)) => a.to_bits() == b.to_bits(),
-            (Lit::Float32(a), Lit::Float32(b)) => a.to_bits() == b.to_bits(),
-            (Lit::BigInt(a), Lit::BigInt(b)) | (Lit::String(a), Lit::String(b)) => a == b,
-            (Lit::Bool(a), Lit::Bool(b)) => a == b,
-            (Lit::Unit, Lit::Unit) => true,
-            _ => false,
+            (Lit::BigInt(a), Lit::BigInt(b)) => {
+                a == b || value(a).is_some_and(|a| value(b) == Some(a))
+            }
+            (a, b) => a == b,
         }
     }
 }
@@ -257,12 +270,19 @@ fn function(params: &[Param], body: &Expr, span: Span) -> Result<Term, Refused> 
         let name: Rc<str> = match &param.pat {
             IrPat::Bind(n) => n.as_str().into(),
             // `()` has one value: matching it binds nothing and never fails
-            IrPat::Wild | IrPat::Lit(Lit::Unit) => format!("$unused{i}").into(),
+            IrPat::Wild | IrPat::Lit(Lit::Unit) => ignored(i, &out),
             _ => return refuse(span, "a parameter pattern is not supported in a proof"),
         };
         out = Term::Lam(name, Rc::new(out));
     }
     Ok(out)
+}
+
+/// A name for the argument number `i`, which `body` does not read.
+fn ignored(i: usize, body: &Term) -> Rc<str> {
+    let mut names = (i..).map(|n| format!("$unused{n}"));
+    let free = names.find(|name| !reads(body, name));
+    free.expect("a name that is not read").into()
 }
 
 pub fn pat(p: &IrPat, span: Span) -> Result<Pat, Refused> {
@@ -300,6 +320,60 @@ pub fn pat(p: &IrPat, span: Span) -> Result<Pat, Refused> {
         }
         _ => return refuse(span, "this pattern is not supported in a proof"),
     })
+}
+
+/// Whether `t` reads the local `name`.
+pub fn reads(t: &Term, name: &str) -> bool {
+    let mut used = Vec::new();
+    free(t, &mut Vec::new(), &mut used);
+    used.iter().any(|local| &**local == name)
+}
+
+/// The locals `t` reads that `bound` and its own binders do not give.
+pub fn free(t: &Term, bound: &mut Vec<Rc<str>>, out: &mut Vec<Rc<str>>) {
+    match t {
+        Term::Var(x) => {
+            if !bound.contains(x) && !out.contains(x) {
+                out.push(x.clone());
+            }
+        }
+        Term::Lit(_) | Term::Con(_) | Term::Def(_) => {}
+        Term::Lam(x, body) => under([x.clone()], body, bound, out),
+        Term::App(f, a) => {
+            free(f, bound, out);
+            free(a, bound, out);
+        }
+        Term::Let(x, value, body) => {
+            free(value, bound, out);
+            under([x.clone()], body, bound, out);
+        }
+        Term::Match(scrutinee, arms) => {
+            free(scrutinee, bound, out);
+            for arm in arms.iter() {
+                under(binders(&arm.pat), &arm.body, bound, out);
+            }
+        }
+    }
+}
+
+pub fn binders(p: &Pat) -> Vec<Rc<str>> {
+    match p {
+        Pat::Wild | Pat::Lit(_) => Vec::new(),
+        Pat::Bind(x) => vec![x.clone()],
+        Pat::Con(_, fields) => fields.iter().flat_map(binders).collect(),
+    }
+}
+
+fn under(
+    names: impl IntoIterator<Item = Rc<str>>,
+    body: &Term,
+    bound: &mut Vec<Rc<str>>,
+    out: &mut Vec<Rc<str>>,
+) {
+    let depth = bound.len();
+    bound.extend(names);
+    free(body, bound, out);
+    bound.truncate(depth);
 }
 
 /// What the domain calls a form it refuses.

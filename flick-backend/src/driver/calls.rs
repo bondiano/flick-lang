@@ -116,3 +116,36 @@ pub struct CallTimings {
     /// (`0` when the driver already checked the request size).
     pub request_size_checks: usize,
 }
+
+/// The calls of one operation of the guest in one generation, together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationCalls {
+    pub operation: &'static str,
+    pub calls: u64,
+    /// The sum of [`CallTimings::guest`], also of calls that ran at once.
+    pub guest: Duration,
+    /// `None` when the system does not say it of one call.
+    pub cpu: Option<Duration>,
+    /// The phases of the calls that were listened to.
+    pub spans: SpanReport,
+}
+
+impl OperationCalls {
+    #[must_use]
+    pub fn new(operation: &'static str) -> Self {
+        Self {
+            operation,
+            calls: 0,
+            guest: Duration::ZERO,
+            cpu: Some(Duration::ZERO),
+            spans: SpanReport::default(),
+        }
+    }
+
+    pub fn add(&mut self, call: CallTimings) {
+        self.calls += 1;
+        self.guest += call.guest;
+        self.cpu = (self.cpu.zip(call.cpu)).map(|(all, one)| all + one);
+        self.spans.add(call.spans.unwrap_or_default());
+    }
+}

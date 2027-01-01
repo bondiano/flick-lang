@@ -204,7 +204,11 @@ fn rule(
     };
     Rule {
         variant,
-        lemma: Lemma { statement, order },
+        lemma: Lemma {
+            statement,
+            order,
+            own: false,
+        },
         premises,
     }
 }

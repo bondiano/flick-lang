@@ -61,10 +61,7 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
 
     fs::write(dir.join("src/App/Main.fl"), format!("{MAIN}\n")).expect("edit");
     let events = stderr(&["build", "--timings", "--diagnostics", "json"]);
-    let timings: serde_json::Value = (events.lines())
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("an event"))
-        .find(|event| event["type"] == "timings")
-        .expect("a timings event");
+    let timings = timings_of(&events);
     assert_eq!(
         timings["cache-misses"][0],
         "the last cached build differs in `input src/App/Main.fl`"
@@ -108,28 +105,76 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
         );
     }
     request_sizes_add_up(&timings);
-    generations_add_up(&timings);
+    phases_add_up(&timings["generations"][0]);
 }
 
-/// The phases of the first call of a generation, which none of them counts twice.
-fn generations_add_up(timings: &serde_json::Value) {
-    let generation = &timings["generations"][0];
+/// An application is emitted one module at a time, and its phases are those of
+/// all the calls.
+#[test]
+fn the_phases_of_an_emission_in_units_add_up_to_its_calls() {
+    let build = |main: &str| {
+        let files = [("flick.toml", APP), ("src/App/Main.fl", main)];
+        let dir = project("build_timings_units", &files);
+        let cache = dir.with_extension("cache");
+        let _ = fs::remove_dir_all(&cache);
+        let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args(["build", "--profile", "release", "--timings"])
+            .args(["--diagnostics", "json"])
+            .current_dir(&dir)
+            .env("XDG_CACHE_HOME", &cache)
+            .env_remove("FLICK_STORE")
+            .output()
+            .expect("flick runs");
+        assert!(out.status.success(), "{out:?}");
+        let events = String::from_utf8(out.stderr).expect("utf-8 stderr");
+        timings_of(&events)["generations"][0].clone()
+    };
+    let generation = build(MAIN);
+    let calls = generation["calls"].as_array().expect("calls");
+    let count = |name: &str| {
+        let call = calls.iter().find(|call| call["call"] == name);
+        call.map_or(0, |call| call["count"].as_u64().expect("a count"))
+    };
+    assert_eq!(count("plan"), 1, "{generation}");
+    assert!(count("summarize") > 1 && count("emit") > 1, "{generation}");
+    let replayed = calls.iter().map(|call| call["count"].as_u64()).sum();
+    assert_eq!(Some(2 * count("replay")), replayed, "{generation}");
+    phases_add_up(&generation);
+    let phases = generation["phases"].as_array().expect("phases");
+    assert!((phases.iter()).any(|phase| phase["label"] == "optimizer: inline"));
+    // the same program is the same request
+    let request = |generation: &serde_json::Value| {
+        let run = generation["run"].as_str().expect("a run");
+        run.split_once('-').expect("a time").0.to_owned()
+    };
+    assert_eq!(request(&generation), request(&build(MAIN)));
+    let edited = build(&format!("{MAIN}\n"));
+    assert_ne!(request(&generation), request(&edited));
+}
+
+/// The report among the events of a command.
+fn timings_of(events: &str) -> serde_json::Value {
+    (events.lines())
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("an event"))
+        .find(|event| event["type"] == "timings")
+        .expect("a timings event")
+}
+
+/// The phases of a generation take the time of its calls once. The replay has
+/// none.
+fn phases_add_up(generation: &serde_json::Value) {
     let micros = |of: &serde_json::Value| of["micros"].as_u64().expect("micros");
     let phases = generation["phases"].as_array().expect("phases");
     assert!(phases.iter().any(|phase| phase["label"] == "print"));
-    assert!(
-        phases
-            .iter()
-            .any(|phase| phase["label"] == "optimizer: inline")
-    );
-    let call = (generation["calls"].as_array().expect("calls").iter())
-        .find(|call| call["call"] == "generate")
-        .expect("the first call");
+    let whole: u64 = (generation["calls"].as_array().expect("calls").iter())
+        .filter(|call| call["call"] != "replay")
+        .map(micros)
+        .sum();
     // each of them is rounded down
-    let (together, whole) = (phases.iter().map(micros).sum::<u64>(), micros(call));
+    let together: u64 = phases.iter().map(micros).sum();
     let rounded = u64::try_from(phases.len()).expect("few phases");
     assert!(
-        together <= whole && whole <= together + rounded,
+        together.abs_diff(whole) <= rounded && whole > 0,
         "{generation}"
     );
 }

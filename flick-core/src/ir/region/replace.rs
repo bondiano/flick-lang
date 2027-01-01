@@ -12,8 +12,8 @@ use crate::ir::identity::{
 };
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, MACHINE_STEP, NUMBERS, Plan, Profile, Refusal, Rulebook,
-    Undecided, Verdict, Witness,
+    Admission, Asked, Basis, Evidence, MACHINE_STEP, NUMBERS, Plan, Profile, RESULT_STEPS, Refusal,
+    Rulebook, Undecided, Verdict, Witness,
 };
 use crate::logic::{Program, Term, term};
 
@@ -76,6 +76,15 @@ impl fmt::Display for Kept {
             Self::Stale(Stale::Ownership) => {
                 f.write_str("a caller may write to a value that is shared now")
             }
+            Self::Stale(Stale::Recursive) => {
+                f.write_str("the new part calls the function that it stands in")
+            }
+            Self::Stale(Stale::Cycle) => {
+                f.write_str("the new part names a module that needs the module of the function")
+            }
+            Self::Stale(Stale::Form(why)) => {
+                write!(f, "the new part is no expression of the compiler: {why}")
+            }
         }
     }
 }
@@ -123,14 +132,32 @@ impl Source<'_> {
     ///
     /// # Errors
     ///
-    /// When nothing shows that they are equal. The program is as it was.
-    pub fn replace<'b>(
+    /// When nothing shows that they are equal, or the new program may not end.
+    /// The program is as it was.
+    pub fn replace(
+        &self,
+        taken: &Taken,
+        task: &RewriteTask,
+        offer: &Offer<'_>,
+        book: Rulebook<'_>,
+    ) -> Result<(Module, Basis), Kept> {
+        let mut work = RESULT_STEPS;
+        let (checked, basis) = self.judge(taken, task, offer, book, &mut work)?;
+        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
+        Ok((module, basis))
+    }
+
+    /// That the candidate is equal to `taken` in this program, and the address
+    /// that it was checked under. The program with it is another question. `work`
+    /// is as in [`Admission::decide`].
+    pub(super) fn judge<'b>(
         &self,
         taken: &Taken,
         task: &'b RewriteTask,
         offer: &Offer<'_>,
         book: Rulebook<'b>,
-    ) -> Result<(Module, Basis), Kept> {
+        work: &mut u64,
+    ) -> Result<(RewriteTerm, Basis), Kept> {
         let names = (self as &dyn Program, self.lang);
         let profile = Profile::find(&task.profile.0, task.profile.1);
         let (checked, decided) = if profile == Some(&NUMBERS) || profile == Some(&MACHINE_STEP) {
@@ -141,32 +168,32 @@ impl Source<'_> {
             }
             let (checked, asked) = self.about(taken, task, offer.candidate, book)?;
             let decided = if profile == Some(&NUMBERS) {
-                (taken.region).compute(offer.candidate, offer.evidence, &asked, names)
+                let region = &taken.region;
+                region.compute(offer.candidate, offer.evidence, &asked, names, work)
             } else {
-                Ok(Verdict::Equal(self.step(taken, offer)?))
+                Ok(Verdict::Equal(self.step(taken, offer, work)?))
             };
             (checked, decided)
         } else {
             let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
             let region = asking.region;
-            let decided = region.decide(asking.candidate, offer.evidence, &asking.asked, names);
+            let decided =
+                region.decide(asking.candidate, offer.evidence, &asking.asked, names, work);
             (asking.checked, decided)
         };
-        let basis = match decided.map_err(Kept::Undecided)? {
-            Verdict::Equal(basis) => basis,
-            Verdict::Different(witness) => return Err(Kept::Different(witness)),
-        };
-        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
-        Ok((module, basis))
+        match decided.map_err(Kept::Undecided)? {
+            Verdict::Equal(basis) => Ok((checked, basis)),
+            Verdict::Different(witness) => Err(Kept::Different(witness)),
+        }
     }
 
     /// Why the candidate decides as the region does, in each state of a machine.
-    fn step(&self, taken: &Taken, offer: &Offer<'_>) -> Result<Basis, Kept> {
+    fn step(&self, taken: &Taken, offer: &Offer<'_>, work: &mut u64) -> Result<Basis, Kept> {
         let unsupported = |why: &str| Kept::Undecided(Undecided::Unsupported(why.into()));
         let Evidence::Steps(reach) = offer.evidence else {
             return Err(unsupported("the evidence is not about a machine"));
         };
-        match self.steps(taken, offer.candidate, reach) {
+        match self.steps(taken, offer.candidate, reach, work) {
             Ok(runs) => Ok(Basis::Steps(runs)),
             Err(Steps::Different(instance)) => Err(Kept::Step(instance)),
             Err(Steps::Exhausted) => Err(Kept::Undecided(Undecided::Exhausted)),

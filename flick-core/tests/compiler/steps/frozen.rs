@@ -31,23 +31,23 @@ impl Built {
             .expect("evidence")
             .expect("its form");
         Run {
-            request: Request {
-                plugin: "fusion".into(),
-                component: ArtifactHash::from_payload(b"fusion"),
-                input: self.input(),
-            },
+            request: self.request(),
             outcome: Outcome::Program { result, claims },
             report: Report::default(),
         }
     }
 
-    fn input(&self) -> ArtifactHash {
-        ArtifactHash::from_payload(&self.program.to_cbor())
+    fn request(&self) -> Request {
+        Request {
+            plugin: "fusion".into(),
+            component: ArtifactHash::from_payload(b"fusion"),
+            input: ArtifactHash::from_payload(&self.program.to_cbor()),
+        }
     }
 
     fn replay(&self, run: &Run) -> Result<Vec<Claim>, Outdated> {
         let check = |result: &Certified| self.check(&result.encode().expect("bytes"));
-        let accepted = run.replay(&self.program.to_cbor(), check)?;
+        let accepted = run.replay(&self.request(), check)?;
         Ok(accepted.expect("a program").claims().to_vec())
     }
 }
@@ -130,7 +130,7 @@ fn a_file_is_for_one_program() {
         );
         // a file that lies about its program is checked all the same
         let mut forged = run.clone();
-        forged.request.input = other.input();
+        forged.request.input = other.request().input;
         let why = other.replay(&forged).expect_err("another program");
         assert!(matches!(why, Outdated::Refused(_)), "{to}: {why}");
     }

@@ -88,7 +88,7 @@ pub(crate) fn verify_frame(
 
 /// The payload of a verified frame `[domain, schema, payload]` when it is a
 /// byte string.
-pub(in crate::ir::identity) fn byte_payload(frame: &[u8]) -> Option<&[u8]> {
+pub(crate) fn byte_payload(frame: &[u8]) -> Option<&[u8]> {
     let mut frame = Decoder::new(frame, DecodeLimits::DEFAULT);
     frame.head().ok()?;
     let (_, domain) = frame.head().ok()?;

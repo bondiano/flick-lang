@@ -7,14 +7,15 @@
 
 pub(super) mod code;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use flick_ir::{Expr, ItemKind, Module};
+use flick_ir::{Expr, Module};
 use sha2::{Digest, Sha256};
 
+use super::after::After;
 use super::replace::{Kept, Offer, claim};
-use super::{NotTaken, Source, Stale, Taken, keeps_ownership, part_mut};
+use super::{NotTaken, Source, Stale, Taken, keeps_ownership, part, part_mut};
 use crate::ir::identity::{
     ActionKey, ArtifactHash, Obligation, RewriteMode, RewritePolicy, RewriteTarget, RewriteTask,
     SemanticProfile,
@@ -23,7 +24,8 @@ use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::registry::{Mode, REGISTRY};
 use crate::logic::rewrite::{
-    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, Reach, Rulebook, Rules, Undecided,
+    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, RESULT_STEPS, Reach, Rulebook,
+    Rules, Undecided,
 };
 
 /// A program with evidence for each part in which it differs from the one that
@@ -68,7 +70,14 @@ pub struct Terms<'a> {
     pub rules: BTreeMap<String, u32>,
     pub book: Rulebook<'a>,
     pub target: RewriteTarget,
+    /// How much work the evidence of one result may take, for all its changes
+    /// together.
+    pub work: u64,
 }
+
+/// What a change takes of [`Terms::work`] besides its evidence: its place is
+/// looked up and both parts get an address.
+const CHANGE: u64 = 1_000;
 
 /// A program of which this process has checked every change. Only
 /// [`Source::accept`] makes one, and it has neither a copy nor bytes: what another
@@ -113,6 +122,8 @@ pub enum Denied {
         function: String,
         name: &'static str,
     },
+    /// The work for the evidence of all changes was done before this one.
+    Work { function: String },
     /// The evidence does not show that the two parts are equal.
     Evidence { function: String, why: Box<Kept> },
 }
@@ -178,6 +189,7 @@ impl<'a> Terms<'a> {
                 profile: "any".into(),
                 options: BTreeMap::new(),
             },
+            work: RESULT_STEPS,
         }
     }
 
@@ -213,13 +225,15 @@ impl Source<'_> {
     /// modules of this revision are as they were. Nothing here says that the
     /// IR is valid.
     ///
-    /// Each change is checked against this revision. A part that was replaced
-    /// by its equal leaves every definition with the values it had, so what is
-    /// shown of another part still holds.
+    /// Each change is checked against this revision, and then the program with
+    /// all of them: no new part may reach the function that it stands in. So
+    /// every definition keeps its values, and what is shown of one part still
+    /// holds with the others.
     ///
     /// # Errors
     ///
-    /// When one change has no evidence that holds. Then nothing is replaced.
+    /// When one change has no evidence that holds, or the program may not end
+    /// with it. Then nothing is replaced.
     pub fn accept(
         &self,
         (given, input): (&[Module], &[u8]),
@@ -231,6 +245,7 @@ impl Source<'_> {
         }
         let mut expected = given.to_vec();
         let mut claims: Vec<Claim> = Vec::new();
+        let mut work = terms.work;
         for change in &result.changes {
             let function = || format!("{}.{}", change.module, change.function);
             let apart = claims.iter().all(|known| {
@@ -243,7 +258,7 @@ impl Source<'_> {
                     function: function(),
                 });
             }
-            let (claim, candidate) = self.change(change, written, terms)?;
+            let (claim, candidate) = self.change(change, written, terms, &mut work)?;
             claims.push(claim);
             let part = (expected.iter_mut().find(|ir| ir.name == change.module))
                 .and_then(|ir| part_mut(ir, &change.function, &change.path));
@@ -256,6 +271,23 @@ impl Source<'_> {
             return Err(Denied::Unclaimed {
                 module: String::new(),
             });
+        }
+        let after = After::new(self.modules, &expected);
+        let mut started = BTreeSet::new();
+        for claim in &claims {
+            let ir = expected.iter().find(|ir| ir.name == claim.module);
+            let part = ir.and_then(|ir| part(ir, &claim.function, &claim.path));
+            let held = part.ok_or(Stale::Region).and_then(|part| {
+                after.allows((&claim.module, &claim.function), part)?;
+                if started.insert(&claim.module) {
+                    after.starts(&claim.module)?;
+                }
+                Ok(())
+            });
+            held.map_err(|why| Denied::Evidence {
+                function: format!("{}.{}", claim.module, claim.function),
+                why: Box::new(Kept::Stale(why)),
+            })?;
         }
         for (before, after) in given.iter().zip(&expected) {
             if !written.contains(after) {
@@ -278,10 +310,16 @@ impl Source<'_> {
                 && !kept.contains(&reach)
             {
                 kept.push(reach);
-                let why = self.keeps_states(&expected, reach);
-                why.map_err(|why| Denied::Evidence {
-                    function: format!("{}.{}", change.module, change.function),
-                    why: Box::new(Kept::Undecided(Undecided::Unsupported(why))),
+                let kept = self.keeps_states(&expected, reach, &mut work);
+                kept.map_err(|why| {
+                    let function = format!("{}.{}", change.module, change.function);
+                    match work {
+                        0 => Denied::Work { function },
+                        _ => Denied::Evidence {
+                            function,
+                            why: Box::new(Kept::Undecided(Undecided::Unsupported(why))),
+                        },
+                    }
                 })?;
             }
         }
@@ -298,6 +336,7 @@ impl Source<'_> {
         change: &Change,
         written: &[Module],
         terms: &Terms,
+        work: &mut u64,
     ) -> Result<(Claim, Expr), Denied> {
         let function = || format!("{}.{}", change.module, change.function);
         let place = |why| Denied::Place {
@@ -308,6 +347,10 @@ impl Source<'_> {
             function: function(),
             why: Box::new(why),
         };
+        let done = || Denied::Work {
+            function: function(),
+        };
+        *work = work.checked_sub(CHANGE).ok_or_else(done)?;
         let profile = change.evidence.profile();
         if !terms.profiles.contains(profile) {
             return Err(Denied::Profile {
@@ -316,9 +359,10 @@ impl Source<'_> {
             });
         }
         let taken = (self.take(&change.module, &change.function, &change.path)).map_err(place)?;
-        let candidate = (written.iter().find(|ir| ir.name == change.module))
-            .and_then(|ir| part(ir, &change.function, &change.path))
+        let (module, candidate) = (written.iter().find(|ir| ir.name == change.module))
+            .and_then(|ir| Some((ir, part(ir, &change.function, &change.path)?)))
             .ok_or_else(|| place(NotTaken::Nowhere))?;
+        (self.strict(&taken, module)).map_err(|why| evidence(Kept::Stale(why)))?;
         let task = terms.task(&taken, profile);
         let assumes: Vec<&str> = change.assumes.iter().map(String::as_str).collect();
         let offer = Offer {
@@ -326,9 +370,11 @@ impl Source<'_> {
             assumes: &assumes,
             evidence: change.evidence.evidence(),
         };
-        let (_, basis) = (self.replace(&taken, &task, &offer, terms.book)).map_err(evidence)?;
-        let checked = self.candidate(&taken, candidate);
-        let checked = checked.ok_or_else(|| evidence(Kept::Stale(Stale::Candidate)))?;
+        let judged = self.judge(&taken, &task, &offer, terms.book, work);
+        let (checked, basis) = judged.map_err(|why| match *work {
+            0 => done(),
+            _ => evidence(why),
+        })?;
         let claim = Claim {
             module: change.module.clone(),
             function: change.function.clone(),
@@ -341,19 +387,6 @@ impl Source<'_> {
         };
         Ok((claim, taken.typed(candidate)))
     }
-}
-
-/// The part of `function` in `module` at `path`.
-fn part<'m>(module: &'m Module, function: &str, path: &[u32]) -> Option<&'m Expr> {
-    let body = module.items.iter().find_map(|item| match &item.kind {
-        ItemKind::Value { name, body, .. } if name == function => Some(body),
-        _ => None,
-    });
-    path.iter().try_fold(body?, |at, &step| {
-        let mut children = Vec::new();
-        at.each_child(&mut |child| children.push(child));
-        children.get(usize::try_from(step).ok()?).copied()
-    })
 }
 
 impl fmt::Display for Denied {
@@ -385,6 +418,10 @@ impl fmt::Display for Denied {
             Self::Profile { function, name } => write!(
                 f,
                 "the evidence for `{function}` is about `{name}`, which this build does not take"
+            ),
+            Self::Work { function } => write!(
+                f,
+                "its changes take too long to check: the work for all of them is done at `{function}`"
             ),
             Self::Evidence { function, why } => {
                 write!(f, "the evidence for `{function}` does not hold: {why}")

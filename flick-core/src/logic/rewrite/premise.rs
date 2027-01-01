@@ -5,9 +5,10 @@
 //! for which variable. Whether the term is so is found out here, in the scope of
 //! the step.
 
+use super::may_hold_function;
 use super::proof::{Application, Graph, Node, Scope};
 use super::written::is_written;
-use super::{binders, free, may_hold_function};
+use crate::logic::term::{binders, free};
 use crate::logic::{Data, Equation, Goal, Lemma, Term};
 
 /// A rule of the catalog, as the checker knows it.

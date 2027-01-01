@@ -15,7 +15,8 @@ use crate::logic::rewrite::tests::{
     app, bool_pat, choice, data, def, equation, law, module, span, truth, var,
 };
 use crate::logic::rewrite::{PURE_VALUE, Runs};
-use crate::logic::{Data, Equation, Goal, Lemma, Literal, Statement, Term, Ty};
+use crate::logic::term::tuple;
+use crate::logic::{Data, Equation, Goal, Lemma, Literal, Pat, Statement, TUPLES, Term, Ty};
 
 mod refused;
 
@@ -93,6 +94,7 @@ fn moved() -> Lemma {
             goal: Goal::Equal(about(app(def("same"), var("a")), var("b"))),
         },
         order: vec![("a".into(), false), ("b".into(), false), ("h".into(), true)],
+        own: false,
     }
 }
 
@@ -218,7 +220,7 @@ fn replayed_within(
         statement,
         data,
     };
-    proof.replay(&question, (&module(), &lang()), &rules, steps)
+    (proof.replay(&question, (&module(), &lang()), &rules, steps)).map(|_| ())
 }
 
 fn replayed(graph: &Graph, statement: &Statement) -> Result<(), Rejected> {
@@ -420,4 +422,52 @@ fn a_step_is_used_only_where_it_holds() {
         graph.encode().err(),
         Some(Malformed::Invalid("a local has two forms in one scope"))
     );
+}
+
+/// `match p with (x, y) -> (x, y)` is `p`, by the only case that a pair has.
+#[test]
+fn a_split_of_a_pair_has_one_case_with_all_its_elements() {
+    let pair = Ty::Data {
+        module: TUPLES.into(),
+        name: "Tuple".into(),
+        args: vec![Ty::Bool, Ty::Bool],
+    };
+    let of = |names: &[&str]| {
+        let fields = names.iter().map(|&name| Pat::Bind(name.into()));
+        Pat::Con(tuple(names.len()), fields.collect())
+    };
+    let built = [var("x"), var("y")]
+        .into_iter()
+        .fold(Term::Con(tuple(2)), app);
+    let same = Equation {
+        ty: pair.clone(),
+        left: choice(var("p"), vec![(of(&["x", "y"]), built)]),
+        right: var("p"),
+    };
+    let by_case = |case: Pat| Graph {
+        claim: claim(),
+        registry: 3,
+        scopes: vec![
+            Scope::Given {
+                locals: vec![("p".into(), pair.clone())],
+                facts: Vec::new(),
+            },
+            Scope::Case {
+                outer: 0,
+                local: "p".into(),
+                case,
+            },
+        ],
+        nodes: vec![
+            node(1, same.clone(), Step::Compute),
+            node(0, same.clone(), Step::Cases(vec![0])),
+        ],
+    };
+    let split = by_case(of(&["a", "b"]));
+    assert_eq!(replayed(&split, &asked(&split)), Ok(()));
+    for elements in [&["a"][..], &["a", "b", "c"]] {
+        let wrong = by_case(of(elements));
+        let found = replayed(&wrong, &asked(&wrong));
+        assert_eq!(found, Err(Rejected::Scope(1)));
+    }
 }

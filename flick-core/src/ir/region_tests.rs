@@ -114,9 +114,14 @@ fn build(source: &str) -> Built {
 
 /// The program with the code of these modules of the standard library.
 fn build_with(source: &str, library: &[&str]) -> Built {
-    let files = [("src/Lights.fl", source)];
+    build_all(&[("src/Lights.fl", source)], library)
+}
+
+/// The last file is the entry.
+fn build_all(files: &[(&str, &str)], library: &[&str]) -> Built {
+    let entry = files.last().expect("a file").0;
     let (_, _, mut program, sidecar) =
-        materialize_fixture(Path::new("/region"), "ex/app", &files, &["src/Lights.fl"]);
+        materialize_fixture(Path::new("/region"), "ex/app", files, &[entry]);
     let mut provenance = sidecar.provenance;
     if !library.is_empty() {
         let modules = library.iter().map(|name| {
@@ -447,9 +452,29 @@ fn a_fact_is_about_the_names_in_force() {
     assert_eq!(after(&mut scope, &[]), [] as [&str; 0]);
 }
 
+/// A proof of a program may be about a list. What a rule or a case split says
+/// of one is not checked, so the two stay apart.
+const LISTS: &str = "
+many : Light -> List Light
+let many light = [next light]
+
+single : Light -> Light
+let single light = match [light] with
+  | [one] -> one
+  | _ -> Red
+
+latest_of : List Light -> Light
+let rec latest_of lights = match lights with
+  | [] -> Red
+  | [_, ...rest] -> latest_of rest
+
+recent : Light -> Light
+let recent light = latest_of [light]
+";
+
 #[test]
 fn what_may_not_end_with_a_value_is_no_region() {
-    let built = build(LIGHTS);
+    let built = build(&format!("{LIGHTS}{LISTS}"));
     let source = built.source();
     let why = |function: &str, path: &[u32]| {
         let taken = built.source().take("Lights", function, path);
@@ -470,6 +495,9 @@ fn what_may_not_end_with_a_value_is_no_region() {
         ("local_call", "`f` may hold a function"),
         // the pair is a value, and one part of it asks
         ("paired", "a call with effects"),
+        ("many", "`List` is outside the domain"),
+        ("single", "`List` is outside the domain"),
+        ("recent", "`List` is outside the domain"),
     ] {
         let why = why(function, &[0]);
         assert!(why.contains(refused), "{function}: {why}");

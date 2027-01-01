@@ -12,8 +12,9 @@ use super::decide::{Asked, Undecided};
 use super::proof::{Application, Graph, Node, Proof, Scope, Step};
 use super::typed::Typing;
 use super::written::form;
-use super::{Admission, LangTypes, Refusal, admit_definitions, binders};
+use super::{Admission, LangTypes, Refusal, admit_definitions};
 use crate::logic::eval::STEPS;
+use crate::logic::term::binders;
 use crate::logic::{Admitted, Data, Equation, Goal, Program, Statement, Term, Ty};
 
 /// A term for each variable of a rule that was found so far.

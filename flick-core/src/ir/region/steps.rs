@@ -71,7 +71,15 @@ impl Reach {
     /// When it is no machine, when not every state and input can be tried, or
     /// when the program may have a state that the machine does not reach.
     pub fn of(source: &Source<'_>, machine: (&str, &str)) -> Result<Self, String> {
-        let found = source.states(&mut reader(source.modules), machine);
+        Self::within(source, machine, &mut { u64::MAX })
+    }
+
+    /// The same for no more than `work`, as in [`Source::steps`].
+    fn within(source: &Source<'_>, machine: (&str, &str), work: &mut u64) -> Result<Self, String> {
+        let mut reader = reader(source.modules);
+        reader.work = *work;
+        let found = source.states(&mut reader, machine);
+        *work = reader.work;
         found.map(|(reach, _)| reach).map_err(|why| match why {
             Steps::Unknown(why) => why,
             Steps::Exhausted | Steps::Different(_) => Unlike::Exhausted.to_string(),
@@ -158,7 +166,12 @@ impl Source<'_> {
     /// Checks that `after`, this program with all of its changes, has the states
     /// of the evidence too. One change may bring a state that another change
     /// relies on never to see.
-    pub(super) fn keeps_states(&self, after: &[Module], claimed: &Reach) -> Result<(), String> {
+    pub(super) fn keeps_states(
+        &self,
+        after: &[Module],
+        claimed: &Reach,
+        work: &mut u64,
+    ) -> Result<(), String> {
         let changed = |ir: &Module| after.iter().find(|new| new.name == ir.name).cloned();
         let modules: Vec<_> = (self.modules.iter())
             .map(|ir| changed(ir).unwrap_or_else(|| ir.clone()))
@@ -168,7 +181,7 @@ impl Source<'_> {
             ..*self
         };
         let (module, name) = &claimed.machine;
-        let reach = Reach::of(&source, (module, name))?;
+        let reach = Reach::within(&source, (module, name), work)?;
         if reach == *claimed {
             return Ok(());
         }
@@ -178,16 +191,31 @@ impl Source<'_> {
     }
 
     /// Runs the region and `candidate` for all that their locals can be. Gives
-    /// how many runs there were.
+    /// how many runs there were. What the runs take is taken from `work`, and
+    /// nothing is left of it when it was not enough.
     pub(super) fn steps(
         &self,
         taken: &Taken<'_>,
         candidate: &Expr,
         claimed: &Reach,
+        work: &mut u64,
     ) -> Result<usize, Steps> {
         let mut reader = reader(self.modules);
+        reader.work = *work;
+        let runs = self.runs(taken, candidate, claimed, &mut reader);
+        *work = reader.work;
+        runs
+    }
+
+    fn runs<'s>(
+        &'s self,
+        taken: &Taken<'s>,
+        candidate: &'s Expr,
+        claimed: &Reach,
+        reader: &mut Reader<'s>,
+    ) -> Result<usize, Steps> {
         let (module, name) = &claimed.machine;
-        let (reach, states) = self.states(&mut reader, (module, name))?;
+        let (reach, states) = self.states(reader, (module, name))?;
         if reach != *claimed {
             return Err(Steps::Unknown(format!(
                 "`{module}.{name}` has other states than the {} of the evidence",
@@ -196,7 +224,7 @@ impl Source<'_> {
         }
         let sides = [taken.region.body, candidate];
         let (names, all): (Vec<_>, Vec<_>) =
-            states.domains(taken, sides, &reader)?.into_iter().unzip();
+            states.domains(taken, sides, reader)?.into_iter().unzip();
         let all = Runs(all);
         let runs = all.count()?;
         for run in 0..runs {

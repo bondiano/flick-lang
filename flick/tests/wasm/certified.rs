@@ -5,6 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use flick_core::ir::identity::ArtifactHash;
+use flick_core::ir::region::run::{Outcome, Run};
+
 use super::metadata::{META_APP, meta_app};
 use super::{LIB, PAIRS, component, flick, trace};
 
@@ -140,8 +143,7 @@ fn a_frozen_result_is_used_without_the_plugin() {
     );
     assert_eq!(asked, 1);
 
-    // the plugin is gone, and a test of the project is no other program
-    fs::write(root.join("meta/meta.wasm"), "no component").expect("write");
+    // a test of the project is no other program
     fs::create_dir_all(root.join("app/test/App")).expect("a directory");
     fs::write(
         root.join("app/test/App/Before.fl"),
@@ -193,14 +195,66 @@ fn an_old_frozen_result_reaches_no_output() {
     assert!(emitted(&root).contains("40"), "{}", emitted(&root));
 
     // a project that requires the result does not go on
-    let path = root.join("app/flick.toml");
-    let manifest = fs::read_to_string(&path).expect("the manifest");
-    let strict = manifest.replace("frozen-required = false", "frozen-required = true");
-    fs::write(&path, strict).expect("write");
+    require(&root);
     let (built, stderr, asked) = ran(&root, &["build"]);
     assert!(!built.status.success(), "{stderr}");
     assert!(stderr.contains("the project requires it"), "{stderr}");
     assert_eq!(asked, 0);
+}
+
+fn require(root: &Path) {
+    let path = root.join("app/flick.toml");
+    let manifest = fs::read_to_string(&path).expect("the manifest");
+    let strict = manifest.replace("frozen-required = false", "frozen-required = true");
+    assert_ne!(strict, manifest);
+    fs::write(&path, strict).expect("write");
+}
+
+/// The evidence in a file says nothing of who made it.
+#[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
+fn a_frozen_result_is_of_the_installed_plugin() {
+    let root = freezing("plugins-ir-other", false);
+    let (_, stderr, _) = ran(&root, &["build", "--freeze"]);
+    let file = root.join("app/made/meta.run");
+    let bytes = fs::read(&file).unwrap_or_else(|why| panic!("{why}: {stderr}"));
+    require(&root);
+    let made = Run::decode(&bytes).expect("a run");
+    let says = |run: &Run| {
+        fs::write(&file, run.encode().expect("bytes")).expect("write");
+        let (built, stderr, asked) = ran(&root, &["build"]);
+        assert_eq!(asked, 0, "{stderr}");
+        (built.status.success(), stderr)
+    };
+
+    let mut other = made.clone();
+    other.request.plugin = "pairs".into();
+    let (built, stderr) = says(&other);
+    assert!(
+        !built && stderr.contains("another plugin made it"),
+        "{stderr}"
+    );
+    let mut old = made.clone();
+    old.request.component = ArtifactHash::from_payload(b"an older component");
+    let (built, stderr) = says(&old);
+    let version = "another version of the plugin made it";
+    assert!(!built && stderr.contains(version), "{stderr}");
+
+    // nobody can check this one, so the build says what it goes by
+    let nothing = Outcome::Nothing("there is nothing to do".into());
+    let (built, stderr) = says(&Run {
+        outcome: nothing,
+        ..made.clone()
+    });
+    let said = "in `made/meta.run` replaced nothing in the IR of this build";
+    assert!(built && stderr.contains(said), "{stderr}");
+    assert!(emitted(&root).contains("40"), "{}", emitted(&root));
+
+    let (built, stderr) = says(&made);
+    assert!(built && stderr.contains("replaced 1 part(s)"), "{stderr}");
+    fs::write(root.join("meta/meta.wasm"), "no component").expect("write");
+    let (built, stderr) = says(&made);
+    assert!(!built && stderr.contains(version), "{stderr}");
 }
 
 #[test]

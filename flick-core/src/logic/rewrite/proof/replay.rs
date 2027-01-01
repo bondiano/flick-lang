@@ -57,7 +57,7 @@ struct Replay<'a> {
 impl Proof {
     /// Whether it proves what `question` asks. `rules` gives the theorem of a
     /// rule in a version, when a proof may apply it. `steps` is how much work
-    /// it may take.
+    /// it may take, and what is left of it comes back.
     ///
     /// # Errors
     ///
@@ -68,7 +68,7 @@ impl Proof {
         (program, lang): (&dyn Program, &LangTypes),
         rules: &'a dyn Fn(&str, u32) -> Option<&'a Lemma>,
         steps: u64,
-    ) -> Result<(), Rejected> {
+    ) -> Result<u64, Rejected> {
         let graph = &self.graph;
         let facts = asked(graph, question)?;
         let mut data = question.data.clone();
@@ -216,7 +216,7 @@ impl<'a> Replay<'a> {
     ///
     /// shortcut: each step admits the definitions that its terms name again,
     /// admit them once when proofs about large definitions take long
-    fn steps(&self, data: &Data, program: &dyn Program, steps: u64) -> Result<(), Rejected> {
+    fn steps(&self, data: &Data, program: &dyn Program, steps: u64) -> Result<u64, Rejected> {
         let mut left = steps;
         for (at, node) in self.graph.nodes.iter().enumerate() {
             let (version, name) = (node.profile.1, node.profile.0.as_str());
@@ -247,7 +247,7 @@ impl<'a> Replay<'a> {
                 },
             })?;
         }
-        Ok(())
+        Ok(left)
     }
 
     /// The premises of a step, each under a name, and the rule that gives its

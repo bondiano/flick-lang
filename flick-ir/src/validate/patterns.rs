@@ -50,6 +50,7 @@ impl Validator<'_> {
                 }
             }
             Pat::Lit(lit) => {
+                self.check_digits(lit);
                 if let Some(exp) = expected {
                     self.check_lit_type(lit, exp, "literal pattern");
                 }

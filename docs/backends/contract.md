@@ -834,10 +834,12 @@ calls belongs to the innermost phase, so the phases and the time outside them ad
 up to the call, and no time is counted twice. Growth of the memory is counted the
 same way.
 
-A build with `--timings` listens to `check-target` and to the first `generate`,
-and shows the phases of the second. The replay has no listener, so a component
-whose files depend on `begin` fails the comparison of the two. A component that breaks the rules above, such as one that leaves a phase
-it did not enter, is refused while somebody listens.
+A build with `--timings` listens to the first call of each operation, `check-target`
+and `generate` or those of [units](#optional-emission-in-units), and adds up the
+phases that have the same name. The replay of a call has no listener, so a
+component whose files depend on `begin` fails the comparison of the two. A
+component that breaks the rules above, such as one that leaves a phase it did not
+enter, is refused while somebody listens.
 
 In Rust, `inputs.spans()` gives a `Spans`: `flick_backend::spans::Caller` in the
 guest's `Inputs`, and one that ignores everything in native code.
