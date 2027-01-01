@@ -138,16 +138,12 @@ pub(crate) fn compile_overlay(
         rt: Some(rt),
         ..TargetOverride::default()
     };
-    // the overlays are no files of the project, so what is found with them is
-    // not kept among what its checks found
-    let (mut diagnostics, mut compilation) = package_cache::compile_at(
+    let (mut diagnostics, mut compilation) = package_cache::compile_overlaid(
         &overlay_host,
         &mut sources,
         effective,
         slice::from_ref(&entry_path),
-        Some(&target),
-        None,
-        Some(&|| false),
+        &target,
     );
     if !diagnostics.iter().any(|d| d.severity == Severity::Error) {
         compilation.modules.retain(|c| !c.test);

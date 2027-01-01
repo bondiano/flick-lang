@@ -32,7 +32,9 @@ impl Graph {
     pub(crate) fn save_of(&self, wanted: impl Fn(&str, &str) -> bool) -> Vec<u8> {
         let state = self.lock();
         let idle = |answer: &Answer| {
-            if answer.verified == self.revision {
+            if self.revision == 0 {
+                answer.idle
+            } else if answer.verified == self.revision {
                 0
             } else {
                 answer.idle + 1

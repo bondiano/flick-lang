@@ -59,8 +59,8 @@ pub(crate) use checking::check_file;
 pub(crate) use checking::prove_file;
 #[cfg(feature = "native-project")]
 pub use checking::{
-    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, QueryCount, Question, Renewed,
-    dependencies, graphs_of,
+    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, PACKAGE_GRAPH, QueryCount,
+    Question, Renewed, dependencies, graphs_of,
 };
 #[cfg(feature = "contracts")]
 pub use definitions::{Definitions, definitions};

@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
-use crate::{builtins, fetch, saved, stdlib, timings, toolchain};
+use crate::{builtins, fetch, saved, timings, toolchain};
 use graphs::Graphs;
 
 mod graphs;
@@ -94,16 +94,42 @@ pub(crate) fn compile_at(
     current: Option<&dyn Fn() -> bool>,
 ) -> (Vec<Diagnostic>, Compilation) {
     with_modules_at(kept, current, |kept| {
-        with_saved_from(
-            |path| host.read(path),
-            current,
-            |saved| {
-                let (diagnostics, compilation, fresh) =
-                    project::compile_for(host, sources, project, roots, saved, target, kept);
-                ((diagnostics, compilation), fresh)
-            },
-        )
+        compile(host, sources, project, roots, target, kept, current)
     })
+}
+
+/// Compiles modules of which some are no files of the project: what is found
+/// is not kept among what its checks found, except for fetched packages.
+pub(crate) fn compile_overlaid(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    target: &TargetOverride,
+) -> (Vec<Diagnostic>, Compilation) {
+    with_modules_at(None, Some(&|| false), |kept| {
+        compile(host, sources, project, roots, Some(target), kept, None)
+    })
+}
+
+fn compile(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    target: Option<&TargetOverride>,
+    kept: Option<&mut ModuleCache>,
+    current: Option<&dyn Fn() -> bool>,
+) -> (Vec<Diagnostic>, Compilation) {
+    with_saved_from(
+        |path| host.read(path),
+        current,
+        |saved| {
+            let (diagnostics, compilation, fresh) =
+                project::compile_for(host, sources, project, roots, saved, target, kept);
+            ((diagnostics, compilation), fresh)
+        },
+    )
 }
 
 /// `run` with `kept`, the cache of a command that runs again; else with a
@@ -198,15 +224,9 @@ impl Saved {
             let dir = self.dir.with_file_name("package-objects");
             objects::load(&index, &dir, key).or_else(|| REMOTE.get()?.load(&index, &dir, key))
         };
-        let store = store::store_dir().map(|dir| project::normalize(&dir));
         f(&PackageCache {
             salt: &self.salt,
-            identity: &|name, dir, checksum| {
-                // `FLICK_STD_PATH` may name a directory in the store too
-                let pinned = (store.as_ref()).is_some_and(|store| dir.starts_with(store))
-                    && !(is_official_package(name) && stdlib::overridden());
-                identity(name, dir, checksum.filter(|_| pinned), &read)
-            },
+            identity: &|name, dir, checksum| identity(name, dir, checksum, &read),
             saved: &saved,
         })
     }
