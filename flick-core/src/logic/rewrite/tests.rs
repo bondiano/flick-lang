@@ -1,6 +1,8 @@
 //! What may be replaced at all: plans about small regions written by hand, and
 //! the kernel's answer about what was admitted.
 
+mod decide;
+
 use std::rc::Rc;
 
 use flick_ir::{

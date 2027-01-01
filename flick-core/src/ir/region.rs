@@ -17,7 +17,10 @@ use super::identity::{
     ClosedCode, CodeMemberId, FactHash, ModuleIdentity, RewritePlace, RewriteScope, RewriteTerm,
 };
 use crate::logic::contract::{LangTypes, declaration, declared_type};
-use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched, reads};
+use crate::logic::rewrite::{
+    Admission, Basis, Evidence, Plan, Refusal, Region, Undecided, Verdict, Witness, admit, matched,
+    reads,
+};
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
 #[cfg(test)]
@@ -73,6 +76,16 @@ pub enum Stale {
     Region,
     /// The expression is not the one with this address.
     Candidate,
+}
+
+/// Why the region stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// Nothing shows that the two are equal.
+    Undecided(Undecided),
+    /// They are not.
+    Different(Witness),
+    Stale(Stale),
 }
 
 /// What is known where a region stands.
@@ -192,6 +205,34 @@ impl<'a> Source<'a> {
     /// As [`admit`].
     pub fn admit(&self, taken: &Taken, plan: Plan) -> Result<Admission, Refusal> {
         admit(plan, &taken.region, &taken.data, (self, self.lang))
+    }
+
+    /// The module of `taken` with `candidate` in its place, and why it may stand
+    /// there. Everything about the two is found out here: `plan` and `evidence`
+    /// say where to look.
+    ///
+    /// # Errors
+    ///
+    /// When nothing shows that they are equal. The program is as it was.
+    pub fn replace(
+        &self,
+        taken: &Taken,
+        candidate: &Expr,
+        plan: Plan,
+        evidence: Evidence<'_>,
+    ) -> Result<(Module, Basis), Kept> {
+        let outside = |refused| Kept::Undecided(Undecided::Refused(refused));
+        let region = self.admit(taken, plan).map_err(outside)?;
+        let of = term(candidate).map_err(|refused| outside(Refusal::Outside(refused)))?;
+        let decided = region.decide(of, evidence, (self, self.lang));
+        let basis = match decided.map_err(Kept::Undecided)? {
+            Verdict::Equal(basis) => basis,
+            Verdict::Different(witness) => return Err(Kept::Different(witness)),
+        };
+        // what is total has no code of the host, which is all that has no address
+        let checked = (self.candidate(taken, candidate)).ok_or(Kept::Stale(Stale::Candidate))?;
+        let module = (self.put(taken, &checked, candidate)).map_err(Kept::Stale)?;
+        Ok((module, basis))
     }
 
     /// The module of `taken` with `candidate` in its place, in this revision of

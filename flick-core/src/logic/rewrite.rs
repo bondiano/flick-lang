@@ -9,6 +9,8 @@ use std::{fmt, iter};
 
 use flick_ir::{Expr, Pat as IrPat};
 
+pub use decide::{Assignment, Basis, Evidence, Undecided, Verdict, Witness};
+
 use super::contract::LangTypes;
 use super::term::{Pat, Refused, Term, pat, term};
 use super::{
@@ -16,6 +18,7 @@ use super::{
 };
 use crate::source::Span;
 
+mod decide;
 pub mod registry;
 #[cfg(test)]
 mod tests;
