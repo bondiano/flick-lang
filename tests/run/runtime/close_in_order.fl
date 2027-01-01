@@ -45,10 +45,11 @@ let group stopped =
 heard : Failure none ->{IO, Scope s, Async} Unit
 let heard _ =
   say "child stopped"
-  group (task {
-    say "hook after the children"
-    release_write "call"
-  })
+  group
+    (task {
+      say "hook after the children"
+      release_write "call"
+    })
 
 main : Unit ->{IO, Async; AppError} Unit
 let main () =
