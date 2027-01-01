@@ -104,6 +104,11 @@ BytesStay : Law
 BytesStay {S} P = (s t : S) (i : Input) (sent : List Command) →
   step P s i ≡ accepted t sent → appends i ≡ false → snd (observe P s) ≡ snd (observe P t)
 
+-- And this one of the states themselves: two that look alike are one.
+
+ViewTells : Law
+ViewTells {S} P = (s t : S) → observe P s ≡ observe P t → s ≡ t
+
 -- Proved with names
 
 end-refuses : EndRefuses named
@@ -168,6 +173,9 @@ bytes-stay s t i sent e other = stays s i other ∙ cong (λ d → snd (next s d
   stays (uncertain , b) found-absent _ = refl
   stays (published , b) found-absent _ = refl
 
+view-tells : ViewTells named
+view-tells s t e = e
+
 -- Moved along the path: a line for each
 
 end-refuses-coded : EndRefuses coded
@@ -178,6 +186,9 @@ refusal-is-silent-coded = transfer RefusalIsSilent states keeps refusal-is-silen
 
 bytes-stay-coded : BytesStay coded
 bytes-stay-coded = transfer BytesStay states keeps bytes-stay
+
+view-tells-coded : ViewTells coded
+view-tells-coded = transfer ViewTells states keeps view-tells
 
 -- Moved by the squares: each law needs its own way through them
 

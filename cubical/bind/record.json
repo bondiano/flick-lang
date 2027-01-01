@@ -28,7 +28,7 @@
     "Flick.Published": "8a5fa63fdd3078ffc275a1e9dd1ec799d5d45adcc7a5ef8b0a8743273cc5908d",
     "Flick.PublishedProof": "8b6d60d6b8aea3d1527799691c085f2b5af5a6dd1dab9f0aac81321c2991e6d5",
     "Flick.Upload": "36316fe93273fbc8407692096317c3147f08c301001ef2fee96be8c3a47de309",
-    "Flick.UploadLaws": "4d62698912d1f504a4ca1c1eae428571a3426a09302bbb95ea9b74d49eecf20a"
+    "Flick.UploadLaws": "ec32acb6cc7b0762a62378caa78fe1380b4b6064020057d9c523063e7f5e10fb"
   },
   "checker": {
     "name": "agda",

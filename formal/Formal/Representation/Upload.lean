@@ -146,6 +146,14 @@ theorem end_refuses_coded : coded.Holds EndRefuses := keeps.holds reaches end_re
 theorem refusal_is_silent_coded : coded.Holds RefusalIsSilent := keeps.holds reaches refusal_is_silent
 theorem bytes_stay_coded : coded.Holds BytesStay := keeps.holds reaches bytes_stay
 
+/-- "Two states that look alike are one" speaks of the states themselves, not only
+of what is seen, so it is moved by hand. -/
+theorem view_tells_coded (s t) (alike : coded.observe s = coded.observe t) : s = t := by
+  obtain ⟨s, rfl⟩ := reaches s
+  obtain ⟨t, rfl⟩ := reaches t
+  rw [← keeps.observe, ← keeps.observe] at alike
+  exact congrArg code alike
+
 /-! ## Wrong ones
 
 Each keeps the codes of the phases and changes one thing. The proof fails at the

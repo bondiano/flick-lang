@@ -14,6 +14,8 @@ Nix shell beside the flake.
 | - | - |
 | Cubical Agda sources, what must be refused, a compiled program | `cubical/` ([README](../../cubical/README.md)) |
 | The prover, pinned | `cubical/shell.nix`, by the `nixpkgs` revision of `flake.lock` |
+| A theorem bound to the machine that Flick publishes | `cubical/bind/` |
+| Four edits of both proofs, and a script that measures them | `cubical/edits/` |
 | The control in Lean | `formal/Formal/Representation.lean`, `formal/Formal/Representation/` |
 | Axiom pins of the control | `formal/Formal/Axioms/Representation.lean` |
 
@@ -177,8 +179,8 @@ though the law of the end still holds of the first five.
 | says that every state is the end | end | no |
 
 **Codes that are no phase.** With three bits there are eight codes for five
-phases. All four equations hold of the map, and the law is false at code 7. An
-equivalence cannot be proved (`no-path`). Two ways are right: the subtype of
+phases. All four equations hold of the map, and the law is false at code 7. The
+map is no equivalence (`no-path`). Two ways are right: the subtype of
 valid codes, which has an equivalence of its own to prove, or a relation on the
 states that a run reaches (`law-of-runs`, `holds_of_runs`). In Agda they cost
 about 40 lines each. In Lean one theorem for all such laws does the second. It
@@ -334,5 +336,100 @@ one or be asked between two turns. With a history the remembered leaf belongs to
 the state. The profile of charts has none, and no example here has.
 
 **Cost.** Two states between turns. In Agda 190 lines for the chart, its table and
-two proofs, which check in 0.9 s. In Lean 190 lines once for all charts, and 50
+two proofs, which check in 0.9 s. In Lean 200 lines once for all charts, and 50
 lines for this one: its table, its turns and its weight.
+
+## 9. From a theorem back to the published machine
+
+`cubical/bind/`. A proof in another tool is about a model that somebody typed
+in. Here the statement is made from the machine that Flick publishes:
+
+```text
+Shop.Upload ── flick inspect --emit machine ──> digest, graph ─┐
+     └──────── Table.fl, run by the VM ──> 273 rows ───────────┤ cross-checked
+                                                               v
+                       src/Flick/Published.agda: the rows and the Statement
+                                                               v
+   Bound.agda, written by the check:  bound : Statement ; bound = proof
+```
+
+- **The rows** come from the machine itself: 21 states that a run reaches, each
+  with 13 inputs. The graph that the compiler publishes is the second reader. Each
+  row must be one of its transitions, or one of its refusals.
+- **The statement** is made from the rows and never from a proof. It says that the
+  numbered implementation gives the answer of each row, that the end refuses
+  every input, and that only `Append` changes the bytes.
+- **The record** (`record.json`) names the digest of the machine, the domain of the
+  inputs, the SHA-256 of the rows, of the statement and of each Agda file that the
+  proof reads, and the exact build of Agda with its library and options. It holds no
+  verdict. `bind.mjs` makes all of it again, compares, and runs Agda on the
+  goal that it wrote itself.
+
+| Outcome | When (`bind.test.mjs`) |
+| - | - |
+| `holds` | nothing changed, or the block only moved in its file |
+| `stale` | two exchanged completions, two commands in another order, a helper in another module with another body, another goal beside the proof |
+| `unproved` | the same machines after the record is made anew |
+| `refuted` | the rows themselves break a law |
+| `assumption` | the proof has a `postulate` |
+| `unbound` | a name that the statement does not know, a row that the graph does not have |
+| `other-checker` | the record names another Agda |
+| `no-checker`, `no-compiler`, `timeout`, `malformed` | as they say |
+
+A check takes 5 s, of which Agda 3 s from nothing and 1.2 s with its cache, and
+0.9 GB. The fields follow the record of `flick spec verify --json`. The format is
+another one on purpose: `flick spec replay` refuses the file, and nothing in Flick
+reads it as evidence.
+
+**Trusted:** the compiler and the VM that made the rows, the names in
+`statement.mjs`, Agda's checker and library. **Not covered:** other counts of
+`Append`, states that no run reaches, and whether a program follows the
+machine.
+
+## 10. The decision
+
+`cubical/edits/measure.sh` makes the four edits of §7 in a copy of both proofs.
+
+| | Cubical Agda | Lean |
+| - | - | - |
+| Correspondence of the upload | 86 lines, 45 of them rows closed by `refl` | 25 lines, 12 of them to let `decide` go over phases and inputs |
+| The general theorem | 30 lines | 21 lines |
+| The second and the third law | 2 lines each | 1 line each |
+| 1. An observation more | 27 lines | 7 lines |
+| 2. A step that changes | 2 lines | 2 lines |
+| 3. The phase and the bytes in one number | 37 lines | 27 lines |
+| 4. Two codes exchanged | refused: `publishing != sealed`, at the code itself | refused: `step`, `observe`, `reaches`, without the state |
+| Lines by the rule of §7 | 158 | 65 |
+| Time of a check after an edit | 4 to 6 s | 1 s |
+| Peak memory | 270 MB, 0.9 GB with the published rows | 530 MB |
+| Checked files | 0.8 MB for the upload | 1.5 MB |
+
+The bags give the same picture with a smaller distance. The correspondence takes
+37 lines in Agda and 26 in Lean, and a law then takes 2 or 3 lines in either.
+
+**Chart and quotient.** The simulation of §8 has no counterpart along a path. It
+took 200 lines for all charts and is where the work is. For a quotient the work is
+that each operation respects it, and it is the same in both tools.
+
+**What is left of the advantage.** A path moves *every* property, also one of the
+states themselves. "Two states that look alike are one" takes one line in Agda. In
+Lean it is no law of what is seen, and takes four lines of its own
+(`view_tells_coded`). Agda also names the state and the input where a table is
+wrong, and `decide` names only the operation.
+
+**Decision: relations in Lean stay.** Paths needed more than twice the lines, and
+the rule asked for at most half. These files stay as examples outside the
+build. There is no bridge in the compiler, and no proposal for a small
+dependent kernel.
+
+- None of the reasons that rule a tool out was met. Erasure is clear (§3),
+  each wrong case was refused (§4, §5, §8, §9), and the theorem is about the
+  published machine (§9). The cost decided.
+- **Limits.** Two small models with at most 25 states. Agda had no tactic or
+  reflection, which could close the 45 rows at once; without them it
+  still has more lines than Lean. AnTT was not run. Each proof was written
+  once, and both sides by the same author.
+- **The smallest thing to do next** needs none of this: laws of what can be seen
+  move along a map that keeps the operations. A check of two Flick machines
+  for the same decisions (#1167, #2443) can use `Preserves.holds` as its
+  argument, and for a chart `Flat` with its weight and its strong fairness.
