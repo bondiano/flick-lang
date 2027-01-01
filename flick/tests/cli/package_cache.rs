@@ -4,10 +4,14 @@
 
 #[path = "package_cache/conversions.rs"]
 mod conversions;
+#[path = "package_cache/directories.rs"]
+mod directories;
 #[path = "package_cache/inline_hints.rs"]
 mod inline_hints;
 #[path = "package_cache/local_storage.rs"]
 mod local_storage;
+#[path = "package_cache/official.rs"]
+mod official;
 #[path = "package_cache/replica.rs"]
 mod replica;
 #[path = "package_cache/templates.rs"]

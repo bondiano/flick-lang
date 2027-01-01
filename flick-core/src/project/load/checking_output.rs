@@ -66,7 +66,11 @@ impl Checking<'_> {
     }
 
     fn lowers(&self, loaded: &Loaded) -> bool {
-        self.lowering() && (!self.lower_packages_only || matches!(loaded.root, Root::Package(_)))
+        #[cfg(feature = "native-project")]
+        let saved = self.precompiled.saves(&loaded.root);
+        #[cfg(not(feature = "native-project"))]
+        let saved = matches!(loaded.root, Root::Package(_));
+        self.lowering() && (!self.lower_packages_only || saved)
     }
 
     /// [`Checking::check`], logging how long it took.

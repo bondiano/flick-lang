@@ -4,7 +4,8 @@
 //! `flick` and `flick-core` and excludes only what another recipe owns: the
 //! cases of `tests/run`, on Flick's own runtime too (`just e2e-cases`,
 //! sharded), the `PostgreSQL` suite (`just e2e-postgres`), the Conduit API
-//! suite (`just conduit-api`) and the helpers that need an environment
+//! suite (`just conduit-api`), the questions to TLC (`just e2e-tlc`) and the
+//! helpers that need an environment
 //! variable or write the tree. The plugin
 //! tests are `#[cfg(feature = "wasm-plugins")]`, so `just wasm-plugins` is
 //! the recipe that builds and runs them; the reference model is `just model`
@@ -21,9 +22,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "ignored_tests/manual.rs"]
+mod manual;
 #[path = "ignored_tests/recipes.rs"]
 mod recipes;
 
+use manual::MANUAL;
 use recipes::{Term, exclusions, load_recipes};
 
 /// An ignore attribute, where it is, and the test it names.
@@ -63,6 +67,8 @@ enum Runner {
     Postgres,
     /// `just conduit-api`, which needs Docker and hurl.
     Conduit,
+    /// `just e2e-tlc`, which needs Java and the TLC that `FLICK_TLC` names.
+    Tlc,
     /// `just wasm-plugins`, which builds with the plugin feature.
     Plugins,
     /// `just wasm-backends`, which builds the guest and enables its host.
@@ -77,76 +83,13 @@ enum Runner {
     Manual,
 }
 
-/// The ignored tests no recipe runs, and why; each must still exist.
-const MANUAL: &[(&str, &str, &str)] = &[
-    (
-        "flick",
-        "measure_typed_dsl_plugins",
-        "a release timing probe needing two built plugin components and a raw output path",
-    ),
-    (
-        "flick-core",
-        "dump",
-        "prints a tree for a file named by `DUMP`/`DUMP_FILE`",
-    ),
-    (
-        "flick-core",
-        "dump_explanations",
-        "prints what the examples of each explanation report, for triage",
-    ),
-    (
-        "flick-core",
-        "write_fixes_of_built_in_signatures",
-        "regenerates `packages/*/src`, a generator",
-    ),
-    (
-        "flick-pretty",
-        "printing_time_grows_linearly",
-        "a timing probe; run it in release with `--nocapture`",
-    ),
-    (
-        "flick-core",
-        "measure_large_adts",
-        "a CPU timing probe; run alone in the e2e profile with `--nocapture`",
-    ),
-    (
-        "flick-backend-support",
-        "measure_large_tagged_matches",
-        "a decision-graph timing probe; run alone in the e2e profile with `--nocapture`",
-    ),
-    (
-        "flick-backend-native",
-        "measure_dense_simd_benchmarks",
-        "the measurements of `docs/backends/dense-simd.md`, which need clang; run in release",
-    ),
-    (
-        "flick-backend-native",
-        "measure_llvm_pipeline_fusion",
-        "the measurements of the fused pipelines, which need clang; run in release",
-    ),
-    (
-        "flick-backend-native",
-        "measure_native_transients_before_after",
-        "the measurements of `docs/backends/transients.md`, which need clang; run in release",
-    ),
-    (
-        "flick-backend-native",
-        "measure_native_auto_arenas_before_after",
-        "the measurements of `docs/backends/auto-arenas.md`, which need clang; run in release",
-    ),
-    (
-        "flick-backend-native",
-        "measure_native_defunc_before_after",
-        "the measurements of `docs/backends/defunctionalization.md`, which need clang; run in release",
-    ),
-];
-
 /// The recipe that runs each kind, and what its body must contain to do so.
 const ANCHORS: &[(&str, &str)] = &[
     ("e2e-cases", "test(=run_cases)"),
     ("e2e-cases", "test(=rt::rt_cases)"),
     ("e2e-postgres", "--test sql_postgres"),
     ("conduit-api", "--test conduit"),
+    ("e2e-tlc", "--test cli tlc_"),
     (
         "bench-native-codegen",
         "cargo test -p flick-backend-native --lib -- --ignored --nocapture --test-threads=1 measure_",
@@ -211,6 +154,7 @@ fn runner(test: &Ignored) -> Runner {
         ("flick", "e2e", "run_cases") | ("flick", "rt", "rt_cases") => Runner::E2eCases,
         ("flick", "sql_postgres", _) => Runner::Postgres,
         ("flick", "conduit", _) => Runner::Conduit,
+        ("flick", "cli", name) if name.starts_with("tlc_") => Runner::Tlc,
         ("flick", "plugins", _) => Runner::Plugins,
         ("flick-backend-native", "flick-backend-native", name) if name.starts_with("measure_") => {
             Runner::NativeCodegen
@@ -474,6 +418,7 @@ fn assert_classification(tests: &[Ignored], terms: &[Term]) {
             Runner::E2eCases
             | Runner::Postgres
             | Runner::Conduit
+            | Runner::Tlc
             | Runner::Plugins
             | Runner::NativeConformance => {
                 assert!(
