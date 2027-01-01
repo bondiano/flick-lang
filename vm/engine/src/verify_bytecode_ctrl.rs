@@ -11,7 +11,6 @@ use flick_core::types::OpClass;
 
 use crate::opcode::{CompiledHandlerOp, Instr, MAX_TAIL_ARGS, Prepared};
 use crate::verify_bytecode::BytecodeVerifyError;
-use crate::verify_bytecode_opt::function_return_arity;
 
 fn check_call_target(
     prepared: &Prepared,
@@ -21,7 +20,7 @@ fn check_call_target(
     arg_count: usize,
     role: &str,
 ) -> Result<(), BytecodeVerifyError> {
-    let Some(target) = prepared.functions.get(code) else {
+    let Some(params) = prepared.functions.params(code) else {
         return Err(BytecodeVerifyError::at(
             func_idx,
             pc,
@@ -31,17 +30,17 @@ fn check_call_target(
             ),
         ));
     };
-    if target.params.len() != arg_count {
+    if params.len() != arg_count {
         return Err(BytecodeVerifyError::at(
             func_idx,
             pc,
             format!(
                 "{role} arity mismatch for fn#{code}: expected {} args, got {arg_count}",
-                target.params.len()
+                params.len()
             ),
         ));
     }
-    if function_return_arity(target) != 1 {
+    if prepared.functions.returns(code) != 1 {
         return Err(BytecodeVerifyError::at(
             func_idx,
             pc,

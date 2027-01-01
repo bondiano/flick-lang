@@ -12,6 +12,7 @@ use flick_core::types::OpClass;
 
 use crate::block_table::compute_block_lengths;
 use crate::flat_tables::FlatPreparedTables;
+use crate::functions::Functions;
 use crate::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
@@ -37,7 +38,8 @@ fn minimal_valid_prepared() -> Prepared {
             reserve: None,
             block_len: Box::from([1u16, 1]),
             debug: FunctionDebug::default(),
-        }],
+        }]
+        .into(),
         ir_codes: vec![0],
         code_indices: BTreeMap::from([(0, 0)]),
         globals: vec![0],
@@ -107,7 +109,7 @@ pub fn malformed_bytecode_corpus() -> Vec<(&'static str, Prepared)> {
 
 fn push_structural_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
     let mut p = minimal_valid_prepared();
-    p.functions.clear();
+    p.functions = Functions::default();
     cases.push(("empty_functions", p));
 
     let mut p = minimal_valid_prepared();

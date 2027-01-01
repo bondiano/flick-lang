@@ -123,6 +123,7 @@ virtual workspace root (`FLICK-P005`).
 | `target.vm.tier` | `"reference"` or `"engine"`; execution tier for the VM (`"engine"` runs verified register bytecode and is the default of `flick run`, `flick test`, and `flick build --target vm --exe`; `"reference"` selects the Reference oracle, the executable specification, which `flick repl` always uses); a value from before the rename (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`) fails with `FLICK-P058` naming its replacement; overridden by `--vm-tier` / `--tier` | `"engine"` |
 | `target.vm.native` | boolean; whether the Engine also runs native code (Cranelift-compiled loops and pure regions); Reference ignores it; overridden by `--native on\|off` | `true` with `native-regions`, else `false` |
 | `target.vm.exe` | boolean; pack each `flick build --target vm` entry onto the matching `flick-vm` runtime as a standalone Quickbin executable (`flick-<entry>`) | `false` |
+| `target.vm.prepared` | boolean; also write each `flick build --target vm` entry as a [prepared image](../vm/#prepared-images-fvb) `<entry>.fvb`; no effect with `exe` | `false` |
 | `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset of `flick run` and of `--exe` executables | `"all"` |
 | `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `flick run` and `--exe` | `[]` |
 | `target.vm.deny-capability` | list of capability names revoked in `flick run` and `--exe` | `[]` |

@@ -177,7 +177,7 @@ fn prepare_session_inner(
         .map(|s| DictLabelId::intern(s))
         .collect();
     let mut prepared = Prepared {
-        functions,
+        functions: functions.into(),
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,

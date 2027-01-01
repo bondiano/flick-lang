@@ -6,7 +6,7 @@ use std::path::Path;
 use flick_backend::{ArtifactKind, sha256};
 use flick_core::project::memory::{Known, Use};
 #[cfg(feature = "vm")]
-use flick_vm::image::{VmImage, image_parts};
+use flick_vm::image::{PreparedImage, VmImage, image_parts};
 #[cfg(feature = "vm")]
 use flick_vm::quickbin::{has_quickbin_trailer, quickbin_parts};
 
@@ -26,7 +26,7 @@ pub(super) fn stage(file: &Artifact) -> Option<Stage> {
         (_, ArtifactKind::Executable) if has_quickbin_trailer(&file.contents) => {
             Some(Stage::PackedImage)
         }
-        (Some("fvm"), _) => Some(Stage::VmImage),
+        (Some("fvm" | "fvb"), _) => Some(Stage::VmImage),
         // the backend marks the module it writes as executable
         (Some("wasm"), _) => Some(Stage::WebAssembly),
         (_, ArtifactKind::Executable) => Some(Stage::LinkedBinary),
@@ -127,10 +127,15 @@ fn exact(name: &str, of: Quantity, bytes: u64, source: impl Into<String>) -> Fig
 
 #[cfg(feature = "vm")]
 fn image(bytes: &[u8], known: &mut Known) -> Vec<Figure> {
-    if let Ok(image) = VmImage::decode(bytes)
-        && let Some(areas) = image.static_areas().iter().map(|(_, bytes)| *bytes).sum()
+    let areas = if PreparedImage::is_one(bytes) {
+        PreparedImage::decode(bytes).map(|image| image.static_areas().to_vec())
+    } else {
+        VmImage::decode(bytes).map(|image| image.static_areas().to_vec())
+    };
+    if let Ok(areas) = areas
+        && let Some(bytes) = areas.into_iter().map(|(_, bytes)| bytes).sum()
     {
-        known.insert(Use::Static, areas);
+        known.insert(Use::Static, bytes);
     }
     match image_parts(bytes) {
         Ok(parts) => (parts.into_iter())

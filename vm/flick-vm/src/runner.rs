@@ -12,7 +12,8 @@ use flick_core::ir::memory::Name;
 
 use crate::engine::RunStats;
 use crate::image::{
-    VmImage, execute_sandboxed_image_main_engine_with_sink,
+    ImageError, PreparedImage, VmImage, execute_prepared_image, execute_prepared_image_measured,
+    execute_sandboxed_image_main_engine_with_sink,
     execute_sandboxed_image_main_engine_with_sink_measured,
     execute_sandboxed_image_main_native_with_sink,
     execute_sandboxed_image_main_native_with_sink_measured, execute_sandboxed_image_main_with_sink,
@@ -204,13 +205,7 @@ fn run_image_with_plugins(
             &linked,
         ),
     };
-    match result {
-        Ok(report) => finish_execution_report(heap, report),
-        Err(err) => {
-            eprintln!("error: {err}");
-            ExitCode::from(1)
-        }
-    }
+    finish_run(heap, result)
 }
 
 fn run_reference_image(
@@ -286,18 +281,7 @@ fn run_engine_image(
                 run.sandbox,
             )
         };
-        return match result {
-            Ok((report, mut stats)) => {
-                let exit = finish_execution_report(heap, report);
-                stats.refresh_heap(heap.stats());
-                stats.refresh_peaks(heap);
-                emit_stats(target, &stats, exit)
-            }
-            Err(err) => {
-                eprintln!("error: {err}");
-                ExitCode::from(1)
-            }
-        };
+        return finish_measured(heap, result, target);
     }
     let result = if native {
         execute_sandboxed_image_main_native_with_sink(
@@ -320,8 +304,78 @@ fn run_engine_image(
             run.sandbox,
         )
     };
+    finish_run(heap, result)
+}
+
+/// Executes a prepared image as [`run_standalone_image_with_stats`] executes an
+/// ordinary one. Only the Engine can: `tier` says whether with native code.
+pub fn run_prepared_image(
+    image: PreparedImage,
+    tier: VmExecTier,
+    sandbox: &SandboxConfig,
+    program_args: Vec<String>,
+    stats_target: Option<StatsTarget<'_>>,
+    file: &Path,
+) -> ExitCode {
+    if tier == VmExecTier::Reference {
+        eprintln!(
+            "error: a prepared image holds the code of the Engine; run the `.fvm` image on \
+             `reference`"
+        );
+        return ExitCode::from(1);
+    }
+    let mut heap = Heap::new();
+    let mut sink = StdioConsoleSink;
+    let (native, host) = (tier.native(), HostMode::LiveOs);
+    let exit = if let Some(target) = stats_target {
+        let result = execute_prepared_image_measured(
+            &mut heap,
+            image,
+            native,
+            host,
+            program_args,
+            &mut sink,
+            sandbox,
+        );
+        finish_measured(&mut heap, result, target)
+    } else {
+        let result = execute_prepared_image(
+            &mut heap,
+            image,
+            native,
+            host,
+            program_args,
+            &mut sink,
+            sandbox,
+        );
+        finish_run(&mut heap, result)
+    };
+    log_memory(file, tier, &heap);
+    exit
+}
+
+fn finish_run(heap: &mut Heap, result: Result<ExecutionReport, ImageError>) -> ExitCode {
     match result {
         Ok(report) => finish_execution_report(heap, report),
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn finish_measured(
+    heap: &mut Heap,
+    result: Result<(ExecutionReport, RunStats), ImageError>,
+    target: StatsTarget<'_>,
+) -> ExitCode {
+    match result {
+        Ok((report, mut stats)) => {
+            let exit = finish_execution_report(heap, report);
+            stats.refresh_heap(heap.stats());
+            stats.refresh_peaks(heap);
+            emit_stats(target, &stats, exit)
+        }
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::from(1)

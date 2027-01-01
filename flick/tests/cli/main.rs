@@ -147,6 +147,7 @@ pub mod vm_http;
 #[cfg(feature = "vm")]
 pub mod vm_http_hot_reload_guide;
 pub mod vm_image;
+pub mod vm_lazy_code;
 pub mod vm_live_console;
 pub mod vm_live_timers;
 #[cfg(feature = "vm")]
@@ -154,6 +155,7 @@ pub mod vm_memory_report;
 pub mod vm_native;
 pub mod vm_no_alloc;
 pub mod vm_pinned;
+pub mod vm_prepared;
 pub mod vm_runtime;
 pub mod vm_static;
 pub mod vm_std_cli;
