@@ -71,7 +71,6 @@ impl KeptInterface {
     }
 
     /// The interface to change, copied when others hold it too.
-    #[cfg(not(slim))]
     pub(crate) fn make_mut(&mut self) -> &mut Interface {
         let interface = Arc::clone(self.shared());
         *self = interface.into();

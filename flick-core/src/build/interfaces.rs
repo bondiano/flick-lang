@@ -10,7 +10,9 @@ use std::path::Path;
 use crate::codegen::abi::{self, with_abi};
 use crate::iface::{Interface, Target};
 use crate::parallel::parallel;
-use crate::project::{Compilation, Compiled};
+use crate::project::Compilation;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::project::Compiled;
 
 pub fn published_interfaces<'a>(
     compilation: &'a Compilation,

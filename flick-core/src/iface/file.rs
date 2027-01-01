@@ -82,7 +82,7 @@ impl Built<'_> {
         let file = File {
             iface_version: IFACE_VERSION,
             compiler: crate::VERSION.to_owned(),
-            interface: BTreeMap::<(), ()>::new(),
+            interface: BTreeMap::<&str, &str>::new(),
         };
         let head = serde_json::to_string(&file).map_err(|error| error.to_string())?;
         let tail = serde_json::to_string(self).map_err(|error| error.to_string())?;
