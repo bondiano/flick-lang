@@ -90,6 +90,7 @@ const ANCHORS: &[(&str, &str)] = &[
     ("e2e-postgres", "--test sql_postgres"),
     ("conduit-api", "--test conduit"),
     ("e2e-tlc", "--test cli tlc_"),
+    ("e2e-tlc", "--test compiler tlc_"),
     (
         "bench-native-codegen",
         "cargo test -p flick-backend-native --lib -- --ignored --nocapture --test-threads=1 measure_",
@@ -154,7 +155,9 @@ fn runner(test: &Ignored) -> Runner {
         ("flick", "e2e", "run_cases") | ("flick", "rt", "rt_cases") => Runner::E2eCases,
         ("flick", "sql_postgres", _) => Runner::Postgres,
         ("flick", "conduit", _) => Runner::Conduit,
-        ("flick", "cli", name) if name.starts_with("tlc_") => Runner::Tlc,
+        ("flick", "cli", name) | ("flick-core", "compiler", name) if name.starts_with("tlc_") => {
+            Runner::Tlc
+        }
         ("flick", "plugins", _) => Runner::Plugins,
         ("flick-backend-native", "flick-backend-native", name) if name.starts_with("measure_") => {
             Runner::NativeCodegen

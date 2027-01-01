@@ -12,9 +12,7 @@
     "module",
     "text",
     "config",
-    "states",
-    "steps",
-    "graph",
+    "table",
     "max_depth",
     "variables",
     "sampled",
@@ -22,7 +20,8 @@
     "inputs",
     "actions",
     "properties",
-    "left"
+    "left",
+    "stops"
   ],
   "properties": {
     "format": { "const": "flick-tla" },
@@ -35,14 +34,26 @@
     "module": { "type": "string" },
     "text": { "description": "SHA-256 of the module.", "type": "string" },
     "config": { "description": "SHA-256 of its configuration.", "type": "string" },
-    "states": { "$ref": "#/$defs/count" },
-    "steps": { "$ref": "#/$defs/count" },
-    "graph": {
-      "description": "SHA-256 of all states and steps, as evidence has it.",
-      "type": "string"
+    "table": {
+      "description": "The size of the graph in the module, null for a module of rules, whose states TLC finds.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["states", "steps", "graph"],
+          "properties": {
+            "states": { "$ref": "#/$defs/count" },
+            "steps": { "$ref": "#/$defs/count" },
+            "graph": {
+              "description": "SHA-256 of all states and steps, as evidence has it.",
+              "type": "string"
+            }
+          }
+        },
+        { "type": "null" }
+      ]
     },
     "max_depth": {
-      "description": "How many steps from the start the states are that got no input, null when each state got all.",
+      "description": "How many steps from the start the states are that got no input, null when each state got all. A module of rules has the limit of the spec here, also when no state is so far.",
       "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
     },
     "variables": {
@@ -119,6 +130,21 @@
         "type": "object",
         "required": ["property", "why"],
         "properties": { "property": { "type": "string" }, "why": { "type": "string" } }
+      }
+    },
+    "stops": {
+      "description": "Where the rules have no formula. TLC ends with an error when it comes there.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["input", "whys"],
+        "properties": {
+          "input": {
+            "description": "The input whose decision it is, null for what a state shows or whether it is done.",
+            "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
+          },
+          "whys": { "type": "array", "items": { "type": "string" } }
+        }
       }
     }
   },
