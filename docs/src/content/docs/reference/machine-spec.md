@@ -1264,7 +1264,7 @@ flick spec verify UploadSafety --backend tlc --tlc ~/tla2tools.jar --out tla
 | - | - |
 | `--tlc <file>` | the `tla2tools.jar` of TLC 1.8.0, by default the file that `FLICK_TLC` names. Java is `java` of `PATH`, or that of `JAVA_HOME` |
 | `--timeout <seconds>` | how long TLC may take for one condition, by default 300 |
-| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`); without it they are deleted. Files of an earlier run for the spec are replaced, and files of yours are not: Flick stops at an `UploadSafety.tla` that it did not write |
+| `--out <dir>` | keeps the modules, what TLC said (`UploadSafety.Asked_1.log`) and the runs it found (`UploadSafety.Asked_1.trace.json`), and the report as `evidence.json`; without it they are deleted. Files of an earlier run for the spec are replaced, and files of yours are not: Flick stops at an `UploadSafety.tla` that it did not write |
 
 - A run that TLC finds is not shown as TLC wrote it. The machine makes it again
   from its inputs, and each state has to be the one that TLC has. The commands are
@@ -1294,6 +1294,34 @@ so record the SHA-256 of the one you use. In CI:
   uses: actions/upload-artifact@v7
   with: { name: tlc, path: "tla\nevidence.json" }
 ```
+
+### Opening what was found on the chart
+
+`evidence.json` is enough to go through a run that breaks a condition. Nobody has
+to read the states of TLC, and neither TLC nor Java is needed for it. Take a
+client that forgets which attempt is the current one:
+
+```sh
+flick spec verify FaultyClient --backend tlc --out tla
+```
+
+1. Open `tla/evidence.json` in VS Code, or download it from CI into the project,
+   and run **Flick: Open Result in Statechart**.
+2. The file of the machine opens with its chart beside it. The panel shows the first
+   condition that does not hold, its place in the `spec` and the step that
+   breaks it. **Result** picks another one.
+3. Pick a step in the history to see its input, answer, state and commands, and
+   its rule in the chart and in the source. Here the fifth step publishes again
+   while the service still works on an earlier commit.
+4. **Runs on** gives the same inputs to the client that compares attempts, and **To
+   the first difference** leads to the cause: at step four it refuses the
+   answer that the faulty one lets through.
+
+A run without an end says which steps repeat, or that nothing more happens, and
+why `fairness` permits it. Waiting is no step there. The machine makes every state
+again, so the panel also says when the program has changed since.
+[What else it shows](../machine/#going-through-a-result-or-a-recorded-run) is the
+same for a file of `flick spec verify --json`.
 
 ## Comparing a recorded run
 

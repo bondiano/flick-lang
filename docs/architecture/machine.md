@@ -124,6 +124,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Who runs TLC | Nobody but `--backend tlc`: a check needs no Java, and Flick loads nothing down. One run of TLC for each condition, so that an answer is of that one, with one worker and one hash function, so that it is the same each time. It runs in a new directory that nobody else writes to, and `--out` gets a copy. The jar is named by the user; its version and SHA-256 go into `checker` of the evidence, as upstream builds the file of 1.8.0 anew. | #2467 |
 | An answer of TLC | Trusted only where Flick has nothing against it. "No error" with a run of Flick's own that breaks the condition is an `error`; no answer in time is `inconclusive`. `internal events settle` stays as Flick finds it, since TLC cannot be asked. | #2467 |
 | A run in JSON | Read without Java, by the numbers of the states and not by their order. It gives the inputs and nothing else: the machine makes the states and commands, and the first one that differs is an `error`. The last edge `n → n` is rest, `n → k` is a step that leads back, and `fairness` is asked over what repeats. | #2468, #2469 |
+| A file to open | `--out` leaves `evidence.json`, and a file there that Flick did not write is an error. VS Code finds the module of the machine by the name in the file, nearest to it on disk, and the language server makes every step again, so the page trusts nothing but the inputs. It opens at the first condition that does not hold. The playground has one module and a `spec` needs two, so a result of `verify` opens in VS Code alone. | #2470 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
@@ -275,6 +276,13 @@ only in it would be one to a search.
   and in a release build, and `flick spec trace` accepts it.
 - `tests/run/machine/live.fl`: a reader that is late, falls behind, has a wrong
   key and is locked out, on every target.
+- `editors/vscode/scripts/open-result.test.mjs`: which file and module the command
+  takes, and what it says of a file that it cannot open.
+  `result-integration.test.mjs` beside it runs `flick spec verify` on
+  `examples/verified-upload` and asks the real language server, and
+  `docs/e2e/statechart-result.spec.ts` plays those answers in a browser: a
+  duplicate at step five, its cause at step four, both ways to wait for ever and a
+  cycle of two steps.
 - `docs/test/statechart/test/FollowTest.fl` and
   `docs/e2e/statechart-follow.spec.ts`: what a page makes of the lines, of lost
   ones, of another start, of a key that is taken away and of answers that no

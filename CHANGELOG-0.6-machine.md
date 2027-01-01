@@ -38,4 +38,6 @@ and the tools for state machines.
   with its states or, with `--symbolic`, with
   [the rules of the program](docs/src/content/docs/reference/machine-spec.md#rules-in-place-of-states),
   and `flick spec verify --backend tlc` has TLC check it. `flick inspect --emit system`
-  prints what a spec is checked on.
+  prints what a spec is checked on. **Flick: Open Result in Statechart** in VS Code
+  [leads through what was found](docs/src/content/docs/reference/machine-spec.md#opening-what-was-found-on-the-chart)
+  on the chart of the machine.

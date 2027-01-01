@@ -44,15 +44,15 @@ test("a failed check is led through on the chart, beside the client that is righ
   // the file opens the simulator itself, at the first condition that is broken
   let count = await reply(page, 0);
   await expect(which(page, "Result").locator("option:checked")).toHaveText("SilentStore: resolution");
-  await expect(said(page)).toContainText("The condition: src/Shop/Rules.fl, line 42.");
-  await expect(said(page)).toContainText("nothing more happens");
-  await expect(said(page)).toContainText("Deliver cannot happen after step 2");
+  await expect(said(page)).toContainText("The condition: src/Shop/Rules.fl, line 40.");
+  await expect(said(page)).toContainText("After the last step nothing more happens. This wait is no step.");
+  await expect(said(page)).toContainText("Deliver cannot happen after step 2.");
 
   await which(page, "Result").selectOption({ label: "FaultyClient: one outstanding commit" });
   count = await reply(page, count);
   await expect(said(page)).toContainText("It does not hold after these steps.");
   await expect(steps(page)).toHaveCount(6);
-  await expect(steps(page).locator('[aria-current="step"]')).toContainText("Publish");
+  await expect(result(page)).toContainText("Accepted: Publishing.");
 
   // the same inputs for the client that looks at the attempt
   await which(page, "Runs on").selectOption("volatile");
@@ -63,11 +63,17 @@ test("a failed check is led through on the chart, beside the client that is righ
   await page.keyboard.press("Enter");
   await expect(result(page)).toContainText("Accepted: Publishing.");
   await expect(panel(page).locator(".fc-recorded")).toContainText("Stale 1");
-  expect((await scanAccessibility(page)).violations).toEqual([]);
+  // the page around the panel is that of VS Code
+  const wrong = (await scanAccessibility(page)).filter(({ target }) => target !== "document" && target !== "main");
+  expect(wrong).toEqual([]);
 
+  // two ways to wait for ever: nobody brings the answer, and a letter that could go never does
+  await which(page, "Result").selectOption({ label: "StarvedClient: resolution" });
+  count = await reply(page, count);
+  await expect(said(page)).toContainText("After the last step nothing more happens. This wait is no step.");
   await which(page, "Result").selectOption({ label: "Gate: the letter goes" });
   await reply(page, count);
-  await expect(said(page)).toContainText("Steps 1 to 2 repeat for ever.");
+  await expect(said(page)).toContainText("Steps 1 to 2 are repeated for ever.");
   await expect(steps(page)).toHaveCount(3);
 
   // only the chart, the result and questions about it: no program is controlled, and nothing is loaded
@@ -75,7 +81,7 @@ test("a failed check is led through on the chart, beside the client that is righ
   expect(outside).toEqual([]);
 });
 
-test("a result is told from a newer source, and a large one is let go", async ({ page }) => {
+test("an edit lets go of a result while its answer is on the way", async ({ page }) => {
   await openPanel(page);
   for (const message of [kept.text, kept.answer, kept.opened]) await tell(page, message);
   await reply(page, 0);

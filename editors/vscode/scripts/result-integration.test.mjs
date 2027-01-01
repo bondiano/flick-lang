@@ -31,14 +31,17 @@ spec Gate for Upload {
 }
 `;
 
-/** The example with one more spec, and what its check leaves. */
+/** The example with two more specs, and what their check leaves. */
 const checked = (dir) => {
   cpSync(path.join(root, "examples/verified-upload"), dir, { recursive: true });
   const turns = readFileSync(path.join(root, "flick-core/tests/compiler/systems/Turns.fl"), "utf8");
   writeFileSync(path.join(dir, "src/Shop/Turns.fl"), turns.replaceAll("App.", "Shop."));
   const rules = path.join(dir, "src/Shop/Rules.fl");
-  const text = readFileSync(rules, "utf8").replace("exposing (", "exposing (Gate, ");
-  writeFileSync(rules, text.replace("import Shop.Upload", "import Shop.Turns as Turns\nimport Shop.Upload") + TURNS);
+  const text = readFileSync(rules, "utf8").replace("exposing (", "exposing (Gate, StarvedClient, ");
+  // an answer is always written, and nobody has to bring it
+  const [silent] = text.match(/^spec SilentStore [^]*?\n}\n/m);
+  const starved = silent.replace("SilentStore", "StarvedClient").replace("weak Deliver", "weak Create");
+  writeFileSync(rules, `${text.replace("import Shop.Upload", "import Shop.Turns as Turns\nimport Shop.Upload")}\n${starved}${TURNS}`);
   try {
     execFileSync(flick, ["spec", "verify", "--json"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch (found) {
@@ -117,6 +120,8 @@ test("a failed check opens at the broken condition, with what the machine does n
   // the one that looks at the attempt goes another way at the fourth step
   const right = await ask(faulty, "volatile");
   assert.equal(right.recorded.findIndex((step) => step.differs), 4);
+  const starved = await ask(found("StarvedClient: resolution"));
+  assert.deepEqual(starved.again, { is: "stays" }, "nobody brings the answer, and nothing else can happen");
   const gate = await ask(found("Gate: the letter goes"));
   assert.deepEqual(gate.again, { is: "from", step: 1 });
   assert.equal(gate.recorded.length, 3, "the start and both steps of the cycle");
