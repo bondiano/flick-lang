@@ -231,6 +231,8 @@ entries there.
   [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- `flick repl` ends when its terminal is gone. Under `nohup` it kept a CPU core
+  busy for ever.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - The Wasm target builds programs that compare values by a derived `Eq` of

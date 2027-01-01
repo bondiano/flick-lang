@@ -71,7 +71,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 ureq = "2.12.1"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "process", "termios"] }
 
 [dev-dependencies]
 flick-backend-go = { path = "../backends/go", features = ["component"] }
