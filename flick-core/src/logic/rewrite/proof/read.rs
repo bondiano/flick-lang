@@ -11,7 +11,8 @@ use super::{
     Application, Graph, MAX_EXPANDED, MAX_LOCALS, MAX_NODES, Malformed, Node, PROOF_DOMAIN,
     PROOF_LIMITS, PROOF_SCHEMA, Scope, Step,
 };
-use crate::ir::identity::{ActionKey, CborValue, decode_frame};
+use crate::canonical::address::ActionKey;
+use crate::canonical::cbor::{CborValue, decode_frame};
 use crate::logic::{Arm, Ctor, Def, Equation, Literal, Pat, Term, Ty};
 
 type Read<T> = Result<T, Malformed>;

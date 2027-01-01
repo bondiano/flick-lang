@@ -14,7 +14,8 @@ use std::fmt;
 use std::rc::Rc;
 use std::slice;
 
-use crate::ir::identity::{ActionKey, CborError, DecodeLimits, FrameError, ProofHash};
+use crate::canonical::address::{ActionKey, ProofHash};
+use crate::canonical::cbor::{CborError, DecodeLimits, FrameError};
 use crate::logic::{Equation, Pat, Term, Ty};
 
 mod env;

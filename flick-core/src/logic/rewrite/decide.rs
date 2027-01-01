@@ -14,7 +14,7 @@ use super::premise::Theorem;
 use super::proof::{Graph, Proof, Question, Rejected, Step};
 use super::registry::{Mode, Permit, Registry, Replay};
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
-use crate::ir::identity::ActionKey;
+use crate::canonical::address::ActionKey;
 use crate::logic::eval::{Env, Machine, Nf, STEPS, Stop, distinct};
 use crate::logic::term::{Ctor, tuple};
 use crate::logic::{
