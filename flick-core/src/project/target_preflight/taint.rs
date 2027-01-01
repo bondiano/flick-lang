@@ -10,7 +10,9 @@ use super::facades::{
     build_iface_map, item_facade_uses, leading_through, module_facade_uses, names_any,
 };
 use super::gated::GatedTable;
-use super::uses::{ItemUses, ModuleUses, Use};
+#[cfg(feature = "native-project")]
+use super::uses::ModuleUses;
+use super::uses::{ItemUses, Use};
 use crate::iface::{Export, Interface, Namespace};
 use crate::parallel::parallel;
 use crate::project::Compilation;
