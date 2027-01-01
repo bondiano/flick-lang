@@ -1,8 +1,8 @@
 //! Accept loops, peer authentication handshakes, and frame pumping for [`super::AttachServer`].
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -297,7 +297,18 @@ fn handle_tcp_client(
     });
     if write_json_frame(&mut writer, &ack).is_ok() {
         connections.serve(&mut reader, writer, peer);
+        leave(reader.get_mut());
     }
+}
+
+/// Ends the connection of a client that may still ask. One that is closed over
+/// unread questions is reset, and the answers on their way are lost with it, so
+/// they are read for as long as they come, and no longer than an answer waits.
+fn leave(stream: &mut TcpStream) {
+    let until = Instant::now() + WRITE_TIMEOUT;
+    let _ = stream.shutdown(Shutdown::Write);
+    let mut unread = [0; 4096];
+    while Instant::now() < until && matches!(stream.read(&mut unread), Ok(1..)) {}
 }
 
 /// A read timeout between two frames.

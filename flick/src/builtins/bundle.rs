@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Instant;
 
 use flick_core::build::{self, BuiltinModules, LoweredBuiltin};
+use flick_core::parallel::reserve_heap;
 use flick_core::types;
 use flick_core::world::{PerWorld, current_world, enter_world};
 use tracing::debug;
@@ -31,6 +32,7 @@ pub(super) fn on_threads<T: Send>(
                 thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         enter_world(world);
+                        reserve_heap();
                         make(part)
                     })
                     .map_err(|_| part)

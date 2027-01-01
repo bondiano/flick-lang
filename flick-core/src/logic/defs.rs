@@ -1,14 +1,17 @@
 //! The definitions a statement names, admitted into the domain. Each body is
 //! read strictly from the IR its module is compiled to, a method's from the
 //! instance its dictionary resolves to, and the closure of what they name has
-//! no cycle. Recursion, foreign code, a context or anything else the domain
-//! refuses keeps a definition, and every statement naming it, out.
+//! no cycle, but for a definition that calls itself at the rest of a list
+//! (`recursion`). Other recursion, foreign code, a context or anything else the
+//! domain refuses keeps a definition, and every statement naming it, out.
 
 use std::iter::once;
+use std::mem::replace;
 use std::rc::Rc;
 
 use flick_ir::{Dict, Expr, InstanceInfo, Item, ItemKind, TypeDecl};
 
+use super::recursion::decreasing;
 use super::term::{Def, Refused, Term, term};
 use crate::source::Span;
 
@@ -31,18 +34,30 @@ pub trait Program {
 }
 
 /// The admitted definitions with their bodies, in the order admitted: a
-/// body names only definitions before it.
+/// body names only definitions before it, and itself as `recursive` says.
 #[derive(Default)]
-pub struct Admitted(Vec<(Rc<Def>, Term)>);
+pub struct Admitted {
+    defs: Vec<(Rc<Def>, Term)>,
+    /// The definitions that call themselves, each with the parameter that
+    /// every such call makes shorter.
+    recursive: Vec<(Rc<Def>, usize)>,
+}
 
 impl Admitted {
     /// The definitions with their bodies, each naming only those before it.
     pub fn defs(&self) -> &[(Rc<Def>, Term)] {
-        &self.0
+        &self.defs
     }
 
     pub fn body(&self, d: &Def) -> Option<&Term> {
-        self.0.iter().find(|(k, _)| **k == *d).map(|(_, t)| t)
+        (self.defs.iter()).find(|(k, _)| **k == *d).map(|(_, t)| t)
+    }
+
+    /// The parameter by which `d` is recursive, if it is.
+    pub fn recursive(&self, d: &Def) -> Option<usize> {
+        (self.recursive.iter())
+            .find(|(k, _)| **k == *d)
+            .map(|(_, i)| *i)
     }
 }
 
@@ -57,6 +72,7 @@ pub fn admit(terms: &[&Term], program: &dyn Program, span: Span) -> Result<Admit
         span,
         out: Admitted::default(),
         path: Vec::new(),
+        calls_itself: false,
     };
     for t in terms {
         admitting.visit(t)?;
@@ -70,6 +86,8 @@ struct Admitting<'a> {
     out: Admitted,
     /// The definitions being admitted, outermost first.
     path: Vec<Rc<Def>>,
+    /// The body being read calls its own definition.
+    calls_itself: bool,
 }
 
 impl Admitting<'_> {
@@ -91,6 +109,10 @@ impl Admitting<'_> {
 
     fn definition(&mut self, d: &Rc<Def>) -> Result<(), Refused> {
         if self.out.body(d).is_some() {
+            return Ok(());
+        }
+        if self.path.last() == Some(d) {
+            self.calls_itself = true;
             return Ok(());
         }
         if let Some(at) = self.path.iter().position(|p| p == d) {
@@ -120,9 +142,24 @@ impl Admitting<'_> {
             failure
         })?;
         self.path.push(d.clone());
+        let outer = replace(&mut self.calls_itself, false);
         self.visit(&body)?;
+        let recursive = replace(&mut self.calls_itself, outer);
         self.path.pop();
-        self.out.0.push((d.clone(), body));
+        if recursive {
+            let Some(shorter) = decreasing(d, &body) else {
+                return refuse(
+                    self.span,
+                    format!(
+                        "`{}` names itself: recursion is outside the domain unless every call \
+                         passes the rest of the same list parameter, which a `match` gave",
+                        d.shown()
+                    ),
+                );
+            };
+            self.out.recursive.push((d.clone(), shorter));
+        }
+        self.out.defs.push((d.clone(), body));
         Ok(())
     }
 

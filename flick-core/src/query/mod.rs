@@ -26,6 +26,7 @@ mod engine;
 mod graph;
 #[cfg(feature = "native-project")]
 mod saved;
+mod settle;
 #[cfg(test)]
 mod tests;
 
@@ -87,7 +88,8 @@ pub(crate) trait Query<C: ?Sized>: 'static {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
-    /// Reads the world outside, once in each revision that asks for it.
+    /// Reads the world outside, once in each revision that asks for it, and no
+    /// query.
     Input,
     /// Reads other queries only.
     Derived,

@@ -60,6 +60,12 @@ both schemes through `live_scheme`, skolemizing `σ_old` (adding its bounds and
 bounds and facts as obligations), checking `subsume(new_body, old_body)`, and
 settling all row and region obligations (`finish`).
 
+The calculus has no class evidence at run time. The VM has: a compiled call passes
+it as arguments. So `check_replacement`, which a session asks before a swap, also
+wants the new definition to take the same evidence in the same order as the old one.
+A change from `Int -> String` to `Show a => a -> String`, or back, is refused, though
+the first is a generalization.
+
 ## 3. Two-version execution and atomic migrations
 
 - **Old frames keep captured code**: frames and closures that already unfolded

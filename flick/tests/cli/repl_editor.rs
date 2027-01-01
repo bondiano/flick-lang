@@ -331,3 +331,43 @@ with tempfile.TemporaryDirectory(dir="/tmp") as work:
         .expect("run the python3 PTY driver");
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+/// Closes the terminal of a REPL that ignores `SIGHUP`, as under `nohup`.
+#[cfg(unix)]
+const LOST_TERMINAL: &str = r#"
+import os, pty, signal, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    os.execv(sys.argv[1], [sys.argv[1], "repl", "--color", "never"])
+seen = b""
+while b"2 : Int" not in seen:
+    seen += os.read(fd, 4096)
+    if b"\x1b[6n" in seen:
+        os.write(fd, b"\x1b[1;1R")
+        seen = seen.replace(b"\x1b[6n", b"")
+        os.write(fd, b"1 + 1\r")
+time.sleep(0.5)
+os.close(fd)
+ends = time.monotonic() + 30
+while time.monotonic() < ends:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        sys.exit(os.waitstatus_to_exitcode(status))
+    time.sleep(0.05)
+os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+sys.exit("the REPL is still there without its terminal")
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_lost_terminal_ends_the_repl() {
+    let out = Command::new("python3")
+        .args(["-c", LOST_TERMINAL, env!("CARGO_BIN_EXE_flick")])
+        .current_dir(temp_dir("lost-terminal"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the python3 PTY driver");
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+}

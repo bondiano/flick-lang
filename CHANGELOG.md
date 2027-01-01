@@ -22,6 +22,10 @@ entries there.
   your proofs again: one that is refused now proved nothing. `.iface` is
   version 62. A split of a tuple, `match p with | (x, y) -> …`, no longer stops
   the compiler.
+- A [proof](docs/src/content/docs/reference/proofs.md#lists-and-induction) can be
+  about every list: after `match xs with | [] -> … | [x, ...rest] -> …` it may use
+  itself at `rest`, and it unfolds functions that call themselves there, such
+  as your own `map` or `append`.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or
@@ -245,6 +249,11 @@ entries there.
   [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- `:redef` and `:reload` no longer replace a definition by one that takes other
+  class evidence: callers that were compiled before called it with the wrong
+  arguments. A `:redef` without a signature keeps the old one where it fits.
+- `flick repl` ends when its terminal is gone. Under `nohup` it kept a CPU core
+  busy for ever.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - The Wasm target builds programs that compare values by a derived `Eq` of
