@@ -61,6 +61,8 @@ use flick_vm::runtime::{Distribution, Runtime};
 
 #[cfg(feature = "vm")]
 pub(crate) use binary::{RuntimeBinary, cache_identity, prepare_build};
+#[cfg(feature = "vm")]
+pub(crate) use build::prefetch;
 pub(crate) use descriptor::descriptor;
 #[cfg(feature = "vm")]
 pub(crate) use remote::configure as configure_remote_store;

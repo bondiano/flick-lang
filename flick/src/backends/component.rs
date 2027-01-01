@@ -21,6 +21,7 @@ use flick_backend::{
     Limits, OptionValue, Policy, RuntimeDependency,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::parallel::drop_apart;
 use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
@@ -29,7 +30,6 @@ use flick_core::world::{current_world, enter_world};
 use super::request::{Prepared, record_sizes};
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
-use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::builtins;
 use crate::commands::build::Purpose;
