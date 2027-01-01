@@ -734,6 +734,105 @@ language extension asks, on the computer where the project is.
 runs two uploads at a time, with a conflict, a failed commit, a second attempt
 and a late answer.
 
+### Stopping a program at a step
+
+**Debug** runs a program that you control. It stops at each step of the machine
+in the chart: before a rule decides it, and once more when it is decided. All of
+the program waits at a stop, and then goes on from there. Nothing is done twice
+to show it to you, and nothing can be taken back.
+
+In the [playground](/play/) the program of the editor runs on the VM in the
+page. Put this one there and open **Machine**, then **Debug**:
+
+```flick
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), plugin machine)
+import Platform
+
+machine Upload {
+  limits { queue = 1; microsteps = 2 }
+  data { bytes : Int }
+  initial Active { bytes = 0 }
+
+  event Append { count : Int } | Report | Publish | Cancel
+  internal Log
+  command Logged Int | Commit Int
+  reason Pending
+
+  state Active {
+    initial Writing
+    state Writing
+    state Publishing
+
+    on Report -> stay raise Log
+    on Log -> stay emit Logged data.bytes
+    on Writing + Append { count } -> stay { bytes = data.bytes + count }
+    on Writing + Publish -> Publishing emit Commit data.bytes
+    on Publishing + Cancel -> reject Pending
+  }
+  otherwise reject
+}
+
+take : State -> Event ->{Host.Console} State
+let take state event =
+  match step state event with
+  | Accepted next commands ->
+    Platform.stdout_line "\{show (List.length commands)} commands"
+    next
+  | Rejected _ ->
+    Platform.stdout_line "refused"
+    state
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let events = [Append { count = 2 }, Report, Publish, Cancel]
+  let _ = List.fold_effect take initial events
+  ()
+```
+
+| Press | The program stops |
+| - | - |
+| **Start the program** | before `Append { count = 2 }`, in `Active Writing` with `{ bytes = 0 }` |
+| the rule `Report` in the chart, then **picked rule** | after `Report`. `Writing` has no rule for it, so the state around answered and raised `Log` |
+| **Next stop** | before `Log`: an internal event is a step of its own |
+| **Next stop** | after it, with the command `Logged 2`, which the program has not got yet |
+| **refusal** | after `Cancel`: `Denied Pending`, and the state stays `Active Publishing` |
+| **Next stop** | no more: the program has ended, and it printed what it prints without a stop |
+
+**Next input** passes the internal events and the decisions, and stops before
+the next event or completion. With **end** the program runs without another
+stop. The list under the step has the last 100 decisions, and the chart marks
+the state and the rule of the present one.
+
+At the stop after a step the program has the decision, but has not stored the
+new state or sent a command. A stop belongs to the `machine` block and not to
+one upload: a program with several of them stops at the steps of each.
+
+After an edit the program that runs is still the old one. The panel says so and
+marks no rule until you start it again. The playground runs a program of one
+file, on the packages that the [REPL](../repl/) of the site has.
+
+In VS Code the panel connects to a program that runs already. Start it with
+control allowed and give **Address** the line that it prints:
+
+```text
+$ flick run --target vm --attach
+[flick-attach] listening on unix:///run/user/1000/flick/attach-4711-1.sock
+```
+
+With `--attach 127.0.0.1:0` it listens on a port and prints the file of its
+token as well. The program has one controller at a time, the panel or a
+[REPL](../repl/#stopping-a-running-program), and another one is refused. While
+it is paused a server answers no request and its clock goes on. **Pause** stops
+it where it is, also between two steps. The program runs on without stops after
+**Let it run on**, when the panel closes, and when a pause gets no command for
+five minutes.
+
+A program built for JavaScript or Go cannot be stopped. There
+[follow it](#following-a-running-program): that only reads.
+
 ## Not in the block
 
 There are no timers, no regions that are active side by side, no history and no

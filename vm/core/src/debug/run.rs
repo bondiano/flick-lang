@@ -195,6 +195,9 @@ impl DebugRun {
         let span =
             (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != prologue);
         let line = span.map(|span| line_of(&self.lines, span));
+        // A frame seen first in the middle may stand at the start of its line
+        // as well: a breakpoint does not miss that, and a step goes on.
+        let midway = line.is_some() && mem::take(&mut top.midway);
         let enters = line.map(|line| top.line.replace(line) != Some(line));
         let depth = self.marks.position().map_or(0, |at| at.depth);
         self.leaves = self.stepping.leaves(site, depth);
@@ -207,6 +210,7 @@ impl DebugRun {
         if let Some(id) = self.breakpoint_at(site, span, enters == Some(true)) {
             return self.halt(StopReason::Breakpoint(id));
         }
+        let enters = enters.map(|enters| enters && !midway);
         self.stepping.ends(site, depth, enters) && self.halt(StopReason::Step)
     }
 
@@ -301,6 +305,22 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_begins_within_a_line_ends_at_the_next_one() {
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, false, 20, 1), |_| false, |_| None));
+        // another turn of a loop on one line enters it
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, true, 10, 1), |_| false, |_| None));
+    }
+
+    #[test]
     fn a_line_breakpoint_stops_once_per_frame_that_enters_the_line() {
         let mut run = DebugRun::default();
         let line = Armed::Line {
@@ -329,6 +349,23 @@ mod tests {
             !run.before(&site(7, false, 16, 1), |_| false, |_| None),
             "the caller is still on it"
         );
+    }
+
+    #[test]
+    fn a_line_breakpoint_set_in_a_running_frame_does_not_miss_its_line() {
+        let mut run = DebugRun::default();
+        let line = Armed::Line {
+            id: 1,
+            codes: BTreeSet::from([7]),
+            file: 0,
+            start: 10,
+            end: 20,
+        };
+        run.arm(vec![line], false, lines());
+        assert!(run.before(&site(7, false, 10, 1), |_| false, |_| None));
+        run.resume(StepMode::Continue);
+        assert!(run.take_resume());
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
     }
 
     #[test]
@@ -368,7 +405,7 @@ mod tests {
             run.before(&site, |_| false, |_| None)
         };
         run.resume(StepMode::Into);
-        assert!(stops(&mut run, 1, 1));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         assert!(run.take_resume());
         assert!(!stops(&mut run, 2, 1), "another fiber");
@@ -392,7 +429,7 @@ mod tests {
             run.before(&site, |_| false, |_| None)
         };
         run.resume(StepMode::Into);
-        assert!(stops(&mut run, 1, 1));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Continue);
         assert!(run.take_resume());
         assert!(!stops(&mut run, 2, 1));
@@ -406,7 +443,7 @@ mod tests {
         let mut run = DebugRun::default();
         run.arm(vec![], false, lines());
         run.resume(StepMode::Into);
-        assert!(run.before(&site(1, false, 1, 1), |_| false, |_| None));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         let perform = Site {
             operation: Some(("Ask", "ask")),

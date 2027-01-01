@@ -109,6 +109,11 @@ pub fn remap_program_globals(program: &mut Program, remap: &BTreeMap<Name, Name>
     for func in program.functions.values_mut() {
         remap_block_globals(&mut func.body, remap);
     }
+    for function in program.debug.functions.values_mut() {
+        if let Some(target) = remap.get(&function.name) {
+            function.name = target.clone();
+        }
+    }
 }
 
 fn remap_block_globals(block: &mut Block, remap: &BTreeMap<Name, Name>) {
