@@ -401,7 +401,7 @@ fn run_in(
     );
     let fresh = loader.finish_packages(
         &mut compiled,
-        !check_only || environment_preflight && !checked.clear,
+        !check_only || environment_preflight,
         saved.is_some() && !failed,
     );
     debug_assert!(
