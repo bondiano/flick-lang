@@ -313,7 +313,7 @@ fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
         path: compiled.path.strip_prefix(dir).ok()?.to_path_buf(),
         imports: compiled.imports.clone(),
         digest: exported_digest(&compiled.interface),
-        interface: compiled.interface.clone(),
+        interface: Arc::clone(compiled.interface.shared()),
         declarations: Arc::clone(compiled.declarations.shared()),
         ir,
         source: hash(text),
@@ -351,7 +351,7 @@ impl Loader<'_> {
         }
         let (_, module) = &self.precompiled.saved[name];
         let imports = module.imports.clone();
-        let interface = Shared::Counted(Arc::clone(&module.interface));
+        let interface = Shared::Counted(Arc::clone(&module.interface).into());
         self.from_packages.insert(name.to_owned(), interface);
         self.precompiled.used.push(name.to_owned());
         for import in imports {
@@ -478,7 +478,7 @@ impl Loader<'_> {
                 imports: module.imports.clone(),
                 ir: ir.into(),
                 declarations: module.declarations.clone().into(),
-                interface: module.interface.clone(),
+                interface: module.interface.clone().into(),
                 expansion: None,
                 projections: module.projections.clone(),
                 #[cfg(not(slim))]

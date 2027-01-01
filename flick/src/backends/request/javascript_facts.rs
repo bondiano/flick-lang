@@ -1,12 +1,12 @@
 //! Plain frontend facts that the JS component cannot derive by typechecking.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use flick_backend::{
     Abi, InputKind, JAVASCRIPT_SOURCE_PATHS, JavascriptEntry, JavascriptFile, JavascriptProjection,
     JavascriptSource, JavascriptSourcePaths, Projection,
 };
-use flick_core::build::{self, Backend, EntryFacts, Settings};
+use flick_core::build::{self, Backend, EntryFacts, Published, Settings};
 use flick_core::iface::Interface;
 use flick_core::project::Compilation;
 use flick_core::{codegen, types};
@@ -18,7 +18,7 @@ impl Prepared {
         &mut self,
         compilation: &Compilation,
         settings: &Settings<'_>,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         entries: &[EntryFacts],
     ) {
         let builtin: HashSet<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
@@ -31,10 +31,12 @@ impl Prepared {
             .map(|interface| (interface.module.as_str(), interface))
             .collect();
         for meta in self.request.modules.clone() {
-            let interface = interfaces
-                .get(meta.name.as_str())
-                .or_else(|| builtin_interfaces.get(meta.name.as_str()).copied());
-            let Some(interface) = interface else {
+            let of_builtin = || {
+                builtin_interfaces
+                    .get(&*meta.name)
+                    .map(|i| i.runtime_values())
+            };
+            let Some(exports) = interfaces.runtime_values(&meta.name).or_else(of_builtin) else {
                 continue;
             };
             let mut physical = vec![meta.name.clone()];
@@ -51,7 +53,7 @@ impl Prepared {
             }
             let facts = JavascriptProjection {
                 builtin: builtin.contains(meta.name.as_str()),
-                exports: interface.runtime_values(),
+                exports,
                 entries: entries
                     .iter()
                     .filter(|entry| {

@@ -10,6 +10,7 @@ use super::facts::SEP;
 use super::look::path_key;
 use super::queries::{Exported, by_path, providers};
 use super::{Checking, Loaded};
+use crate::project::KeptInterface;
 use crate::query::{Gave, Graph, Past, Query, Stood, Values};
 use crate::types::named::Parts;
 
@@ -128,7 +129,7 @@ impl CheckReport {
         renewed.sort();
         let read = |past: &Past| match past.value::<Option<Shared>>() {
             Some(interface) => Parts::of((*interface).as_ref()?),
-            None => Parts::of(&serde_json::from_slice(&past.bytes(values)?).ok()?),
+            None => Parts::of(&KeptInterface::decode(past.bytes(values)?)?),
         };
         let mut interfaces: Vec<InterfaceChange> = (graph
             .replaced(<Exported as Query<Checking<'_>>>::NAME)

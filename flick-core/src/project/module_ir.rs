@@ -248,7 +248,7 @@ impl ModuleIr {
 
     /// The ABI it gives the `interface` it was checked with, as far as the
     /// ABIs of other modules do not change it.
-    pub(crate) fn abi(&self, interface: &Interface) -> &Abi {
+    pub(crate) fn abi(&self, interface: &impl Deref<Target = Interface>) -> &Abi {
         (self.0.facts.abi).get_or_init(|| abi::of(self, interface, self.package(), &|_| None))
     }
 
@@ -256,7 +256,10 @@ impl ModuleIr {
     /// it was checked with, but for the targets; an error when it has a type
     /// that only the checker knows.
     #[cfg(feature = "native-project")]
-    pub(crate) fn print(&self, interface: &Interface) -> Result<Print, String> {
+    pub(crate) fn print(
+        &self,
+        interface: &impl Deref<Target = Interface>,
+    ) -> Result<Print, String> {
         if let Some(print) = self.0.facts.print.get() {
             return Ok(*print);
         }

@@ -128,7 +128,7 @@ fn what_is_kept_beside_the_code_is_what_a_walk_finds() {
             continue;
         }
         unread.push(name.as_str());
-        let kept = (ir.facts(), ir.uses(), ir.inline_types(), ir.abi(interface));
+        let kept = (ir.facts(), ir.uses(), ir.inline_types(), ir.abi(&interface));
         let known = (ir.name(), ir.package(), ir.exports(), ir.files(), ir.id());
         assert!(!ir.is_read(), "{name}: read for what is beside its code");
 
@@ -140,9 +140,10 @@ fn what_is_kept_beside_the_code_is_what_a_walk_finds() {
             anew.facts(),
             anew.uses(),
             anew.inline_types(),
-            anew.abi(interface),
+            anew.abi(&interface),
         );
         assert_eq!(kept, walked, "{name}");
+        assert_eq!(ir.print(&interface), anew.print(&interface), "{name}");
     }
     // `A.Reader` is read to have the module inside `A.Parent` by its last name
     assert_eq!(unread, ["A.Child", "A.Use", "Std.Prelude"]);

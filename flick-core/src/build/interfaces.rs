@@ -1,4 +1,5 @@
-//! Final published interfaces, shared by every target and plain-data preparation.
+//! The published interfaces of a build without a project on disk, which has no
+//! machines and no fingerprints.
 
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -7,13 +8,9 @@ use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::codegen::abi::{self, with_abi};
-#[cfg(feature = "native-project")]
-use crate::iface;
 use crate::iface::{Interface, Target};
 use crate::parallel::parallel;
 use crate::project::{Compilation, Compiled};
-#[cfg(feature = "native-project")]
-use crate::project::{machines, published_machine};
 
 pub fn published_interfaces<'a>(
     compilation: &'a Compilation,
@@ -62,39 +59,5 @@ pub fn published_interfaces<'a>(
             .map(|p| p.to_string_lossy().replace('\\', "/"));
         (module.name.as_str(), published)
     }));
-    #[cfg(feature = "native-project")]
-    {
-        for found in machines(modules) {
-            if let Some(published) = published_interfaces.get_mut(found.value.module.as_str()) {
-                published
-                    .machines
-                    .extend(published_machine(&found, published));
-            }
-        }
-        // Hash only finalized ABI, including backend availability, exactly as published.
-        let fingerprints: BTreeMap<&str, String> = parallel(&all, |at| {
-            let module = &modules[at];
-            let name = module.name.as_str();
-            let published = &published_interfaces[name];
-            if !own_abi(module) {
-                return Ok((name, iface::fingerprint(published)?));
-            }
-            let fingerprint = (module.ir.print(&module.interface)?).with(&published.targets);
-            debug_assert_eq!(iface::fingerprint(published).as_ref(), Ok(&fingerprint));
-            Ok((name, fingerprint))
-        })
-        .into_iter()
-        .collect::<Result<_, String>>()?;
-        for module in modules {
-            let published = published_interfaces
-                .get_mut(module.name.as_str())
-                .expect("every compiled module has a published interface");
-            published.dependencies = module
-                .imports
-                .iter()
-                .filter_map(|name| Some((name.clone(), fingerprints.get(name.as_str())?.clone())))
-                .collect();
-        }
-    }
     Ok(published_interfaces)
 }

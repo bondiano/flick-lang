@@ -59,7 +59,7 @@ fn said_of(output: super::Output, sources: &SourceMap, mode: Mode) -> Said {
             .collect()
     } else {
         (output.compilation.modules.into_iter())
-            .map(|m| (m.name, (Arc::unwrap_or_clone(m.interface), Some(m.ir))))
+            .map(|m| (m.name, (m.interface.into_owned(), Some(m.ir))))
             .collect()
     };
     (diagnostics, modules)

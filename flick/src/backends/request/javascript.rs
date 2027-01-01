@@ -2,7 +2,7 @@
 //! data and has no access to these interface lookups or host settings.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::edges::cached_builtin_edges_of;
 use super::{BuildPlan, Compilation, FsHost, Prepared, Project};
@@ -12,11 +12,10 @@ use flick_backend::{Abi, Descriptor, InputKind, OptionValue};
 use flick_backend::{
     ForeignBinding, Projection, TypescriptFile, TypescriptModuleProjection, TypescriptProjection,
 };
-use flick_core::build::{Artifact as FrontendArtifact, Backend, Settings};
+use flick_core::build::{Artifact as FrontendArtifact, Backend, Published, Settings};
 use flick_core::codegen::ts::{HostExportSpec, Typing, library_declaration_file};
 use flick_core::codegen::{EffectBridge, Resolved};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::Interface;
 use flick_core::implicit_packages::is_official_package;
 use flick_core::ir;
 use flick_core::source::Span;
@@ -30,7 +29,7 @@ impl Prepared {
         project: Option<&Project>,
         compilation: &Compilation,
         output: &BuildPlan,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         descriptor: &Descriptor,
     ) {
         let binding_abi = descriptor.value_abi.as_ref().map_or_else(
@@ -182,7 +181,7 @@ impl Prepared {
         &self,
         compilation: &Compilation,
         settings: &Settings<'_>,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         resolved: &RefCell<Vec<Resolved>>,
         wants_library_headers: bool,
         iife_global: Option<&str>,

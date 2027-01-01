@@ -29,7 +29,7 @@ pub(crate) fn foreign_files(
     let mut libraries: BTreeMap<&str, &Path> = BTreeMap::new();
     for module in compilation.modules.iter().filter(|m| selected(&m.name)) {
         // a file the form of a type names ships as one a binding names does
-        let forms = module.interface.tags.get(ts_mark::TAG);
+        let forms = module.interface.outline().tags.get(ts_mark::TAG);
         let named = (forms.into_iter().flatten())
             .filter_map(|(_, parts)| ts_mark::form(parts).ok())
             .flat_map(|form| form.imports)

@@ -307,7 +307,7 @@ let main () =
             imports: vec![],
             ir: ir.into(),
             declarations: Arc::new(interface.clone()).into(),
-            interface: Arc::new(interface),
+            interface: interface.into(),
             expansion: None,
             projections: vec![],
             #[cfg(not(target_arch = "wasm32"))]

@@ -5,8 +5,6 @@
 //! and backward-taints dead items in surviving modules that reference them so
 //! backends never emit unavailable modules or top-level static imports to them.
 
-use std::sync::Arc;
-
 use flick_backend_support::ownership::reconcile_module_ownership;
 use flick_ir::{Namespace as IrNamespace, Reexport};
 
@@ -65,7 +63,7 @@ pub(crate) fn prune_compilation_for_env(
 fn is_touched(at: usize, module: &Compiled, taint: &Taint) -> bool {
     let items = &module.ir.uses().items;
     (items.iter().enumerate()).any(|(i, item)| taint.has_item(at, i) || taint.any(&item.dead))
-        || (module.interface.exports.iter()).any(|export| taint.has_export(export))
+        || (module.interface.outline().exports.iter()).any(|export| taint.has_export(export))
         || (module.ir.exports().reexports.iter()).any(|reexport| leads_out(reexport, taint))
 }
 
@@ -147,7 +145,7 @@ fn prune_module(at: usize, module: &mut Compiled, taint: &Taint) {
 
     // Drop exports & re-exports pointing at unavailable modules, unavailable
     // facades, or tainted items.
-    let interface = Arc::make_mut(&mut module.interface);
+    let interface = module.interface.make_mut();
     interface.exports.retain(|export| !taint.has_export(export));
     ir.exports
         .values

@@ -157,7 +157,7 @@ pub(crate) fn check(
         }
     }
     for compiled in &compilation.modules {
-        if let Some(when) = &compiled.interface.when {
+        if let Some(when) = &compiled.interface.outline().when {
             module_conditions.insert(compiled.name.clone(), when.clone());
         }
         if let Some(pkg) = &compiled.package {

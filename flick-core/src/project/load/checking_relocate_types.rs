@@ -173,8 +173,8 @@ fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
         let before = reaching.len();
         for module in compiled {
             let imports = (module.imports.iter())
-                .chain(&module.interface.qualifiers)
-                .chain(module.interface.dependencies.keys());
+                .chain(&module.interface.outline().qualifiers)
+                .chain(module.interface.outline().dependencies.keys());
             if imports.into_iter().any(|name| reaching.contains(name)) {
                 reaching.insert(module.name.clone());
             }

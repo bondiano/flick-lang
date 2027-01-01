@@ -14,6 +14,7 @@ use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::parallel::parallel;
+use crate::project::KeptInterface;
 use crate::project::load::shared::Shared;
 #[cfg(feature = "ide")]
 use crate::project::load::{Analyzed, Mode};
@@ -297,7 +298,7 @@ impl Loader<'_> {
 /// What a run has of all its modules once they are checked.
 pub(in crate::project::load) struct Resolved {
     /// What each module of a build exports.
-    pub(in crate::project::load) exported: Vec<Option<Arc<Interface>>>,
+    pub(in crate::project::load) exported: Vec<Option<KeptInterface>>,
     /// What is wrong with the entries of the project.
     pub(in crate::project::load) entry: Vec<Diagnostic>,
 }
@@ -341,14 +342,14 @@ impl Interfaces<'_, '_> {
 
     /// What each module that is `wanted` exports. The checks left the answers
     /// in memory, so this is no work for threads.
-    fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<Arc<Interface>>> {
+    fn of_all(&self, wanted: impl Fn(&Loaded) -> bool) -> Vec<Option<KeptInterface>> {
         (self.checking.modules.iter().enumerate())
             .map(|(i, module)| wanted(module).then(|| self.at(i)).flatten())
             .collect()
     }
 
     /// What module `i` exports, also one whose name another module has.
-    fn at(&self, i: usize) -> Option<Arc<Interface>> {
+    fn at(&self, i: usize) -> Option<KeptInterface> {
         let module = &self.checking.modules[i];
         if self.checking.by_name.get(&module.name) == Some(&i) {
             return self.named(&module.name).map(Shared::into_counted);
@@ -362,7 +363,7 @@ impl Interfaces<'_, '_> {
             }
             None => Arc::clone(self.checking.known.outputs[i].get()?),
         };
-        Some(Arc::clone(&output.exported))
+        Some(Arc::clone(&output.exported).into())
     }
 
     #[cfg(feature = "ide")]
@@ -370,11 +371,12 @@ impl Interfaces<'_, '_> {
         let Some(output) = found.and_then(|found| found.whole.as_ref()) else {
             return Vec::new();
         };
-        let interface = look::placed(Arc::clone(&output.interface), &|name| self.named(name));
+        let interface = Arc::clone(&output.interface).into();
+        let interface = look::placed(interface, &|name| self.named(name));
         let own = Analyzed::new(
             &self.checking.modules[i],
             Arc::clone(&output.typing),
-            interface,
+            Arc::clone(interface.shared()),
         );
         iter::once(own)
             .chain(output.inline_ide.iter().cloned())

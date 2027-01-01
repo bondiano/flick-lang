@@ -180,6 +180,7 @@ fn unavailable_modules(
     for compiled in &compilation.modules {
         let own_ok = compiled
             .interface
+            .outline()
             .when
             .as_deref()
             .is_none_or(|cond| env.matches(cond));
@@ -216,11 +217,11 @@ pub(super) fn is_quiet(
             .is_some_and(|export| taint.has_export(export))
     };
     let entry = |module: &str| {
-        let interface = named(module).map(|m| &*m.interface);
+        let interface = named(module).map(|m| m.interface.outline());
         interface.is_some() && taint.unavailable.contains(module) || leads(interface, "main")
     };
     let runner = |module: &str| {
-        let interface = named(module).map(|m| &*m.interface);
+        let interface = named(module).map(|m| m.interface.outline());
         let builtin = || {
             builtins_of(options.by_class)
                 .iter()
@@ -245,9 +246,9 @@ pub(super) fn is_quiet(
             (items.iter().enumerate()).any(|(i, item)| {
                 taint.has_item(at, i) && starts(item)
                     || env.explicit_environment && item.performs.iter().any(unhandled)
-            }) || (m.interface.exports.iter())
+            }) || (m.interface.outline().exports.iter())
                 .any(|export| taint.leaves(export) || library && taint.has_export(export))
-                || m.test && options.for_tests && leads(Some(&m.interface), "tests")
+                || m.test && options.for_tests && leads(Some(m.interface.outline()), "tests")
                 || (m.ir.exports().host.iter()).any(|host| taint.has_name(&m.name, &host.name))
         })
 }

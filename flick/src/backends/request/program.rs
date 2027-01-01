@@ -221,10 +221,10 @@ pub(super) fn select_builtins(
         for imp in &module.imports {
             mark(imp, &mut selected, &mut in_set, &mut pending);
         }
-        for dep in module.interface.dependencies.keys() {
+        for dep in module.interface.outline().dependencies.keys() {
             mark(dep, &mut selected, &mut in_set, &mut pending);
         }
-        for q in &module.interface.qualifiers {
+        for q in &module.interface.outline().qualifiers {
             mark(q, &mut selected, &mut in_set, &mut pending);
         }
         if reachability.include_type_deps {

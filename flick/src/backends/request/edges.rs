@@ -137,10 +137,10 @@ pub(super) fn reached_by_edges<'a>(
         for imp in &module.imports {
             mark_idx(imp, &mut mask, &mut in_set, &mut pending);
         }
-        for dep in module.interface.dependencies.keys() {
+        for dep in module.interface.outline().dependencies.keys() {
             mark_idx(dep, &mut mask, &mut in_set, &mut pending);
         }
-        for q in &module.interface.qualifiers {
+        for q in &module.interface.outline().qualifiers {
             mark_idx(q, &mut mask, &mut in_set, &mut pending);
         }
         if reachability.include_type_deps {

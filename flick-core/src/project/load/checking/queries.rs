@@ -229,7 +229,9 @@ impl Look for Tracked<'_, '_> {
             return None;
         }
         let view = self.or_stop(self.reads.get::<Private>(name))?;
-        view.as_ref().clone().map(Shared::Counted)
+        view.as_ref()
+            .clone()
+            .map(|view| Shared::Counted(view.into()))
     }
 
     fn owner(&self, name: &str) -> Option<Owner> {
@@ -325,7 +327,7 @@ impl<'a> Query<Checking<'a>> for Exported {
         match reads.get::<Site>(name)?.as_ref() {
             Some(path) => {
                 let output = reads.get::<Module>(path)?;
-                Ok(Some(Shared::Counted(Arc::clone(&output.exported))))
+                Ok(Some(Shared::Counted(Arc::clone(&output.exported).into())))
             }
             None => Ok(reads.get::<Outside>(name)?.interface.clone()),
         }
@@ -346,16 +348,14 @@ impl<'a> Query<Checking<'a>> for Exported {
     #[cfg(feature = "native-project")]
     fn encode(value: &Option<Shared>) -> Option<Vec<u8>> {
         match value {
-            Some(Shared::Counted(interface)) => serde_json::to_vec(&**interface).ok(),
+            Some(Shared::Counted(interface)) => interface.encode(),
             _ => None,
         }
     }
 
     #[cfg(feature = "native-project")]
     fn decode(_: &Checking<'a>, _: &str, bytes: Vec<u8>) -> Option<Option<Shared>> {
-        serde_json::from_slice::<Interface>(&bytes)
-            .ok()
-            .map(|interface| Some(interface.into()))
+        KeptInterface::decode(bytes).map(|interface| Some(Shared::Counted(interface)))
     }
 }
 
@@ -380,7 +380,8 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 
     fn same(before: &Option<Arc<Interface>>, now: &Option<Arc<Interface>>) -> bool {
-        let shared = |view: &Option<Arc<Interface>>| view.clone().map(Shared::Counted);
+        let shared =
+            |view: &Option<Arc<Interface>>| view.clone().map(|view| Shared::Counted(view.into()));
         alike(shared(before).as_ref(), shared(now).as_ref())
     }
 

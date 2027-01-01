@@ -26,6 +26,8 @@ mod strip;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
+#[cfg(feature = "native-project")]
+pub(crate) use file::Built;
 use file::publication_error;
 pub use file::{read, write, write_compact};
 pub use invariant::{CheckOf, Invariant};
@@ -247,6 +249,16 @@ pub struct Interface {
     /// Which of `proofs` certify a named dictionary, for module contracts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificates: Vec<Certificate>,
+    /// The exported declarations a tag marks, by tag, each with its path or
+    /// metadata: names of this module, or an imported module's name with its
+    /// defining module.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
+    /// for the reference model; always empty in published `.iface` files.
+    #[cfg(not(slim))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_schemes: Vec<LocalScheme>,
     /// How compiled code represents what the module defines; written by a build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<Abi>,
@@ -257,25 +269,55 @@ pub struct Interface {
     /// a build, so editors find a declaration in a published package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The exported declarations a tag marks, by tag, each with its path or
-    /// metadata: names of this module, or an imported module's name with its
-    /// defining module.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// The targets a build compiled the module for; empty in an interface
     /// no build wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Target>,
-    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
-    /// for the reference model; always empty in published `.iface` files.
-    #[cfg(not(slim))]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub local_schemes: Vec<LocalScheme>,
     /// The state machines the module declares; written by a build. They have
     /// a digest of their own and are no part of the fingerprint.
     #[cfg(feature = "machines")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<MachineModel>,
+}
+
+#[cfg(feature = "native-project")]
+impl Interface {
+    /// The interface without its types, instances and comments, for all that
+    /// asks only for names: `None` of one that says more than that by it.
+    pub(crate) fn outline(&self) -> Option<Self> {
+        let whole = self.modules.is_empty()
+            && self.parameterized.is_none()
+            && self.template.is_none()
+            && self.pure_impls.is_empty()
+            && self.abi.is_none()
+            && self.dependencies.is_empty()
+            && self.source.is_none()
+            && self.targets.is_empty();
+        let export = |export: &Export| Export {
+            entity: export.entity.clone(),
+            decl: export.decl,
+            parent: export.parent.clone(),
+            scheme: None,
+            definition: None,
+            blocked: export.blocked.clone(),
+            at: export.at,
+            #[cfg(not(slim))]
+            via: export.via.clone(),
+        };
+        whole.then(|| Self {
+            module: self.module.clone(),
+            package: self.package.clone(),
+            signature_explicit: self.signature_explicit,
+            member_of: self.member_of.clone(),
+            private: self.private,
+            when: self.when.clone(),
+            incomplete: self.incomplete,
+            exports: self.exports.iter().map(export).collect(),
+            qualifiers: self.qualifiers.clone(),
+            tags: self.tags.clone(),
+            ..Self::default()
+        })
+    }
 }
 
 // serde's predicate receives a reference to the serialized field.

@@ -63,7 +63,7 @@ impl Root {
 pub(super) fn compiled(
     m: &Loaded,
     (ir, declarations, _, projections): Lowered,
-    interface: Arc<Interface>,
+    interface: KeptInterface,
 ) -> Compiled {
     Compiled {
         name: m.name.clone(),
@@ -166,7 +166,7 @@ pub struct Compiled {
     pub ir: ModuleIr,
     /// Every top-level entity with its type, for the reference model.
     pub declarations: KeptInterface,
-    pub interface: Arc<Interface>,
+    pub interface: KeptInterface,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
     /// Versioned target-facing facts projected by plugins for this module.
@@ -182,7 +182,7 @@ pub struct Compiled {
 pub(super) fn collect_compiled(
     lowered: Option<Vec<Option<Lowered>>>,
     failed: bool,
-    interfaces: Vec<Option<Arc<Interface>>>,
+    interfaces: Vec<Option<KeptInterface>>,
     modules: &[Loaded],
 ) -> Vec<Compiled> {
     match lowered {
@@ -196,7 +196,7 @@ pub(super) fn collect_compiled(
                 }
                 let interface = interface?;
                 let lowered = lowered.or_else(|| {
-                    interface.parameterized.as_ref()?;
+                    interface.outline().parameterized.as_ref()?;
                     Some((
                         ModuleIr::from(ir::Module {
                             builtin: false,
@@ -210,7 +210,7 @@ pub(super) fn collect_compiled(
                             package: None,
                             exports: Exports::default(),
                         }),
-                        Arc::clone(&interface).into(),
+                        interface.clone(),
                         Vec::new(),
                         Vec::new(),
                     ))
@@ -234,7 +234,7 @@ impl Compilation {
         let Some(compiled) = self.modules.iter().find(|m| m.name == module) else {
             return true;
         };
-        if let Some(cond) = &compiled.interface.when
+        if let Some(cond) = &compiled.interface.outline().when
             && !env.matches(cond)
         {
             return false;
@@ -299,7 +299,10 @@ pub(super) fn finish_exports(
         // it declares; a build never loads a companion, nor makes this code
         let private = privates.get(&c.name);
         if private.is_some() || moved.contains(&at) {
-            ir::fill_exports(c.ir.make_mut(), private.unwrap_or(&c.interface));
+            ir::fill_exports(
+                c.ir.make_mut(),
+                private.unwrap_or_else(|| c.interface.shared()),
+            );
         } else {
             debug_assert!(
                 !c.ir.is_read() || {

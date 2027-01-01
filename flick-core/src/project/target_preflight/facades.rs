@@ -29,7 +29,7 @@ pub(super) fn build_iface_map(
         map.insert(builtin.module.as_str(), builtin);
     }
     for module in &compilation.modules {
-        map.insert(module.name.as_str(), &module.interface);
+        map.insert(module.name.as_str(), module.interface.outline());
     }
     map
 }

@@ -18,10 +18,13 @@ mod capability_tests;
 pub mod go;
 #[cfg(test)]
 mod inline_tests;
+#[cfg(not(feature = "native-project"))]
 mod interfaces;
 mod javascript;
 mod no_alloc;
 mod paths;
+#[cfg(feature = "native-project")]
+mod published;
 #[cfg(all(test, feature = "native-js"))]
 mod shadowed_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,6 +33,7 @@ pub mod target_preflight;
 pub use crate::codegen::abi::interface;
 pub use crate::effects;
 pub use bridge_select::select as javascript_effect_bridge;
+#[cfg(not(feature = "native-project"))]
 pub use interfaces::published_interfaces;
 #[cfg(feature = "native-js")]
 pub use javascript::emit;
@@ -43,6 +47,8 @@ pub use javascript::{
     EntryFacts, entry_facts as javascript_entries, preflight as javascript_preflight,
 };
 pub use no_alloc::{unconfirmed_host_stack, unconfirmed_no_alloc};
+#[cfg(feature = "native-project")]
+pub use published::{Published, published, published_interfaces};
 
 use std::path::{Path, PathBuf};
 
