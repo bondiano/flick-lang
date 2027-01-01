@@ -199,6 +199,7 @@ runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
+runtime/buffer_pool_close_order
 runtime/buffer_ranges
 runtime/named_callbacks
 runtime/buffer_ranges_failure
@@ -217,6 +218,7 @@ runtime/error_map
 stdlib/effect/deferred
 stdlib/effect/ref
 stdlib/effect/fibers
+stdlib/effect/late_groups
 stdlib/effect/layer
 stdlib/effect/layer_finalizer_services
 stdlib/effect/layer_map
@@ -269,6 +271,7 @@ stdlib/http/api_bodies
 stdlib/http/auth
 stdlib/http/derive
 stdlib/http/inject
+stdlib/late_listener
 stdlib/markdown
 stdlib/mutable_array
 stdlib/buffer_conversions
@@ -370,7 +373,9 @@ runtime/closing_child_fails
 runtime/supervisor_defect
 runtime/settling_calls
 runtime/closing_causes
+runtime/close_in_order
 runtime/group_in_closing
+runtime/group_in_finalizer
 runtime/interrupt_in_finalizer
 runtime/interrupt_after_close
 runtime/ref_linearizable

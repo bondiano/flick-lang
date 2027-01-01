@@ -118,7 +118,20 @@ fn check_file_with(
     let plugin_attributes: Arc<[types::PluginAttribute]> = Arc::from([]);
     #[cfg(not(slim))]
     let package_when = BTreeMap::new();
-    let known = Known::new(&modules, &[vec![0]], HashSet::new(), HashSet::new());
+    let visible = |name: &str| {
+        (types::builtins().iter()).chain(prelude).find(|i| {
+            i.module == name
+                && !i.private
+                && (types::implicit_package_of(name).is_none()
+                    || types::sees_module(Some(&seen), name))
+        })
+    };
+    let builtin = |name: &str| visible(name).cloned();
+    // names of a module it does not see are taken on trust, and no proof is
+    // about those
+    let sees_all = (modules[0].syntax.imports.iter()).all(|i| visible(&i.module).is_some());
+    let unloaded = (!sees_all).then_some(file).into_iter().collect();
+    let known = Known::new(&modules, &[vec![0]], unloaded, HashSet::new());
     let checking = Checking {
         modules: &modules,
         sources,
@@ -153,17 +166,6 @@ fn check_file_with(
         plugin_attributes: &plugin_attributes,
         privates: &BTreeMap::new(),
         repl_private_access: &BTreeMap::new(),
-    };
-    let builtin = |name: &str| {
-        (types::builtins().iter())
-            .chain(prelude)
-            .find(|i| {
-                i.module == name
-                    && !i.private
-                    && (types::implicit_package_of(name).is_none()
-                        || types::sees_module(Some(&seen), name))
-            })
-            .cloned()
     };
     let output = checking.check(&modules[0], &Plain(&checking), &builtin, &builtin);
     let mut diagnostics = output.diagnostics;

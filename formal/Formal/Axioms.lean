@@ -52,6 +52,7 @@ import Formal.Axioms.Transient
 import Formal.Axioms.LocalState
 import Formal.Axioms.Capabilities
 import Formal.Axioms.UnifiedEffects
+import Formal.Axioms.Representation
 import Formal.HotSwap
 import Formal.Ownership
 

@@ -40,7 +40,7 @@ fn a_saved_type_let_package_checks_as_its_sources() {
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-flags-pkg-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-flags-pkg-v1".to_owned());
     let empty = PackageCache {
         salt: "flags",
         identity: &identity,

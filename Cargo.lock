@@ -1223,6 +1223,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
  "wasmtime",
  "wat",
  "wit-component 0.262.0",
@@ -1282,6 +1283,7 @@ dependencies = [
  "flick-pretty",
  "serde",
  "serde_json",
+ "typed-arena",
 ]
 
 [[package]]
@@ -1310,6 +1312,7 @@ dependencies = [
  "flick-scalar",
  "fln-literals",
  "proptest",
+ "serde",
  "serde_json",
  "sha2",
 ]

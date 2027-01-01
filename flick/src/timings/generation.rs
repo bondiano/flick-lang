@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use flick_backend::OperationCalls;
 use flick_backend::spans::{PhaseTime, SpanReport};
-use flick_backend::{CallTimings, StageTimings};
 use serde_json::{Value, json};
 
 use super::micros;
@@ -17,45 +17,45 @@ pub struct Generation {
     /// beginning had the same request.
     run: String,
     elapsed: Duration,
-    cpu: Option<Duration>,
-    calls: Vec<(&'static str, Duration, Option<Duration>)>,
-    spans: Option<SpanReport>,
+    calls: Vec<OperationCalls>,
 }
 
 impl Generation {
-    /// `request` is the key of what was generated, `at` the time since 1970.
-    pub fn of(request: &str, at: Duration, stages: &StageTimings) -> Self {
-        let calls = [
-            ("check-target", &stages.check_target_call),
-            ("generate", &stages.generate_first_call),
-            ("replay", &stages.generate_replay_call),
-        ];
-        let call = |(name, call): (_, &Option<CallTimings>)| {
-            call.as_ref().map(|call| (name, call.guest, call.cpu))
-        };
-        let first = stages.generate_first_call.as_ref();
+    /// `request` is the digest of what was generated, `at` the time since 1970.
+    pub fn of(request: &str, at: Duration, elapsed: Duration, calls: Vec<OperationCalls>) -> Self {
         Self {
             run: format!("{}-{}", &request[..16], at.as_millis()),
-            elapsed: stages.total,
-            cpu: stages.guest_cpu(),
-            calls: calls.into_iter().filter_map(call).collect(),
-            spans: (first.and_then(|call| call.spans.clone()))
-                .filter(|spans| !spans.phases.is_empty()),
+            elapsed,
+            calls,
         }
+    }
+
+    /// How long the threads of the guest ran together. Calls that run at once
+    /// make it longer than what passed meanwhile. `None` when one is unknown.
+    fn cpu(&self) -> Option<Duration> {
+        self.calls.iter().map(|calls| calls.cpu).sum()
+    }
+
+    fn spans(&self) -> SpanReport {
+        let mut all = SpanReport::default();
+        (self.calls.iter()).for_each(|calls| all.add(calls.spans.clone()));
+        all
     }
 
     pub(super) fn human(&self) -> String {
         let millis = |time: Duration| time.as_secs_f64() * 1000.0;
         let mut out = format!("Generation {}: {:.1} ms", self.run, millis(self.elapsed));
-        if let Some(cpu) = self.cpu {
-            let (cpu, calls) = (millis(cpu), self.calls.len());
+        if let Some(cpu) = self.cpu() {
+            let calls: u64 = self.calls.iter().map(|calls| calls.calls).sum();
+            let cpu = millis(cpu);
             let _ = write!(out, ", {cpu:.1} ms of a processor in {calls} calls");
         }
         out.push('\n');
-        let Some(spans) = &self.spans else {
+        let spans = self.spans();
+        if spans.phases.is_empty() {
             return out;
-        };
-        for phase in phases(spans) {
+        }
+        for phase in phases(&spans) {
             let (own, grown) = (millis(phase.own), phase.grown / 1024);
             let (name, spans) = (label(phase), phase.spans);
             let _ = writeln!(out, "{own:>10.1} ms {grown:>7} KiB {spans:>7} x  {name}");
@@ -67,7 +67,14 @@ impl Generation {
     }
 
     pub(super) fn json(&self) -> Value {
-        let call = |(name, guest, cpu): &(&str, Duration, Option<Duration>)| json!({ "call": name, "micros": micros(*guest), "cpu-micros": cpu.map(micros) });
+        let calls = |calls: &OperationCalls| {
+            json!({
+                "call": calls.operation,
+                "count": calls.calls,
+                "micros": micros(calls.guest),
+                "cpu-micros": calls.cpu.map(micros),
+            })
+        };
         let phase = |phase: &PhaseTime| {
             json!({
                 "label": label(phase),
@@ -76,18 +83,16 @@ impl Generation {
                 "bytes": phase.grown,
             })
         };
-        let (phases, counters) = self.spans.as_ref().map_or_else(Default::default, |spans| {
-            let counter = |(name, count): &(String, u64)| json!({ "label": name, "count": count });
-            let counters: Vec<_> = spans.counters.iter().map(counter).collect();
-            (phases(spans).map(phase).collect::<Vec<_>>(), counters)
-        });
+        let counter = |(name, count): &(String, u64)| json!({ "label": name, "count": count });
+        let spans = self.spans();
+        let named = !spans.phases.is_empty();
         json!({
             "run": self.run,
             "micros": micros(self.elapsed),
-            "cpu-micros": self.cpu.map(micros),
-            "calls": self.calls.iter().map(call).collect::<Vec<_>>(),
-            "phases": phases,
-            "counters": counters,
+            "cpu-micros": self.cpu().map(micros),
+            "calls": self.calls.iter().map(calls).collect::<Vec<_>>(),
+            "phases": phases(&spans).filter(|_| named).map(phase).collect::<Vec<_>>(),
+            "counters": spans.counters.iter().map(counter).collect::<Vec<_>>(),
         })
     }
 }
@@ -111,7 +116,7 @@ mod tests {
     use std::time::Duration;
 
     use flick_backend::spans::{PhaseTime, SpanReport};
-    use flick_backend::{CallTimings, StageTimings};
+    use flick_backend::{CallTimings, OperationCalls};
 
     use super::Generation;
 
@@ -132,20 +137,25 @@ mod tests {
             cpu: Some(ms(90)),
             ..CallTimings::default()
         };
-        let stages = StageTimings {
-            total: ms(110),
-            generate_first_call: Some(CallTimings {
-                spans: Some(SpanReport {
-                    phases: vec![phase("print", 2, ms(70)), phase("map", 0, ms(0))],
-                    rest: phase("", 0, ms(30)),
-                    counters: vec![("calls inlined".into(), 4), ("evaluated".into(), 0)],
-                }),
-                ..call.clone()
+        let listened = CallTimings {
+            spans: Some(SpanReport {
+                phases: vec![phase("print", 2, ms(70)), phase("map", 0, ms(0))],
+                rest: phase("", 0, ms(30)),
+                counters: vec![("calls inlined".into(), 4), ("evaluated".into(), 0)],
             }),
-            generate_replay_call: Some(CallTimings { cpu, ..call }),
-            ..StageTimings::default()
+            ..call.clone()
         };
-        Generation::of("0123456789abcdef0123", Duration::from_secs(7), &stages)
+        let calls = [
+            ("generate", listened),
+            ("replay", CallTimings { cpu, ..call }),
+        ];
+        let calls = calls.map(|(operation, call)| {
+            let mut all = OperationCalls::new(operation);
+            all.add(call);
+            all
+        });
+        let at = Duration::from_secs(7);
+        Generation::of("0123456789abcdef0123", at, ms(110), calls.into())
     }
 
     #[test]

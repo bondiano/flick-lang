@@ -573,6 +573,16 @@ interface spans {
 interface units {
   use types.{artifact, build-request, build-result, diagnostic};
 
+  record offer {
+    name: string,
+    value: list<u8>,
+  }
+
+  record module-outline {
+    summary: list<u8>,
+    offers: list<offer>,
+  }
+
   record module-summary {
     module: string,
     summary: list<u8>,
@@ -600,18 +610,23 @@ interface units {
     report: list<u8>,
   }
 
+  variant conclusion {
+    finished(build-result),
+    more(emission-plan),
+  }
+
   record unit-report {
     module: string,
     report: list<u8>,
   }
 
-  summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
+  summarize: func(request: build-request) -> result<module-outline, list<diagnostic>>;
 
   plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
 
   emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
 
-  conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<build-result, list<diagnostic>>;
+  conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<conclusion, list<diagnostic>>;
 }
 
 world backend {

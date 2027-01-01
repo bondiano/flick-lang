@@ -1,9 +1,9 @@
 // Effect's `FiberSet` for the bindings of the standard library, and the
 // adapters that keep its children in the owner of its region.
-import { Effect, FiberSet } from "effect";
+import { type Effect, FiberSet } from "effect";
 
 import type { FlickFiber } from "../owner.ts";
-import { flickFiber, inOwner, owned } from "../stdlib/fibers.ts";
+import { owned, runIn } from "../stdlib/fibers.ts";
 
 export * from "effect/FiberSet";
 
@@ -24,4 +24,4 @@ export const flickRun =
   (options: RunOptions) =>
   <A, E, R>(task: Effect.Effect<A, E, R>) =>
   (self: FiberSet.FiberSet<A, E>) =>
-    Effect.map(FiberSet.run(self, inOwner(self, task), options), flickFiber);
+    runIn(self, task, (own) => FiberSet.run(self, own, options));

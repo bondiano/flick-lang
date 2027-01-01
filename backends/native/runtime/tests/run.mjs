@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkNoAlloc } from "./no_alloc.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = resolve(here, "..");
 const includeDir = join(runtimeRoot, "include");
@@ -68,7 +70,8 @@ const parRuntimeSources = [
   join(srcDir, "par_dyn_eff.c"),
   join(srcDir, "par_layer.c"),
   join(srcDir, "par_atomic.c"),
-  join(srcDir, "par_arena.c"),
+  join(srcDir, "storage_slots.c"),
+  join(srcDir, "storage_arena.c"),
   join(srcDir, "par_random.c"),
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
@@ -89,6 +92,15 @@ function run(cmd, args, env = process.env) {
     throw new Error(`${cmd} ${args.join(" ")} failed (${res.status}):\n${res.stdout}\n${res.stderr}`);
   }
   return res;
+}
+
+/** The LLVM IR of one unit for one target. */
+function compileIr(srcPath, target) {
+  const flags = target === "wasm32" ? ["--target=wasm32-unknown-unknown", "-ffreestanding", "-fno-builtin"] : ["-pthread"];
+  const out = join(work, "unit.ll");
+  const args = [...flags, "-std=c99", "-O0", `-I${includeDir}`, "-S", "-emit-llvm", srcPath, "-o", out];
+  run("clang", args, { ...process.env, NIX_HARDENING_ENABLE: "" });
+  return readFileSync(out, "utf8");
 }
 
 function compileWasmObj(srcPath, outObj, env) {
@@ -200,6 +212,8 @@ try {
       console.log(`audit native effectful binary: ${boundarySize} B, 0 LLVM/VM/Wasmtime symbols: PASS`);
     }
   }
+
+  console.log(`no_alloc.txt: ${checkNoAlloc(runtimeRoot, compileIr)} functions reach no allocator: PASS`);
 
   // Cross-check 32-bit (wasm32 ILP32) struct layouts against flick_boundary_layout_32()!
   const wasmRcObj = join(work, "rc_wasm.o");

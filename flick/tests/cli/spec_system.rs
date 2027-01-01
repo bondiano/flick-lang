@@ -4,6 +4,8 @@
 use std::fs;
 use std::path::Path;
 
+use serde_json::Value;
+
 use super::spec_policy;
 use crate::common::{example, flick_in};
 
@@ -95,6 +97,10 @@ spec Rules for Upload {
     };
     let idles = "the machine of Shop.Upload in `idle`, which never calls it";
     why_not(idle, idles);
+    // a list, also of one
+    let shown = flick_in(&dir, &["inspect", "Shop.Rules", "--emit", "system"]);
+    let shown: Vec<Value> = serde_json::from_slice(&shown.stdout).expect("a list");
+    assert_eq!(shown.len(), 1);
     why_not(&own, "a function as a part of a value");
     fs::write(dir.join("src/Shop/Named.fl"), unnamed).expect("write");
     let rules = rules.replace("Shop.Idle as Idle", "Shop.Named as Idle");

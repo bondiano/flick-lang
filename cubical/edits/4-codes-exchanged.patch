@@ -1,0 +1,26 @@
+diff --git a/cubical/src/Flick/Upload.agda b/cubical/src/Flick/Upload.agda
+index 5d513a5..2ef8864 100644
+--- a/cubical/src/Flick/Upload.agda
++++ b/cubical/src/Flick/Upload.agda
+@@ -125,6 +125,6 @@ terminal coded (c , _) = at-the-end c
+ code : Phase → Code
+ code writing = c0
+-code sealed = c1
+-code publishing = c2
++code sealed = c2
++code publishing = c1
+ code uncertain = c3
+ code published = c4
+diff --git a/formal/Formal/Representation/Upload.lean b/formal/Formal/Representation/Upload.lean
+index e9be50d..126930d 100644
+--- a/formal/Formal/Representation/Upload.lean
++++ b/formal/Formal/Representation/Upload.lean
+@@ -97,6 +97,6 @@ def coded : Protocol Input Command Reason View (Fin 5 × Fin 5) where
+ def code : View → Fin 5 × Fin 5
+   | (.writing, b) => (0, b)
+-  | (.sealed, b) => (1, b)
+-  | (.publishing, b) => (2, b)
++  | (.sealed, b) => (2, b)
++  | (.publishing, b) => (1, b)
+   | (.uncertain, b) => (3, b)
+   | (.published, b) => (4, b)

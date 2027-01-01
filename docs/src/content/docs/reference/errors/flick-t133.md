@@ -27,7 +27,8 @@ let source () = Arena.allocator Arena.internal_ram
 
 The VM builds it: there `Arena.allocator` returns `Unsupported` with a
 reason at run time, because the embedder decides which locations have an
-allocator. Direct Wasm has no arenas at all and refuses them with
+allocator. The native backend allocates in linear memory when it builds a
+`native/wasm32` module. Direct Wasm has no arenas at all and refuses them with
 `FLICK-P012`. Use managed memory for an arena that every target with
 arenas supports:
 

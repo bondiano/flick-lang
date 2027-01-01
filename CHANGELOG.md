@@ -15,6 +15,13 @@ What changes in how fast the tools check, build and start, and in the caches
 they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
 entries there.
 
+- A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
+  values of the types of its parameters; any other argument is refused with
+  `FLICK-T003`. Before, the types were not checked, and a lemma about a type of
+  one value, used at `true` and at `false`, proved `equal true false`. Check
+  your proofs again: one that is refused now proved nothing. `.iface` is
+  version 62. A split of a tuple, `match p with | (x, y) -> …`, no longer stops
+  the compiler.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or
@@ -24,6 +31,13 @@ entries there.
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
   With `refused` it stops only at refusals.
+- `flick repl --attach` takes the debugger commands:
+  [breakpoints and steps](docs/src/content/docs/reference/repl.md#stopping-a-running-program)
+  stop the attached program, all of it, and `:pause` stops it where it is. It
+  runs on by itself when the REPL leaves or is silent for five minutes. A Rust
+  host refuses that with `AttachConfig::with_control(false)`.
+- In a REPL focused on a module `:break` takes the name of its function, and a
+  breakpoint on a function replaced with `:redef` stops in the new code.
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
@@ -63,6 +77,18 @@ entries there.
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
 - `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
   read and change at once, each operation in one step for all of them.
+- A `native/wasm32` module runs `scope`, arenas, buffer pools and static areas in
+  [its linear memory](docs/src/content/docs/reference/regions.md#storage-of-a-nativewasm32-module),
+  also behind WIT. A stack that is too deep stops it; before, it wrote over
+  data. Debug builds of `flick/native` run a loop over a `mut` region in
+  constant stack.
+- **Refused now:** `flick/native` counts a call of a function of its runtime that
+  is not known to take no memory as an allocation, so it refuses some
+  `@no_alloc` functions it let pass before.
+  `--memory-report` shows the stack of a `native` WebAssembly module, the
+  `Static.area` values of a library and what
+  [the adapters of a component](docs/src/content/docs/reference/cli.md#memory-profile-and-report)
+  copy.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
@@ -247,6 +273,16 @@ entries there.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
+- A `scope` waits for a foreign call that starts while the last one settles. It
+  ran the finalizers under such a call, on JS and Go.
+- On JS a `FiberSet`, `FiberMap` or `FiberHandle` made in a finalizer is closed
+  at once, as on the other targets: a task given to it does not run. It ran on,
+  and nobody stopped it. `Events.listen` in a finalizer fails on JS with Effect
+  too, as the closing scope admits no handler.
+- `Events.attach` is not interrupted between `add` and `remove`: an interrupted
+  fiber could leave its listener registered for good.
+- The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
+  added (`hook`) and that starts (`hooked`).
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.

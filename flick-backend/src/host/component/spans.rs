@@ -3,9 +3,11 @@
 use std::result;
 use std::time::{Duration, Instant};
 
-use wasmtime::{Error, ResourceLimiter, Result};
+use wasmtime::{Error, ResourceLimiter, Result, Store};
 
+use super::cpu::thread_time;
 use super::{State, bindings};
+use crate::CallTimings;
 use crate::spans::{SpanLog, SpanReport};
 
 /// A call that somebody listens to, from the moment its state was made.
@@ -31,6 +33,25 @@ impl Listener {
     pub(super) fn end(self, guest: Duration) -> SpanReport {
         self.log.end(guest)
     }
+}
+
+/// Runs the guest in `call`, and writes down in `timed` how long and where.
+pub(super) fn measured<T>(
+    store: &mut Store<State>,
+    timed: &mut CallTimings,
+    call: impl FnOnce(&mut Store<State>) -> T,
+) -> T {
+    let ran = thread_time();
+    let called = Instant::now();
+    if let Some(listener) = &mut store.data_mut().listener {
+        listener.start(called);
+    }
+    let result = call(store);
+    timed.guest = called.elapsed();
+    timed.cpu = ran.and_then(|ran| thread_time()?.checked_sub(ran));
+    let listener = store.data_mut().listener.take();
+    timed.spans = listener.map(|listener| listener.end(timed.guest));
+    result
 }
 
 impl State {

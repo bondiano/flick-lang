@@ -331,7 +331,7 @@ describe("rt Node stream bridges (#1082)", () => {
 
     const stream = new RtStream(
       fromTransform((_upstream, owner) => {
-        owner.closing.add(() => {
+        owner.onClose(() => {
           scopeCloses++;
           return undefined;
         });

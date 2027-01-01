@@ -11,7 +11,7 @@ use wasmtime::{Engine, Store};
 use super::super::runtime::on_call_stack;
 use super::super::session as host_session;
 use super::super::units::{self as host_units, bindings::UnitEmissionPre};
-use super::cpu::thread_time;
+use super::spans::measured;
 use super::{Budget, State, bindings, convert};
 use crate::{BackendPin, CallTimings, Descriptor};
 
@@ -140,16 +140,7 @@ impl Image {
             let _active = cancellation.enter(&mut store)?;
             let instance = self.pre.instantiate(&mut store).map_err(|e| trap(&e))?;
             timed.instantiate = started.elapsed();
-            let ran = thread_time();
-            let called = Instant::now();
-            if let Some(listener) = &mut store.data_mut().listener {
-                listener.start(called);
-            }
-            let result = call(&instance, &mut store);
-            timed.guest = called.elapsed();
-            timed.cpu = ran.and_then(|ran| thread_time()?.checked_sub(ran));
-            let listener = store.data_mut().listener.take();
-            timed.spans = listener.map(|listener| listener.end(timed.guest));
+            let result = measured(&mut store, timed, |store| call(&instance, store));
             let result =
                 result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| trap(&e)))?;
             if let Some(violation) = store.data().violation.as_ref() {

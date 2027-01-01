@@ -6,6 +6,10 @@
 mod component;
 #[path = "llvm_wasm_migration/local_no_alloc.rs"]
 mod local_no_alloc;
+#[path = "llvm_wasm_migration/storage.rs"]
+mod storage;
+#[path = "llvm_wasm_migration/storage_no_alloc.rs"]
+mod storage_no_alloc;
 
 use std::env;
 use std::fs;

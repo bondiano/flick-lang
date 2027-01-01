@@ -4,10 +4,14 @@
 
 #[path = "package_cache/conversions.rs"]
 mod conversions;
+#[path = "package_cache/directories.rs"]
+mod directories;
 #[path = "package_cache/inline_hints.rs"]
 mod inline_hints;
 #[path = "package_cache/local_storage.rs"]
 mod local_storage;
+#[path = "package_cache/official.rs"]
+mod official;
 #[path = "package_cache/replica.rs"]
 mod replica;
 #[path = "package_cache/templates.rs"]
@@ -439,7 +443,7 @@ fn the_declarations_of_a_saved_library_keep_its_docs() {
 }
 
 /// The files under `dir` with their contents, by relative path.
-fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(at) = pending.pop() {

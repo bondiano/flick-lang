@@ -3,7 +3,6 @@
 
 use flick_backend_support::specialize::SpecExpr;
 
-use super::CodegenError;
 use super::closure::lower_closure_call;
 use super::expr::FnLower;
 use super::kernel_par_tramp::{pack_to_i64, unpack_from_i64};
@@ -13,8 +12,25 @@ use super::types::{LlvmType, llvm_type_of_rep_unboxed};
 use super::unboxed::emit_extract_unboxed_field;
 
 impl FnLower<'_> {
+    /// The runtime of scopes and of the storage they own, on either target.
+    pub(super) fn require_scope_runtime(&mut self) {
+        if self.rt.profile.supports_posix_host {
+            self.rt.require_par_stream(self.mw);
+        } else {
+            self.rt.require_wasm_scope(self.mw);
+        }
+    }
+
+    pub(super) fn require_arena_slot_decls(&mut self) {
+        if self.rt.profile.supports_posix_host {
+            self.require_effect_decls();
+        } else {
+            self.rt.require_wasm_scope(self.mw);
+        }
+    }
+
     pub(super) fn require_arena_pool_decls(&mut self) {
-        self.rt.require_par_stream(self.mw);
+        self.require_scope_runtime();
         for (sym, decl) in [
             (
                 "flick_par_arena_support",
@@ -190,14 +206,14 @@ impl FnLower<'_> {
         evaled: &[LlvmVal],
         raw_args: &[&SpecExpr],
         whole: &SpecExpr,
-    ) -> Result<Option<LlvmVal>, CodegenError> {
+    ) -> Option<LlvmVal> {
         if fmod != "flick:rt" {
-            return Ok(None);
+            return None;
         }
         let ret_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         match fname {
-            "identity" if evaled.len() == 1 => Ok(Some(self.coerce(evaled[0].clone(), ret_ty))),
+            "identity" if evaled.len() == 1 => Some(self.coerce(evaled[0].clone(), ret_ty)),
             "borrowOwned" if evaled.len() == 2 => {
                 let owner = evaled[0].clone();
                 let cb = self.coerce(evaled[1].clone(), LlvmType::Ptr);
@@ -205,10 +221,10 @@ impl FnLower<'_> {
                 let arg = self.coerce(owner, cb_p);
                 let out = lower_closure_call(self, &cb, &[arg], cb_r);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cb);
-                Ok(Some(self.coerce(out, ret_ty)))
+                self.emit_wasm_err_check(true);
+                Some(self.coerce(out, ret_ty))
             }
             "arenaSupport" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let code = self.coerce(evaled[0].clone(), LlvmType::I32);
                 let s = self.fw.fresh_reg("ar.sup");
@@ -216,10 +232,9 @@ impl FnLower<'_> {
                     "{s} = call ptr @flick_par_arena_support(i32 {})",
                     code.repr
                 ));
-                Ok(Some(LlvmVal::new(LlvmType::Ptr, s)))
+                Some(LlvmVal::new(LlvmType::Ptr, s))
             }
             "arenaMakeIn" if evaled.len() == 2 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let code = self.coerce(evaled[0].clone(), LlvmType::I32);
                 let bytes = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -228,13 +243,9 @@ impl FnLower<'_> {
                     "{p} = call ptr @flick_par_arena_make_in(ptr null, i32 {}, i32 {})",
                     code.repr, bytes.repr
                 ));
-                Ok(Some(self.emit_nullable_ptr_option(
-                    LlvmVal::new(LlvmType::Ptr, p),
-                    whole,
-                )))
+                Some(self.emit_nullable_ptr_option(LlvmVal::new(LlvmType::Ptr, p), whole))
             }
             "arenaRemaining" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let a = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let r = self.fw.fresh_reg("ar.rem");
@@ -242,10 +253,9 @@ impl FnLower<'_> {
                     "{r} = call i32 @flick_par_arena_remaining(ptr {})",
                     a.repr
                 ));
-                Ok(Some(LlvmVal::new(LlvmType::I32, r)))
+                Some(LlvmVal::new(LlvmType::I32, r))
             }
             "arenaOffset" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let a = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let r = self.fw.fresh_reg("ar.off");
@@ -253,10 +263,9 @@ impl FnLower<'_> {
                     "{r} = call i32 @flick_par_arena_offset(ptr {})",
                     a.repr
                 ));
-                Ok(Some(LlvmVal::new(LlvmType::I32, r)))
+                Some(LlvmVal::new(LlvmType::I32, r))
             }
             "arenaPlace" if evaled.len() == 2 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let a = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let val_ty = evaled[1].ty;
@@ -309,10 +318,9 @@ impl FnLower<'_> {
                     ok_c.repr,
                     er_c.repr
                 ));
-                Ok(Some(LlvmVal::new(ret_ty, res)))
+                Some(LlvmVal::new(ret_ty, res))
             }
             "arenaBufferIn" if evaled.len() == 4 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let a = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let spec = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -323,13 +331,9 @@ impl FnLower<'_> {
                     "{h} = call ptr @flick_par_arena_buffer_in(ptr {}, i32 {}, i32 {}, i64 {})",
                     a.repr, spec.repr, count.repr, fill.repr
                 ));
-                Ok(Some(self.emit_nullable_ptr_option(
-                    LlvmVal::new(LlvmType::Ptr, h),
-                    whole,
-                )))
+                Some(self.emit_nullable_ptr_option(LlvmVal::new(LlvmType::Ptr, h), whole))
             }
             "arenaCapacity" | "arenaAlignment" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let h = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let sym = if fname == "arenaCapacity" {
@@ -341,10 +345,9 @@ impl FnLower<'_> {
                 self.fw
                     .emit(&format!("{r} = call i32 @{sym}(ptr {})", h.repr));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &h);
-                Ok(Some(LlvmVal::new(LlvmType::I32, r)))
+                Some(LlvmVal::new(LlvmType::I32, r))
             }
             "arenaRead" if evaled.len() == 2 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let h = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let idx = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -356,10 +359,9 @@ impl FnLower<'_> {
                 let out =
                     self.unpack_abuf_scalar_by_buf(LlvmVal::new(LlvmType::I64, raw), &h, ret_ty);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &h);
-                Ok(Some(self.coerce(out, ret_ty)))
+                Some(self.coerce(out, ret_ty))
             }
             "arenaWrite" if evaled.len() == 3 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let h = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let idx = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -369,10 +371,9 @@ impl FnLower<'_> {
                     h.repr, idx.repr, val.repr
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &h);
-                Ok(Some(LlvmVal::unit()))
+                Some(LlvmVal::unit())
             }
             "arenaElements" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let h = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let list = self.fw.fresh_reg("ar.el");
@@ -381,10 +382,9 @@ impl FnLower<'_> {
                     h.repr
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &h);
-                Ok(Some(LlvmVal::new(LlvmType::Ptr, list)))
+                Some(LlvmVal::new(LlvmType::Ptr, list))
             }
             "bufferPoolMake" if evaled.len() == 4 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let a = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let spec = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -396,13 +396,9 @@ impl FnLower<'_> {
                     "{p} = call ptr @flick_par_bpool_make(ptr {}, i32 {}, i32 {}, i32 {}, i64 {})",
                     a.repr, spec.repr, ec.repr, sc.repr, fill.repr
                 ));
-                Ok(Some(self.emit_nullable_ptr_option(
-                    LlvmVal::new(LlvmType::Ptr, p),
-                    whole,
-                )))
+                Some(self.emit_nullable_ptr_option(LlvmVal::new(LlvmType::Ptr, p), whole))
             }
             "bufferPoolFree" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let p = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let r = self.fw.fresh_reg("bp.fr");
@@ -410,10 +406,9 @@ impl FnLower<'_> {
                     "{r} = call i32 @flick_par_bpool_free(ptr {})",
                     p.repr
                 ));
-                Ok(Some(LlvmVal::new(LlvmType::I32, r)))
+                Some(LlvmVal::new(LlvmType::I32, r))
             }
             "bufferPoolAcquire" | "bufferPoolAcquireZeroed" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let p = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let zeroed = i32::from(fname == "bufferPoolAcquireZeroed");
@@ -422,23 +417,18 @@ impl FnLower<'_> {
                     "{lease} = call ptr @flick_par_bpool_acquire(ptr null, ptr {}, i32 {zeroed})",
                     p.repr
                 ));
-                Ok(Some(self.emit_nullable_ptr_option(
-                    LlvmVal::new(LlvmType::Ptr, lease),
-                    whole,
-                )))
+                Some(self.emit_nullable_ptr_option(LlvmVal::new(LlvmType::Ptr, lease), whole))
             }
             "bufferPoolRelease" if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let lease = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 self.fw.emit(&format!(
                     "call void @flick_par_bpool_release(ptr {})",
                     lease.repr
                 ));
-                Ok(Some(LlvmVal::unit()))
+                Some(LlvmVal::unit())
             }
             "staticArea" if evaled.len() == 3 => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let spec = self.coerce(evaled[0].clone(), LlvmType::I32);
                 let count = self.coerce(evaled[1].clone(), LlvmType::I32);
@@ -448,9 +438,9 @@ impl FnLower<'_> {
                     "{p} = call ptr @flick_par_static_area(i32 {}, i32 {}, i64 {})",
                     spec.repr, count.repr, fill.repr
                 ));
-                Ok(Some(LlvmVal::new(LlvmType::Ptr, p)))
+                Some(LlvmVal::new(LlvmType::Ptr, p))
             }
-            _ => Ok(None),
+            _ => None,
         }
     }
 }

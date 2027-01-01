@@ -39,7 +39,7 @@ fn optimized(definitions: Generics) -> Module {
     let config = EvalConfig::default();
     let ctx = OptimizeContext {
         exported: &|name| name == "x",
-        generics: &|_, _| None,
+        generics: &|_: &str, _: &str| None,
         definitions,
         arity: &|_, _| None,
         lang: &known,
@@ -69,7 +69,7 @@ fn the_evaluator_runs_definitions_that_name_what_their_module_keeps() {
 
 #[test]
 fn a_call_of_code_the_evaluator_is_not_given_stays() {
-    let module = optimized(&|_, _| None);
+    let module = optimized(&|_: &str, _: &str| None);
     assert!(
         matches!(x(&module), ExprKind::App { .. }),
         "{:?}",
@@ -80,7 +80,7 @@ fn a_call_of_code_the_evaluator_is_not_given_stays() {
 #[test]
 fn optimize_none_hides_imported_and_transitive_callees_from_evaluation() {
     for opaque in ["shown", "helper"] {
-        let module = optimized(&|owner, name| {
+        let module = optimized(&|owner: &str, name: &str| {
             let mut def = kept(owner, name)?;
             if name == opaque {
                 def.optimize = Some(OptimizeMode::None);
@@ -96,7 +96,7 @@ fn optimize_none_hides_imported_and_transitive_callees_from_evaluation() {
 #[test]
 fn a_function_never_to_inline_is_not_copied_out_of_a_record() {
     let with_hint = |inline| {
-        optimized(&move |owner, name| {
+        optimized(&move |owner: &str, name: &str| {
             let mut def = kept(owner, name)?;
             if name == "shown" {
                 let run = ("run".into(), global("Ext", "helper"));

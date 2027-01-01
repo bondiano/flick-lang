@@ -1,6 +1,8 @@
 //! End-to-end CLI integration tests for `flick run --target vm --attach` and
 //! `flick repl --attach` (`#995`).
 
+#[path = "repl_attach/control.rs"]
+mod control;
 #[path = "repl_attach/harness.rs"]
 mod harness;
 

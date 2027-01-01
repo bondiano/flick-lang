@@ -254,7 +254,8 @@ returned, or passed on) keeps the curried form of its type.
 `Events.attach listener add remove` registers a listener and, when the
 owner of its region begins to close, ignores later events at once and calls
 `remove` with the very function `add` got; then the worker ends and the
-resources are released. An event that finds the queue full
+resources are released. An interruption waits until `add` is done, so nothing
+stays registered without its removal. An event that finds the queue full
 (`Events.queue capacity`) is dropped and reported to the supervisor, as is
 every failure of the handler. The handler never runs inside the event
 source's call.

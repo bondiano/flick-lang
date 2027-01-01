@@ -459,7 +459,7 @@ fn package_exported_provider_roles_avoid_warm_cache_duplicates_and_work_offline(
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("provider-roles-pkg-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("provider-roles-pkg-v1".to_owned());
     let empty = PackageCache {
         salt: "provider-roles",
         identity: &identity,

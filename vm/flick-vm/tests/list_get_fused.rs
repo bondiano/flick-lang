@@ -278,9 +278,7 @@ fn code_of_an_image_is_that_of_its_source() {
     };
     assert!(code(&loaded) == code(&source), "{:?}", loaded.stats());
     assert!(loaded.stats().list_get_branch >= 2);
-    // released images count their helpers apart, and must still load
-    let counted = image.prepared().expect("counts").instructions;
-    assert_ne!(counted, loaded.stats().instructions);
+    assert_eq!(loaded.stats().instructions, source.stats().instructions);
 }
 
 #[test]

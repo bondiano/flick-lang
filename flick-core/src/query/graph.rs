@@ -5,6 +5,10 @@ use std::collections::HashMap;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use serde::Serialize;
+
+#[cfg(feature = "native-project")]
+use super::Values;
 use super::{Engine, Fingerprint, Providers};
 
 pub(super) type Value = Arc<dyn Any + Send + Sync>;
@@ -17,6 +21,9 @@ pub(crate) struct Graph {
     /// A node stopped running.
     pub(super) settled: Condvar,
     pub(super) revision: u64,
+    /// Whether a revision keeps what it replaced, for [`Graph::replaced`].
+    #[cfg(feature = "native-project")]
+    pub(crate) explains: bool,
 }
 
 #[derive(Clone, Default)]
@@ -30,8 +37,82 @@ pub(super) struct State {
     /// one waits for. Every step is a read of this revision, so a circle of
     /// them is one of the program and not of the moment.
     pub(super) waiting: HashMap<u32, u32>,
-    /// The providers that ran in this revision, in the order they finished.
-    pub(super) ran: Vec<(u32, Option<u32>, bool)>,
+    /// The new answers of this revision, in the order they came.
+    pub(super) ran: Vec<Run>,
+    /// How many answers this revision found standing, by kind.
+    #[cfg(feature = "native-project")]
+    pub(super) stood: Vec<Stood>,
+    /// What this revision replaced, of a graph that explains.
+    #[cfg(feature = "native-project")]
+    pub(super) replaced: Vec<(u32, Past)>,
+}
+
+/// A new answer of `node`.
+#[derive(Clone)]
+pub(super) struct Run {
+    pub(super) node: u32,
+    /// The read that was not as before.
+    pub(super) because: Option<u32>,
+    pub(super) gave: Gave,
+}
+
+/// What a query without a standing answer gave.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gave {
+    /// The first answer: nothing was kept of it.
+    First,
+    /// The answer of before, so nothing that read it runs because of it.
+    Same,
+    /// Another answer than before.
+    Changed,
+    /// An answer before the last, whose reads came back. Its provider did
+    /// not run.
+    Returned,
+}
+
+impl Gave {
+    /// What a provider gave whose answer of before was `before`.
+    pub(super) fn after(before: Option<&Answer>, fingerprint: Fingerprint) -> Self {
+        match before {
+            None => Self::First,
+            Some(answer) if answer.fingerprint == fingerprint => Self::Same,
+            Some(_) => Self::Changed,
+        }
+    }
+}
+
+/// An answer that is or was in the graph, as far as it is still there.
+#[cfg(feature = "native-project")]
+#[derive(Clone)]
+pub(crate) struct Past {
+    pub(super) value: Option<Value>,
+    pub(super) kept: Option<Kept>,
+}
+
+#[cfg(feature = "native-project")]
+impl Past {
+    pub(crate) fn value<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.value.clone()?.downcast().ok()
+    }
+
+    /// The encoded value, from `values` if they have it.
+    pub(crate) fn bytes(&self, values: Option<&dyn Values>) -> Option<Vec<u8>> {
+        match self.kept.as_ref()? {
+            Kept::Inline(bytes) => Some(bytes.to_vec()),
+            Kept::Stored(id) => values?.load(id),
+        }
+    }
+}
+
+/// How many answers of before counted again.
+#[cfg(feature = "native-project")]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Stood {
+    /// Their reads were the same.
+    pub(crate) confirmed: u64,
+    /// Their values came from where an earlier process left them.
+    pub(crate) loaded: u64,
 }
 
 /// One query: the number of its kind and its key, with the last answer.
@@ -79,7 +160,7 @@ pub(super) enum Kept {
     Stored([u8; 32]),
 }
 
-/// A provider that ran, for reports.
+/// A new answer, for reports.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Ran {
     pub(crate) query: String,
@@ -87,8 +168,7 @@ pub(crate) struct Ran {
     /// The read that was not as before; `None` for a query without an answer
     /// before, with another provider or with a lost value, and for an input.
     pub(crate) because: Option<(String, String)>,
-    /// It had an answer before.
-    pub(crate) again: bool,
+    pub(crate) gave: Gave,
 }
 
 impl Graph {
@@ -98,6 +178,11 @@ impl Graph {
         self.revision += 1;
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         state.ran.clear();
+        #[cfg(feature = "native-project")]
+        {
+            state.stood.clear();
+            state.replaced.clear();
+        }
         state.waiting.clear();
         let kinds = providers.adopt(state);
         Engine::new(self, providers, kinds)
@@ -107,17 +192,17 @@ impl Graph {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The providers the last revision ran.
+    /// The new answers of the last revision.
     pub(crate) fn ran(&self) -> Vec<Ran> {
         let state = self.lock();
         (state.ran.iter())
-            .map(|&(id, because, again)| {
-                let (query, key) = state.name(id);
+            .map(|run| {
+                let (query, key) = state.name(run.node);
                 Ran {
                     query,
                     key,
-                    because: because.map(|id| state.name(id)),
-                    again,
+                    because: run.because.map(|id| state.name(id)),
+                    gave: run.gave,
                 }
             })
             .collect()
@@ -126,7 +211,86 @@ impl Graph {
     /// Whether the last revision gave an answer that no saved graph has.
     #[cfg(feature = "native-project")]
     pub(crate) fn answered(&self) -> bool {
-        !self.lock().ran.is_empty()
+        self.lock().ran.iter().any(|run| run.gave != Gave::Same)
+    }
+
+    /// How many answers the last revision found standing, by query.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn stood(&self) -> Vec<(String, Stood)> {
+        let state = self.lock();
+        (state.kinds.iter().zip(&state.stood))
+            .map(|((name, _), stood)| (name.to_string(), *stood))
+            .collect()
+    }
+
+    /// Each answer to `query` that the last revision replaced: its key, what
+    /// it was and what it is.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn replaced(&self, query: &str) -> Vec<(String, Past, Past)> {
+        let state = self.lock();
+        (state.replaced.iter())
+            .filter_map(|(id, was)| {
+                let node = &state.nodes[*id as usize];
+                let now = Past {
+                    value: node.value.clone(),
+                    kept: node.answer.as_ref()?.kept.clone(),
+                };
+                let asked = *state.kinds[usize::from(node.kind)].0 == *query;
+                asked.then(|| (node.key.to_string(), was.clone(), now))
+            })
+            .collect()
+    }
+
+    /// Whether it has an answer to a query that is `asked` for, by its name
+    /// and key.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn has(&self, asked: impl Fn(&str, &str) -> bool) -> bool {
+        let state = self.lock();
+        (state.nodes.iter())
+            .filter(|node| node.answer.is_some())
+            .any(|node| asked(&state.kinds[usize::from(node.kind)].0, &node.key))
+    }
+
+    /// Takes the answers of `other` too. They are of other projects, and like
+    /// all of an earlier process count only once their reads are the same.
+    /// They are a step nearer to being left out.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn adopt(&mut self, other: Self) {
+        let state = (self.state.get_mut()).unwrap_or_else(PoisonError::into_inner);
+        let other = (other.state.into_inner()).unwrap_or_else(PoisonError::into_inner);
+        let kinds: Vec<u16> = (other.kinds.iter())
+            .map(|(name, version)| state.kind(name, *version))
+            .collect();
+        let places: Vec<u32> = (other.nodes.iter())
+            .map(|node| state.node(kinds[usize::from(node.kind)], &node.key))
+            .collect();
+        for (node, &place) in other.nodes.into_iter().zip(&places) {
+            let at = &mut state.nodes[place as usize];
+            for answer in node.answer.into_iter().chain(node.older) {
+                let reads = (answer.reads.iter())
+                    .map(|read| Read {
+                        node: places[read.node as usize],
+                        ..*read
+                    })
+                    .collect();
+                let idle = answer.idle.saturating_add(1);
+                let answer = Answer {
+                    reads,
+                    idle,
+                    ..answer
+                };
+                let mut known = at.answer.iter().chain(&at.older);
+                if known.any(|known| known.reads == answer.reads) {
+                    continue;
+                }
+                if at.answer.is_none() {
+                    at.answer = Some(answer);
+                } else {
+                    at.older.push(answer);
+                }
+            }
+            at.older.truncate(OLDER);
+        }
     }
 
     /// Forgets the answers of queries that `keep` does not want.
@@ -190,6 +354,25 @@ impl Node {
 }
 
 impl State {
+    /// Tells reports of a new answer of `node`.
+    pub(super) fn ran(&mut self, node: u32, because: Option<u32>, gave: Gave) {
+        self.ran.push(Run {
+            node,
+            because,
+            gave,
+        });
+    }
+
+    /// Counts an answer of `kind` that counted again.
+    #[cfg(feature = "native-project")]
+    pub(super) fn stands(&mut self, kind: u16, how: impl Fn(&mut Stood) -> &mut u64) {
+        let kind = usize::from(kind);
+        if self.stood.len() <= kind {
+            self.stood.resize(self.kinds.len(), Stood::default());
+        }
+        *how(&mut self.stood[kind]) += 1;
+    }
+
     /// The number of the query `name`, given one if it has none.
     pub(super) fn kind(&mut self, name: &str, version: u32) -> u16 {
         let found = self.kinds.iter().position(|(kind, _)| **kind == *name);

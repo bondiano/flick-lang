@@ -55,7 +55,9 @@ fn bounded_reads_skip_only_the_redundant_index_check() {
         .clone();
     for release in [false, true] {
         if release {
-            opt::optimize(&mut buffer, &|_| true, &|_, _| None, &|_, _| None);
+            opt::optimize(&mut buffer, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+                None
+            });
         }
         assert_eq!(checks(&buffer, "get"), (1, 1));
         assert_eq!(checks(&buffer, "read"), (0, 1));

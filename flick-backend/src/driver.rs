@@ -27,7 +27,9 @@ use crate::{
     cache_key, handshake,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use calls::{CallTimings, CheckCall, Checked, GenerateCall};
+pub use calls::{CallTimings, CheckCall, Checked, GenerateCall, OperationCalls};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use units::Reader;
 #[cfg(not(target_arch = "wasm32"))]
 pub use units::{UnitCounts, UnitStore, emits_units, generate_units};
 
@@ -139,11 +141,21 @@ impl StageTimings {
         .flatten()
     }
 
-    /// How long the threads of the guest ran together. Calls that run at once
-    /// make it longer than what passed meanwhile. `None` when one is unknown.
+    /// The same calls by operation, the replay as one of its own.
     #[must_use]
-    pub fn guest_cpu(&self) -> Option<Duration> {
-        self.calls().map(|call| call.cpu).sum()
+    pub fn operations(&self) -> Vec<OperationCalls> {
+        [
+            ("check-target", &self.check_target_call),
+            ("generate", &self.generate_first_call),
+            ("replay", &self.generate_replay_call),
+        ]
+        .into_iter()
+        .filter_map(|(operation, call)| {
+            let mut all = OperationCalls::new(operation);
+            all.add(call.clone()?);
+            Some(all)
+        })
+        .collect()
     }
 }
 
