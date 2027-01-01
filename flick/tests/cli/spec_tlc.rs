@@ -416,24 +416,23 @@ fn exported(state: &str) -> String {
 fn tlc_makes_the_graph_of_a_module_written_by_hand() {
     let dir = example("verified-upload", "examples/verified-upload-graph");
     let out = dir.join("out");
-    spec(
-        &dir,
-        &["export", "UploadSafety", "FaultyClient", "--out", "out"],
-        0,
-    );
+    let specs = ["UploadSafety", "FaultyClient"];
+    for (into, more) in [("out", &[][..]), ("rules", &["--symbolic"])] {
+        let export = [&["export", "--out", into], &specs[..], more].concat();
+        spec(&dir, &export, 0);
+    }
     fs::write(out.join("Upload.tla"), include_str!("spec_tlc/Upload.tla")).expect("write");
-    for (name, correlates, count) in [("UploadSafety", "TRUE", 26), ("FaultyClient", "FALSE", 22)] {
-        let plain = "CHECK_DEADLOCK FALSE\n";
+    let plain = "CHECK_DEADLOCK FALSE\n";
+    for (name, correlates, count) in [(specs[0], "TRUE", 26), (specs[1], "FALSE", 22)] {
         let config = format!("SPECIFICATION Base\nCONSTANT Correlate = {correlates}\n{plain}");
         fs::write(out.join("Upload.cfg"), config).expect("write");
-        fs::write(
-            out.join(format!("{name}.cfg")),
-            "SPECIFICATION Spec\n".to_owned() + plain,
-        )
-        .expect("write");
         let own = graph(&out, "Upload", by_hand);
         assert_eq!(own.values().sum::<usize>(), count);
-        assert_eq!(graph(&out, name, exported), own);
+        for dir in [&out, &dir.join("rules")] {
+            let config = "SPECIFICATION Spec\n".to_owned() + plain;
+            fs::write(dir.join(format!("{name}.cfg")), config).expect("write");
+            assert_eq!(graph(dir, name, exported), own);
+        }
 
         // a step to another state does not stay unseen
         let file = out.join(format!("{name}.tla"));

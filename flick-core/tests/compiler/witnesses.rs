@@ -50,14 +50,20 @@ fn found_with(
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
     let known = KnownSpec::new(&machines, &mut reader, &specs[0]).expect("a spec");
-    let (_, exported) = known.exported(&mut reader, &sources).expect("a module");
+    let (_, exported, found) = known.exported(&mut reader, &sources).expect("a module");
     let (mut map, spec) = (exported.map.clone(), &known.spec);
     edit(&mut map);
     let model = Explored::of(known.machine, spec);
     let judge = |&(run, property): &(&str, usize)| {
         let run = Witness::read(run, &map)?;
         let property = &spec.properties[property];
-        run.finding(model, &mut reader, spec, property, &exported)
+        run.finding(
+            model,
+            &mut reader,
+            spec,
+            property,
+            (&exported, Some(&found.reached)),
+        )
     };
     runs.iter().map(judge).collect()
 }

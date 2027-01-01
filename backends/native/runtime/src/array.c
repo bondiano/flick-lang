@@ -1,5 +1,5 @@
 /* Dense typed arrays, immutable Lists (zero-copy tail views), OwnedArray/Slice. */
-#include "flick_native.h"
+#include "flick_native_ext.h"
 
 #ifdef __wasm__
 static void *arr_calloc(size_t count, size_t size) { return flick_wasm_calloc(count, size); }
@@ -305,6 +305,14 @@ void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *v
     if (old) flick_rc_release(old);
 }
 
+/* Loads from an array whose elements are pointers. */
+flick_header_t *flick_array_load_box(const flick_array_t *arr, uint32_t index) {
+    if (!arr || index >= arr->len || !arr->data) return NULL;
+    flick_header_t *val = ((flick_header_t *const *)arr->data)[index];
+    if (val) (void)flick_rc_retain(val);
+    return val;
+}
+
 flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t index) {
     if (!arr || index >= arr->len || !arr->data) return NULL;
     if (arr->elem_box) return arr->elem_box((const uint8_t *)arr->data + (size_t)index * arr->elem_size);
@@ -322,9 +330,7 @@ flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t
         }
         return NULL;
     }
-    flick_header_t *val = ((flick_header_t *const *)arr->data)[index];
-    if (val) (void)flick_rc_retain(val);
-    return val;
+    return flick_array_load_box(arr, index);
 }
 
 static void drop_owned_array(flick_header_t *hdr) {

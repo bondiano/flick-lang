@@ -1,0 +1,79 @@
+diff --git a/cubical/src/Flick/UploadPacked.agda b/cubical/src/Flick/UploadPacked.agda
+new file mode 100644
+index 0000000..56bef4b
+--- /dev/null
++++ b/cubical/src/Flick/UploadPacked.agda
+@@ -0,0 +1,37 @@
++-- The phase and the bytes in one number below 25.
++module Flick.UploadPacked where
++
++open import Cubical.Foundations.Prelude
++open import Cubical.Foundations.Equiv
++open import Cubical.Data.Sigma
++open import Cubical.Data.SumFin
++open import Flick.Protocol
++open import Flick.Upload
++open import Flick.UploadLaws
++
++in-one : Code × Bytes ≃ Fin 25
++in-one = SumFin×≃ 5 5
++
++unpack : Fin 25 → Code × Bytes
++unpack = invEq in-one
++
++packed : Protocol (Fin 25)
++initial packed = equivFun in-one (initial coded)
++step packed k i = onto (equivFun in-one) (coded-step (unpack k) i)
++observe packed k = observe coded (unpack k)
++terminal packed k = terminal coded (unpack k)
++
++packed-keeps : Preserves (equivFun in-one) coded packed
++on-initial packed-keeps = refl
++on-step packed-keeps s i = cong (λ s → onto (equivFun in-one) (coded-step s i)) (sym (retEq in-one s))
++on-observe packed-keeps s = cong (observe coded) (sym (retEq in-one s))
++on-terminal packed-keeps s = cong (terminal coded) (sym (retEq in-one s))
++
++end-refuses-packed : EndRefuses packed
++end-refuses-packed = transfer EndRefuses in-one packed-keeps end-refuses-coded
++
++refusal-is-silent-packed : RefusalIsSilent packed
++refusal-is-silent-packed = transfer RefusalIsSilent in-one packed-keeps refusal-is-silent-coded
++
++bytes-stay-packed : BytesStay packed
++bytes-stay-packed = transfer BytesStay in-one packed-keeps bytes-stay-coded
+diff --git a/formal/Formal/Representation/Upload.lean b/formal/Formal/Representation/Upload.lean
+index e9be50d..87fb7b1 100644
+--- a/formal/Formal/Representation/Upload.lean
++++ b/formal/Formal/Representation/Upload.lean
+@@ -155,4 +155,31 @@ theorem view_tells_coded (s t) (alike : coded.observe s = coded.observe t) : s =
+   exact congrArg code alike
+ 
++/-! ## The phase and the bytes in one number below 25 -/
++
++def pack (s : Fin 5 × Fin 5) : Fin 25 := ⟨s.1 * 5 + s.2, by omega⟩
++def unpack (k : Fin 25) : Fin 5 × Fin 5 := (⟨k / 5, by omega⟩, ⟨k % 5, by omega⟩)
++
++theorem unpack_pack (s) : unpack (pack s) = s := by
++  ext <;> simp [pack, unpack] <;> omega
++
++theorem pack_unpack (k) : pack (unpack k) = k := by
++  ext; simp [pack, unpack]; omega
++
++def packed : Protocol Input Command Reason View (Fin 25) where
++  initial := pack coded.initial
++  step k i := (coded.step (unpack k) i).onto pack
++  observe k := coded.observe (unpack k)
++  terminal k := coded.terminal (unpack k)
++
++theorem packed_keeps : Preserves pack coded packed := by
++  constructor <;> simp [packed, unpack_pack]
++
++theorem end_refuses_packed : packed.Holds EndRefuses :=
++  packed_keeps.holds (fun k => ⟨_, pack_unpack k⟩) end_refuses_coded
++theorem refusal_is_silent_packed : packed.Holds RefusalIsSilent :=
++  packed_keeps.holds (fun k => ⟨_, pack_unpack k⟩) refusal_is_silent_coded
++theorem bytes_stay_packed : packed.Holds BytesStay :=
++  packed_keeps.holds (fun k => ⟨_, pack_unpack k⟩) bytes_stay_coded
++
+ /-! ## Wrong ones
+ 

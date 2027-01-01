@@ -9,6 +9,7 @@ mod host;
 mod operators;
 mod pattern;
 mod same;
+mod ways;
 
 use std::collections::BTreeMap;
 use std::ptr;
@@ -23,9 +24,11 @@ use crate::literal;
 use crate::term::{Con, Place, Term, Unsupported};
 
 use effects::{Left, Operations};
+pub(crate) use form::number;
 use form::{moves, noun, numbers, overlaid, overlay, placed};
 use host::Host;
 pub use host::known_host;
+use ways::Way;
 
 /// How much one decision may take: an expression is one, and a local as much
 /// as the term it stands for, since the term is written out at each use.
@@ -85,6 +88,14 @@ pub struct Reader<'a> {
     depth: usize,
     /// Whether whole numbers have no size.
     unbounded: bool,
+    /// How many items a list may have whose length is not known. None when no
+    /// code takes such a list apart.
+    pub longest: Option<usize>,
+    /// Whether a function of the program is read once for each way that its
+    /// conditions go. Code that only some ways run may then raise an error or
+    /// write what the code after it reads, and the ways are more.
+    pub parts: bool,
+    way: Option<Way>,
 }
 
 /// What a pattern binds.
@@ -104,6 +115,9 @@ impl<'a> Reader<'a> {
             fuel: FUEL,
             depth: 0,
             unbounded: false,
+            longest: None,
+            parts: false,
+            way: None,
         }
     }
 
@@ -149,7 +163,12 @@ impl<'a> Reader<'a> {
 
     /// What was read before takes nothing from what is read next.
     pub fn refresh(&mut self) {
-        self.fuel = FUEL;
+        // code over a list is read for each length that it may have
+        self.fuel = if self.longest.is_some() {
+            5 * FUEL
+        } else {
+            FUEL
+        };
         self.left = None;
         self.unknown = None;
     }
@@ -181,6 +200,13 @@ impl<'a> Reader<'a> {
 
     /// What a function of the program gives for values, which is no function.
     pub fn value(&mut self, function: &Term, given: Vec<Term>, at: Span) -> Term {
+        if self.parts {
+            return self.ways(&mut |reader| reader.once(function, given.clone(), at));
+        }
+        self.once(function, given, at)
+    }
+
+    fn once(&mut self, function: &Term, given: Vec<Term>, at: Span) -> Term {
         self.refresh();
         let known = self.functions.len();
         let answer =
@@ -211,6 +237,10 @@ impl<'a> Reader<'a> {
                 self.noted(given)
             }
             Term::If(test, yes, no) => {
+                let test = Box::new(self.settled(*test));
+                if let Some(holds) = test.as_bool() {
+                    return self.apply(*if holds { yes } else { no }, argument, at);
+                }
                 let yes = self.branch(at, |reader| reader.apply(*yes, argument.clone(), at));
                 let no = self.branch(at, |reader| reader.apply(*no, argument, at));
                 Term::choose(*test, yes, no)
