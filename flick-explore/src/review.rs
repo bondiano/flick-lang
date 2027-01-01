@@ -135,7 +135,7 @@ impl Reviewed {
         // whoever opens the file knows what is in it
         let inputs = inputs.open();
         let (steps, last) = match evidence {
-            Evidence::Counterexample { steps }
+            Evidence::Counterexample { steps, .. }
             | Evidence::Lasso { steps, .. }
             | Evidence::Divergence { steps, .. } => (steps, None),
             Evidence::Unsettled {
@@ -147,9 +147,12 @@ impl Reviewed {
             } => (steps, Some((*channel, input, fault))),
             _ => return Reviewed::default(),
         };
-        let start = steps
-            .first()
-            .map(|first| moment(inputs, &first.before.shown));
+        let start = match evidence {
+            Evidence::Counterexample { start, .. } => start.as_ref(),
+            _ => None,
+        };
+        let start = start.or_else(|| steps.first().map(|first| &first.before));
+        let start = start.map(|start| moment(inputs, &start.shown));
         let mut reviewed = Reviewed {
             recorded: vec![Recorded {
                 after: start,

@@ -178,7 +178,11 @@
           "required": ["kind", "steps"],
           "properties": {
             "kind": { "const": "counterexample" },
-            "steps": { "$ref": "#/$defs/steps" }
+            "steps": { "$ref": "#/$defs/steps" },
+            "start": {
+              "description": "The first state. Only where there are no steps, since a step has the state before it.",
+              "$ref": "#/$defs/moment"
+            }
           }
         },
         {

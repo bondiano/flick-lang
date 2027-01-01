@@ -1068,7 +1068,7 @@ without `--json`. A record has two parts:
 | - | - |
 | `finite-graph` | the size and a digest of the states and steps, which are all there are |
 | `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
-| `counterexample` | each step with its number, input, transition, commands and the state before and after |
+| `counterexample` | each step with its number, input, transition, commands and the state before and after. Without steps the first state breaks it, and is in `start` |
 | `lasso` | the steps of a run that breaks a `temporal` condition, `again` with the number of the first one that repeats, and why each `fairness` clause is kept |
 | `unsettled` | the steps to a state, the input that comes to no answer there, each rule it takes and the `Machine.Fault`, or the number of the rule that repeats |
 | `vacuous` | the size of the search that found no state where the condition starts |
