@@ -12,7 +12,8 @@ use flick_ir::Lit;
 
 use super::premise::Theorem;
 use super::proof::{Graph, Proof, Question, Rejected, Step};
-use super::registry::{Mode, Permit, Registry, Replay};
+use super::registry::{Mode, Registry, Replay};
+use super::rules::Rules;
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
 use crate::ir::identity::ActionKey;
 use crate::logic::eval::{Env, Machine, Nf, STEPS, Stop, distinct};
@@ -38,10 +39,10 @@ pub enum Evidence<'a> {
 
 /// The rules that a proof may apply, with their theorems. The checker has one,
 /// and a proposer cannot add to it.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Rulebook<'a> {
     pub registry: Registry,
-    pub theorem: &'a dyn Fn(&Permit) -> Option<Theorem<'a>>,
+    pub rules: &'a Rules,
 }
 
 /// What a stored proof has to be about, made from the program and the task.
@@ -101,11 +102,11 @@ pub enum Undecided {
 impl<'a> Asked<'a> {
     /// The theorem of a rule, if the task and the registry both allow it in a
     /// pass that works at one place.
-    fn theorem(&self, name: &str, version: u32) -> Option<Theorem<'a>> {
+    pub(super) fn theorem(&self, name: &str, version: u32) -> Option<Theorem<'a>> {
         let allowed = self.rules.get(name) == Some(&version);
         let registry = self.book.registry;
         match registry.replay(self.registry, name, version, Mode::Local) {
-            Ok(Replay::Stands(permit)) if allowed => (self.book.theorem)(&permit),
+            Ok(Replay::Stands(permit)) if allowed => self.book.rules.theorem(&permit),
             _ => None,
         }
     }

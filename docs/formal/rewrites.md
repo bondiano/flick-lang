@@ -4,7 +4,8 @@ Status: **contract** of the checker of optimizer rewrites. The admission of a
 region is implemented in `flick-core/src/logic/rewrite.rs`, how it is read from a
 program in `flick-core/src/ir/region.rs`, the stored proof of §7 in
 `flick-core/src/logic/rewrite/proof.rs`, and the answer of §8 in
-`flick-core/src/logic/rewrite/decide.rs`. No pass uses them yet.
+`flick-core/src/logic/rewrite/decide.rs`. `Source::certify` writes a proof for
+what a pass of the optimizer did (§8). The release build does not ask for one yet.
 [The catalog](rewrite-catalog.md) lists the rules and says when a proof may apply
 one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
@@ -243,6 +244,7 @@ the rest in the scope of the step (`flick-core/src/logic/rewrite/premise.rs`):
 | Premise | The term | Refused, for example |
 | - | - | - |
 | `Value` | is a literal, a function, a definition, a local or a constructor of such | `f x` |
+| `Local` | is a local | `next x` |
 | `Total`, for `DropSafe` and `TotalPure` | calls no function that the domain does not know | `h true` where `h` is a local of the step |
 | `Exact` | is a definition, or a method of one instance | a local of the same type |
 | `Fact` | is an equation of the theorem, proved by a step of its own | `go = true` where the branch gives `go = false` |
@@ -257,6 +259,13 @@ variable that stands for `fun x -> e`, it is `e` with the argument for `x`, and 
 name of the place is caught by a binder. The kernel would ask for less. It
 compares values, so `let x = a in e` and `e` are equal to it for any total `a`, and
 the name of a rule would not say what was done.
+
+**Writing a proof.** The passes of the optimizer do not say what they did, and need
+not. `Source::certify` takes the region and what a pass made of it, and tries each
+rule of the task on the two sides (`flick-core/src/logic/rewrite/certify.rs`). The
+proof names the first rule that says this step, or none, if both sides only compute
+to the same. It is a proof like any other: `replace` checks it, and a mistake in the
+writer loses a proof and accepts nothing.
 
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses

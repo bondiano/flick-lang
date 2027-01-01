@@ -3,6 +3,7 @@
 
 mod decide;
 mod premise;
+mod rules;
 
 use std::rc::Rc;
 

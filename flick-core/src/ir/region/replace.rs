@@ -4,11 +4,14 @@
 use flick_ir::{Expr, Module};
 
 use super::{Source, Stale, Taken};
-use crate::ir::identity::{Obligation, RewriteClaim, RewriteMode, RewriteTask, SemanticProfile};
-use crate::logic::rewrite::{
-    Asked, Basis, Evidence, Plan, Refusal, Rulebook, Undecided, Verdict, Witness,
+use crate::ir::identity::{
+    Obligation, RewriteClaim, RewriteMode, RewriteTask, RewriteTerm, SemanticProfile,
 };
-use crate::logic::{Program, term};
+use crate::logic::rewrite::proof::Proof;
+use crate::logic::rewrite::{
+    Admission, Asked, Basis, Evidence, Plan, Refusal, Rulebook, Undecided, Verdict, Witness,
+};
+use crate::logic::{Program, Term, term};
 
 /// What a proposer hands over. None of it is believed.
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +53,14 @@ fn asks(task: &RewriteTask, taken: &Taken) -> Result<(), Kept> {
     }
 }
 
+/// A candidate in the place of a region, and what a proof of it has to be about.
+struct Asking<'b> {
+    region: Admission,
+    candidate: Term,
+    checked: RewriteTerm,
+    asked: Asked<'b>,
+}
+
 impl Source<'_> {
     /// The module of `taken` with the candidate in its place, and why it may
     /// stand there. Everything about the two sides is found out here: `offer`
@@ -65,19 +76,60 @@ impl Source<'_> {
         offer: &Offer<'_>,
         book: Rulebook<'b>,
     ) -> Result<(Module, Basis), Kept> {
+        let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
+        let Asking {
+            region,
+            candidate,
+            checked,
+            asked,
+        } = asking;
+        let decided = region.decide(candidate, offer.evidence, &asked, (self, self.lang));
+        let basis = match decided.map_err(Kept::Undecided)? {
+            Verdict::Equal(basis) => basis,
+            Verdict::Different(witness) => return Err(Kept::Different(witness)),
+        };
+        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
+        Ok((module, basis))
+    }
+
+    /// A proof to offer for what a pass of the optimizer made of `taken`, by
+    /// one rule of the task if one says it. Nothing has checked it yet.
+    ///
+    /// # Errors
+    ///
+    /// When no proof about this candidate could be accepted.
+    pub fn certify<'b>(
+        &self,
+        taken: &Taken,
+        task: &'b RewriteTask,
+        candidate: &Expr,
+        book: Rulebook<'b>,
+    ) -> Result<Proof, Kept> {
+        let asking = self.ask(taken, task, (candidate, &[]), book)?;
+        let names = (self as &dyn Program, self.lang);
+        let proof = (asking.region).certify(asking.candidate, &asking.asked, names);
+        proof.map_err(Kept::Undecided)
+    }
+
+    fn ask<'b>(
+        &self,
+        taken: &Taken,
+        task: &'b RewriteTask,
+        (expr, assumes): (&Expr, &[&str]),
+        book: Rulebook<'b>,
+    ) -> Result<Asking<'b>, Kept> {
         asks(task, taken)?;
         let outside = |refused| Kept::Undecided(Undecided::Refused(refused));
         let plan = Plan {
             profile: (&task.profile.0, task.profile.1),
             laws: &[],
-            assumes: offer.assumes,
+            assumes,
         };
         let region = self.admit(taken, plan).map_err(outside)?;
-        let side = term(offer.candidate).map_err(|refused| outside(Refusal::Outside(refused)))?;
-        let names = (self as &dyn Program, self.lang);
-        let Some(checked) = self.candidate(taken, offer.candidate) else {
+        let candidate = term(expr).map_err(|refused| outside(Refusal::Outside(refused)))?;
+        let Some(checked) = self.candidate(taken, expr) else {
             // code of the host has no address, and is refused for what it is
-            let why = region.statement(side, names).err();
+            let why = region.statement(candidate, (self, self.lang)).err();
             return Err(why.map_or(Kept::Stale(Stale::Candidate), outside));
         };
         let claim = task.hash().and_then(|task| {
@@ -90,12 +142,11 @@ impl Source<'_> {
             rules: &task.rules,
             book,
         };
-        let decided = region.decide(side, offer.evidence, &asked, names);
-        let basis = match decided.map_err(Kept::Undecided)? {
-            Verdict::Equal(basis) => basis,
-            Verdict::Different(witness) => return Err(Kept::Different(witness)),
-        };
-        let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
-        Ok((module, basis))
+        Ok(Asking {
+            region,
+            candidate,
+            checked,
+            asked,
+        })
     }
 }

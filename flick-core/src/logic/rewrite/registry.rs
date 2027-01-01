@@ -7,6 +7,9 @@
 use std::fmt;
 
 use super::Profile;
+use super::rules::{
+    CALL_AS_LET, CALL_OF_VALUE, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE, LET_UNUSED,
+};
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +50,17 @@ pub enum Change {
 pub struct Registry(&'static [Change]);
 
 /// What the checker of this compiler admits.
-pub const REGISTRY: Registry = Registry(&[]);
+pub const REGISTRY: Registry = Registry(&[
+    Change::Admit(CALL_OF_VALUE, Mode::Local),
+    Change::Admit(CALL_AS_LET, Mode::Local),
+    Change::Admit(LET_OF_VALUE, Mode::Local),
+    Change::Admit(LET_OF_LOCAL, Mode::Local),
+    Change::Admit(LET_UNUSED, Mode::Local),
+    Change::Admit(LET_IN_LET, Mode::Local),
+    Change::Admit(DEFINITION[0], Mode::Local),
+    Change::Admit(DEFINITION[1], Mode::Local),
+    Change::Admit(DEFINITION[2], Mode::Local),
+]);
 
 /// That a proof may apply a variant. Only a [`Registry`] makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

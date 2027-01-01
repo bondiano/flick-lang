@@ -11,6 +11,7 @@ use flick_ir::{Expr, Pat as IrPat};
 
 pub use decide::{Asked, Assignment, Basis, Evidence, Rulebook, Undecided, Verdict, Witness};
 pub use premise::{Premise, Theorem};
+pub use rules::Rules;
 
 use super::contract::LangTypes;
 use super::term::{Pat, Refused, Term, pat, term};
@@ -19,10 +20,12 @@ use super::{
 };
 use crate::source::Span;
 
+mod certify;
 mod decide;
 mod premise;
 pub mod proof;
 pub mod registry;
+mod rules;
 #[cfg(test)]
 mod tests;
 mod typed;

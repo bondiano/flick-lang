@@ -12,23 +12,24 @@ use crate::ir::identity::{
 };
 use crate::ir::region::{Kept, Offer, Source, Stale, Taken};
 use crate::logic::rewrite::proof::{Application, Graph, Node, Proof, Rejected, Scope, Step};
-use crate::logic::rewrite::registry::{Change, Mode, Permit, REGISTRY, Registry, Variant};
-use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Premise, Rulebook, Theorem, Undecided};
+use crate::logic::rewrite::registry::{Change, Mode, REGISTRY, Registry, Variant};
+use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Premise, Rulebook, Rules, Undecided};
 use crate::logic::{Ctor, Def, Equation, Failure, Goal, Lemma, Pat, Statement, Term, Ty, term};
 
 #[path = "region_premise_tests.rs"]
 mod premise;
+#[path = "region_rules_tests.rs"]
+mod rules;
 
 const ROUND: &str = "RW-T01/round";
 
-const RULES: Registry = Registry::of(&[Change::Admit(
-    Variant {
-        name: ROUND,
-        version: 1,
-        profile: &PURE_VALUE,
-    },
-    Mode::Local,
-)]);
+const RULE: Variant = Variant {
+    name: ROUND,
+    version: 1,
+    profile: &PURE_VALUE,
+};
+
+const RULES: Registry = Registry::of(&[Change::Admit(RULE, Mode::Local)]);
 
 fn colour() -> Ty {
     Ty::Data {
@@ -213,14 +214,10 @@ impl<'a> Place<'a> {
             assumes: self.assumes,
             evidence,
         };
-        let round = Theorem {
-            lemma: &self.lemma,
-            premises: self.premises,
-        };
-        let theorem = |permit: &Permit| (permit.variant().name == ROUND).then_some(round);
+        let rules = Rules::of(RULE, self.lemma.clone(), self.premises);
         let book = Rulebook {
             registry,
-            theorem: &theorem,
+            rules: &rules,
         };
         (self.source).replace(&self.taken, &self.task, &offer, book)
     }
@@ -314,14 +311,7 @@ fn a_proof_of_something_else_changes_nothing() {
 #[test]
 fn a_rule_is_applied_where_the_task_and_the_registry_allow_it() {
     const REVOKED: Registry = Registry::of(&[
-        Change::Admit(
-            Variant {
-                name: ROUND,
-                version: 1,
-                profile: &PURE_VALUE,
-            },
-            Mode::Local,
-        ),
+        Change::Admit(RULE, Mode::Local),
         Change::Revoke {
             name: ROUND,
             version: 1,

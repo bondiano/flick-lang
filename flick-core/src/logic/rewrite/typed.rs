@@ -104,6 +104,29 @@ impl<'a> Typing<'a> {
         self.same(&found, ty)
     }
 
+    /// A type for each of `open`, for which each term has the type beside it and
+    /// the two types of `ends` are one.
+    pub(super) fn choose(
+        &mut self,
+        open: &[String],
+        terms: &[(&Term, &Ty)],
+        ends: (&Ty, &Ty),
+        locals: &[(Rc<str>, Ty)],
+    ) -> Result<Vec<Ty>, String> {
+        let chosen: Vec<_> = open.iter().map(|_| self.unknown()).collect();
+        self.same(&ends.0.instantiate(open, &chosen), ends.1)?;
+        for (t, ty) in terms {
+            self.holds((t, &ty.instantiate(open, &chosen)), locals)?;
+        }
+        let chosen = chosen.iter().map(|ty| self.known(ty));
+        let chosen = chosen.collect::<Result<Vec<_>, _>>()?;
+        let left = |ty: &Ty| ty.to_string().contains('?');
+        if chosen.iter().any(left) {
+            return Err("any type will do".into());
+        }
+        Ok(chosen)
+    }
+
     /// How much more it may cost. Nothing is known once this is zero.
     pub(super) fn left(&self) -> u64 {
         self.steps

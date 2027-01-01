@@ -1,8 +1,9 @@
 # The catalog of rewrite rules
 
 Status: **contract** of which rules a checked rewrite may apply. The registry is
-implemented in `flick-core/src/logic/rewrite/registry.rs` and admits no rule
-yet. [Rewrites](rewrites.md) says what a checked rewrite is.
+implemented in `flick-core/src/logic/rewrite/registry.rs`. It admits the rules
+`RW-B01` to `RW-B07` for bindings and calls. [Rewrites](rewrites.md) says what a
+checked rewrite is.
 
 The release optimizer makes many of the rewrites below, and its tests pass. That
 is not enough for a proof to use one. A proof may apply a rule only if the
@@ -109,13 +110,13 @@ later.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-B01` | `beta.rs` | `an_applied_composition_is_the_nested_call` | — | — | 1 |
-| `RW-B02` | `beta.rs` | `an_operand_that_runs_code_is_evaluated_once_before` | — | — | 1 |
-| `RW-B03` | `propagation.rs`, `constants.rs` | `a_private_literal_constant_inlines_at_its_uses` | — | — | 1 |
-| `RW-B04` | `propagation.rs` | `already_evaluated_aliases_and_old_context_owner_can_still_substitute` | — | — | 1 |
-| `RW-B05` | `propagation.rs` | `unused_pure_code_is_dropped_and_effects_stay` | — | — | 1 |
-| `RW-B06` | `simplify.rs` | `flatten_keeps_mutable_bindings_in_order_around_a_rewrite` | — | — | 1 |
-| `RW-B07` | `cost/pass.rs` | `a_small_function_of_another_module_is_inlined` | `Equiv.Ends.inl` (may) | — | 1 |
+| `RW-B01` | `beta.rs` | `an_applied_composition_is_the_nested_call` | — | `certify.rs` | 1 |
+| `RW-B02` | `beta.rs` | `an_operand_that_runs_code_is_evaluated_once_before` | — | `certify.rs` | 1 |
+| `RW-B03` | `propagation.rs`, `constants.rs` | `a_private_literal_constant_inlines_at_its_uses` | — | `certify.rs` | 1 |
+| `RW-B04` | `propagation.rs` | `already_evaluated_aliases_and_old_context_owner_can_still_substitute` | — | `certify.rs` | 1 |
+| `RW-B05` | `propagation.rs` | `unused_pure_code_is_dropped_and_effects_stay` | — | `certify.rs` | 1 |
+| `RW-B06` | `simplify.rs` | `flatten_keeps_mutable_bindings_in_order_around_a_rewrite` | — | `certify.rs` | 1 |
+| `RW-B07` | `cost/pass.rs` | `a_small_function_of_another_module_is_inlined` | `Equiv.Ends.inl` (may) | `certify.rs` | 1 |
 | `RW-B08` | `eta.rs` | `a_partially_applied_value_is_the_function_it_stands_for` | `Equiv.eta` (may) | — | 3 |
 | `RW-B09` | `specialize/mod.rs` | `a_numeric_function_is_copied_for_the_instances_it_is_called_with` | `Equiv.specialize` (may) | — | 3 |
 | `RW-B10` | `devirt.rs` | `a_default_through_generic_is_the_method_written_by_hand` | `Equiv.specialize_method` (may) | — | 3 |
@@ -315,10 +316,26 @@ no ID, since no certificate is planned for them.
 
 ## 5. What is admitted
 
-Nothing yet. The registry is at version 0. An admission adds a row here:
+The registry is at version 9. An admission adds a row here:
 
 | Variant | Version | Profile | Mode | Since | Revoked |
 | - | - | - | - | - | - |
+| `RW-B01/value` | 1 | `pure-value` | local | 1 | |
+| `RW-B02/let` | 1 | `pure-value` | local | 2 | |
+| `RW-B03/value` | 1 | `pure-value` | local | 3 | |
+| `RW-B04/local` | 1 | `pure-value` | local | 4 | |
+| `RW-B05/unused` | 1 | `pure-value` | local | 5 | |
+| `RW-B06/nested` | 1 | `pure-value` | local | 6 | |
+| `RW-B07/one` | 1 | `pure-value` | local | 7 | |
+| `RW-B07/two` | 1 | `pure-value` | local | 8 | |
+| `RW-B07/three` | 1 | `pure-value` | local | 9 | |
+
+The equations are in `flick-core/src/logic/rewrite/rules.rs`, and a test proves
+each of them with the kernel. `RW-B07` has a variant for a call with one
+argument, with two and with three. No rule is admitted for its own sake: what
+both sides of a rewrite compute to is compared without one
+([Rewrites](rewrites.md), section 8), and a rule says in the proof what was done
+and why it may be.
 
 Checked by: `flick-core/src/logic/rewrite/registry/tests.rs`, which reads the
 tables of this page. A rename of a pass, a test or a theorem named here needs

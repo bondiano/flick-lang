@@ -23,6 +23,8 @@ pub enum Premise {
     /// To read it runs no code: a literal, a function, a local, or a constructor
     /// of such.
     Value(&'static str),
+    /// It is a local, whose value is there already.
+    Local(&'static str),
     /// It ends with a value whenever the program runs it. So it can be left out,
     /// which is `DropSafe` in the catalog, and also be repeated and moved, which
     /// is `TotalPure`: a term of the domain has no effect.
@@ -76,11 +78,15 @@ impl Premise {
         (graph, scope): (&Graph, usize),
         data: &Data,
     ) -> Result<(), String> {
-        let (Self::Value(variable) | Self::Total(variable) | Self::Exact(variable)) = self;
+        let (Self::Value(variable)
+        | Self::Local(variable)
+        | Self::Total(variable)
+        | Self::Exact(variable)) = self;
         let value = rule.values.iter().find(|(name, _)| name == variable);
         let (_, value) = value.ok_or_else(|| format!("`{variable}` is not given"))?;
         let (holds, what) = match self {
             Self::Value(_) => (is_value(value), "a value"),
+            Self::Local(_) => (matches!(value, Term::Var(_)), "a local"),
             Self::Exact(_) => (matches!(value, Term::Def(_)), "a definition"),
             Self::Total(_) => {
                 // the replay has found its definitions and its matches total

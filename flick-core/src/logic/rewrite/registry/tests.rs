@@ -182,7 +182,12 @@ fn the_catalog_has_each_planned_rule_once_with_evidence_that_exists() {
                 .any(|name| theorem == *name || theorem.ends_with(&format!(".{name}")));
             assert!(found, "{id}: no theorem {theorem}");
         }
-        assert_eq!(certificate, "—", "{id}: no code writes certificates yet");
+        let admitted = REGISTRY.0.iter().any(|change| match change {
+            Change::Admit(variant, _) => variant.name.starts_with(&format!("{id}/")),
+            Change::Revoke { .. } => false,
+        });
+        let writer = if admitted { "`certify.rs`" } else { "—" };
+        assert_eq!(certificate, writer, "{id}");
     }
 }
 
@@ -194,8 +199,25 @@ fn what_the_catalog_calls_admitted_is_the_registry() {
         "The registry is at version {}.",
         REGISTRY.version()
     )));
-    let admitted = rows(&page).into_iter().filter(|row| row[0].contains('/'));
-    assert_eq!(admitted.count(), 0);
+    let mut listed = Vec::new();
+    for (since, change) in (1..).zip(REGISTRY.0) {
+        let Change::Admit(variant, mode) = change else {
+            panic!("no rule is revoked yet");
+        };
+        let mode = match mode {
+            Mode::Local => "local",
+            Mode::EGraph => "e-graph",
+        };
+        let (name, version) = (variant.name, variant.version);
+        let keeps = variant.profile.name;
+        listed.push(format!(
+            "| `{name}` | {version} | `{keeps}` | {mode} | {since} | |"
+        ));
+    }
+    let table = (page.lines()).filter(|line| {
+        (line.split('|').nth(1)).is_some_and(|id| id.starts_with(" `RW-") && id.contains('/'))
+    });
+    assert_eq!(table.collect::<Vec<_>>(), listed);
 
     // a pass with tests and a theorem is still only proposed
     for name in ["RW-B01", "RW-L01", "RW-D02/literal"] {
