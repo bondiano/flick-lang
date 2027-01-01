@@ -6,6 +6,7 @@
 #[path = "specialized_instances/captures.rs"]
 mod captures;
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -204,7 +205,7 @@ fn programs() -> (Program, Program) {
 fn compile_pair(
     source: &str,
     entries: &[Name],
-    inspect: impl FnOnce(&[Module]),
+    inspect: impl FnOnce(&[&Module]),
 ) -> (Program, Program, [Duration; 2]) {
     let start = Instant::now();
     let mut sources = SourceMap::default();
@@ -218,16 +219,19 @@ fn compile_pair(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
     );
-    let modules: Vec<Module> = (comp.modules.iter())
-        .map(|m| (*m.ir).clone())
-        .chain(build::builtin_modules().iter().cloned())
+    let modules: Vec<&Module> = comp
+        .modules
+        .iter()
+        .map(|m| m.ir.as_ref())
+        .chain(build::builtin_modules())
         .collect();
     let roots: Vec<_> = entries.iter().collect();
-    let lower = |modules: &[Module]| {
+    let lower = |modules: &[&Module]| {
         let declarations = (comp.modules.iter())
             .map(|m| m.declarations.as_ref())
             .chain(build::builtin_declarations().iter().map(AsRef::as_ref));
-        perceus::lower_roots_with_declarations(modules, declarations, &roots).expect("lower")
+        perceus::lower_roots_with_declarations(modules.iter().copied(), declarations, &roots)
+            .expect("lower")
     };
     // Both builds start from the same typed modules. Charge the shared
     // frontend to each and keep the IR assertions outside the measurement.
@@ -236,10 +240,11 @@ fn compile_pair(
     let passed = lower(&modules);
     let pass_time = frontend + start.elapsed();
     let start = Instant::now();
-    let all: Vec<&Module> = modules.iter().collect();
-    let copied = perceus::specialize_for_vm(&all, &roots).expect("specialize");
+    let copies = perceus::specialize_for_vm(&modules, &roots).expect("specialize");
+    let copied: Vec<&Module> = copies.iter().map(AsRef::as_ref).collect();
     let specialized = lower(&copied);
     let copy_time = frontend + start.elapsed();
+    assert!(copies.iter().any(|m| matches!(m, Cow::Borrowed(_))));
     inspect(&copied);
     (passed, specialized, [pass_time, copy_time])
 }

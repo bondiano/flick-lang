@@ -11,7 +11,8 @@
 //!   - `tag: u32`
 //!   - `offset: u64`
 //!   - `length: u64`
-//! - Followed by section payloads encoded with CBOR (`ciborium`).
+//! - Followed by section payloads encoded with CBOR (`ciborium`), and the raw
+//!   SHA-256 of the memory-IR section
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
@@ -26,8 +27,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::heap_types::HeapSnapshot;
 use super::{
-    BundledVmPlugin, GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord,
-    PreparedMetadata, VmImage, compiler_hash, memory_ir_hash,
+    BundledVmPlugin, GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord, VmImage,
+    compiler_hash, memory_ir_hash,
 };
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
@@ -47,7 +48,7 @@ const MAX_SECTIONS: u32 = 16;
 const TAG_MANIFEST: u32 = 1;
 const TAG_INTERFACES: u32 = 2;
 const TAG_MEMORY_IR: u32 = 3;
-const TAG_PREPARED: u32 = 4;
+const TAG_MEMORY_IR_DIGEST: u32 = 4;
 const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
@@ -88,10 +89,7 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     let manifest_bytes = cbor_encode(&image.manifest, "manifest")?;
     let interfaces_bytes = cbor_encode(&image.interfaces, "interfaces")?;
     let memory_ir_bytes = cbor_encode(&image.program, "memory-ir")?;
-    let prepared_bytes = match &image.prepared {
-        Some(meta) => Some(cbor_encode(meta, "prepared")?),
-        None => None,
-    };
+    let memory_ir_digest = sha256_bytes(&memory_ir_bytes).to_vec();
     let globals_bytes = cbor_encode(&image.globals, "globals")?;
     let heap_bytes = cbor_encode(&image.heap, "heap-snapshot")?;
 
@@ -99,12 +97,10 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
         (TAG_MANIFEST, manifest_bytes),
         (TAG_INTERFACES, interfaces_bytes),
         (TAG_MEMORY_IR, memory_ir_bytes),
+        (TAG_MEMORY_IR_DIGEST, memory_ir_digest),
+        (TAG_GLOBALS, globals_bytes),
+        (TAG_HEAP, heap_bytes),
     ];
-    if let Some(bytes) = prepared_bytes {
-        sections.push((TAG_PREPARED, bytes));
-    }
-    sections.push((TAG_GLOBALS, globals_bytes));
-    sections.push((TAG_HEAP, heap_bytes));
     if let Some(meta) = &image.repl_meta {
         sections.push((TAG_REPL_META, meta.clone()));
     }
@@ -169,16 +165,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
     let manifest_slice = require_section(&slices, TAG_MANIFEST, "manifest")?;
     let interfaces_slice = require_section(&slices, TAG_INTERFACES, "interfaces")?;
     let memory_ir_slice = require_section(&slices, TAG_MEMORY_IR, "memory-ir")?;
+    let digest_slice = require_section(&slices, TAG_MEMORY_IR_DIGEST, "memory-ir digest")?;
     let globals_slice = require_section(&slices, TAG_GLOBALS, "globals")?;
     let heap_slice = require_section(&slices, TAG_HEAP, "heap-snapshot")?;
 
     let manifest: ImageManifest = cbor_decode(manifest_slice, "manifest")?;
     let interfaces: Vec<ModuleRecord> = cbor_decode(interfaces_slice, "interfaces")?;
     let program: Program = cbor_decode(memory_ir_slice, "memory-ir")?;
-    let prepared: Option<PreparedMetadata> = match slices[TAG_PREPARED as usize] {
-        Some(slice) => Some(cbor_decode(slice, "prepared")?),
-        None => None,
-    };
     let globals: Vec<GlobalEntry> = cbor_decode(globals_slice, "globals")?;
     let heap: HeapSnapshot = cbor_decode(heap_slice, "heap-snapshot")?;
     let repl_meta = match slices[TAG_REPL_META as usize] {
@@ -197,8 +190,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         &manifest,
         &interfaces,
         &program,
-        prepared.as_ref(),
-        memory_ir_slice,
+        (memory_ir_slice, digest_slice),
         &globals,
         &heap,
     )?;
@@ -209,7 +201,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         manifest,
         interfaces,
         program,
-        prepared,
         globals,
         heap,
         repl_meta,
@@ -381,8 +372,7 @@ fn validate_decoded_image(
     manifest: &ImageManifest,
     interfaces: &[ModuleRecord],
     program: &Program,
-    prepared: Option<&PreparedMetadata>,
-    memory_ir_slice: &[u8],
+    (memory_ir_slice, digest_slice): (&[u8], &[u8]),
     globals: &[GlobalEntry],
     heap: &HeapSnapshot,
 ) -> Result<(), ImageError> {
@@ -408,13 +398,10 @@ fn validate_decoded_image(
         }
     }
 
-    if let Some(meta) = prepared {
-        let actual_digest = sha256_bytes(memory_ir_slice);
-        if meta.memory_ir_digest != actual_digest {
-            return Err(ImageError::Corrupt(
-                "prepared bytecode section digest does not match memory-IR section".into(),
-            ));
-        }
+    if sha256_bytes(memory_ir_slice) != *digest_slice {
+        return Err(ImageError::Corrupt(
+            "the digest does not match the memory-IR section".into(),
+        ));
     }
 
     // Check every interface matches a module declared in manifest.

@@ -147,7 +147,7 @@ fn batches() -> Vec<Batch> {
 
 // Check that the passing result is not just the unspecialized fallback.
 // In particular, Pack has no child dictionaries to disambiguate these calls.
-fn check_copies(modules: &[Module]) {
+fn check_copies(modules: &[&Module]) {
     let mut stores = 0;
     let mut packed = Vec::new();
     for item in &modules
