@@ -229,6 +229,7 @@ runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
+runtime/buffer_pool_close_order
 runtime/buffer_ranges
 runtime/named_callbacks
 runtime/buffer_ranges_failure

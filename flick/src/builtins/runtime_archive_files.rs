@@ -112,6 +112,14 @@ pub(super) const RUNTIME_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_test_internal.h",
         include_str!("../../../backends/native/runtime/include/flick_test_internal.h"),
     ),
+    (
+        "runtime/include/flick_storage.h",
+        include_str!("../../../backends/native/runtime/include/flick_storage.h"),
+    ),
+    (
+        "runtime/include/flick_wasm_alloc.h",
+        include_str!("../../../backends/native/runtime/include/flick_wasm_alloc.h"),
+    ),
 ];
 
 /// Native host C99 runtime units packed as separate `.o` members in `libflick_rt.a`
@@ -366,8 +374,12 @@ pub(super) const NATIVE_RUNTIME_UNITS: &[(&str, &str)] = &[
         include_str!("../../../backends/native/runtime/src/par_atomic.c"),
     ),
     (
-        "runtime/src/par_arena.c",
-        include_str!("../../../backends/native/runtime/src/par_arena.c"),
+        "runtime/src/storage_slots.c",
+        include_str!("../../../backends/native/runtime/src/storage_slots.c"),
+    ),
+    (
+        "runtime/src/storage_arena.c",
+        include_str!("../../../backends/native/runtime/src/storage_arena.c"),
     ),
     (
         "runtime/src/par_random.c",
@@ -572,5 +584,17 @@ pub(super) const WASM32_RUNTIME_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/seq_cur.c",
         include_str!("../../../backends/native/runtime/src/seq_cur.c"),
+    ),
+    (
+        "runtime/src/storage_slots.c",
+        include_str!("../../../backends/native/runtime/src/storage_slots.c"),
+    ),
+    (
+        "runtime/src/storage_arena.c",
+        include_str!("../../../backends/native/runtime/src/storage_arena.c"),
+    ),
+    (
+        "runtime/src/wasm_scope.c",
+        include_str!("../../../backends/native/runtime/src/wasm_scope.c"),
     ),
 ];

@@ -180,3 +180,43 @@ pub(super) const ARRAY_DECLS: &[(&str, &str)] = &[
         "declare void @flick_local_region_exit() nounwind",
     ),
 ];
+
+/// Scopes of a freestanding wasm32 module.
+pub(super) const WASM_SCOPE_DECLS: &[(&str, &str)] = &[
+    (
+        "flick_par_scope_current",
+        "declare ptr @flick_par_scope_current() nounwind",
+    ),
+    (
+        "flick_par_scope_swap",
+        "declare ptr @flick_par_scope_swap(ptr) nounwind",
+    ),
+    (
+        "flick_par_scope_run",
+        "declare void @flick_par_scope_run(ptr, ptr, ptr)",
+    ),
+    (
+        "flick_par_scope_add_close",
+        "declare void @flick_par_scope_add_close(ptr, ptr, ptr) nounwind",
+    ),
+    (
+        "flick_par_exit_is_success",
+        "declare i1 @flick_par_exit_is_success(ptr) nounwind willreturn",
+    ),
+    (
+        "flick_par_exit_has_interrupts",
+        "declare i1 @flick_par_exit_has_interrupts(ptr) nounwind willreturn",
+    ),
+    (
+        "flick_par_arena_make",
+        "declare noalias ptr @flick_par_arena_make(ptr) nounwind",
+    ),
+    (
+        "flick_par_arena_alloc",
+        "declare noalias ptr @flick_par_arena_alloc(ptr, i64, i32)",
+    ),
+    (
+        "flick_par_arena_get",
+        "declare i64 @flick_par_arena_get(ptr)",
+    ),
+];
