@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
 use crate::cache::files_under;
-use crate::{builtins, fetch, saved, toolchain};
+use crate::{builtins, fetch, saved, stdlib, toolchain};
 use graphs::Graphs;
 
 mod graphs;
@@ -193,7 +193,9 @@ impl Saved {
         f(&PackageCache {
             salt: &self.salt,
             identity: &|name, dir, checksum| {
-                let pinned = store.as_ref().is_some_and(|store| dir.starts_with(store));
+                // `FLICK_STD_PATH` may name a directory in the store too
+                let pinned = (store.as_ref()).is_some_and(|store| dir.starts_with(store))
+                    && !(is_official_package(name) && stdlib::overridden());
                 identity(name, dir, checksum.filter(|_| pinned), &read)
             },
             saved: &saved,

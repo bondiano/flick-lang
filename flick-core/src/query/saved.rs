@@ -6,6 +6,7 @@
 //! The host stores the bytes as one object, so a process reads the graph of
 //! one revision whole or none; bytes that do not decode are no graph.
 
+use std::mem;
 use std::sync::{Arc, Condvar, Mutex};
 
 use super::Fingerprint;
@@ -23,6 +24,12 @@ impl Graph {
     /// The answers another process can start from: none of another
     /// provider, or that read one left out.
     pub(crate) fn save(&self) -> Vec<u8> {
+        self.save_of(|_, _| true)
+    }
+
+    /// The same of the queries that are `wanted`, by name and key, with all
+    /// that they read.
+    pub(crate) fn save_of(&self, wanted: impl Fn(&str, &str) -> bool) -> Vec<u8> {
         let state = self.lock();
         let idle = |answer: &Answer| {
             if answer.verified == self.revision {
@@ -48,8 +55,20 @@ impl Graph {
                 break;
             }
         }
+        let mut asked: Vec<usize> = (state.nodes.iter().enumerate())
+            .filter(|(_, node)| wanted(&state.kinds[usize::from(node.kind)].0, &node.key))
+            .map(|(at, _)| at)
+            .collect();
+        let mut reached = vec![false; state.nodes.len()];
+        while let Some(at) = asked.pop() {
+            if !mem::replace(&mut reached[at], true) {
+                let node = &state.nodes[at];
+                let reads = (node.answer.iter().chain(&node.older)).flat_map(|a| a.reads.iter());
+                asked.extend(reads.map(|read| read.node as usize));
+            }
+        }
         for (at, node) in state.nodes.iter().enumerate() {
-            if let Some(answer) = node.answer.as_ref().filter(|_| !left[at]) {
+            if let Some(answer) = (node.answer.as_ref()).filter(|_| reached[at] && !left[at]) {
                 place[at] = Some(u32::try_from(kept.len()).expect("fewer than 2^32 queries"));
                 kept.push((node, answer));
             }
