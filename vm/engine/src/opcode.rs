@@ -8,7 +8,6 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 pub use super::opcode_ops::{
@@ -24,8 +23,7 @@ pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats
 pub const MAX_TAIL_ARGS: usize = 8;
 
 /// Register-machine bytecode instruction for the Engine.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Instr {
     Literal {
         dst: usize,
@@ -118,22 +116,6 @@ pub enum Instr {
     ListCb {
         dst: usize,
         op: ListCallbackIntrinsic,
-        args: Vec<usize>,
-    },
-    #[cfg(not(target_arch = "wasm32"))]
-    NativeFfi {
-        dst: usize,
-        call: usize,
-        args: Vec<usize>,
-    },
-    /// A call of a VM plugin's function: its intrinsic `name` when
-    /// `intrinsic`, else its host function.
-    #[cfg(feature = "vm-plugins")]
-    Plugin {
-        dst: usize,
-        plugin: String,
-        name: String,
-        intrinsic: bool,
         args: Vec<usize>,
     },
     Construct {
@@ -679,6 +661,24 @@ pub enum Instr {
     /// tag IDs to the matching arm's `target_pc` (checking `arity`/`dicts`), or
     /// jumps to `default_pc` when no arm tag matches.
     SwitchTag(Box<SwitchTagOp>),
+    // A prepared image numbers the instructions in this order, so those that not
+    // every build has come last.
+    #[cfg(not(target_arch = "wasm32"))]
+    NativeFfi {
+        dst: usize,
+        call: usize,
+        args: Vec<usize>,
+    },
+    /// A call of a VM plugin's function: its intrinsic `name` when
+    /// `intrinsic`, else its host function.
+    #[cfg(feature = "vm-plugins")]
+    Plugin {
+        dst: usize,
+        plugin: String,
+        name: String,
+        intrinsic: bool,
+        args: Vec<usize>,
+    },
 }
 
 const _: () = assert!(

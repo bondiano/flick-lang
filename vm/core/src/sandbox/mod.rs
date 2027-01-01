@@ -16,7 +16,7 @@ pub use capabilities::{
     required_capability_for_foreign_call, required_capability_for_host_primitive,
     required_capability_for_host_service, window_requires_graphics,
 };
-pub use capabilities_scan::visit_reachable_operations;
+pub use capabilities_scan::{needed_capabilities, note_capabilities, visit_reachable_operations};
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::SystemWallClock;
 pub use limits::{

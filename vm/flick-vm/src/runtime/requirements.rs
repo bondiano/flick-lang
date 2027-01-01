@@ -12,11 +12,11 @@ use flick_vm_core::sandbox::{
     Capability, capabilities::graphics_host_binding, is_embed_host_module,
     visit_reachable_operations, window_requires_graphics,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Distribution, Runtime, Service};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Requirement {
     pub service: Service,
     pub binding: String,
@@ -150,17 +150,44 @@ pub fn requirements_with_codes(
     // thousands of distinct calls through the same bridge.
     let mut found = Vec::new();
     let Ok(()) = visit_reachable_operations(program, None, roots, codes, |op, span| {
-        for req in required(op, span) {
-            if let Err(i) = found.binary_search_by_key(&req.service, |r: &Requirement| r.service) {
-                found.insert(i, req);
-            }
-        }
+        note_requirements(op, span, &mut found);
         Ok::<_, Infallible>(())
     });
     found
 }
 
+/// Adds the services that `op` needs and that are not in `found` yet.
+pub(crate) fn note_requirements(
+    op: &Operation,
+    span: Option<MemorySpan>,
+    found: &mut Vec<Requirement>,
+) {
+    for req in required(op, span) {
+        if let Err(i) = found.binary_search_by_key(&req.service, |r| r.service) {
+            found.insert(i, req);
+        }
+    }
+}
+
 impl Runtime {
+    /// Checks what an image says it needs.
+    pub(crate) fn check_requirements(
+        self,
+        requirements: &[Requirement],
+    ) -> Result<(), MissingService> {
+        let missing = requirements.iter().find(|req| !self.has(req.service));
+        missing.map_or(Ok(()), |req| Err(self.lacks(req.clone())))
+    }
+
+    fn lacks(self, req: Requirement) -> MissingService {
+        MissingService {
+            service: req.service,
+            binding: req.binding,
+            span: req.span,
+            distribution: self.distribution,
+        }
+    }
+
     pub fn check(self, program: &Program, roots: Option<&[Name]>) -> Result<(), MissingService> {
         self.check_with_codes(program, roots, &BTreeSet::new())
     }
@@ -201,15 +228,8 @@ impl Runtime {
         codes: &BTreeSet<CodeId>,
     ) -> Result<(), MissingService> {
         visit_reachable_operations(program, existing, roots, codes, |op, span| {
-            if let Some(req) = required(op, span).find(|req| !self.has(req.service)) {
-                return Err(MissingService {
-                    service: req.service,
-                    binding: req.binding,
-                    span: req.span,
-                    distribution: self.distribution,
-                });
-            }
-            Ok(())
+            let missing = required(op, span).find(|req| !self.has(req.service));
+            missing.map_or(Ok(()), |req| Err(self.lacks(req)))
         })
     }
 }
