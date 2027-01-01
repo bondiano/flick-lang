@@ -13,6 +13,7 @@ pub mod review;
 mod runs;
 mod scenario;
 mod search;
+pub mod sim;
 pub mod simulate;
 mod spec;
 mod steps;

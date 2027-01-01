@@ -228,7 +228,7 @@ pub fn fits(known: &Types, ty: &TypeRef, term: &Term) -> bool {
 }
 
 /// The type of what cannot come.
-fn is_never(ty: &TypeRef) -> bool {
+pub(crate) fn is_never(ty: &TypeRef) -> bool {
     matches!(&**ty, IrType::Named { module, name, .. } if module == "Prelude" && name == "Never")
 }
 

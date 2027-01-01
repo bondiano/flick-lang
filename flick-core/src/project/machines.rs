@@ -2,6 +2,7 @@
 //! does, read from the typed IR, and the digest of its behavior.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice;
 use std::sync::OnceLock;
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Span, TypeDecl, TypeRef};
@@ -217,6 +218,30 @@ impl<'a> Descriptions<'a> {
                 }
             })
             .collect()
+    }
+
+    /// The value `name` of a module by the name that its importers use.
+    pub(super) fn value(&self, module: &str, name: &str) -> Option<Marked> {
+        let home = self.modules.iter().find(|home| home.name == module)?;
+        Some(Marked {
+            module: home.name.clone(),
+            package: home.package.clone(),
+            code: home.ir.name.clone(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// The digest of a machine whose type is over `types`: of its code, of all
+    /// the code it calls and of the types of its values.
+    pub(super) fn behavior(
+        &self,
+        reader: &Reader<'_>,
+        value: &Marked,
+        types: &[TypeRef],
+    ) -> Option<String> {
+        let types: Vec<&TypeRef> = types.iter().collect();
+        let code = self.addresses(slice::from_ref(value)).pop()??;
+        digest(&reached(reader, &types), &code)
     }
 
     /// The address of the code of each value.
