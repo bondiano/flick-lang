@@ -156,6 +156,10 @@ pub struct WorklistStats {
     pub round_items_skipped: usize,
     /// Item bodies re-simplified after concrete evaluation.
     pub eval_items_resimplified: usize,
+    /// Modules that the last round still changed.
+    pub modules_unsettled: usize,
+    /// Bodies with calls left to inline when a round took its last step.
+    pub bodies_out_of_steps: usize,
 }
 
 /// Expands `seed` (indices of items modified since the previous round) to the

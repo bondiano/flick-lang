@@ -2,11 +2,11 @@
 //! loaded backend component.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flick_backend::host::WasmBackend;
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{Backend, StageTimings, command};
+use flick_backend::{Backend, BuildRequest, StageTimings, cache_key, command};
 use flick_core::build::go::FILES;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{Compilation, Project, target};
@@ -17,7 +17,7 @@ use super::Package;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission, Purpose};
 use crate::commands::contributed::Contributor;
-use crate::timings;
+use crate::timings::{self, generation::Generation};
 
 impl Contributor for Package {
     fn describe(&self) -> Result<Vec<command::Descriptor>, String> {
@@ -83,6 +83,16 @@ impl Package {
     }
 }
 
+/// Records where the calls of this generation went, under a name of its own.
+pub(super) fn record_generation(request: &BuildRequest, stages: &StageTimings) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH);
+    timings::generation(Generation::of(
+        &cache_key(request),
+        at.unwrap_or_default(),
+        stages,
+    ));
+}
+
 /// Records the driver's phases and returns the time they take together:
 /// the whole call, since some of them run at once.
 pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
@@ -124,11 +134,11 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
     }
     // nested in the calls above, so not attributed again
     for (call, parts) in [
-        ("backend check-target", stages.check_target_call),
-        ("backend generate #1", stages.generate_first_call),
+        ("backend check-target", &stages.check_target_call),
+        ("backend generate #1", &stages.generate_first_call),
         (
             "backend determinism replay generate #2",
-            stages.generate_replay_call,
+            &stages.generate_replay_call,
         ),
     ] {
         let Some(parts) = parts else { continue };

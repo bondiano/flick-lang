@@ -1,6 +1,8 @@
 //! Deterministic telemetry and IR-shape tests for release specialization and
 //! inlining decisions (#809, #869).
 
+use std::cell::RefCell;
+
 use flick_ir::{Arith, BinOp, Expr, ExprKind, Item, Lit, Module, Num};
 
 use super::{app, bin, empty_module, ex, ex_at, global, int, lam, local, sp, val_item};
@@ -12,14 +14,24 @@ use crate::opt::eval::{
 };
 use crate::opt::{
     CostScope, InlineBudget, InlineCost, NoInlineCost, OptimizeContext, OptimizeTelemetryReport,
-    optimize_with_telemetry,
+    Phase, Spans, optimize_with_telemetry,
 };
 
 fn run_telemetry(
+    module: Module,
+    exported: &[&str],
+    config: &EvalConfig,
+    inline_cost: &dyn InlineCost,
+) -> (Module, OptimizeTelemetryReport) {
+    run_told(module, exported, config, inline_cost, &|_| {})
+}
+
+fn run_told(
     mut module: Module,
     exported: &[&str],
     config: &EvalConfig,
     inline_cost: &dyn InlineCost,
+    spans: Spans<'_>,
 ) -> (Module, OptimizeTelemetryReport) {
     let known = Known::of(&[]);
     let ctx = OptimizeContext {
@@ -33,6 +45,7 @@ fn run_telemetry(
         primitives: &NoPrimitives,
         inline_cost,
         instances: &NoInstanceLookup,
+        spans,
     };
     let report = optimize_with_telemetry(&mut module, &ctx);
     (module, report)
@@ -375,4 +388,61 @@ fn inline_telemetry_records_accepted_and_declined_cost_trials() {
     let json = accepted.to_json();
     assert!(json["inline_stats"]["calls_inlined"].as_u64().unwrap_or(0) >= 1);
     assert!(json["shape_before"]["nodes"].as_u64().unwrap_or(0) > 0);
+}
+
+#[test]
+fn who_listens_to_the_phases_changes_no_decision() {
+    let fixture = || {
+        let call = |name: &str, n| app(global("App", name), int(n));
+        empty_module(
+            "App",
+            vec![
+                sum_down_item(),
+                val_item("add_ten", lam(&["x"], add_int(local("x"), int(10)))),
+                val_item("evaluated", call("sum_down", 5)),
+                val_item("too_deep", call("sum_down", 200)),
+                val_item(
+                    "inlined",
+                    lam(&["y"], app(global("App", "add_ten"), local("y"))),
+                ),
+            ],
+        )
+    };
+    let exported = ["evaluated", "too_deep", "inlined"];
+    let config = EvalConfig::default();
+    let run = |spans: Spans<'_>| run_told(fixture(), &exported, &config, &NoInlineCost, spans);
+
+    let events = RefCell::new(Vec::new());
+    let (heard, heard_report) = run(&|phase| events.borrow_mut().push(phase));
+    let (unheard, report) = run(&|_| {});
+    assert_eq!(heard, unheard);
+    assert_eq!(heard_report.report, report.report);
+    assert_eq!(heard_report.telemetry, report.telemetry);
+
+    let mut open: Vec<Phase> = Vec::new();
+    let mut began = Vec::new();
+    for event in events.into_inner() {
+        match event {
+            Some(phase) => {
+                open.push(phase);
+                began.push(phase);
+            }
+            None => assert!(open.pop().is_some(), "a phase ended that did not begin"),
+        }
+    }
+    assert!(open.is_empty(), "{open:?} did not end");
+    for phase in [
+        Phase::Prepare,
+        Phase::Inline,
+        Phase::Evaluate,
+        Phase::Finalize,
+    ] {
+        let name = Phase::NAMES[phase as usize];
+        assert!(began.contains(&phase), "{name} did not begin");
+    }
+
+    let counters = report.report.counters();
+    let count = |name| counters.iter().find(|(n, _)| *n == name).expect(name).1;
+    assert_eq!(count("evaluated"), report.report.eval.success);
+    assert!(count("evaluated") > 0 && count("evaluation stopped: budget") > 0);
 }

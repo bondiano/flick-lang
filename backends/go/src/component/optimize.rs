@@ -150,6 +150,7 @@ pub(super) fn module(
         primitives,
         inline_cost,
         instances: &instances,
+        spans: &|_| {},
     };
     let report = opt::optimize_with_cost(&mut result, &ctx);
     (result, report.inline)

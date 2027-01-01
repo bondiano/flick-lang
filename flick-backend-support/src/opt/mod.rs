@@ -30,6 +30,7 @@ mod resort;
 mod round;
 mod shape;
 mod simplify;
+mod spans;
 mod specialize;
 mod sroa;
 pub mod transient;
@@ -78,6 +79,7 @@ pub use simplify::simplify;
 use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
 use simplify::{flatten, pass, propagate_block as propagate};
+pub use spans::{Phase, Spans};
 pub use specialize::{Generic, names_only};
 
 /// Rounds of inlining: a body inlined in the first may inline again.
@@ -157,6 +159,7 @@ pub fn optimize_legacy_bare(
         primitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_inner(module, &ctx, false, None).eval
 }
@@ -188,6 +191,7 @@ pub fn optimize_with_eval(
         primitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_inner(module, &ctx, true, None).eval
 }
@@ -238,6 +242,7 @@ fn optimize_inner(
     preserve_types: bool,
     mut telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
 ) -> OptimizeReport {
+    let prepare = ctx.span(Phase::Prepare);
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
     let preserve_types = cfg!(feature = "typed-ir") && preserve_types;
@@ -279,6 +284,8 @@ fn optimize_inner(
             }
         }
     }
+    drop(prepare);
+    let specialize = ctx.span(Phase::Specialize);
     specialize::specialize_with_types(
         module,
         ctx.generics,
@@ -288,6 +295,7 @@ fn optimize_inner(
         ctx.inline_cost.specialize_prim_classes(),
     );
     specialize::pure_effects::specialize_pure_effects(module, ctx.definitions, preserve_types);
+    drop(specialize);
     let budget = ctx.inline_cost.budget();
     let mut state = RoundState {
         fresh,
@@ -316,6 +324,9 @@ fn optimize_inner(
         );
         dirty_seed = Some(changed);
     }
+    let unsettled = dirty_seed.is_some_and(|changed| changed.contains(&true));
+    state.worklist.modules_unsettled = usize::from(unsettled);
+    let _span = ctx.span(Phase::Finalize);
     finalize_module(module, ctx, &elsewhere, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
     let transient =

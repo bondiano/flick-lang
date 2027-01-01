@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
+use crate::spans::Spans;
 use crate::{BuildRequest, Input, InputError};
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -27,6 +28,11 @@ pub trait Inputs {
     /// (`None`), so callers read and verify inputs through [`Self::read`].
     fn declared(&self) -> Option<&DeclaredInputs> {
         None
+    }
+
+    /// Where to say what the backend works on. Nobody listens by default.
+    fn spans(&self) -> &'static dyn Spans {
+        &()
     }
 }
 
@@ -61,6 +67,8 @@ struct Snapshot {
 #[derive(Clone)]
 pub struct DeclaredInputs {
     snapshot: Arc<Snapshot>,
+    /// Whether a host that runs the call is to time its phases.
+    pub(crate) timed: bool,
 }
 
 impl fmt::Debug for DeclaredInputs {
@@ -70,6 +78,7 @@ impl fmt::Debug for DeclaredInputs {
             .field("total_bytes", &self.snapshot.total_bytes)
             .field("digests", &self.snapshot.digests)
             .field("copies", &self.copies())
+            .field("timed", &self.timed)
             .finish()
     }
 }
@@ -131,6 +140,7 @@ impl DeclaredInputs {
                 copies: AtomicUsize::new(0),
                 request_size: None,
             }),
+            timed: false,
         }
     }
 
@@ -174,6 +184,7 @@ impl DeclaredInputs {
                 #[cfg(feature = "host")]
                 request_size,
             }),
+            timed: false,
         })
     }
 

@@ -81,7 +81,7 @@ impl Generated {
 /// Per-stage durations collected by [`generate_with_timings`] and
 /// [`generate_program_with_timings`].
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StageTimings {
     /// Pin check, request size bound, `describe()`, and static `handshake()`.
     pub handshake: Duration,
@@ -124,6 +124,27 @@ pub struct StageTimings {
     /// Number of times the host decoded `request.program` from CBOR
     /// (`1` for [`generate_with_timings`], `0` for [`generate_program_with_timings`]).
     pub host_program_decodes: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StageTimings {
+    /// The calls of the guest whose parts are known.
+    pub fn calls(&self) -> impl Iterator<Item = &CallTimings> {
+        [
+            &self.check_target_call,
+            &self.generate_first_call,
+            &self.generate_replay_call,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// How long the threads of the guest ran together. Calls that run at once
+    /// make it longer than what passed meanwhile. `None` when one is unknown.
+    #[must_use]
+    pub fn guest_cpu(&self) -> Option<Duration> {
+        self.calls().map(|call| call.cpu).sum()
+    }
 }
 
 /// Run the static handshake, then the target preflight and the generation.
@@ -287,6 +308,7 @@ fn generate_inner(
 
     let t_snapshot = timings.is_some().then(Instant::now);
     let mut inputs = snapshot(backend, request, request_bytes, &mut read)?;
+    inputs.timed = timings.is_some();
     if let (Some(t), Some(record)) = (t_snapshot, timings.as_deref_mut()) {
         record.input_snapshot = t.elapsed();
     }
@@ -335,6 +357,7 @@ fn generate_program_inner(
 
     let t_snapshot = timings.is_some().then(Instant::now);
     let mut inputs = snapshot(backend, request, None, &mut read)?;
+    inputs.timed = timings.is_some();
     if let (Some(t), Some(record)) = (t_snapshot, timings.as_deref_mut()) {
         record.input_snapshot = t.elapsed();
     }
@@ -430,7 +453,7 @@ fn execute_validated(
         record.generate_first = first.took;
         record.generate_first_call = first.parts;
         record.generate_replay = checked.generation.saturating_sub(first.took);
-        record.generate_replay_call = replay.as_ref().and_then(|r| r.parts);
+        record.generate_replay_call = replay.as_ref().and_then(|r| r.parts.clone());
         record.replayed = replay.is_some();
     }
     // the first call's failure wins, so the reported error stays deterministic
@@ -478,23 +501,11 @@ fn execute_validated(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn record_input_counts(record: &mut StageTimings, inputs: &DeclaredInputs) {
-    let calls = [
-        record.check_target_call,
-        record.generate_first_call,
-        record.generate_replay_call,
-    ];
-    record.input_digests = inputs.digests()
-        + calls
-            .into_iter()
-            .flatten()
-            .map(|c| c.input_digests)
-            .sum::<usize>();
+    let digests: usize = record.calls().map(|c| c.input_digests).sum();
+    let size_checks: usize = record.calls().map(|c| c.request_size_checks).sum();
+    record.input_digests = inputs.digests() + digests;
     record.input_copies = inputs.copies();
-    record.request_size_checks = 1 + calls
-        .into_iter()
-        .flatten()
-        .map(|c| c.request_size_checks)
-        .sum::<usize>();
+    record.request_size_checks = 1 + size_checks;
 }
 
 /// Cancellation takes priority over an unavailable input or a digest error.

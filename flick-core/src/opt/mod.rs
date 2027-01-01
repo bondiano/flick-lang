@@ -200,6 +200,7 @@ mod portable {
             primitives,
             inline_cost,
             instances: &NoInstanceLookup,
+            spans: &|_| {},
         };
         portable::optimize_with_telemetry(module, &ctx)
     }
@@ -233,6 +234,7 @@ mod portable {
             primitives,
             inline_cost,
             instances,
+            spans: &|_| {},
         };
         portable::optimize_with_cost(module, &ctx)
     }

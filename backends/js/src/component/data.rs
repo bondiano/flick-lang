@@ -5,6 +5,7 @@ pub(super) use super::options::{BuildKind, LibraryFormat};
 use super::{failure, value_abi};
 use crate::codegen::{EffectBridge, Labels, Resolved, ts::Typed};
 use crate::{exports, foreign_meta, inline};
+use flick_backend::spans::Spans;
 use flick_backend::{
     BuildRequest, Diagnostic, Inputs, JAVASCRIPT_SOURCE_PATHS, JavascriptProjection,
     JavascriptSourcePaths, ModuleRole, Severity, Span, TypescriptModuleProjection,
@@ -42,6 +43,8 @@ pub(super) struct Data {
     pub format: LibraryFormat,
     pub global_name: Option<String>,
     pub bridge: EffectBridge,
+    /// Told what the generation works on.
+    pub spans: &'static dyn Spans,
 }
 
 /// The storage a program may demand of this backend.
@@ -129,7 +132,6 @@ impl Data {
             .iter()
             .filter_map(|m| m.package.as_ref().map(|p| (m.name.clone(), p.clone())))
             .collect();
-        let foreign = foreign_bindings(request)?;
         Ok(Self {
             program,
             facts,
@@ -139,7 +141,7 @@ impl Data {
             typed_paths,
             sources,
             packages,
-            foreign,
+            foreign: foreign_bindings(request)?,
             rt: parsed.rt,
             typescript: parsed.typescript,
             declarations: parsed.declarations,
@@ -152,6 +154,7 @@ impl Data {
             format: parsed.format,
             global_name: parsed.global_name,
             bridge,
+            spans: &(),
         })
     }
 

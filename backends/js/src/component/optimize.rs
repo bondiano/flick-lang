@@ -151,7 +151,14 @@ pub(super) fn module(
         primitives,
         inline_cost: &opt::NoInlineCost,
         instances: &instances,
+        spans: &|phase| match phase {
+            Some(phase) => data.spans.enter(phase as u32),
+            None => data.spans.leave(),
+        },
     };
-    let _ = opt::optimize_with_cost(&mut result, &ctx);
+    let report = opt::optimize_with_cost(&mut result, &ctx);
+    for (counter, (_, amount)) in (0..).zip(report.counters()) {
+        data.spans.count(counter, amount);
+    }
     result
 }

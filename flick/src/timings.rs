@@ -5,7 +5,7 @@
 //! so each of those events costs a disabled callsite.
 
 use std::collections::BTreeMap;
-use std::fmt::{Debug, Write as _};
+use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,13 +14,19 @@ use std::time::{Duration, Instant};
 
 use flick_core::diagnostics::render::SCHEMA_VERSION;
 use serde_json::json;
-use tracing::field::{Field, Visit};
 use tracing::subscriber::set_global_default;
 use tracing::{Event, Subscriber, debug};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::registry;
 
 use crate::args::{DiagnosticsFormat, GlobalArguments};
+
+mod fields;
+#[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
+pub mod generation;
+
+use fields::Fields;
+use generation::Generation;
 
 /// How many of the slowest modules a person reads.
 const SLOWEST: usize = 10;
@@ -39,6 +45,7 @@ struct Records {
     /// Numeric counters collected inside stages: `(label, value, take_max)`.
     counters: Vec<(String, u64, bool)>,
     specializations: Vec<(String, String, usize, usize)>,
+    generations: Vec<Generation>,
     /// Modules checked, in microseconds.
     modules: Vec<(String, u64)>,
     /// What the module cache did with each module, sorted by name.
@@ -53,19 +60,23 @@ struct Records {
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-static RECORDS: Mutex<Records> = Mutex::new(Records {
+/// Nothing was said yet.
+const EMPTY: Records = Records {
     stages: Vec::new(),
     phases: Vec::new(),
     metrics: Vec::new(),
     counters: Vec::new(),
     specializations: Vec::new(),
+    generations: Vec::new(),
     modules: Vec::new(),
     reasons: Vec::new(),
     misses: Vec::new(),
     reruns: Vec::new(),
     rejected: Vec::new(),
     remote: Vec::new(),
-});
+};
+
+static RECORDS: Mutex<Records> = Mutex::new(EMPTY);
 
 fn records() -> MutexGuard<'static, Records> {
     RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -120,6 +131,12 @@ pub fn timed<T>(label: &str, work: impl FnOnce() -> T) -> T {
 #[cfg(feature = "wasm-backends")]
 pub fn specialization(name: String, key: String, hits: usize, builds: usize) {
     records().specializations.push((name, key, hits, builds));
+}
+
+/// One generation of a backend, with the time of its phases.
+#[cfg(feature = "wasm-backends")]
+pub fn generation(run: Generation) {
+    records().generations.push(run);
 }
 
 /// Byte size metric recorded during a stage when `--timings` is enabled.
@@ -193,56 +210,6 @@ impl<S: Subscriber> Layer<S> for Collect {
     }
 }
 
-/// The fields of an event that say what was timed.
-#[derive(Default)]
-struct Fields {
-    stage: Option<String>,
-    miss: Option<String>,
-    rerun: Option<String>,
-    rejected: Option<String>,
-    remote: Option<String>,
-    module: Option<String>,
-    reason: Option<String>,
-    message: Option<String>,
-    counter: Option<String>,
-    micros: Option<u64>,
-    bytes: Option<u64>,
-    count: Option<u64>,
-    max: Option<u64>,
-}
-
-impl Visit for Fields {
-    fn record_u64(&mut self, field: &Field, value: u64) {
-        match field.name() {
-            "micros" => self.micros = Some(value),
-            "bytes" => self.bytes = Some(value),
-            "count" => self.count = Some(value),
-            "max" => self.max = Some(value),
-            _ => {}
-        }
-    }
-
-    fn record_str(&mut self, field: &Field, value: &str) {
-        self.record_debug(field, &format_args!("{value}"));
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        let slot = match field.name() {
-            "stage" => &mut self.stage,
-            "miss" => &mut self.miss,
-            "rerun" => &mut self.rerun,
-            "rejected" => &mut self.rejected,
-            "remote" => &mut self.remote,
-            "module" => &mut self.module,
-            "reason" => &mut self.reason,
-            "message" => &mut self.message,
-            "counter" => &mut self.counter,
-            _ => return,
-        };
-        *slot = Some(format!("{value:?}"));
-    }
-}
-
 /// What a command took, each time in microseconds.
 #[derive(Debug, PartialEq)]
 struct Report {
@@ -251,6 +218,7 @@ struct Report {
     metrics: Vec<(String, u64)>,
     counters: Vec<(String, u64)>,
     specializations: Vec<(String, String, usize, usize)>,
+    generations: Vec<Generation>,
     /// The slowest first.
     modules: Vec<(String, u64)>,
     reasons: Vec<(String, String)>,
@@ -292,6 +260,7 @@ impl Report {
             metrics: records.metrics,
             counters: aggregated.into_iter().collect(),
             specializations: records.specializations,
+            generations: records.generations,
             modules,
             reasons: records.reasons,
             misses: records.misses,
@@ -323,6 +292,9 @@ impl Report {
             for (label, count) in &self.counters {
                 let _ = writeln!(out, "{count:>10}     {label}");
             }
+        }
+        for generation in &self.generations {
+            out.push_str(&generation.human());
         }
         if !self.modules.is_empty() {
             let _ = writeln!(out, "Slowest of {} modules checked", self.modules.len());
@@ -385,6 +357,7 @@ impl Report {
                 .map(|(label, count)| json!({ "label": label, "count": count }))
                 .collect::<Vec<_>>(),
             "specializations": self.specializations.iter().map(|(def,key,hits,builds)| json!({"definition":def,"request":key,"reused":hits,"built":builds})).collect::<Vec<_>>(),
+            "generations": self.generations.iter().map(Generation::json).collect::<Vec<_>>(),
             "modules": timed("module", &self.modules),
             "module-cache": (self.reasons.iter())
                 .map(|(module, reason)| json!({ "module": module, "reason": reason }))
@@ -400,20 +373,7 @@ impl Report {
 
 /// What was collected since the last report, which starts anew.
 fn collected() -> Records {
-    let empty = Records {
-        stages: Vec::new(),
-        phases: Vec::new(),
-        metrics: Vec::new(),
-        counters: Vec::new(),
-        specializations: Vec::new(),
-        modules: Vec::new(),
-        reasons: Vec::new(),
-        misses: Vec::new(),
-        reruns: Vec::new(),
-        rejected: Vec::new(),
-        remote: Vec::new(),
-    };
-    mem::replace(&mut *records(), empty)
+    mem::replace(&mut *records(), EMPTY)
 }
 
 /// Formats what was collected since the last report and clears the buffer.
@@ -474,6 +434,7 @@ mod tests {
             metrics: Vec::new(),
             counters: Vec::new(),
             specializations: Vec::new(),
+            generations: Vec::new(),
             modules: vec![("A".to_owned(), 10), ("B".to_owned(), 4000)],
             reasons: vec![
                 ("A".to_owned(), "source".to_owned()),
@@ -532,6 +493,7 @@ Remote store: unreachable: timed out; asked nothing more
                 ("solver.max_depth".to_owned(), 6, true),
             ],
             specializations: Vec::new(),
+            generations: Vec::new(),
             modules: Vec::new(),
             reasons: Vec::new(),
             misses: Vec::new(),

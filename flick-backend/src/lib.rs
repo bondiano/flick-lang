@@ -10,6 +10,7 @@ mod handshake;
 pub mod host;
 mod inputs;
 mod request;
+pub mod spans;
 mod storage;
 pub mod units;
 pub use storage::{
