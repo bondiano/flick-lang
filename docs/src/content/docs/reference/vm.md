@@ -445,6 +445,16 @@ The program does the same as from its `.fvm` image: output, exit code, steps of 
 
 A program has a prepared image when it starts with `main` and the Engine runs all of it. The build fails with `FLICK-P012` for a library, a program with VM plugins, C functions or C structs, and a program that calls JavaScript. `--vm-tier reference` and an `--entry` other than the one it was prepared for are errors: the first needs the IR, the second its own preparation.
 
+With `--lazy-code` the code stays in the file until a call needs it:
+
+```sh
+flick-vm run --lazy-code dist/main.fvb
+```
+
+A start still verifies all code, but one function at a time, and keeps none of it. A function is read when the program first calls it and stays in memory from then on; those under `@no_alloc` are read at the start, because their calls may not allocate. A server of 867 functions starts with 0.4 MB of code and tables instead of 1.7 MB, and needs 8 ms to start instead of 2. The program does the same as without the option. Native code needs all code in memory, so it is off, and `--native on` is an error.
+
+The VM keeps the file open and compares each function it reads with what it verified. `flick build` and a rename put another file in its place, which does not touch a program that runs. Writing into the file or cutting it does: at the next function that it reads, the program ends with an error that it cannot catch. A Rust host gives `PreparedImage::open` an `ImageFile` or an `ImageSource` of its own.
+
 A prepared image fits only the version of Flick that built it, on any processor and with pointers of any width. Integers in the header, the directory and the section `functions` are unsigned, 32 bits wide and little-endian:
 
 | Offset | Value | Role |
@@ -563,7 +573,7 @@ Violations produce structured typed outcomes rather than panics: `SandboxError::
 Release distributions ship `flick-vm` beside `flick` without the compiler, parser, checker, or backend components:
 
 ```sh
-flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm|app.fvb> [-- <args>...]
+flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--lazy-code] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm|app.fvb> [-- <args>...]
 ```
 
 - Executes verified `.fvm` images (cold or warm) with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing hash mismatches with both 64-hex digests on stderr.
@@ -611,8 +621,11 @@ compiler is in the same process, so `allocator`, `bytecode` and `verifier` are
 unknown. An embedder asks `EmbeddedVm::memory_log`. A run from source has no
 built file, so it writes nothing.
 
+With `--lazy-code`, `bytecode` is what the start left in memory, and a function
+that the program reads later counts in `allocator at most` alone.
+
 The log holds for one file, by its SHA-256, and names the tier. Nothing is
-counted unless `FLICK_MEMORY` is set.
+counted unless `FLICK_MEMORY` is set, and a run that a signal ends writes no log.
 
 ### Quickbin executables (`--exe` / `FLKQ`)
 

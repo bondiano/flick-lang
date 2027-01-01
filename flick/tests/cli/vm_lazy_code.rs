@@ -6,6 +6,8 @@ use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 
+use serde_json::Value;
+
 use crate::common::{APP, project};
 use crate::vm::{flick_no_path, stderr, stdout};
 use crate::vm_exe::{ensure_flick_vm_bin, run_clean_env};
@@ -107,6 +109,38 @@ fn code_that_cannot_stay_in_a_file_is_an_error() {
         );
         assert!(err.contains(why), "{err}");
     }
+}
+
+/// The code is what a program with many functions takes most of its memory for.
+#[test]
+fn a_program_runs_in_less_memory_than_its_code_takes() {
+    let functions: String = (0..400)
+        .map(|n| {
+            format!(
+                "f{n} : Int -> String\n\
+                 let f{n} x = \"{n}: \" ++ show (x * {n}) ++ show (x + {n}) ++ show (x - {n})\n\n"
+            )
+        })
+        .collect();
+    let choices: String = (0..400).map(|n| format!("  | {n} -> f{n} 2\n")).collect();
+    let main = format!(
+        "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\n{functions}\
+         pick : Int -> String\nlet pick n = match n with\n{choices}  | _ -> \"none\"\n\n\
+         main : Unit ->{{Host.Arguments, Host.Console}} Unit\n\
+         let main () = Platform.stdout_line (pick (List.length (Platform.args ())))\n"
+    );
+    let dir = app("vm_lazy_memory", &main);
+    let peak = |options: &[&str]| {
+        let args = [&["run"], options, &["dist/main.fvb", "--", "a", "b"]].concat();
+        let log = [("FLICK_MEMORY", "run.json")];
+        let out = run_clean_env(ensure_flick_vm_bin(), &dir, &args, &log);
+        assert_eq!(stdout(&out), "2: 440\n", "{}", stderr(&out));
+        let log = fs::read(dir.join("run.json")).expect("the log");
+        let log: Value = serde_json::from_slice(&log).expect("JSON");
+        log["allocator"].as_u64().expect("the peak")
+    };
+    let (lazy, whole) = (peak(&["--lazy-code"]), peak(&["--native", "off"]));
+    assert!(2 * lazy < whole, "{lazy} of {whole} bytes");
 }
 
 /// A run of `WAITS` that has begun and has not called `late`.

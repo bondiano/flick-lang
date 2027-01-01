@@ -144,7 +144,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     verifiers. `image/prepared/` is the `.fvb` format of bytecode: a change of
     an instruction or a table changes its version (`layout.rs`), and what
     follows from the code is derived in `engine/src/restore.rs`, never read.
-    A mapped image leaves code on a `Shelf` (`engine/src/functions.rs`): what
+    `--lazy-code` leaves code on a `Shelf` (`engine/src/functions.rs`): what
     runs at a start asks `Functions::look`, since an index keeps the function.
   - `src/plugins/` (`vm-plugins` feature) — `flick:vm-plugin@0.1.0` component
     host and double-run verified preparation passes.

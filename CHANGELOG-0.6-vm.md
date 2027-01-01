@@ -8,6 +8,9 @@ The VM part of the [changelog](CHANGELOG.md).
   image with the bytecode of the Engine. `flick-vm run app.fvb` checks it and
   starts without preparing anything: a server of 380 KB loads in 2 ms instead of
   56 ms from a file of 112 KB, and does the same.
+- `flick-vm run --lazy-code app.fvb` leaves the code in the file and reads a
+  function when it is first called. The same server starts with 0.4 MB of code
+  and tables instead of 1.7 MB, in 8 ms instead of 2.
 - `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
   memory, part by part and as the peak of the allocator, and
   `flick build --memory-report` shows it beside the file that ran. Executables
