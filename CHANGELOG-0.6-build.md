@@ -10,9 +10,15 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   file could be read again.
 - A debug build for JS or Go emits again only the modules an edit reaches, and
   writes the files a clean build writes. After an edit of one function in a
-  project of 22,000 lines it takes 0.4 to 0.5 s for JS, not 0.9, and 0.9 to
+  project of 22,000 lines it takes 0.2 to 0.3 s for JS, not 0.9, and 0.9 to
   1.6 s for Go, not 1.5 to 2.6, most of it `go build`. A backend of your own can
   [do the same](docs/backends/contract.md#optional-emission-in-units).
+- A build, in debug and in release, decodes from its cache only the modules it
+  works on, not the whole project, and keeps its files in the store of the user
+  cache: a project has a small record of them in `.flick/cache/`.
+- A module with a chain of thousands of operators is kept in the cache like any
+  other. Before, every command checked it again.
+- `.iface` files are written on one line, which makes them three times smaller.
 - An edit in a large project checks less. A module is checked again only when
   something its check read has changed, so a new module or an edit of
   `flick.toml` that no check reads leaves the rest alone, and an undone edit
