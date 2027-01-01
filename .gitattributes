@@ -34,7 +34,7 @@ tools/bench/ownership/extra-samples.json linguist-generated=true
 tools/perf/quantified/results/baseline.json linguist-generated=true
 # Results `just perf-sections` writes
 tools/perf/sections/results/sections.json linguist-generated=true
-# Compiler-emitted v52..v61 .iface fixtures for quantified superclass compatibility tests
+# Compiler-emitted v52..v62 .iface fixtures for quantified superclass compatibility tests
 tests/compat/quantified/iface_v52_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v53_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v54_quantified.json linguist-generated=true
@@ -45,6 +45,7 @@ tests/compat/quantified/iface_v58_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v59_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v60_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v61_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v62_quantified.json linguist-generated=true
 # Portable MVU sources vendored from bondiano/flick-ui (see packages/ui/README.md)
 packages/ui/js/commands.mjs linguist-vendored=true
 packages/ui/js/dom.mjs linguist-vendored=true

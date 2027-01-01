@@ -45,3 +45,27 @@ proof named (x : a) (y : a) (h : equal x y)
 where equal (Some y) (Some x) =
   let back = symm h
   cong (fun z -> Some z) back
+
+proof swapped (p : (a, b))
+where equal
+  (
+    match
+      (
+        match p with
+        | (x, y) -> (y, x)
+      )
+    with
+    | (y, x) -> (x, y)
+  )
+  p =
+  match p with
+  | (x, y) -> refl
+
+// the elements have their own types, so each can be split in turn
+proof inside (p : (Bool, Option a))
+where equal p p =
+  match p with
+  | (flag, v) ->
+    match v with
+    | None -> refl
+    | Some _ -> refl
