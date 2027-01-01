@@ -31,11 +31,11 @@ fn dummy_expr(kind: ExprKind) -> Expr {
     }
 }
 
-fn int_lit(n: i32) -> Expr {
+pub(in crate::component) fn int_lit(n: i32) -> Expr {
     dummy_expr(ExprKind::Lit(Lit::Int(n)))
 }
 
-fn value_item(name: &str, body: Expr) -> Item {
+pub(in crate::component) fn value_item(name: &str, body: Expr) -> Item {
     Item {
         kind: ItemKind::Value {
             name: name.to_owned(),
@@ -51,7 +51,7 @@ fn value_item(name: &str, body: Expr) -> Item {
     }
 }
 
-fn global_expr(module: &str, name: &str) -> Expr {
+pub(in crate::component) fn global_expr(module: &str, name: &str) -> Expr {
     dummy_expr(ExprKind::Global {
         module: module.to_owned(),
         name: name.to_owned(),
@@ -59,7 +59,7 @@ fn global_expr(module: &str, name: &str) -> Expr {
     })
 }
 
-fn sample_module(name: &str, items: Vec<Item>) -> Module {
+pub(in crate::component) fn sample_module(name: &str, items: Vec<Item>) -> Module {
     Module {
         builtin: false,
         name: name.to_owned(),
