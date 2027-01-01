@@ -155,6 +155,28 @@ impl Source<'_> {
         Ok(())
     }
 
+    /// Checks that `after`, this program with all of its changes, has the states
+    /// of the evidence too. One change may bring a state that another change
+    /// relies on never to see.
+    pub(super) fn keeps_states(&self, after: &[Module], claimed: &Reach) -> Result<(), String> {
+        let changed = |ir: &Module| after.iter().find(|new| new.name == ir.name).cloned();
+        let modules: Vec<_> = (self.modules.iter())
+            .map(|ir| changed(ir).unwrap_or_else(|| ir.clone()))
+            .collect();
+        let source = Source {
+            modules: &modules,
+            ..*self
+        };
+        let (module, name) = &claimed.machine;
+        let reach = Reach::of(&source, (module, name))?;
+        if reach == *claimed {
+            return Ok(());
+        }
+        Err(format!(
+            "`{module}.{name}` has other states after the changes"
+        ))
+    }
+
     /// Runs the region and `candidate` for all that their locals can be. Gives
     /// how many runs there were.
     pub(super) fn steps(
@@ -264,17 +286,25 @@ fn given_back(e: &Expr, is: &impl Fn(&Constructor) -> bool) -> usize {
 }
 
 impl States {
+    /// Whether a value of a type may hold a state, or a function that takes or
+    /// gives one.
     fn in_type(&self, ty: &TypeRef, reader: &Reader<'_>) -> bool {
-        let IrType::Named { module, name, .. } = &*self.ty else {
-            return false;
-        };
-        let parts = match &**ty {
-            IrType::Fun { param, result, .. } => {
-                return self.in_type(param, reader) || self.in_type(result, reader);
+        let mut seen = BTreeSet::new();
+        let mut waiting = vec![ty.clone()];
+        while let Some(ty) = waiting.pop() {
+            if ty == self.ty {
+                return true;
             }
-            _ => reached(reader, &[ty]),
-        };
-        (parts.iter()).any(|(home, decl)| (home, &decl.name) == (module, name))
+            ty.each_child(&mut |part| waiting.push(part.clone()));
+            if let IrType::Named { module, name, .. } = &*ty
+                && seen.insert((module.clone(), name.clone()))
+                && let Some(decl) = reader.declaration(module, name)
+            {
+                let fields = decl.constructors.iter().flat_map(|c| &c.fields);
+                waiting.extend(fields.chain(&decl.alias).cloned());
+            }
+        }
+        false
     }
 
     /// Every value of a type, if there are few.

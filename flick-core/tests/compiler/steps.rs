@@ -24,6 +24,7 @@ use crate::simulations::UPLOAD;
 
 mod charts;
 mod frozen;
+mod hostile;
 
 /// Steps with an event that the code names, and what may not stand for them.
 const KNOWN: &str = "
@@ -207,24 +208,30 @@ fn body<'m>(module: &'m Module, function: &str) -> &'m Expr {
 }
 
 impl Built {
-    /// The program with `candidate` for the body of `function`, and the evidence
-    /// for it, as the bytes that a plugin sends.
-    fn offer(&self, function: &str, candidate: &Expr, reach: &Reach) -> Vec<u8> {
+    /// The program with each candidate for the body of its function, and the
+    /// evidence for it, as the bytes that a plugin sends.
+    fn offer_all(&self, changes: &[(&str, &Expr)], reach: &Reach) -> Vec<u8> {
         let mut program = self.program.clone();
-        set(&mut program, function, candidate);
-        let change = Change {
+        for (function, candidate) in changes {
+            set(&mut program, function, candidate);
+        }
+        let changes = changes.iter().map(|(function, _)| Change {
             module: MACHINE.0.into(),
-            function: function.into(),
+            function: (*function).into(),
             path: vec![0],
             assumes: Vec::new(),
             evidence: Offered::Steps(reach.clone()),
-        };
+        });
         let result = Certified {
             input: digest(&self.program.to_cbor()),
             program: program.to_cbor(),
-            changes: vec![change],
+            changes: changes.collect(),
         };
         result.encode().expect("bytes")
+    }
+
+    fn offer(&self, function: &str, candidate: &Expr, reach: &Reach) -> Vec<u8> {
+        self.offer_all(&[(function, candidate)], reach)
     }
 
     fn check(&self, offered: &[u8]) -> Result<Accepted, String> {

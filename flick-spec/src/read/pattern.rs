@@ -2,6 +2,7 @@
 
 use flick_ir::{Arm, BinOp, Expr, Lit, Pat, Span};
 
+use super::form::FORM;
 use super::{Bound, Env, Reader, with};
 use crate::term::{Con, Place, Term, Unsupported};
 
@@ -110,6 +111,10 @@ impl<'a> Reader<'a> {
                     bound,
                 )
             }
+            Pat::Con(con, _) if !self.is_declared(con) => Err(Term::Unsupported(Unsupported {
+                what: FORM.into(),
+                at: Place::default(),
+            })),
             Pat::Con(con, fields) => {
                 let of = Con {
                     module: con.module.clone(),

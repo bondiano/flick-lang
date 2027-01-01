@@ -322,13 +322,20 @@ rests on both halves (`flick-core/src/ir/region/steps.rs`).
    their sorted digests, each as `flick spec` writes it, have to be those of the
    evidence.
 2. The constructor of the states has a name with a `$`, which no source can write, so
-   another package and the host make no state. In the program, each function that uses
+   another package makes no state. A function of the host whose type names the state,
+   also in a field or inside a function, leaves no answer. One with a type like `a -> a`
+   is trusted to give back what it was given. In the program, each function that uses
    the constructor is run too, for all states and all values of its other parameters.
    It may use the constructor only for what it gives back, and each state that it gives
    has to be one of those found. So no local of the program holds another state.
 3. A local that a side reads is then one of these states, or has a type with at most
    1,000 values. Both sides are run for each choice, at most 200,000 times, and have to
    give one value. A float is the same by its bits.
+4. All of this holds in the program with all of its changes too: one change may bring a
+   state that another relies on never to see.
+
+The IR comes from a plugin, and no source gives all that it can say. A constructor in
+another form than its type declares, and `===` of values that have parts, are not read.
 
 Nothing of the facts of the place is used, so an offer that names one is refused, and
 a difference may be at values that the place does not allow. An effect, a cell, a
@@ -339,7 +346,8 @@ state where other code can write.
 A machine with [states inside states](../architecture/machine.md#states-inside-states) is
 compared where it comes to rest. What its internal events do on the way is inside one
 run: the answer says nothing of these steps one by one, and nothing of whether the
-machine ever gets somewhere.
+machine ever gets somewhere. A machine that passes through a state where it never rests
+has no answer yet: its code builds that state, which is not one of those found.
 
 What the release optimizer leaves of `step state Seal` is checked so in
 `flick-core/tests/compiler/steps.rs`, against a table written by hand as well, and a
@@ -385,7 +393,9 @@ The host takes all of it or nothing. It looks, in this order, at:
    the evidence for what stands there now, as in §8;
 4. the rest of the program: the input with exactly these parts replaced has to be
    the program of the plugin, down to the types and the spans, and it says the
-   same about who owns a value.
+   same about who owns a value;
+5. the states of each machine that the evidence names, found once more in the program
+   with all of its changes.
 
 Each change is checked against the program before all of them. That is enough:
 when a part is replaced by its equal, every definition keeps its values, so what was

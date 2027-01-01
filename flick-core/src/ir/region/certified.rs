@@ -23,7 +23,7 @@ use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::registry::{Mode, REGISTRY};
 use crate::logic::rewrite::{
-    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, Reach, Rulebook, Rules,
+    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, Reach, Rulebook, Rules, Undecided,
 };
 
 /// A program with evidence for each part in which it differs from the one that
@@ -270,6 +270,19 @@ impl Source<'_> {
                     function: format!("{}.{}", claim.module, claim.function),
                     why: Box::new(Kept::Stale(Stale::Ownership)),
                 });
+            }
+        }
+        let mut kept: Vec<&Reach> = Vec::new();
+        for change in &result.changes {
+            if let Offered::Steps(reach) = &change.evidence
+                && !kept.contains(&reach)
+            {
+                kept.push(reach);
+                let why = self.keeps_states(&expected, reach);
+                why.map_err(|why| Denied::Evidence {
+                    function: format!("{}.{}", change.module, change.function),
+                    why: Box::new(Kept::Undecided(Undecided::Unsupported(why))),
+                })?;
             }
         }
         Ok(Accepted {

@@ -25,7 +25,7 @@ use crate::term::{Con, Place, Term, Unsupported};
 
 use effects::{Left, Operations};
 pub(crate) use form::number;
-use form::{moves, noun, numbers, overlaid, overlay, placed};
+use form::{FORM, moves, noun, numbers, overlaid, overlay, placed};
 use host::Host;
 pub use host::known_host;
 use ways::Way;
@@ -476,6 +476,9 @@ impl<'a> Reader<'a> {
             name: con.name.clone(),
             at: Place(Some(at)),
         };
+        if !self.is_declared(con) {
+            return Term::unsupported(FORM, at);
+        }
         if con.arity == 0 {
             return Term::Con(made, Vec::new());
         }
