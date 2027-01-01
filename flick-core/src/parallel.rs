@@ -45,18 +45,21 @@ fn spread<T: Send>(
     left: &impl Fn() -> usize,
     f: &(impl Fn(usize) -> T + Sync),
 ) -> Vec<T> {
-    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+    use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
     use std::{iter, panic, thread};
 
     use crate::world::{current_world, enter_world};
     // the checker recurses deeply, like on the main thread
     const STACK: usize = 8 << 20;
-    /// Threads wait for each other when they ask the system for memory, so a
-    /// few are done with light work before many have started.
-    const FEW: usize = 6;
-    /// Work that takes longer gets all cores.
-    const LIGHT: Duration = Duration::from_millis(2);
+    /// How many threads there are, and how long they work before there are
+    /// more. They wait for each other when they ask the system for memory, so
+    /// a few are done with light work before many have started.
+    const STEPS: [(usize, Duration); 3] = [
+        (6, Duration::from_millis(2)),
+        (16, Duration::from_millis(20)),
+        (usize::MAX, Duration::ZERO),
+    ];
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(count);
@@ -66,24 +69,29 @@ fn spread<T: Send>(
     // each worker checks against the built-in modules of this thread's world
     let world = current_world();
     let mut results: Vec<(usize, T)> = thread::scope(|scope| {
-        let spawn = |working: Option<Sender<()>>| {
+        let (done, one_done) = mpsc::channel();
+        let spawn = |_| {
+            let done = done.clone();
             thread::Builder::new()
                 .stack_size(STACK)
                 .spawn_scoped(scope, move || {
-                    let _working = working;
                     enter_world(world);
                     reserve_heap();
-                    iter::from_fn(take).map(|k| (k, f(k))).collect::<Vec<_>>()
+                    let results: Vec<_> = iter::from_fn(take).map(|k| (k, f(k))).collect();
+                    // a thread that waits for none hears nothing
+                    let _ = done.send(());
+                    results
                 })
                 .expect("spawn a checker thread")
         };
-        let (working, all_done) = mpsc::channel();
-        let mut handles: Vec<_> = (0..workers.min(FEW))
-            .map(|_| spawn(Some(working.clone())))
-            .collect();
-        drop(working);
-        if workers > FEW && all_done.recv_timeout(LIGHT) == Err(RecvTimeoutError::Timeout) {
-            handles.extend((FEW..workers).take(left()).map(|_| spawn(None)));
+        let mut handles = Vec::new();
+        for (threads, alone) in STEPS {
+            let more = threads.min(workers) - handles.len();
+            handles.extend((0..more.min(left())).map(spawn));
+            // a thread is done once there is nothing left to take
+            if one_done.recv_timeout(alone) != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
         }
         handles
             .into_iter()
@@ -236,18 +244,22 @@ mod after {
 
 /// Gives the heap of this thread room to grow in. glibc asks the system for
 /// it page by page, and each such call holds the lock that the page faults of
-/// all threads wait for: 28 threads that decode do the work of three.
+/// all threads wait for: 28 threads that decode do the work of three. No
+/// memory is used before something is written to it.
 #[cfg(not(target_arch = "wasm32"))]
-fn reserve_heap() {
-    use std::array;
+pub fn reserve_heap() {
     use std::hint::black_box;
 
-    // malloc maps larger blocks apart from the heap
-    const BLOCK: usize = 100 << 10;
-    const BLOCKS: usize = 80;
+    const ROOM: usize = 24 << 20;
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
-        let blocks: [Vec<u8>; BLOCKS] = array::from_fn(|_| Vec::with_capacity(BLOCK));
-        drop(black_box(blocks));
+        // malloc maps a block as large as this apart from the heap until the
+        // first is free again
+        for _ in 0..2 {
+            let mut room = Vec::<u8>::new();
+            // without the room the work is only slower
+            let _ = room.try_reserve_exact(ROOM);
+            drop(black_box(room));
+        }
     }
 }
 
