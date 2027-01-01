@@ -8,12 +8,9 @@ break programs.
 
 What changes in the VM, in its native code and for Rust hosts that embed it is
 in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md), and what is new in state machines
-and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md); add
-such entries there.
-
-What changes in how fast the tools check, build and start, and in the caches
-they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md); add such
-entries there.
+and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md).
+How fast the tools check, build and start, and the caches they keep, are in
+[CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md). Add such entries there.
 
 - A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
   values of the types of its parameters; any other argument is refused with
@@ -249,6 +246,11 @@ entries there.
   [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- `:redef` and `:reload` no longer replace a definition by one that takes other
+  class evidence: callers that were compiled before called it with the wrong
+  arguments. A `:redef` without a signature keeps the old one where it fits.
+- `flick repl` ends when its terminal is gone. Under `nohup` it kept a CPU core
+  busy for ever.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - The Wasm target builds programs that compare values by a derived `Eq` of

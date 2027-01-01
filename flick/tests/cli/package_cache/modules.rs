@@ -88,12 +88,9 @@ fn higher_order_templates_run_offline_without_package_sources_on_js_and_go() {
 }
 
 fn assert_hom_template_interfaces(root: &Path, dist: &Path, emit: &str) {
-    let saved: Vec<Value> = if emit == "go" {
-        files(&root.join("cache/flick/package-objects"))
-            .into_iter()
-            .flat_map(|(_, bytes)| {
-                serde_json::from_slice::<Vec<Value>>(&bytes).expect("saved package modules")
-            })
+    let saved: Vec<_> = if emit == "go" {
+        (saved_packages(&root.join("cache")).into_iter())
+            .flat_map(|bytes| CachedModule::decode(bytes).expect("saved package modules"))
             .collect()
     } else {
         Vec::new()
@@ -107,11 +104,9 @@ fn assert_hom_template_interfaces(root: &Path, dist: &Path, emit: &str) {
             assert_eq!(interface["iface-version"], IFACE_VERSION);
             interface
         } else {
-            saved
-                .iter()
-                .find(|m| m["name"] == module)
-                .expect("saved template")["interface"]
-                .clone()
+            let saved = saved.iter().find(|m| m.name == module);
+            let interface = &*saved.expect("saved template").interface;
+            serde_json::to_value(interface).expect("interface JSON")
         };
         assert!(interface["parameterized"].is_object());
         assert!(interface["template"]["source"].is_string());
@@ -128,4 +123,26 @@ fn assert_hom_template_interfaces(root: &Path, dist: &Path, emit: &str) {
             );
         }
     }
+}
+
+/// The checked packages that the records in the cache directory `cache` name,
+/// each as the store has it.
+fn saved_packages(cache: &Path) -> Vec<Vec<u8>> {
+    let root = cache.join("flick");
+    let store = ContentStore::new(DirectoryHost::new(&root));
+    let object = |name: &Value| {
+        let name = name.as_str().expect("the name of an object");
+        let digit = |at| u8::from_str_radix(&name[at..at + 2], 16).expect("a byte");
+        let wire: Vec<u8> = (0..name.len()).step_by(2).map(digit).collect();
+        let id = ContentId::from_wire(&wire).expect("an address");
+        let object = store.get(id).expect("a whole object").expect("an object");
+        object.into_payload().expect("bytes")
+    };
+    (files(&root.join("packages")).iter())
+        .map(|(_, record)| {
+            let record: Value = serde_json::from_slice(record).expect("a record");
+            let objects = record["objects"].as_array().expect("objects");
+            objects.iter().flat_map(object).collect()
+        })
+        .collect()
 }

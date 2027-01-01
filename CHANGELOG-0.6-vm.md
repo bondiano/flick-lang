@@ -4,6 +4,10 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- `flick build --target vm --prepared` also writes each program as an `.fvb`
+  image with the bytecode of the Engine. `flick-vm run app.fvb` checks it and
+  starts without preparing anything: a server of 380 KB loads in 2 ms instead of
+  32 ms from a file of 112 KB, and does the same.
 - `flick build --target vm` no longer prepares the bytecode of the program to
   write its counts into the image, and loading no longer does it to compare them.
   In a project of 22,000 lines whose code all runs, a build after an edit takes
@@ -16,6 +20,9 @@ The VM part of the [changelog](CHANGELOG.md).
   the modules it keeps and encodes the parts of an image side by side, and checks
   the lowered program once, not twice. In a project of 22,000 lines a build after
   an edit takes about 0.33 s in debug, not 0.43, and 0.57 in release, not 0.64.
+- `flick-vm run --lazy-code app.fvb` leaves the code in the file and reads a
+  function when it is first called. The same server starts with 0.4 MB of code
+  and tables instead of 1.7 MB, in 8 ms instead of 2.
 - `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
   memory, part by part and as the peak of the allocator, and
   `flick build --memory-report` shows it beside the file that ran. Executables

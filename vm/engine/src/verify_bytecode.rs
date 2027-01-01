@@ -75,11 +75,19 @@ impl error::Error for BytecodeVerifyError {}
 /// Returns [`BytecodeVerifyError`] identifying the offending function and PC on
 /// the first violated invariant. Never panics on malformed input.
 pub fn verify_bytecode(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
+    let verified = verify_all(prepared);
+    match prepared.functions.lost() {
+        Some(why) => Err(BytecodeVerifyError::module(why)),
+        None => verified,
+    }
+}
+
+fn verify_all(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
     verify_tables(prepared)?;
     verify_opt_tables(prepared)?;
     let mut read_sites = 0;
-    for (func_idx, func) in prepared.functions.iter().enumerate() {
-        verify_function(prepared, func_idx, func, &mut read_sites)?;
+    for (func_idx, func) in prepared.functions.looks().enumerate() {
+        verify_function(prepared, func_idx, &func, &mut read_sites)?;
     }
     if read_sites != prepared.record_read_sites {
         return Err(BytecodeVerifyError::module(
@@ -143,15 +151,15 @@ fn verify_tables(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
         )));
     }
     for (g_idx, &init_fn) in prepared.globals.iter().enumerate() {
-        let Some(func) = prepared.functions.get(init_fn) else {
+        let Some(params) = prepared.functions.params(init_fn) else {
             return Err(BytecodeVerifyError::module(format!(
                 "global#{g_idx} initializer fn#{init_fn} out of bounds (functions: {fn_count})"
             )));
         };
-        if !func.params.is_empty() {
+        if !params.is_empty() {
             return Err(BytecodeVerifyError::module(format!(
                 "global#{g_idx} initializer fn#{init_fn} expects {} params, must be 0",
-                func.params.len()
+                params.len()
             )));
         }
     }

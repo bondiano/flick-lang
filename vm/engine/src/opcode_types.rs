@@ -10,7 +10,6 @@ use flick_core::ir::memory::{
     Intrinsic, MemorySpan, Name, ValueRep,
 };
 use flick_core::types::OpClass;
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::DictLabelId;
@@ -18,6 +17,7 @@ use flick_vm_core::DictLabelId;
 use flick_vm_core::plugins_abi::PluginError;
 
 use super::flat_tables::FlatPreparedTables;
+use super::functions::Functions;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 pub use super::opcode_ops::{PrepareOpts, PreparedStats, StringReadKind};
@@ -25,8 +25,7 @@ pub use super::opt_auto_arena::{VmArenaPlan, VmArenaReport};
 use super::opt_scalar_handlers::ScalarTailTemplate;
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PoolVal {
     Immediate(Immediate),
     String(String),
@@ -35,8 +34,7 @@ pub enum PoolVal {
 }
 
 /// Heap-allocated node template inside [`Prepared::dict_pool`].
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PoolNodeKind {
     Closure {
         code: usize,
@@ -59,8 +57,7 @@ pub enum PoolNodeKind {
 
 /// Topological DAG entry in [`Prepared::dict_pool`]; all `PoolVal::Node(id)`
 /// children satisfy `id < pool_id`.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PoolEntry {
     pub kind: PoolNodeKind,
     /// `(global_idx, expected_init_code)` guards checked before pool hit.
@@ -68,8 +65,7 @@ pub struct PoolEntry {
 }
 
 /// Reconstruction source for an original closure capture on [`SpecRecipe`].
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SpecCaptureSource {
     Kept(usize),
     Pool(PoolVal),
@@ -77,16 +73,14 @@ pub enum SpecCaptureSource {
 
 /// Canonical `(base_ir_code, base_captures)` recipe for a specialized closure
 /// function so escaping session closures normalize back to `Program` codes.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpecRecipe {
     pub base_ir_code: CodeId,
     pub base_captures: Vec<SpecCaptureSource>,
 }
 
 /// Interned effect operation descriptor for fast handler lookup and caching.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreparedOp {
     pub effect: String,
     pub op: String,
@@ -94,8 +88,7 @@ pub struct PreparedOp {
 }
 
 /// Compiled operation entry installed by [`Instr::Handle`].
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledHandlerOp {
     pub op_id: usize,
     pub class: OpClass,
@@ -105,16 +98,15 @@ pub struct CompiledHandlerOp {
 }
 
 /// A validated, bytecode-compiled Engine VM image rooted at one entry global.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Prepared {
-    pub functions: Vec<CompiledFunction>,
+    pub functions: Functions,
     pub record_read_sites: usize,
     pub ir_codes: Vec<CodeId>,
     pub code_indices: BTreeMap<CodeId, usize>,
     pub globals: Vec<usize>,
     /// Functions of closures and frames from before, which no code here may name.
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub held: BTreeSet<usize>,
     pub global_names: Vec<Name>,
     pub entry: usize,
@@ -125,36 +117,36 @@ pub struct Prepared {
     pub loops: Vec<String>,
     pub operations: Vec<PreparedOp>,
     #[cfg(not(target_arch = "wasm32"))]
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub native_calls: Vec<ForeignCallSpec>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub dict_pool: Vec<PoolEntry>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub spec_origins: BTreeMap<usize, usize>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub spec_recipes: BTreeMap<CodeId, SpecRecipe>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub scalar_arms: BTreeMap<usize, ScalarTailTemplate>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub scalar_try_callees: BTreeMap<usize, ScalarTryTemplate>,
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub pure_unit_arms: BTreeMap<usize, Vec<(usize, usize)>>,
     /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub binary_closures: BTreeMap<(usize, usize), usize>,
     /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub c_structs: Vec<CStructLayout>,
     /// The constructors alone in their type, from `Program::sole_tags`.
-    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    #[serde(default)]
     pub sole_tags: Vec<String>,
     /// Per-function bounded scratch-arena plans (`#2564`).
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub arena_plans: BTreeMap<usize, VmArenaPlan>,
     /// Summary report from Engine scratch-arena inference (`#2564`).
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub arena_report: VmArenaReport,
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub flat_tables: FlatPreparedTables,
 }
 
@@ -213,8 +205,7 @@ impl Prepared {
     }
 }
 
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledFunction {
     pub params: Vec<usize>,
     pub slots: usize,
@@ -222,13 +213,13 @@ pub struct CompiledFunction {
     pub spans: Vec<Option<MemorySpan>>,
     /// The stack a `@no_alloc` function and all it calls may use, `None` for
     /// any other function.
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub reserve: Option<StackNeed>,
     /// Precomputed straight-line batchable basic-block lengths per PC.
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub block_len: Box<[u16]>,
     /// Debugger metadata, which no instruction reads.
-    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    #[serde(skip)]
     pub debug: FunctionDebug,
 }
 
@@ -335,8 +326,7 @@ impl error::Error for PrepareError {
 }
 
 /// Pure 32-bit `Int` and 64-bit `Int64` bit operations executed directly by the Engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BitOp {
     BitAnd,
     BitOr,
