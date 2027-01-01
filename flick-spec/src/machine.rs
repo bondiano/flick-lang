@@ -312,11 +312,8 @@ impl Term {
     /// when it starts.
     #[must_use]
     pub fn model(self) -> [Term; 4] {
-        let asks = !matches!(&self, Term::Con(con, _) if con.name == "Model");
         let parts = self.part_of_one();
-        let [initial, step, observe, asked] =
-            ["initial", "step", "observe", "asked"].map(|label| parts.clone().field(label));
-        [initial, step, observe, if asks { asked } else { none() }]
+        ["initial", "step", "observe", "asked"].map(|label| parts.clone().field(label))
     }
 }
 

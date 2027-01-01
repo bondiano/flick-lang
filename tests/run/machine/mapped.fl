@@ -27,9 +27,9 @@ machine Upload {
   otherwise reject
 }
 
-type Task = | Uploading Command | Waiting
+type Task = Uploading Command | Waiting
 
-type Wrapped = | First Task | Second Task
+type Wrapped = First Task | Second Task
 
 part : Machine.Model State Event Task Reason Phase
 let part = model |> Machine.map_command Uploading |> Machine.map_view .phase
@@ -55,7 +55,7 @@ let started =
     step = fun state _ -> Accepted (state + 1) [Progress state]
     observe = (* 2)
   }
-    |> Machine.map_command Uploading
+  |> Machine.map_command Uploading
 
 phase_name : Phase -> String
 let phase_name = fun
@@ -81,7 +81,8 @@ let wrapped_name = fun
   | Second one -> "Second (\{task_name one})"
 
 /// What a machine decides, with what it shows of the next state.
-told : Machine.Model state event command reason String -> (command -> String) -> state -> event -> String
+told :
+  Machine.Model state event command reason String -> (command -> String) -> state -> event -> String
 let told machine asked state event =
   match Machine.step machine state event with
   | Accepted next commands ->
