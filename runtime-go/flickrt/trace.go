@@ -17,7 +17,8 @@ import (
 // projections of both. A disabled trace costs one check of `tracing`.
 //
 // Events, with `o` an owner, `f` a child, `i` the place of a finalizer
-// among those of its owner, `l` a layer, `t` a foreign call:
+// among those of its owner, `h` a closing hook of its owner, `l` a layer, `t` a
+// foreign call:
 //
 //	open o p k     an owner `k` opens inside `p` (0: none): main, scope,
 //	               provide, request (of an HTTP or RPC server), launch (a
@@ -34,6 +35,9 @@ import (
 //	               add_close), acquired at `at`, `path:line`, when known
 //	now o i api at a finalizer is added after C5 and runs at once
 //	run o i        a finalizer starts
+//	hook o h       a closing hook is added; one added after C5 runs at once and
+//	               is not written
+//	hooked o h     a closing hook starts
 //	track o t      the owner waits for a foreign call
 //	settle o t     the call settled
 //	build l        a memoized layer builds; release l: its scope releases it

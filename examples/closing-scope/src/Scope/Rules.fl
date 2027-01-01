@@ -1,0 +1,154 @@
+/// What a close keeps, and what it needs for coming to its end.
+module Scope.Rules exposing (
+  CallStays,
+  CallsForEver,
+  ChildStays,
+  CloseKeeps,
+  Early,
+  Hasty,
+  LateStays,
+  Starved,
+  SupervisorStays,
+  Torn,
+)
+
+import Machine.Spec exposing (plugin spec)
+import Scope.Owner as Owner exposing (Before(..), Phase(..))
+import Scope.Runtime as Runtime
+
+spec CloseKeeps for Owner {
+  adapter Runtime.whole
+
+  invariant "only steps of the contract" on state = not state.refused
+
+  invariant "the stack runs once, the last one first" on state =
+    state.phase != Closed || state.ran == [2, 1]
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  // the fiber that closes gets its turns, and a hook or finalizer comes to its end
+  fairness weak Run
+  fairness weak RunsLate
+  // a child that was asked to stop ends
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  // a supervisor comes to its end
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  // a foreign call settles
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// Each of these has one promise less, and then a close may never end: here
+/// nobody runs the fiber that closes.
+spec Starved for Owner {
+  adapter Runtime.whole
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak RunsLate
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// A late finalizer does not come to its end.
+spec LateStays for Owner {
+  adapter Runtime.whole
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak Run
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// The first child does not stop.
+spec ChildStays for Owner {
+  adapter Runtime.whole
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak Run
+  fairness weak RunsLate
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// The supervisor of the first child does not come to its end.
+spec SupervisorStays for Owner {
+  adapter Runtime.whole
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak Run
+  fairness weak RunsLate
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// The first call never settles.
+spec CallStays for Owner {
+  adapter Runtime.whole
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak Run
+  fairness weak RunsLate
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.Second
+}
+
+/// All promises are kept, but each call that settles starts the next one.
+spec CallsForEver for Owner {
+  adapter Runtime.restless
+
+  temporal "a close ends" = state.phase == Before Hooks leads_to phase Closed
+
+  fairness weak Run
+  fairness weak RunsLate
+  fairness weak Ends Owner.First _
+  fairness weak Ends Owner.Second _
+  fairness weak Watches Owner.First _
+  fairness weak Watches Owner.Second _
+  fairness weak Settles Owner.First
+  fairness weak Settles Owner.Second
+}
+
+/// A close that does not look at the hooks again after the calls.
+spec Hasty for Owner {
+  adapter Runtime.hasty
+
+  invariant "only steps of the contract" on state = not state.refused
+}
+
+/// A close that looks at the calls first and at the hooks after that.
+spec Torn for Owner {
+  adapter Runtime.torn
+
+  invariant "only steps of the contract" on state = not state.refused
+}
+
+/// A close that asks the children after it has looked at the hooks.
+spec Early for Owner {
+  adapter Runtime.early
+
+  invariant "only steps of the contract" on state = not state.refused
+}

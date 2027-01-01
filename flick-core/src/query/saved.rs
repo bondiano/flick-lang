@@ -125,7 +125,47 @@ impl Graph {
             state: Mutex::new(state),
             settled: Condvar::new(),
             revision: 0,
+            explains: false,
         })
+    }
+}
+
+/// The answers of a graph and what they read, for a look from outside.
+pub(crate) struct Edges {
+    pub(crate) nodes: Vec<Answered>,
+}
+
+pub(crate) struct Answered {
+    pub(crate) query: String,
+    pub(crate) key: String,
+    pub(crate) fingerprint: Fingerprint,
+    /// The encoded value, of a query whose values the graph itself holds.
+    pub(crate) inline: Option<Vec<u8>>,
+    /// The places of its reads in [`Edges::nodes`], in order.
+    pub(crate) reads: Vec<usize>,
+}
+
+impl Graph {
+    /// The last answers of a graph that was saved, in which each node has one.
+    pub(crate) fn edges(&self) -> Edges {
+        let state = self.lock();
+        let nodes = (0..).zip(&state.nodes).filter_map(|(id, node)| {
+            let (query, key) = state.name(id);
+            let answer = node.answer.as_ref()?;
+            Some(Answered {
+                query,
+                key,
+                fingerprint: answer.fingerprint,
+                inline: match &answer.kept {
+                    Some(Kept::Inline(bytes)) => Some(bytes.to_vec()),
+                    _ => None,
+                },
+                reads: answer.reads.iter().map(|r| r.node as usize).collect(),
+            })
+        });
+        Edges {
+            nodes: nodes.collect(),
+        }
     }
 }
 
