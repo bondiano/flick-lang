@@ -19,6 +19,8 @@ use crate::ir::Module;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ir::lang_items;
 use crate::ir::memory::{self, Name, Program, TargetMemoryProfile, TypedMemoryProgram};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::parallel::drop_apart;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::lower_roots_with_aggregates;
@@ -156,10 +158,9 @@ pub fn specialize_for_vm<'a>(
     };
     let table = PrimitiveTable::target_64();
     let specialized = specialize_modules(modules, &lang_items(), &keys, &table, &config)?;
-    Ok(specialize_bridge::materialize_specialized_modules(
-        modules,
-        &specialized,
-    ))
+    let copied = specialize_bridge::materialize_specialized_modules(modules, &specialized);
+    drop_apart(specialized);
+    Ok(copied)
 }
 
 /// [`super::lower_roots_with_declarations`] with single-use `List` pipeline

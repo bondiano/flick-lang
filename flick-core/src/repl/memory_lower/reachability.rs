@@ -5,8 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::ptr;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread;
 
 use flick_ir::Dict;
 
@@ -17,7 +15,7 @@ use crate::parallel::parallel;
 use crate::project::Compiled;
 use crate::types;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::world::{PerWorld, current_world, enter_world};
+use crate::world::PerWorld;
 
 use super::edges::push_template_edges;
 
@@ -81,6 +79,30 @@ pub(super) const BUILD_SEED_BUILTINS: &[&str] = &[
     "Fail",
 ];
 
+/// Finds what the built-in modules name, and decodes those every program
+/// reaches, for the lowering that follows. Without an index of them kept by
+/// the host that would be lowering them, which is left to their first user.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn warm_reachable_builtins() {
+    if build::builtin_edges_cached(false).is_none() {
+        return;
+    }
+    let sources = types::builtin_sources();
+    let by_name = places_by_name(sources);
+    let interfaces = types::builtins_of(false);
+    let all: Vec<usize> = (0..sources.len()).collect();
+    parallel(&all, |idx| {
+        cached_iface_edges(idx, sources, &by_name, interfaces);
+    });
+    reachable_builtins(&[], &[], &[], &[]);
+}
+
+fn places_by_name(sources: &[(&'static str, &'static str)]) -> HashMap<&'static str, usize> {
+    (sources.iter().enumerate())
+        .map(|(idx, (name, _))| (*name, idx))
+        .collect()
+}
+
 pub(super) fn reachable_builtins(
     explicit: &[Cow<Module>],
     compiled: &[Compiled],
@@ -111,11 +133,7 @@ fn reachable_builtins_with_seeds(
     extra_seeds: &[&str],
 ) -> Vec<&'static LoweredBuiltin> {
     let sources = types::builtin_sources();
-    let by_name: HashMap<&str, usize> = sources
-        .iter()
-        .enumerate()
-        .map(|(idx, (name, _))| (*name, idx))
-        .collect();
+    let by_name = places_by_name(sources);
     let mut names = Names::default();
     for name in base_seeds.iter().chain(extra_seeds) {
         names.push(name);
@@ -186,12 +204,7 @@ fn cached_iface_edges(
                 collect_interface_refs(iface, &mut names);
             }
             push_template_edges(sources[idx].0, &mut names);
-            let mut out: Vec<usize> = (names.0.into_iter())
-                .filter_map(|n| by_name.get(n.as_str()).copied())
-                .collect();
-            out.sort_unstable();
-            out.dedup();
-            out
+            named_modules(names, by_name)
         })
         .as_slice()
 }
@@ -200,6 +213,37 @@ fn cached_iface_edges(
 fn cached_decl_edges_slot(len: usize, idx: usize) -> &'static OnceLock<Vec<usize>> {
     static CACHE: PerWorld<Vec<OnceLock<Vec<usize>>>> = PerWorld::new();
     &CACHE.get_or_init(|| (0..len).map(|_| OnceLock::new()).collect())[idx]
+}
+
+/// What the declarations and alternatives of a built-in module name.
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_decl_edges(
+    idx: usize,
+    sources: &[(&'static str, &'static str)],
+    by_name: &HashMap<&str, usize>,
+) -> &'static [usize] {
+    cached_decl_edges_slot(sources.len(), idx).get_or_init(|| {
+        let mut names = Names::default();
+        if let Some(builtin) = build::builtin_module_at(idx, false) {
+            for alt in &builtin.alternatives {
+                for item in alt.clauses.iter().flatten().chain(&alt.fallback) {
+                    collect_item_refs(item, &mut names);
+                }
+            }
+            collect_interface_refs(&builtin.declarations, &mut names);
+        }
+        named_modules(names, by_name)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn named_modules(names: Names, by_name: &HashMap<&str, usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = (names.0.into_iter())
+        .filter_map(|n| by_name.get(n.as_str()).copied())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -249,43 +293,12 @@ fn reachable_builtins_parallel(
             .copied()
             .filter(|&idx| cached_decl_edges_slot(sources.len(), idx).get().is_none())
             .collect();
-        let workers = uncached.len().clamp(1, 8);
-        if workers > 1 {
-            let world = current_world();
-            thread::scope(|scope| {
-                for w in 0..workers {
-                    let slice = &uncached;
-                    let _ = thread::Builder::new().spawn_scoped(scope, move || {
-                        enter_world(world);
-                        for &idx in slice.iter().skip(w).step_by(workers) {
-                            if let Some(builtin) = build::builtin_module_at(idx, false) {
-                                let _ = &*builtin.declarations;
-                            }
-                        }
-                    });
-                }
-            });
-        }
+        parallel(&uncached, |idx| {
+            cached_decl_edges(idx, sources, by_name);
+        });
         for idx in to_expand {
             expanded_decl[idx] = true;
-            let targets = cached_decl_edges_slot(sources.len(), idx).get_or_init(|| {
-                let mut names = Names::default();
-                if let Some(builtin) = build::builtin_module_at(idx, false) {
-                    for alt in &builtin.alternatives {
-                        for item in alt.clauses.iter().flatten().chain(&alt.fallback) {
-                            collect_item_refs(item, &mut names);
-                        }
-                    }
-                    collect_interface_refs(&builtin.declarations, &mut names);
-                }
-                let mut out: Vec<usize> = (names.0.into_iter())
-                    .filter_map(|n| by_name.get(n.as_str()).copied())
-                    .collect();
-                out.sort_unstable();
-                out.dedup();
-                out
-            });
-            for &target in targets {
+            for &target in cached_decl_edges(idx, sources, by_name) {
                 if !needed[target] {
                     stack.push(target);
                 }

@@ -24,7 +24,7 @@ impl Checker<'_> {
         }
         let givens = self.ownership_givens(&self.classes.givens.clone());
         matches!(
-            self.check_ownership(&zonked, &givens, Lang::Dup, &mut Vec::new(), 0),
+            self.check_ownership(&zonked, &givens, Lang::Dup),
             Outcome::Missing(..)
         )
     }
@@ -63,7 +63,7 @@ impl Checker<'_> {
                     let ty = self.zonk(&ty);
                     let givens = self.ownership_givens(&givens);
                     if let Outcome::Missing(_, detail) =
-                        self.check_ownership(&ty, &givens, Lang::Dup, &mut Vec::new(), 0)
+                        self.check_ownership(&ty, &givens, Lang::Dup)
                     {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
@@ -138,7 +138,7 @@ impl Checker<'_> {
                     let ty = self.zonk(&ty);
                     let givens = self.ownership_givens(&givens);
                     if let Outcome::Missing(_, detail) =
-                        self.check_ownership(&ty, &givens, Lang::Discard, &mut Vec::new(), 0)
+                        self.check_ownership(&ty, &givens, Lang::Discard)
                     {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
@@ -208,7 +208,7 @@ impl Checker<'_> {
                     let ty = self.zonk(&ty);
                     let givens = self.ownership_givens(&givens);
                     if let Outcome::Missing(_, detail) =
-                        self.check_ownership(&ty, &givens, Lang::Dup, &mut Vec::new(), 0)
+                        self.check_ownership(&ty, &givens, Lang::Dup)
                     {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
@@ -232,7 +232,7 @@ impl Checker<'_> {
                     let ty = self.zonk(&ty);
                     let givens = self.ownership_givens(&givens);
                     if let Outcome::Missing(_, detail) =
-                        self.check_ownership(&ty, &givens, Lang::Dup, &mut Vec::new(), 0)
+                        self.check_ownership(&ty, &givens, Lang::Dup)
                     {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
@@ -258,9 +258,7 @@ impl Checker<'_> {
                         ResumeViolation::DuplicateResume(..) => Lang::Dup,
                         ResumeViolation::DropResume | ResumeViolation::AbortLive => Lang::Discard,
                     };
-                    if let Outcome::Missing(_, detail) =
-                        self.check_ownership(&ty, &givens, class, &mut Vec::new(), 0)
-                    {
+                    if let Outcome::Missing(_, detail) = self.check_ownership(&ty, &givens, class) {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
                         let (span, message, extra) = match kind {
