@@ -9,7 +9,7 @@ use crate::project::target_preflight::{Missing, ModuleUses};
 use crate::project::{Host, Project};
 use crate::query::{Engine, Fingerprint, Kind, Providers, Query, Stopped};
 
-pub(super) fn with_all<'a>(others: Providers<Checking<'a>>) -> Providers<Checking<'a>> {
+pub(super) fn with_all(others: Providers<Checking<'_>>) -> Providers<Checking<'_>> {
     (others.with::<Uses>().with::<Clear>())
         .with::<SavedCode>()
         .with::<SavedClear>()
@@ -97,7 +97,7 @@ impl<'a> Query<Checking<'a>> for SavedCode {
         let precompiled = reads.context.precompiled;
         let package = precompiled.package_of(name);
         let key = package.and_then(|package| precompiled.packages.get(package));
-        Ok(key.map(|(key, _)| key.clone()).unwrap_or_default())
+        Ok(key.map_or_else(String::new, |(key, _)| key.clone()))
     }
 
     fn fingerprint(key: &String) -> Option<Fingerprint> {
@@ -146,7 +146,7 @@ impl<'a> Query<Checking<'a>> for SavedClear {
     }
 }
 
-impl<'a> Checking<'a> {
+impl Checking<'_> {
     fn missing(&self) -> &Missing {
         let environment = self.env_ctx.resolved.as_ref().expect("an environment");
         (self.known.missing).get_or_init(|| Missing::of(environment, self.stages_by_class))

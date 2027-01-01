@@ -12,6 +12,8 @@ use super::{Checking, look};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::parallel::{parallel, parallel_after};
 use crate::project::load::Loader;
+#[cfg(feature = "native-project")]
+use crate::project::load::Mode;
 use crate::query::Engine;
 
 fn fails(said: &[Diagnostic]) -> bool {
@@ -19,9 +21,37 @@ fn fails(said: &[Diagnostic]) -> bool {
 }
 
 impl Loader<'_> {
+    /// [`Self::found_all`], without the code of the modules as long as each of
+    /// them is clear when it is asked alone.
+    pub(super) fn found_clear_or_all<'a>(
+        &self,
+        checking: &Checking<'a>,
+        engine: Option<&Engine<'_, Checking<'a>>>,
+        levels: &[Vec<usize>],
+        edges: &[Vec<usize>],
+        said: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<Option<Found>>> {
+        #[cfg(feature = "native-project")]
+        if self.mode == Mode::Check
+            && engine.is_some_and(|engine| checking.may_be_clear(engine, self.host))
+        {
+            let alone = &checking.known.alone;
+            alone.store(true, Ordering::Relaxed);
+            let before = said.clone();
+            let found = self.found_all(checking, engine, levels, edges, said)?;
+            if found.iter().flatten().all(|found| found.clear) {
+                return Some(found);
+            }
+            // what a module leads to takes the code of all others
+            alone.store(false, Ordering::Relaxed);
+            *said = before;
+        }
+        self.found_all(checking, engine, levels, edges, said)
+    }
+
     /// What the check of each module found; none when the run is to stop.
     /// Adds what is wrong to `said`.
-    pub(super) fn found_all<'a>(
+    fn found_all<'a>(
         &self,
         checking: &Checking<'a>,
         engine: Option<&Engine<'_, Checking<'a>>>,
