@@ -388,7 +388,7 @@ expression: json
     ]
   },
   "dependencies": {
-    "Geo": "3508914fa267b24f"
+    "Geo": "a107c49259aaa693"
   },
   "targets": [
     "js"

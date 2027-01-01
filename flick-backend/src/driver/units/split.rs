@@ -13,8 +13,8 @@ use flick_ir::{FileId, FileMap, ModuleView, ProgramView};
 use crate::storage::unit_capabilities;
 use crate::{
     BuildRequest, DeclaredInputs, ForeignBinding, HostExport, InlineForeign, Input, InputKind,
-    JAVASCRIPT_SOURCE_PATHS, JavascriptProjection, JavascriptSourcePaths, Mode, Projection, Source,
-    Span, cache_key, sha256,
+    JAVASCRIPT_SOURCE_PATHS, JavascriptSourcePaths, Mode, Projection, Source, Span, cache_key,
+    sha256,
 };
 
 /// The request of one module.
@@ -126,7 +126,7 @@ impl<'a> Split<'a> {
         }
         let source_paths = match contents.slice(JAVASCRIPT_SOURCE_PATHS) {
             Some(bytes) => decode(bytes)?,
-            None => JavascriptSourcePaths { tables: vec![] },
+            None => JavascriptSourcePaths { paths: vec![] },
         };
         let named: HashSet<&str> = (request.sources.iter().map(|s| &s.input))
             .chain(request.modules.iter().filter_map(|m| m.interface.as_ref()))
@@ -300,42 +300,20 @@ impl<'a> Split<'a> {
         for projection in &said.projections {
             unit.request.projections.push((*projection).clone());
             if projection.schema.name == "flick.javascript" {
-                let (facts, paths) = self.javascript(projection, sources)?;
-                own(unit, projection.input.clone(), encode(&facts));
+                let paths = self.source_paths(sources)?;
                 own(unit, JAVASCRIPT_SOURCE_PATHS.into(), encode(&paths));
-            } else {
-                self.share(unit, &projection.input, projection.input.clone())?;
             }
+            self.share(unit, &projection.input, projection.input.clone())?;
         }
         Ok(())
     }
 
-    /// The JavaScript facts of a module with the source paths of its files
-    /// alone.
-    fn javascript(
-        &self,
-        projection: &Projection,
-        sources: &[u32],
-    ) -> Result<(JavascriptProjection, JavascriptSourcePaths), String> {
-        let bytes = (self.contents.slice(&projection.input)).ok_or("missing JavaScript facts")?;
-        let mut facts: JavascriptProjection = decode(bytes)?;
-        let mut used = Vec::new();
-        for file in &mut facts.files {
-            let at = used.iter().position(|&table| table == file.source_paths);
-            file.source_paths = narrow(at.unwrap_or_else(|| {
-                used.push(file.source_paths);
-                used.len() - 1
-            }));
-        }
-        let table = |&table: &u32| {
-            let paths = self.source_paths.tables.get(table as usize)?;
-            (sources.iter())
-                .map(|&file| paths.get(file as usize).cloned())
-                .collect()
-        };
-        let tables: Option<_> = used.iter().map(table).collect();
-        let tables = tables.ok_or("inconsistent JavaScript source paths")?;
-        Ok((facts, JavascriptSourcePaths { tables }))
+    /// Where the files of a module are.
+    fn source_paths(&self, sources: &[u32]) -> Result<JavascriptSourcePaths, String> {
+        let path = |&file: &u32| self.source_paths.paths.get(file as usize).cloned();
+        let paths: Option<_> = sources.iter().map(path).collect();
+        let paths = paths.ok_or("inconsistent JavaScript source paths")?;
+        Ok(JavascriptSourcePaths { paths })
     }
 
     /// Gives `unit` the program's input `shared` as `id`.

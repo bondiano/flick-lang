@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Deserializer;
 
 use super::{Facts, ModuleIr, Shared};
-use crate::iface::Abi;
+use crate::iface::{Abi, Print};
 use crate::ir::Module;
 use crate::project::target_preflight::ModuleUses;
 use crate::source::{FileId, Span};
@@ -24,7 +24,7 @@ pub(super) struct Code {
     pub(super) builtin: bool,
     pub(super) exports: Exports,
     /// The bytes that [`decode`] took, whose last `length` are the code.
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     length: usize,
     depth: usize,
     /// The file of the module, which its code leaves out.
@@ -59,6 +59,7 @@ struct Head {
     uses: ModuleUses,
     inline: Box<[String]>,
     abi: Option<Abi>,
+    print: Option<Print>,
     depth: usize,
     digest: [u8; 32],
 }
@@ -87,6 +88,7 @@ pub(crate) fn encode(ir: &ModuleIr, file: FileId) -> Option<Vec<u8>> {
         uses: ir.uses().clone(),
         inline: ir.inline_types().into(),
         abi: ir.0.facts.abi.get().cloned(),
+        print: ir.0.facts.print.get().copied(),
         depth,
         digest: *(ir.0.digest).get_or_init(|| *blake3::hash(&code).as_bytes()),
     };
@@ -124,17 +126,13 @@ impl ModuleIr {
 }
 
 /// The module that [`encode`] gave the last `length` of `bytes` for, now in
-/// `file`; `None` for other bytes, as nobody can answer for damaged code once
-/// it is read.
-pub(crate) fn decode(bytes: Vec<u8>, length: usize, file: FileId) -> Option<ModuleIr> {
+/// `file`.
+pub(crate) fn decode(bytes: Arc<Vec<u8>>, length: usize, file: FileId) -> Option<ModuleIr> {
     let saved = &bytes[bytes.len().checked_sub(length)?..];
     let (length, rest) = saved.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (head, code) = rest.split_at_checked(length)?;
     let mut head: Head = serde_json::from_slice(head).ok()?;
-    if *blake3::hash(code).as_bytes() != head.digest {
-        return None;
-    }
     for span in places(&mut head.exports) {
         span.file = file;
     }
@@ -156,6 +154,7 @@ pub(crate) fn decode(bytes: Vec<u8>, length: usize, file: FileId) -> Option<Modu
             uses: head.uses.into(),
             inline: head.inline.into(),
             abi: head.abi.map_or_default(OnceLock::from),
+            print: head.print.map_or_default(OnceLock::from),
         },
         digest: head.digest.into(),
     })))

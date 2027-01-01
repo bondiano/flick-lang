@@ -23,8 +23,6 @@ use crate::iface::Namespace;
 use crate::implicit_packages::is_official_package;
 #[cfg(feature = "native-js")]
 use crate::ir;
-#[cfg(feature = "native-project")]
-use crate::parallel::parallel;
 #[cfg(feature = "native-js")]
 use crate::project::Compiled;
 #[cfg(feature = "native-project")]
@@ -120,7 +118,12 @@ fn write_js_output(
     #[cfg(feature = "native-project")]
     {
         let base = file.rsplit('/').next().unwrap_or(file);
-        let source_path = |source: FileId| source_path(ctx.settings, file, source);
+        let output_file = normalize(&ctx.settings.out_dir.join(file));
+        let map_dir = output_file.parent().unwrap_or(ctx.settings.out_dir);
+        let source_path = |file: FileId| match source(ctx.settings, file) {
+            Ok(path) => specifier(map_dir, &path),
+            Err(name) => name,
+        };
         let map = sourcemap::source_map(base, &output, ctx.sources, &source_path);
         out.push(Artifact {
             path: file.to_owned(),
@@ -274,55 +277,22 @@ pub fn shared_files(
     (out, diagnostics)
 }
 
-/// Preserve native source-map path rules as frontend data for a component.
+/// The path of `file` from the output directory, or the name of one without
+/// a path as the error.
 #[cfg(feature = "native-project")]
-pub fn source_path(settings: &Settings<'_>, output: &str, file: FileId) -> String {
-    relative_source(&map_dir(settings, output), &source(settings, file))
-}
-
-/// The directory the source map of `output` is written to: the source paths
-/// of every output in it are the same.
-#[cfg(feature = "native-project")]
-pub fn map_dir(settings: &Settings<'_>, output: &str) -> PathBuf {
-    let map_dir = normalize(&settings.out_dir.join(output));
-    map_dir
-        .parent()
-        .map_or_else(|| settings.out_dir.to_path_buf(), Path::to_path_buf)
-}
-
-/// The source paths of `files` in the source maps written to each of
-/// `map_dirs`.
-#[cfg(feature = "native-project")]
-pub fn source_paths(
-    settings: &Settings<'_>,
-    map_dirs: &[PathBuf],
-    files: &[FileId],
-) -> Vec<Vec<String>> {
-    let sources: Vec<_> = files.iter().map(|&file| source(settings, file)).collect();
-    let dirs: Vec<usize> = (0..map_dirs.len()).collect();
-    parallel(&dirs, |at| {
-        let paths = sources.iter();
-        paths
-            .map(|source| relative_source(&map_dirs[at], source))
-            .collect()
-    })
+pub fn source_from_output(settings: &Settings<'_>, file: FileId) -> Result<String, String> {
+    let path = specifier(&normalize(settings.out_dir), &source(settings, file)?);
+    Ok(path.strip_prefix("./").unwrap_or(&path).to_owned())
 }
 
 /// The path of a source file, normalized, or the name of one without a path.
 #[cfg(feature = "native-project")]
 fn source(settings: &Settings<'_>, file: FileId) -> Result<PathBuf, String> {
     let source = (settings.source_path)(file);
-    if Path::new(&source).is_absolute() {
-        Ok(normalize(Path::new(&source)))
+    let path = Path::new(&source);
+    if path.is_absolute() {
+        Ok(normalize(path))
     } else {
         Err(source)
-    }
-}
-
-#[cfg(feature = "native-project")]
-fn relative_source(map_dir: &Path, source: &Result<PathBuf, String>) -> String {
-    match source {
-        Ok(path) => specifier(map_dir, path),
-        Err(name) => name.clone(),
     }
 }

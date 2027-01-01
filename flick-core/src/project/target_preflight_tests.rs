@@ -63,7 +63,7 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
             package: None,
             imports: vec![],
             ir: ir.into(),
-            declarations: Arc::new(interface.clone()),
+            declarations: Arc::new(interface.clone()).into(),
             interface: Arc::new(interface),
             expansion: None,
             projections: vec![],

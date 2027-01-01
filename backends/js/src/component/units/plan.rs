@@ -140,7 +140,6 @@ fn launch_facts(module: &Named<'_>) -> JavascriptProjection {
             .map(|(module, output)| JavascriptFile {
                 module: module.clone(),
                 output: output.clone(),
-                source_paths: 0,
             })
             .collect(),
     }

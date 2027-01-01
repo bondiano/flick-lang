@@ -23,7 +23,7 @@ use crate::project::environment::ResolvedEnvironment;
 use crate::project::target;
 #[cfg(not(slim))]
 use crate::project::target_preflight;
-use crate::project::{ModuleIr, companion_of, normalize};
+use crate::project::{KeptInterface, ModuleIr, companion_of, normalize};
 use crate::resolve::Interface;
 #[cfg(not(slim))]
 use crate::resolve::ModuleSyntax;
@@ -165,7 +165,7 @@ pub struct Compiled {
     pub imports: Vec<String>,
     pub ir: ModuleIr,
     /// Every top-level entity with its type, for the reference model.
-    pub declarations: Arc<Interface>,
+    pub declarations: KeptInterface,
     pub interface: Arc<Interface>,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
@@ -210,7 +210,7 @@ pub(super) fn collect_compiled(
                             package: None,
                             exports: Exports::default(),
                         }),
-                        Arc::clone(&interface),
+                        Arc::clone(&interface).into(),
                         Vec::new(),
                         Vec::new(),
                     ))

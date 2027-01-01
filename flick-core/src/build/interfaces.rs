@@ -11,7 +11,7 @@ use crate::codegen::abi::{self, with_abi};
 use crate::iface;
 use crate::iface::{Interface, Target};
 use crate::parallel::parallel;
-use crate::project::Compilation;
+use crate::project::{Compilation, Compiled};
 #[cfg(feature = "native-project")]
 use crate::project::{machines, published_machine};
 
@@ -31,6 +31,9 @@ pub fn published_interfaces<'a>(
     // an interface built before has an ABI, which its readers take over
     #[cfg(not(target_arch = "wasm32"))]
     let alone = modules.iter().all(|module| module.interface.abi.is_none());
+    #[cfg(not(target_arch = "wasm32"))]
+    let own_abi =
+        |module: &Compiled| alone && module.ir.package() == module.package.as_deref().or(package);
     #[cfg(target_arch = "wasm32")]
     let _ = package;
     // `extend`, not `collect`: collecting compiles a sort of these large
@@ -42,7 +45,7 @@ pub fn published_interfaces<'a>(
         #[cfg(not(target_arch = "wasm32"))]
         let mut published = {
             let package = module.package.as_deref().or(package);
-            if alone && module.ir.package() == package {
+            if own_abi(module) {
                 with_abi(&module.interface, module.ir.abi(&module.interface).clone())
             } else {
                 let abi = abi::of(&module.ir, &module.interface, package, &checked_interfaces);
@@ -70,8 +73,15 @@ pub fn published_interfaces<'a>(
         }
         // Hash only finalized ABI, including backend availability, exactly as published.
         let fingerprints: BTreeMap<&str, String> = parallel(&all, |at| {
-            let name = modules[at].name.as_str();
-            Ok((name, iface::fingerprint(&published_interfaces[name])?))
+            let module = &modules[at];
+            let name = module.name.as_str();
+            let published = &published_interfaces[name];
+            if !own_abi(module) {
+                return Ok((name, iface::fingerprint(published)?));
+            }
+            let fingerprint = (module.ir.print(&module.interface)?).with(&published.targets);
+            debug_assert_eq!(iface::fingerprint(published).as_ref(), Ok(&fingerprint));
+            Ok((name, fingerprint))
         })
         .into_iter()
         .collect::<Result<_, String>>()?;

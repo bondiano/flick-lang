@@ -220,6 +220,9 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) -> Has
         for name in module.ir.inline_types() {
             record(name);
         }
+        if !module.declarations.may_mention("$") {
+            continue;
+        }
         for export in &module.declarations.exports {
             if export.entity.module == module.name {
                 record(&export.entity.name);

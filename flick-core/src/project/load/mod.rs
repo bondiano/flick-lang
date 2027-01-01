@@ -180,7 +180,7 @@ struct Loader<'a> {
 /// A module's IR, model declarations, proofs, and plugin-projected target facts.
 type Lowered = (
     super::ModuleIr,
-    Arc<Interface>,
+    super::KeptInterface,
     Vec<ir::Proven>,
     Vec<ProjectionFact>,
 );

@@ -11,6 +11,7 @@ pub mod config;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
+mod kept_interface;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
@@ -64,6 +65,7 @@ pub use config::Config;
 #[cfg(not(slim))]
 pub use environment::official_backends;
 pub use environment::{BackendAxis, BackendTags, ResolvedEnvironment, TargetOverride};
+pub use kept_interface::KeptInterface;
 pub(crate) use load::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use load::prove_file;

@@ -7,14 +7,11 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
-use flick_plugin::ProjectionFact;
-use serde::{Deserialize, Serialize};
-
 #[cfg(test)]
 use super::ModuleCache;
 use super::queries::{Body, Kept};
-use super::{Checking, Diagnostic, FileId, IFACE_VERSION, Interface};
-use crate::project::module_ir;
+use super::{Checking, Diagnostic, FileId, IFACE_VERSION};
+use crate::project::{KeptInterface, module_ir};
 use crate::query::{Fingerprint, Values};
 
 /// Where a host keeps what the checks of a project found, by names, and the
@@ -95,26 +92,22 @@ pub(super) fn decode_warnings(file: FileId, bytes: &[u8]) -> Option<Vec<Diagnost
     Some(warnings)
 }
 
-#[derive(Serialize, Deserialize)]
-struct SavedBody<D> {
-    declarations: D,
-    projections: Vec<ProjectionFact>,
-}
-
-/// A lowered module with its spans in file 0: what goes with its IR, after
-/// the length of that, and the IR, if any. `None` for one that says why it is
-/// not lowered, has proofs, or spans in another file.
+/// A lowered module with its spans in file 0: after the lengths of both, its
+/// declarations and what plugins say of it, then its IR, if any. `None` for
+/// one that says why it is not lowered, has proofs, or spans in another file.
 pub(super) fn encode_body(body: &Body) -> Option<Vec<u8>> {
     if !body.refused.is_empty() || !body.proofs.is_empty() {
         return None;
     }
-    let saved = SavedBody {
-        declarations: &body.declarations,
-        projections: body.projections.clone(),
-    };
-    let saved = serde_json::to_vec(&saved).ok()?;
-    let mut out = u32::try_from(saved.len()).ok()?.to_le_bytes().to_vec();
-    out.extend(saved);
+    let parts = [
+        serde_json::to_vec(&*body.declarations).ok()?,
+        serde_json::to_vec(&body.projections).ok()?,
+    ];
+    let mut out = Vec::new();
+    for part in &parts {
+        out.extend(u32::try_from(part.len()).ok()?.to_le_bytes());
+    }
+    out.extend(parts.concat());
     if let Some(ir) = body.ir.get() {
         out.extend(module_ir::encode(&ir, body.file)?);
     }
@@ -122,20 +115,22 @@ pub(super) fn encode_body(body: &Body) -> Option<Vec<u8>> {
 }
 
 pub(super) fn decode_body(file: FileId, bytes: Vec<u8>) -> Option<Body> {
-    let (length, rest) = bytes.split_first_chunk()?;
-    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
-    let (saved, ir) = rest.split_at_checked(length)?;
-    let saved: SavedBody<Arc<Interface>> = serde_json::from_slice(saved).ok()?;
-    let ir = match ir.len() {
+    let (lengths, _) = bytes.as_chunks();
+    let length = |at: usize| usize::try_from(u32::from_le_bytes(*lengths.get(at)?)).ok();
+    let declared = 8..length(0)?.checked_add(8)?;
+    let projected = declared.end..length(1)?.checked_add(declared.end)?;
+    let projections = serde_json::from_slice(bytes.get(projected.clone())?).ok()?;
+    let bytes = Arc::new(bytes);
+    let ir = match bytes.len() - projected.end {
         0 => None,
-        length => Some(module_ir::decode(bytes, length, file)?),
+        length => Some(module_ir::decode(Arc::clone(&bytes), length, file)?),
     };
     Some(Body {
         file,
         ir: Kept::new(ir),
-        declarations: saved.declarations,
+        declarations: KeptInterface::saved(bytes, declared),
         proofs: Vec::new(),
-        projections: saved.projections,
+        projections,
         refused: Vec::new(),
     })
 }
@@ -151,11 +146,9 @@ struct SavedValues(Saved);
 #[cfg(test)]
 impl Values for SavedValues {
     fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>> {
-        self.0
-            .lock()
-            .expect("the store")
-            .get(&format!("{id:?}"))
-            .cloned()
+        let saved = self.0.lock().expect("the store");
+        let bytes = saved.get(&format!("{id:?}"))?;
+        (blake3::hash(bytes).as_bytes() == id).then(|| bytes.clone())
     }
 
     fn save(&self, bytes: &[u8]) -> Option<[u8; 32]> {

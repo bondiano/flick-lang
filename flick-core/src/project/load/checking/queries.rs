@@ -19,7 +19,7 @@ use super::world::World;
 use super::{
     Checking, Diagnostic, FileId, Interface, Loaded, Output, Root, Severity, ir, private_view,
 };
-use crate::project::ModuleIr;
+use crate::project::{KeptInterface, ModuleIr};
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 #[cfg(test)]
 use crate::types::named::pruned;
@@ -501,7 +501,7 @@ pub(super) struct Body {
     pub(super) file: FileId,
     pub(super) ir: Arc<Kept>,
     /// Every top-level entity with its type, for the reference model.
-    pub(super) declarations: Arc<Interface>,
+    pub(super) declarations: KeptInterface,
     /// The proofs it declares, which a proof of an importer replays.
     pub(super) proofs: Vec<ir::Proven>,
     pub(super) projections: Vec<flick_plugin::ProjectionFact>,
@@ -519,13 +519,16 @@ impl Body {
             #[cfg(not(slim))]
             if checking.stores() {
                 ir.abi(&output.exported);
+                // one that cannot be published is an error of a build
+                #[cfg(feature = "native-project")]
+                let _ = ir.print(&output.exported);
             }
             output.kept.put(Some(ir));
         }
         Self {
             file: loaded.file,
             ir: Arc::clone(&output.kept),
-            declarations: Arc::clone(&output.declarations),
+            declarations: Arc::clone(&output.declarations).into(),
             proofs: output.proofs.clone(),
             projections: output.projections.clone(),
             refused: output.refused.clone(),

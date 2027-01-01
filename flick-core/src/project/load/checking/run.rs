@@ -286,7 +286,7 @@ impl Loader<'_> {
             }
             lowered[i] = Some((
                 ir,
-                Arc::clone(&body.declarations),
+                body.declarations.clone(),
                 body.proofs.clone(),
                 body.projections.clone(),
             ));

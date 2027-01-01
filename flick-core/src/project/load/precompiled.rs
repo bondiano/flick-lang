@@ -314,7 +314,7 @@ fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
         imports: compiled.imports.clone(),
         digest: exported_digest(&compiled.interface),
         interface: compiled.interface.clone(),
-        declarations: compiled.declarations.clone(),
+        declarations: Arc::clone(compiled.declarations.shared()),
         ir,
         source: hash(text),
         source_text: compiled
@@ -477,7 +477,7 @@ impl Loader<'_> {
                 package: Some(package.clone()),
                 imports: module.imports.clone(),
                 ir: ir.into(),
-                declarations: module.declarations.clone(),
+                declarations: module.declarations.clone().into(),
                 interface: module.interface.clone(),
                 expansion: None,
                 projections: module.projections.clone(),

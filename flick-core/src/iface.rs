@@ -288,8 +288,38 @@ fn is_false(value: &bool) -> bool {
 /// compiled against one are valid against the other.
 /// Returns an error when the projected interface contains a checker-local type.
 pub fn fingerprint(interface: &Interface) -> Result<String, String> {
+    Ok(Print::of(interface)?.with(&interface.targets))
+}
+
+/// The fingerprint of an interface but for its targets, which a build says
+/// last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Print(u64);
+
+impl Print {
+    pub fn of(interface: &Interface) -> Result<Self, String> {
+        let json = bare_json(interface)?;
+        Ok(Self(0xcbf2_9ce4_8422_2325).then(&json))
+    }
+
+    fn then(self, text: &str) -> Self {
+        Self(text.bytes().fold(self.0, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        }))
+    }
+
+    /// The fingerprint of the interface compiled for `targets`.
+    pub fn with(self, targets: &[Target]) -> String {
+        let named = serde_json::to_string(targets).expect("names of targets");
+        format!("{:016x}", self.then(&named).0)
+    }
+}
+
+/// What importers read of an interface, without its targets.
+fn bare_json(interface: &Interface) -> Result<String, String> {
     let mut bare = interface.clone();
     bare.dependencies.clear();
+    bare.targets.clear();
     // where declarations are written, and their comments, change nothing for importers
     bare.source = None;
     bare.docs.clear();
@@ -315,11 +345,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
         }
     }
     strip::strip_param_names(&mut bare);
-    let json = serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))?;
-    let hash = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Ok(format!("{hash:016x}"))
+    serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))
 }
 
 /// The tag of the makers of an interface.

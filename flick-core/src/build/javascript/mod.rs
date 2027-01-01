@@ -9,7 +9,7 @@ use emit::{Context, typed_options};
 mod module;
 pub use module::shared_files;
 #[cfg(feature = "native-project")]
-pub use module::{map_dir, source_path, source_paths};
+pub use module::source_from_output;
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 

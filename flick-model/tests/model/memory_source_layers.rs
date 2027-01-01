@@ -1,5 +1,4 @@
 //! Independent source expectations for counted constant Layer provision.
-use std::sync::Arc;
 use std::{fs, path::Path};
 
 use flick_core::build;

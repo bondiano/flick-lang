@@ -7,7 +7,6 @@
 //! stops the model, so a case is run here or says why it is not.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::{env, fs, panic, thread};
 
 use flick_core::ir::{Expr, ExprKind, ItemKind};

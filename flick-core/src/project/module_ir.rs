@@ -15,6 +15,8 @@ use flick_ir::{LazyModule, ModuleFacts};
 use super::target_preflight::ModuleUses;
 #[cfg(not(slim))]
 use crate::codegen::abi;
+#[cfg(feature = "native-project")]
+use crate::iface::Print;
 #[cfg(not(slim))]
 use crate::iface::{Abi, Interface};
 use crate::ir::{Foreign, Item, ItemKind, Module};
@@ -50,6 +52,9 @@ struct Facts {
     /// The types of inline modules, by the names their module gives them.
     inline: OnceLock<Box<[String]>>,
     abi: OnceLock<Abi>,
+    /// Of its interface with that ABI, as its importers know it.
+    #[cfg(feature = "native-project")]
+    print: OnceLock<Print>,
 }
 
 impl Shared {
@@ -245,6 +250,18 @@ impl ModuleIr {
     /// ABIs of other modules do not change it.
     pub(crate) fn abi(&self, interface: &Interface) -> &Abi {
         (self.0.facts.abi).get_or_init(|| abi::of(self, interface, self.package(), &|_| None))
+    }
+
+    /// The fingerprint that a build without other ABIs gives the `interface`
+    /// it was checked with, but for the targets; an error when it has a type
+    /// that only the checker knows.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn print(&self, interface: &Interface) -> Result<Print, String> {
+        if let Some(print) = self.0.facts.print.get() {
+            return Ok(*print);
+        }
+        let print = Print::of(&abi::with_abi(interface, self.abi(interface).clone()))?;
+        Ok(*self.0.facts.print.get_or_init(|| print))
     }
 }
 

@@ -37,13 +37,10 @@ pub use javascript::foreign_inputs as javascript_foreign_inputs;
 pub use javascript::foreign_specifier as javascript_foreign_specifier;
 pub use javascript::module_paths as javascript_module_paths;
 pub use javascript::shared_files as javascript_shared_files;
+#[cfg(feature = "native-project")]
+pub use javascript::source_from_output as javascript_source_from_output;
 pub use javascript::{
     EntryFacts, entry_facts as javascript_entries, preflight as javascript_preflight,
-};
-#[cfg(feature = "native-project")]
-pub use javascript::{
-    map_dir as javascript_map_dir, source_path as javascript_source_path,
-    source_paths as javascript_source_paths,
 };
 pub use no_alloc::{unconfirmed_host_stack, unconfirmed_no_alloc};
 
