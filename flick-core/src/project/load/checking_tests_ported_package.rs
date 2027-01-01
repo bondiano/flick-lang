@@ -20,7 +20,7 @@ fn ported_review_cached_alias_templates_preserve_canonical_materialized_targets(
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
     let empty = PackageCache {
         salt: "hom",
         identity: &identity,
