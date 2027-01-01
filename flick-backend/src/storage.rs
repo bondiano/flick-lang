@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::Capability;
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
 use flick_ir::{
-    ARENA_MODULE, Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
+    ARENA_MODULE, Module, ModuleRef, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
     Span as Site,
 };
 
@@ -95,12 +95,14 @@ pub fn storage_requirements_view(
     let roots = item_roots(request, &program.lang);
     let reached = program.reached_items_from(own_modules(request), roots);
     for (view, items) in program.modules.iter().zip(reached) {
-        view.module
-            .each_storage_requirement_in(&items, |name, site| {
-                requirements
-                    .entry(name)
-                    .or_insert_with(|| view.files.map_span(site));
-            });
+        if !view.module.demands_storage() {
+            continue;
+        }
+        (view.module.read()).each_storage_requirement_in(&items, |name, site| {
+            requirements
+                .entry(name)
+                .or_insert_with(|| view.files.map_span(site));
+        });
     }
     requirements
 }
@@ -112,12 +114,19 @@ pub fn location_requirements_view(
     program: &ProgramView<'_>,
 ) -> BTreeMap<&'static str, Site> {
     let mut requirements = BTreeMap::new();
-    let builtin = |view: &ModuleView<'_>| view.builtin && view.module.name == ARENA_MODULE;
+    let builtin = |view: &ModuleView<'_>| view.builtin && view.module.name() == ARENA_MODULE;
     if !program.modules.iter().any(builtin) {
         return requirements;
     }
+    let names_none = |module: ModuleRef<'_>| {
+        let globals = module.facts().map(|facts| &facts.globals);
+        globals.is_some_and(|globals| globals.iter().all(|(module, _)| module != ARENA_MODULE))
+    };
     for view in reached_views(request, program) {
-        view.module.each_location_requirement(|name, site| {
+        if names_none(view.module) {
+            continue;
+        }
+        view.module.read().each_location_requirement(|name, site| {
             requirements
                 .entry(name)
                 .or_insert_with(|| view.files.map_span(site));
@@ -199,7 +208,11 @@ fn all_items<'a>(modules: impl Iterator<Item = &'a Module>) -> Vec<Vec<bool>> {
 
 /// The capabilities [`check_unit_storage`] demands of the request for `module`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn unit_capabilities(module: &Module) -> Vec<Capability> {
+pub(crate) fn unit_capabilities(module: ModuleRef<'_>) -> Vec<Capability> {
+    if !module.demands_storage() {
+        return Vec::new();
+    }
+    let module = module.read();
     let mut names = BTreeSet::new();
     let items = vec![true; module.items.len()];
     module.each_storage_requirement_in(&items, |name, _| {

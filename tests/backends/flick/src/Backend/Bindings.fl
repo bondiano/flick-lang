@@ -438,11 +438,12 @@ type alias JavascriptEntry = {
 type alias JavascriptFile = {
   module_ : String
   output : String
-  source_paths : UInt32
 }
 
+type JavascriptSource = JavascriptSourceFromOutput String | JavascriptSourceNamed String
+
 type alias JavascriptSourcePaths = {
-  tables : List (List String)
+  paths : List JavascriptSource
 }
 
 type alias JavascriptProjection = {

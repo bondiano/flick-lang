@@ -11,10 +11,9 @@ use super::search::ModuleOrigin;
 pub(super) use super::session_host::SessionHost;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Interface;
-use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::project::host_std;
-use crate::project::{Compilation, Host, Project, normalize};
+use crate::project::{Compilation, Host, ModuleIr, Project, normalize};
 use crate::source::{FileId, SourceMap};
 use crate::types::written;
 
@@ -33,7 +32,7 @@ pub(super) struct LoadedModuleState {
     pub(super) declarations: Arc<Interface>,
     /// Merged public + private interface visible when `:module <M>` focuses this module.
     pub(super) private_view: Interface,
-    pub(super) ir: Arc<ir::Module>,
+    pub(super) ir: ModuleIr,
 }
 
 /// Checked project compilation staged before runtime initialization commits it.
@@ -378,9 +377,9 @@ impl Session {
                     package: compiled.package.clone(),
                     attached: false,
                     interface: (*compiled.interface).clone(),
-                    declarations: Arc::clone(&compiled.declarations),
+                    declarations: Arc::clone(compiled.declarations.shared()),
                     private_view: view,
-                    ir: Arc::clone(&compiled.ir),
+                    ir: compiled.ir.clone(),
                 },
             );
         }

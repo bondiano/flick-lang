@@ -448,7 +448,7 @@ fn find_entry_module(
     if let Some(name) = explicit {
         if modules
             .iter()
-            .any(|m| m.name == name && m.interface.exports_value("main"))
+            .any(|m| m.name == name && m.interface.outline().exports_value("main"))
         {
             return Ok(name.to_owned());
         }
@@ -460,7 +460,7 @@ fn find_entry_module(
     }
     let mains: Vec<&Compiled> = modules
         .iter()
-        .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+        .filter(|m| roots.contains(&m.path) && m.interface.outline().exports_value("main"))
         .collect();
     match mains.as_slice() {
         [only] => Ok(only.name.clone()),

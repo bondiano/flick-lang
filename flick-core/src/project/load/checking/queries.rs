@@ -8,15 +8,18 @@ use super::super::shared::Shared;
 #[cfg(test)]
 use super::Shown;
 use super::facts::{
-    CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PLUGINS, SEP, Setting, Shape, Site,
-    Source, Untold, WORLD, alike, exported_digest,
+    CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PACKAGE, PLUGINS, SEP, Setting,
+    Shape, Site, Source, Untold, WORLD, alike, exported_digest,
 };
 use super::look::{Look, Owner};
 use super::order::{Before, imports};
 #[cfg(feature = "native-project")]
 use super::stored;
 use super::world::World;
-use super::{Checking, Diagnostic, FileId, Interface, Loaded, Output, Severity, ir, private_view};
+use super::{
+    Checking, Diagnostic, FileId, Interface, Loaded, Output, Root, Severity, ir, private_view,
+};
+use crate::project::{KeptInterface, ModuleIr};
 use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 #[cfg(test)]
 use crate::types::named::pruned;
@@ -227,7 +230,9 @@ impl Look for Tracked<'_, '_> {
             return None;
         }
         let view = self.or_stop(self.reads.get::<Private>(name))?;
-        view.as_ref().clone().map(Shared::Counted)
+        view.as_ref()
+            .clone()
+            .map(|view| Shared::Counted(view.into()))
     }
 
     fn owner(&self, name: &str) -> Option<Owner> {
@@ -301,10 +306,10 @@ impl<'a> Query<Checking<'a>> for Said {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Report> {
+    fn decode(checking: &Checking<'a>, path: &str, bytes: Vec<u8>) -> Option<Report> {
         let file = checking.at(path).file;
         Some(Report {
-            diagnostics: stored::decode_warnings(file, bytes)?,
+            diagnostics: stored::decode_warnings(file, &bytes)?,
             kept: Some(file),
         })
     }
@@ -323,7 +328,7 @@ impl<'a> Query<Checking<'a>> for Exported {
         match reads.get::<Site>(name)?.as_ref() {
             Some(path) => {
                 let output = reads.get::<Module>(path)?;
-                Ok(Some(Shared::Counted(Arc::clone(&output.exported))))
+                Ok(Some(Shared::Counted(Arc::clone(&output.exported).into())))
             }
             None => Ok(reads.get::<Outside>(name)?.interface.clone()),
         }
@@ -344,16 +349,14 @@ impl<'a> Query<Checking<'a>> for Exported {
     #[cfg(feature = "native-project")]
     fn encode(value: &Option<Shared>) -> Option<Vec<u8>> {
         match value {
-            Some(Shared::Counted(interface)) => serde_json::to_vec(&**interface).ok(),
+            Some(Shared::Counted(interface)) => interface.encode(),
             _ => None,
         }
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Shared>> {
-        serde_json::from_slice::<Interface>(bytes)
-            .ok()
-            .map(|interface| Some(interface.into()))
+    fn decode(_: &Checking<'a>, _: &str, bytes: Vec<u8>) -> Option<Option<Shared>> {
+        KeptInterface::decode(bytes).map(|interface| Some(Shared::Counted(interface)))
     }
 }
 
@@ -378,7 +381,8 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 
     fn same(before: &Option<Arc<Interface>>, now: &Option<Arc<Interface>>) -> bool {
-        let shared = |view: &Option<Arc<Interface>>| view.clone().map(Shared::Counted);
+        let shared =
+            |view: &Option<Arc<Interface>>| view.clone().map(|view| Shared::Counted(view.into()));
         alike(shared(before).as_ref(), shared(now).as_ref())
     }
 
@@ -395,8 +399,8 @@ impl<'a> Query<Checking<'a>> for Private {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(_: &Checking<'a>, _: &str, bytes: &[u8]) -> Option<Option<Arc<Interface>>> {
-        serde_json::from_slice(bytes).ok().map(Some)
+    fn decode(_: &Checking<'a>, _: &str, bytes: Vec<u8>) -> Option<Option<Arc<Interface>>> {
+        serde_json::from_slice(&bytes).ok().map(Some)
     }
 }
 
@@ -465,44 +469,28 @@ impl<'a> Query<Checking<'a>> for Named {
     }
 }
 
-/// The IR of a module, where both the graph and the run that finishes it
-/// find it: the run takes it out to change it, and puts it back.
+/// The IR of a module, which a run that is not kept takes out.
 #[derive(Default)]
-pub(in crate::project::load) struct Kept(Mutex<Option<Arc<ir::Module>>>);
+pub(in crate::project::load) struct Kept(Mutex<Option<ModuleIr>>);
 
 impl Kept {
-    pub(super) fn new(ir: Option<Arc<ir::Module>>) -> Arc<Self> {
+    pub(super) fn new(ir: Option<ModuleIr>) -> Arc<Self> {
         Arc::new(Self(Mutex::new(ir)))
     }
 
-    pub(super) fn get(&self) -> Option<Arc<ir::Module>> {
+    pub(super) fn get(&self) -> Option<ModuleIr> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub(super) fn put(&self, ir: Option<Arc<ir::Module>>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ir;
+    pub(super) fn take(&self) -> Option<ModuleIr> {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).take()
     }
 
-    /// Applies `edit` to `ir`, the IR of a run. When `kept` holds that same
-    /// IR, it is edited in place, not copied, and `kept` holds the edited
-    /// one; `edit` must then leave IR it already edited as it is, so a later
-    /// run that reuses it sees the same IR.
-    pub(in crate::project::load) fn edit(
-        kept: Option<&Self>,
-        ir: &mut Arc<ir::Module>,
-        edit: impl FnOnce(&mut ir::Module),
-    ) {
-        let same = |kept: &&Self| kept.get().is_some_and(|kept| Arc::ptr_eq(&kept, ir));
-        let Some(kept) = kept.filter(same) else {
-            return edit(Arc::make_mut(ir));
-        };
-        // the reference of the graph goes first, so `make_mut` finds `ir` unshared
-        kept.put(None);
-        edit(Arc::make_mut(ir));
-        kept.put(Some(Arc::clone(ir)));
+    pub(super) fn put(&self, ir: Option<ModuleIr>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ir;
     }
 }
 
@@ -515,7 +503,7 @@ pub(super) struct Body {
     pub(super) file: FileId,
     pub(super) ir: Arc<Kept>,
     /// Every top-level entity with its type, for the reference model.
-    pub(super) declarations: Arc<Interface>,
+    pub(super) declarations: KeptInterface,
     /// The proofs it declares, which a proof of an importer replays.
     pub(super) proofs: Vec<ir::Proven>,
     pub(super) projections: Vec<flick_plugin::ProjectionFact>,
@@ -524,11 +512,25 @@ pub(super) struct Body {
 }
 
 impl Body {
-    pub(super) fn of(file: FileId, output: &Output) -> Self {
+    /// What `checking` found of `loaded`, its IR with what a build adds.
+    pub(super) fn of(checking: &Checking<'_>, loaded: &Loaded, output: &Output) -> Self {
+        if let Some(mut ir) = output.kept.take() {
+            let module = ir.make_mut();
+            ir::fill_exports(module, &output.exported);
+            module.package = loaded.package(checking.own_package).map(str::to_owned);
+            #[cfg(not(slim))]
+            if checking.stores() {
+                ir.abi(&output.exported);
+                // one that cannot be published is an error of a build
+                #[cfg(feature = "native-project")]
+                let _ = ir.print(&output.exported);
+            }
+            output.kept.put(Some(ir));
+        }
         Self {
-            file,
+            file: loaded.file,
             ir: Arc::clone(&output.kept),
-            declarations: Arc::clone(&output.declarations),
+            declarations: Arc::clone(&output.declarations).into(),
             proofs: output.proofs.clone(),
             projections: output.projections.clone(),
             refused: output.refused.clone(),
@@ -539,16 +541,20 @@ impl Body {
 impl<'a> Query<Checking<'a>> for Lowering {
     type Value = Body;
     const NAME: &'static str = "lowered";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 
     fn run(reads: &Read<'_, 'a>, path: &str) -> Result<Body, Stopped> {
-        let file = reads.context.at(path).file;
-        let output = reads.get::<Module>(path)?;
-        if output.lowering {
-            return Ok(Body::of(file, &output));
+        let mut output = reads.get::<Module>(path)?;
+        if !output.lowering {
+            // it was checked by a run that did not lower
+            output = Arc::new(checked(reads, path)?);
         }
-        // it was checked by a run that did not lower
-        checked(reads, path).map(|output| Body::of(file, &output))
+        let checking = reads.context;
+        let loaded = checking.at(path);
+        if !matches!(loaded.root, Root::Package(_)) {
+            reads.fingerprint::<Setting>(PACKAGE)?;
+        }
+        Ok(Body::of(checking, loaded, &output))
     }
 
     fn fingerprint(_: &Body) -> Option<Fingerprint> {
@@ -561,7 +567,7 @@ impl<'a> Query<Checking<'a>> for Lowering {
     }
 
     #[cfg(feature = "native-project")]
-    fn decode(checking: &Checking<'a>, path: &str, bytes: &[u8]) -> Option<Body> {
+    fn decode(checking: &Checking<'a>, path: &str, bytes: Vec<u8>) -> Option<Body> {
         stored::decode_body(checking.at(path).file, bytes)
     }
 }

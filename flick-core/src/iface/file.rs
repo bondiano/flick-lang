@@ -1,7 +1,14 @@
 //! The `.iface` file of an interface: its versions, writing and reading.
 
+#[cfg(feature = "native-project")]
+use std::borrow::Cow;
+#[cfg(feature = "native-project")]
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "native-project")]
+use super::{Abi, MachineModel, Target};
 use super::{IFACE_VERSION, Interface, closed, support};
 
 #[derive(Serialize, Deserialize)]
@@ -14,17 +21,74 @@ struct File<I> {
     interface: I,
 }
 
-/// The file contents: pretty JSON with a trailing newline.
+/// The file contents for people: pretty JSON with a trailing newline.
 pub fn write(interface: &Interface) -> Result<String, String> {
+    written(interface, serde_json::to_string_pretty)
+}
+
+/// The file contents as a build writes them: the same JSON in one line, a
+/// third of the size.
+pub fn write_compact(interface: &Interface) -> Result<String, String> {
+    written(interface, serde_json::to_string)
+}
+
+fn written<'a>(
+    interface: &'a Interface,
+    json: impl FnOnce(&File<&'a Interface>) -> serde_json::Result<String>,
+) -> Result<String, String> {
     let file = File {
         iface_version: IFACE_VERSION,
         compiler: crate::VERSION.to_owned(),
         interface,
     };
-    let mut json = serde_json::to_string_pretty(&file)
-        .map_err(|error| publication_error(interface, &error))?;
+    let mut json = json(&file).map_err(|error| publication_error(interface, &error))?;
     json.push('\n');
     Ok(json)
+}
+
+/// What a build adds to the interface a check found: the last fields of its
+/// file.
+#[cfg(feature = "native-project")]
+#[derive(Serialize)]
+pub(crate) struct Built<'a> {
+    pub(crate) abi: Cow<'a, Abi>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) dependencies: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) targets: Vec<Target>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) machines: Vec<MachineModel>,
+}
+
+#[cfg(feature = "native-project")]
+impl Built<'_> {
+    /// `checked` as the build publishes it.
+    pub(crate) fn interface(&self, checked: &Interface) -> Interface {
+        Interface {
+            abi: Some((*self.abi).clone()),
+            dependencies: self.dependencies.clone(),
+            source: self.source.clone(),
+            targets: self.targets.clone(),
+            machines: self.machines.clone(),
+            ..checked.clone()
+        }
+    }
+
+    /// What [`write_compact`] gives for the published interface, from the
+    /// JSON of the checked one, which has none of these fields.
+    pub(crate) fn file(&self, checked: &str) -> Result<String, String> {
+        let file = File {
+            iface_version: IFACE_VERSION,
+            compiler: crate::VERSION.to_owned(),
+            interface: BTreeMap::<&str, &str>::new(),
+        };
+        let head = serde_json::to_string(&file).map_err(|error| error.to_string())?;
+        let tail = serde_json::to_string(self).map_err(|error| error.to_string())?;
+        let parts = [&*head, checked, &*tail].map(|object| &object[1..object.len() - 1]);
+        Ok(format!("{{{}}}\n", parts.join(",")))
+    }
 }
 
 /// The serializers enforce the wire projection as they write it. Walk the

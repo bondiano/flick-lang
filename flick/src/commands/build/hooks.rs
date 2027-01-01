@@ -4,7 +4,6 @@
 //! gets the files `flick build` writes and gives what it writes instead.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::lang_items_of;
@@ -86,8 +85,8 @@ pub(crate) fn ir(
                         .map(|m| (m.name.clone(), m))
                         .collect();
                     for m in &mut compilation.modules {
-                        if let Some(rewritten) = by_name.remove(&m.ir.name) {
-                            m.ir = Arc::new(rewritten);
+                        if let Some(rewritten) = by_name.remove(m.ir.name()) {
+                            m.ir = rewritten.into();
                         }
                     }
                 }
