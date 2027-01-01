@@ -150,7 +150,31 @@ checked, it changes nothing. So a checked replacement outlives an edit elsewhere
 in the program, and no edit of what it speaks about. The new body has to pass the
 validation of the IR, as the result of every pass.
 
-## 7. What is trusted
+## 7. Evidence and answers
+
+`Admission::decide` answers whether a candidate stands for its region. The
+proposer chooses what to offer, and no answer rests on its word:
+
+| Offered | The checker | Can answer |
+| - | - | - |
+| `Proof`, a certificate | asks the kernel | equal (`Kernel`) |
+| `EveryCase`, nothing | runs both sides on every value of the locals, when there are at most 4,096 | equal (`Cases`), different |
+| `Samples`, some values of the locals | checks their types and the facts of the place, then runs both sides | different |
+
+- **Different** comes with a witness: values that the place allows, and what the
+  two sides gave for them. It comes only from a run here. When the kernel refuses
+  a certificate, that says nothing about the two sides.
+- **Samples prove nothing**, even if they are all the values there are. They end as
+  `Tested`, which is no answer.
+- **No answer** has a reason, and the reasons stay apart: the question is outside the
+  domain (`Refused`), the evidence is not about it (`Invalid`), the checker has no way
+  to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
+  Trying again with more work can help only with the last one.
+
+`Source::replace` makes the new module after the answer *equal*. In every other case
+it gives the reason, and the program is the one it was given.
+
+## 8. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).
 - That the locals, their types and the facts of a region are those of its place.
@@ -158,5 +182,6 @@ validation of the IR, as the result of every pass.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
 
-Checked by: `flick-core/src/logic/rewrite/tests.rs` and
+Checked by: `flick-core/src/logic/rewrite/tests.rs`,
+`flick-core/src/logic/rewrite/tests/decide.rs` and
 `flick-core/src/ir/region_tests.rs`.
