@@ -344,6 +344,7 @@ pub(super) fn module_reexports(
 ) -> Vec<(reach::Key, Vec<String>, Span)> {
     let reexports: Vec<_> = module
         .interface
+        .outline()
         .exports
         .iter()
         .filter(|export| {

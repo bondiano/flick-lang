@@ -84,8 +84,8 @@ impl Query<Files> for Words {
         Some(value.join(" ").into_bytes())
     }
 
-    fn decode(_: &Files, _: &str, bytes: &[u8]) -> Option<Self::Value> {
-        let text = str::from_utf8(bytes).ok()?;
+    fn decode(_: &Files, _: &str, bytes: Vec<u8>) -> Option<Self::Value> {
+        let text = str::from_utf8(&bytes).ok()?;
         Some(text.split_whitespace().map(str::to_owned).collect())
     }
 }
@@ -118,7 +118,7 @@ impl Query<Files> for Number {
         Some(value.to_le_bytes().to_vec())
     }
 
-    fn decode(_: &Files, _: &str, bytes: &[u8]) -> Option<i64> {
+    fn decode(_: &Files, _: &str, bytes: Vec<u8>) -> Option<i64> {
         bytes.try_into().ok().map(i64::from_le_bytes)
     }
 }

@@ -51,13 +51,15 @@ pub(super) fn collect_records(
         if module.name.is_empty() || records.contains_key(&module.name) {
             continue;
         }
-        let site_origin = match &module.interface.member_of {
+        let site_origin = match &module.interface.outline().member_of {
             None => SiteOrigin::Named,
             Some(StaticMember { parent, name }) => {
                 if compiled
                     .iter()
                     .find(|candidate| candidate.name == *parent)
-                    .is_some_and(|parent_mod| parent_mod.interface.modules.contains_key(name))
+                    .is_some_and(|parent_mod| {
+                        parent_mod.interface.outline().modules.contains_key(name)
+                    })
                 {
                     SiteOrigin::Named
                 } else {
@@ -68,14 +70,16 @@ pub(super) fn collect_records(
         let record = ModuleRecord {
             name: module.name.clone(),
             package: module.package.clone(),
-            member_of: module.interface.member_of.clone(),
+            member_of: module.interface.outline().member_of.clone(),
             capture: module
                 .interface
+                .outline()
                 .template
                 .as_ref()
                 .and_then(|template| template.capture.clone()),
             materialized_body: module
                 .interface
+                .outline()
                 .template
                 .as_ref()
                 .and_then(|template| template.materialized_body.clone()),
@@ -112,7 +116,7 @@ fn virtual_site_origin(
         && compiled
             .iter()
             .find(|candidate| candidate.name == *parent)
-            .is_some_and(|parent_mod| parent_mod.interface.modules.contains_key(name))
+            .is_some_and(|parent_mod| parent_mod.interface.outline().modules.contains_key(name))
     {
         return SiteOrigin::Named;
     }
@@ -176,7 +180,10 @@ impl Compilation {
             let fallback: Vec<ModuleRecord> = self
                 .modules
                 .iter()
-                .filter(|m| m.interface.member_of.is_none() && m.interface.template.is_none())
+                .filter(|m| {
+                    m.interface.outline().member_of.is_none()
+                        && m.interface.outline().template.is_none()
+                })
                 .map(|m| ModuleRecord::source(&m.name, m.package.clone()))
                 .collect();
             extract_provenance(&fallback, origins)

@@ -80,7 +80,7 @@ pub(crate) trait Query<C: ?Sized>: 'static {
         None
     }
 
-    fn decode(_context: &C, _key: &str, _bytes: &[u8]) -> Option<Self::Value> {
+    fn decode(_context: &C, _key: &str, _bytes: Vec<u8>) -> Option<Self::Value> {
         None
     }
 }
@@ -154,6 +154,8 @@ pub(crate) enum Stopped {
 
 /// Where the encoded values of a saved graph live, by a hash of their bytes.
 pub trait Values: Sync {
+    /// The bytes that were saved as `id`, and no others: what reads them
+    /// trusts them.
     fn load(&self, id: &[u8; 32]) -> Option<Vec<u8>>;
     /// Keeps `bytes`; `None` when it cannot, and the value is computed again.
     fn save(&self, bytes: &[u8]) -> Option<[u8; 32]>;

@@ -400,7 +400,7 @@ impl BuildCommand {
             // Files built alone (or with an external dependency manifest): the one that exports `main`.
             let mains: Vec<&Compiled> = modules
                 .iter()
-                .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+                .filter(|m| roots.contains(&m.path) && m.interface.outline().exports_value("main"))
                 .collect();
             match mains[..] {
                 [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],

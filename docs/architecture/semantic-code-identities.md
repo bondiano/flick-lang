@@ -1624,7 +1624,7 @@ reads as a miss, and the clean compiler path produces the result again.
 | --- | --- | --- |
 | Content store (`DirectoryHost`) | BLAKE3 digest, then the domain and schema of the frame the address names | `StoreError::Corrupt(Digest)` or `Corrupt(Frame(…))`; the file moves to `cas/v1/quarantine` |
 | Action records | the record's frame and the action it names | `ActionError::Invalid(Record, …)`; the next publication replaces it |
-| Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`) | a miss; the next build replaces it |
+| Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`); the files it names are objects of the content store | a miss; the next build replaces it |
 | Graphs of checks and outlines of texts (`graphs/`, those of packages in a directory in `package-graphs/`) | the same checksum, kind `module-graph-v1`, keyed by the file name; the values they name are objects of the content store | the modules are checked again; the next run replaces the file |
 | Built-in module files (`builtins-*.jsonl`, `.preflight.cbor`, `.ir.cbor`) | the same checksum, a kind each, keyed by the file name | the built-in modules are checked or lowered again and saved anew |
 | Plugin call results (`plugins/`) | the same checksum, kind `plugin-result-v1`, keyed by the file name | the plugin is called again |

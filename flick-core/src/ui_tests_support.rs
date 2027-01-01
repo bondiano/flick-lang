@@ -52,7 +52,7 @@ pub(crate) fn interfaces() -> &'static [Interface] {
             .modules
             .into_iter()
             .filter(|m| m.package.as_deref() == Some("ui"))
-            .map(|m| Arc::unwrap_or_clone(m.interface))
+            .map(|m| m.interface.into_owned())
             .collect()
     })
 }
@@ -155,8 +155,5 @@ pub(crate) fn compile_single_module(
         .into_iter()
         .find(|m| m.path == path)
         .expect("compiled target module");
-    Ok((
-        (*compiled.ir).clone(),
-        Arc::unwrap_or_clone(compiled.interface),
-    ))
+    Ok(((*compiled.ir).clone(), compiled.interface.into_owned()))
 }

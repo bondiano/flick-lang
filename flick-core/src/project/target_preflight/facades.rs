@@ -12,51 +12,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::iface::{Export, Interface, Namespace};
 use crate::ir::{Expr, ExprKind, Item, ItemKind};
-use crate::project::environment::ResolvedEnvironment;
 use crate::project::{Compilation, Compiled};
 use crate::resolve::{self, ItemKind as ExposeKind, SyntaxReference};
 use crate::source::{SourceMap, Span};
 use crate::syntax;
 use crate::types::builtins_of;
-
-/// Whether any module in `compilation` or any unavailable built-in acts as a
-/// re-exporting facade that could trigger `P064` or load eager initializers.
-pub(super) fn has_relevant_facades(
-    compilation: &Compilation,
-    by_class: bool,
-    env: &ResolvedEnvironment,
-    module_conditions: &HashMap<String, String>,
-    package_conditions: &HashMap<String, (String, String)>,
-) -> bool {
-    let compiled_names: HashSet<&str> = compilation
-        .modules
-        .iter()
-        .map(|m| m.name.as_str())
-        .collect();
-    if compilation.modules.iter().any(|m| {
-        m.interface
-            .exports
-            .iter()
-            .any(|e| e.entity.module != m.name || !e.via.is_empty())
-    }) {
-        return true;
-    }
-    builtins_of(by_class).iter().any(|b| {
-        let b_unavail = module_conditions
-            .get(&b.module)
-            .is_some_and(|c| !env.matches(c));
-        b.exports.iter().any(|e| {
-            (b_unavail && e.entity.module != b.module)
-                || e.via.iter().any(|v| {
-                    compiled_names.contains(v.as_str())
-                        || module_conditions.get(v).is_some_and(|c| !env.matches(c))
-                        || package_conditions
-                            .get(v)
-                            .is_some_and(|(_, c)| !env.matches(c))
-                })
-        })
-    })
-}
 
 /// Builds a lookup table of all user and built-in module interfaces by name.
 pub(super) fn build_iface_map(
@@ -69,9 +29,40 @@ pub(super) fn build_iface_map(
         map.insert(builtin.module.as_str(), builtin);
     }
     for module in &compilation.modules {
-        map.insert(module.name.as_str(), &module.interface);
+        map.insert(module.name.as_str(), module.interface.outline());
     }
     map
+}
+
+/// The modules whose exports can lead through a facade that `matters`. Only a
+/// module that names one of these has facade uses worth finding, which takes
+/// reading its text.
+pub(super) fn leading_through<'a>(
+    iface_map: &HashMap<&'a str, &'a Interface>,
+    matters: impl Fn(&str) -> bool,
+) -> HashSet<&'a str> {
+    let leads = |module: &str, export: &Export| {
+        let facade = |name: &str| name != export.entity.module && matters(name);
+        facade(module) || export.via.iter().any(|via| facade(via))
+    };
+    (iface_map.iter())
+        .filter(|(name, iface)| iface.exports.iter().any(|export| leads(name, export)))
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+/// Whether `compiled` can name an export of one of `modules`: it imports one,
+/// or its text has the name of one, which also qualifies without an import.
+pub(super) fn names_any(compiled: &Compiled, sources: &SourceMap, modules: &HashSet<&str>) -> bool {
+    if modules.is_empty() {
+        return false;
+    }
+    let text = match &compiled.expansion {
+        Some(expansion) => expansion.text.as_str(),
+        None => sources.get(compiled.file).text.as_str(),
+    };
+    (compiled.imports.iter()).any(|name| modules.contains(name.as_str()))
+        || modules.iter().any(|name| text.contains(name))
 }
 
 /// One source-level reference that passes through at least one re-exporting
@@ -294,18 +285,15 @@ fn resolve_unqualified<'a>(
 /// Returns every `FacadeUse` falling within `item.span`, excluding uses inside
 /// unreachable local function bodies.
 pub(super) fn item_facade_uses<'a>(uses: &'a [FacadeUse], item: &Item) -> Vec<&'a FacadeUse> {
-    let span = item.span;
-    let dead = super::locals::dead_local_fun_spans(item);
-    uses.iter()
-        .filter(|u| {
-            u.span.file == span.file
-                && u.span.start >= span.start
-                && u.span.end <= span.end
-                && !dead.iter().any(|d| {
-                    u.span.file == d.file && u.span.start >= d.start && u.span.end <= d.end
-                })
-        })
-        .collect()
+    let within = |u: &FacadeUse, span: &Span| {
+        u.span.file == span.file && u.span.start >= span.start && u.span.end <= span.end
+    };
+    let mut found: Vec<_> = uses.iter().filter(|u| within(u, &item.span)).collect();
+    if !found.is_empty() {
+        let dead = super::locals::dead_local_fun_spans(item);
+        found.retain(|u| !dead.iter().any(|span| within(u, span)));
+    }
+    found
 }
 
 /// Returns every `FacadeUse` in an eager top-level initializer of `item`

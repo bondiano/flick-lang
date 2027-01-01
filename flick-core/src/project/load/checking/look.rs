@@ -10,6 +10,7 @@ use super::{
     BTreeMap, Checking, FileId, Interface, Loaded, Output, Root, companion_of, ir, private_view,
 };
 use crate::iface::Export;
+use crate::project::{KeptInterface, ModuleIr};
 
 /// What a run has worked out so far. It fills up between the levels of the
 /// import graph, so all modules of one level see the same.
@@ -25,9 +26,9 @@ pub(super) struct Known {
     /// What the check of each module gave, in a run that needs it whole.
     pub(super) outputs: Vec<OnceLock<Arc<Output>>>,
     /// Their IR, which proofs read.
-    pub(super) ir: Vec<OnceLock<Arc<ir::Module>>>,
+    pub(super) ir: Vec<OnceLock<ModuleIr>>,
     /// Interfaces with their re-exports at the places of this run.
-    placed: Vec<OnceLock<Arc<Interface>>>,
+    placed: Vec<OnceLock<KeptInterface>>,
     /// The files whose loading found an error, as an import of a module
     /// that is not there: names of theirs have no meaning.
     pub(super) unloaded: HashSet<FileId>,
@@ -122,7 +123,7 @@ impl Look for Plain<'_, '_> {
         match self.0.by_name.get(name) {
             Some(&i) => {
                 let output = self.0.known.outputs[i].get()?;
-                Some(Shared::Counted(Arc::clone(&output.exported)))
+                Some(Shared::Counted(Arc::clone(&output.exported).into()))
             }
             None => self.0.from_packages.get(name).cloned(),
         }
@@ -131,7 +132,9 @@ impl Look for Plain<'_, '_> {
     fn private(&self, name: &str) -> Option<Shared> {
         match self.0.by_name.get(name) {
             Some(&i) => (self.0.known.outputs[i].get()).map(|output| private_view(output).into()),
-            None => (self.0.privates.get(name)).map(|view| Shared::Counted(Arc::clone(view))),
+            None => {
+                (self.0.privates.get(name)).map(|view| Shared::Counted(Arc::clone(view).into()))
+            }
         }
     }
 
@@ -209,9 +212,11 @@ impl Checking<'_> {
         exported: &dyn Fn(&str) -> Option<Shared>,
     ) -> Shared {
         match self.by_name.get(name) {
-            Some(&i) if re_exports(&interface) => Shared::Counted(Arc::clone(
-                self.known.placed[i].get_or_init(|| placed(interface.into_counted(), exported)),
-            )),
+            Some(&i) if re_exports(interface.outline()) => Shared::Counted(
+                (self.known.placed[i])
+                    .get_or_init(|| placed(interface.into_counted(), exported))
+                    .clone(),
+            ),
             _ => interface,
         }
     }
@@ -227,12 +232,13 @@ fn re_exports(interface: &Interface) -> bool {
 /// declared where their modules now say. No answer depends on places, which an
 /// edit above a declaration moves, so whoever uses one takes it from here.
 pub(super) fn placed(
-    mut interface: Arc<Interface>,
+    mut interface: KeptInterface,
     exported: &dyn Fn(&str) -> Option<Shared>,
-) -> Arc<Interface> {
+) -> KeptInterface {
     let mut owners = BTreeMap::new();
-    if moves(&interface, &interface.module, &mut owners, exported) {
-        place(Arc::make_mut(&mut interface), &owners);
+    let named = interface.outline();
+    if moves(named, &named.module, &mut owners, exported) {
+        place(interface.make_mut(), &owners);
     }
     interface
 }
@@ -272,5 +278,5 @@ fn place(interface: &mut Interface, owners: &Owners) {
 /// What the module that declares the name of `export` now says of it.
 fn declared<'o>(export: &Export, owners: &'o Owners) -> Option<&'o Export> {
     let owner = owners.get(&export.entity.module)?.as_ref()?;
-    (owner.exports.iter()).find(|declared| declared.entity == export.entity)
+    (owner.outline().exports.iter()).find(|declared| declared.entity == export.entity)
 }

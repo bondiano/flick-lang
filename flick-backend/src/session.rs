@@ -9,7 +9,7 @@ use std::fmt;
 
 use flick_ir::Program;
 
-use crate::validate::path as output_path;
+use crate::validate::path::Paths;
 use crate::{Backend, Diagnostic, Failure, Limits, Severity};
 
 // Generate bindings for the optional `session` world, sharing all core
@@ -258,7 +258,7 @@ fn validate_phrase_output(output: &PhraseOutput) -> Result<(), Failure> {
 }
 
 fn validate_artifact_paths(artifacts: &[crate::Artifact], limits: Limits) -> Result<(), String> {
-    let mut paths = BTreeSet::new();
+    let mut paths = Paths::default();
     let mut ids = BTreeSet::new();
     let mut total_bytes: usize = 0;
     for artifact in artifacts {
@@ -268,7 +268,7 @@ fn validate_artifact_paths(artifacts: &[crate::Artifact], limits: Limits) -> Res
                 artifact.id
             ));
         }
-        output_path::insert(&artifact.path, &mut paths, limits)?;
+        paths.insert(&artifact.path, limits)?;
         total_bytes = total_bytes
             .checked_add(artifact.bytes.len())
             .ok_or_else(|| "session artifact size overflow".to_owned())?;
