@@ -79,6 +79,43 @@ Three rules keep the comparison meaningful:
   component with two answers. That finds differences inside one component, not
   between two.
 
+### The record
+
+`flick_core::opt::replay` writes the record of one run on one module and compares
+two. The `opt_telemetry` example does both for a file, so the reference and the
+candidate can be two checkouts of the compiler:
+
+```sh
+cargo run --release -p flick-core --example opt_telemetry -- app.fl js > reference.json
+# the same in the other checkout, into candidate.json
+cargo run --release -p flick-core --example opt_telemetry -- compare reference.json candidate.json
+```
+
+| Answer | What it means |
+| - | - |
+| the same search | Decisions, charges, outcomes and the module are equal. |
+| another request | A module of the program, such as one with an instance that this one uses, or the table of lang items differs. Nothing is compared. |
+| another search | The policy or a limit has another name or number, or a decision, a charge or an outcome differs. This is a policy change or a capability. The answer names the first different decision of each pass. |
+| another module, by a pass that records no decisions | The records are equal and the modules are not. |
+
+The optimizer chooses nothing at random, so a record has no seed. The request has
+the code of every module of the program, so an edit anywhere makes a new one.
+
+Logical work is counted in these units. The name of a unit is the name of its
+limit in the record:
+
+| Unit | One is | Limit | When it is charged |
+| - | - | - | - |
+| evaluation: steps of a module | a step of the evaluator | 20,000 | Before the step. What a refused trial used stays charged. |
+| evaluation: steps of a trial | the same | 2,000 | With the step of the module. |
+| inline: trials | a call whose function is tried in its place | 512 | Before the trial. |
+| inline: nodes of trials | a node of the function, and of what the trial gives | 16,384 | The function before the trial, the result after it, so the last trial may go past the limit by the size of its result. |
+| inline: nodes of growth | a node that an accepted trial adds | 1,024 | When the trial is accepted. |
+
+The record of a search that a limit stopped is the same on every run, as
+`a_limit_that_is_reached_stops_every_run_at_the_same_place` checks at the limit
+and one unit below it.
+
 What the records do not show yet: devirtualization, specialization, known
 shapes, scalar replacement, lazy cells and the simplifier report no decisions.
 For them only the two outputs are compared, and a difference names no pass.

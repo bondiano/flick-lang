@@ -25,6 +25,7 @@ mod known;
 mod lazy;
 #[cfg(feature = "native-project")]
 mod legacy_bare;
+mod limits;
 mod project;
 mod resort;
 mod round;
