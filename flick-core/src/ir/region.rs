@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::slice;
 
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
@@ -22,8 +23,10 @@ use crate::logic::contract::{LangTypes, declaration, declared_type};
 use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched, reads};
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
+use after::After;
 pub use replace::{Kept, Offer};
 
+mod after;
 pub mod certified;
 pub mod chain;
 mod replace;
@@ -84,6 +87,11 @@ pub enum Stale {
     /// What the module says about who owns a value would not hold any more: a
     /// caller may write to a pair that was new and is now an argument.
     Ownership,
+    /// The new part reaches the function that it stands in, and may never end.
+    Recursive,
+    /// The new part names a module that needs its own, so neither of them can
+    /// start first.
+    Cycle,
 }
 
 /// What is known where a region stands.
@@ -211,8 +219,8 @@ impl<'a> Source<'a> {
     ///
     /// # Errors
     ///
-    /// When this revision has something else there, or `candidate` is another
-    /// expression.
+    /// When this revision has something else there, `candidate` is another
+    /// expression, or the program may not end with it.
     pub fn put(
         &self,
         taken: &Taken,
@@ -233,6 +241,9 @@ impl<'a> Source<'a> {
         let mut changed = module.clone();
         let part = part_mut(&mut changed, taken.function, &taken.place.path);
         *part.ok_or(Stale::Region)? = taken.typed(candidate);
+        let after = After::new(self.modules, slice::from_ref(&changed));
+        after.allows((taken.module, taken.function), candidate)?;
+        after.starts(taken.module)?;
         if keeps_ownership(module, &changed) {
             Ok(changed)
         } else {

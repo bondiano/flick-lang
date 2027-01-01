@@ -170,6 +170,22 @@ It also has to leave true what the module says about who owns its values.
 holds the only one may write to it. When such a summary or claim of any function
 in the module does not follow from the new code, `put` answers `Ownership`.
 
+The two sides are compared in the program as it was. There `turn x` may be equal to
+the whole body of `turn`, and with it in that place `turn` never ends. So `put` also
+looks at the program as it will be, and answers `Recursive` when the new part
+**reaches** the function that it stands in: through functions, instances and
+dictionaries, also those of the library (`flick-core/src/ir/region/after.rs`).
+
+This is enough. What the new part calls lies below the recursive group of its
+function, so by induction over the groups it has its old values there, and the new
+part has the value of the old one. The rest of the function makes the calls that it
+made before, or fewer. Some right replacements are refused too, such as one that
+keeps a recursive call of the old part.
+
+A new part may not name a module that needs the module it stands in (`Cycle`), because
+then neither of them can start first. In one module a backend finds the order of the
+values itself.
+
 Three things are not in the checked IR, so nothing here looks at them: that a type
 is linear, how often a function may be called, and the mode of a capture. A term
 of the domain has no effect, so it cannot give a resource back, and a replacement

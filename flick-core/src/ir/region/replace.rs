@@ -48,6 +48,12 @@ impl fmt::Display for Kept {
             Self::Stale(Stale::Ownership) => {
                 f.write_str("a caller may write to a value that is shared now")
             }
+            Self::Stale(Stale::Recursive) => {
+                f.write_str("the new part calls the function that it stands in")
+            }
+            Self::Stale(Stale::Cycle) => {
+                f.write_str("the new part names a module that needs the module of the function")
+            }
         }
     }
 }
