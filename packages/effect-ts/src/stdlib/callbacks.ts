@@ -5,7 +5,7 @@ import { Cause, type Context, Effect, Exit, type Fiber, Result } from "effect";
 
 import { Failure, describeCause } from "../cause.ts";
 import { applyRuntime } from "../effects.ts";
-import { CurrentOwner, type Owner, within, withOwner } from "../owner.ts";
+import { CLOSING, CurrentOwner, type Owner, within, withOwner } from "../owner.ts";
 
 /** The rejection of a Promise callback or façade: a safe, inert report. */
 export class RuntimeFailure extends Error {
@@ -85,6 +85,7 @@ export const eventsListen = <A, R, R2>(
   handler: (event: A) => Effect.Effect<unknown, unknown, R>,
 ): Effect.Effect<Listener<A>, never, R | R2> =>
   Effect.gen(function* () {
+    if (!owner.open) return yield* Effect.die(new Error(CLOSING));
     const context = yield* Effect.context<R | R2>();
     const supervise = (cause: Cause.Cause<unknown>): void => {
       const run = Effect.exit(Effect.suspend(() => within(owner, asEff(supervisor(new Failure(cause))))));
@@ -122,32 +123,35 @@ export const eventsListen = <A, R, R2>(
       },
       { [STATE]: state },
     );
-    owner.closing.add(() => {
+    yield* Effect.orDie(owner.onClose(() => {
       state.closed = true;
       return Effect.void;
-    });
+    }));
     return listener;
   });
 
-/** `Events.attach listener add remove`: `remove` gets the function `add` got. */
+/**
+ * `Events.attach listener add remove`: `remove` gets the function `add` got.
+ * Uninterruptible, so that nothing is added without its removal.
+ */
 export const eventsAttach = <A, E, R, E2, R2>(
   listener: Listener<A>,
   add: (listener: Listener<A>) => Effect.Effect<unknown, E, R>,
   remove: (listener: Listener<A>) => Effect.Effect<unknown, E2, R2>,
 ): Effect.Effect<void, E, R | R2> =>
-  Effect.gen(function* () {
+  Effect.uninterruptible(Effect.gen(function* () {
     const owner = yield* currentOwner;
     // `remove` runs when the owner closes, with the services of where it was attached
     const context = yield* Effect.context<R2>();
     yield* add(listener);
-    owner.closing.add(() => {
+    yield* Effect.orDie(owner.onClose(() => {
       listener[STATE].closed = true;
       return Effect.provideContext(
         Effect.suspend(() => remove(listener)),
         context,
       );
-    });
-  });
+    }));
+  }));
 
 /** The last argument of a Promise façade call. */
 export interface FacadeOptions {
