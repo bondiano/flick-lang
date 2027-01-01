@@ -32,9 +32,12 @@ pub(super) fn description(checked: &Checked, index: usize) -> Result<String, Str
             }
         })
         .collect();
-    shown(&found, || {
-        format!("`{}` has no `machine` block", module.name)
-    })
+    let shown = match &found[..] {
+        [] => return Err(format!("`{}` has no `machine` block", module.name)),
+        [one] => serde_json::to_string_pretty(one),
+        many => serde_json::to_string_pretty(many),
+    };
+    shown.map_err(|error| error.to_string())
 }
 
 /// The systems that the specs of the module at `index` are checked on.
@@ -55,16 +58,10 @@ pub(super) fn systems(checked: &Checked, index: usize) -> Result<String, String>
             )
         })
         .collect();
-    shown(&found, || format!("`{}` has no `spec` block", module.name))
-}
-
-fn shown(found: &[Value], none: impl FnOnce() -> String) -> Result<String, String> {
-    let shown = match found {
-        [] => return Err(none()),
-        [one] => serde_json::to_string_pretty(one),
-        many => serde_json::to_string_pretty(many),
-    };
-    shown.map_err(|error| error.to_string())
+    if found.is_empty() {
+        return Err(format!("`{}` has no `spec` block", module.name));
+    }
+    serde_json::to_string_pretty(&found).map_err(|error| error.to_string())
 }
 
 fn place(checked: &Checked, why: &Unsupported) -> Value {

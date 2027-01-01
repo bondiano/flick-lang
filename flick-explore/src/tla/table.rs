@@ -1,7 +1,7 @@
 //! The steps of a module as a table: each state that the search reached with
 //! the steps from it.
 
-use flick_spec::Term;
+use flick_spec::{Reader, Term};
 
 use super::Steps;
 use super::value::expression;
@@ -28,10 +28,10 @@ pub fn depth(found: &Search) -> Result<Option<usize>, String> {
     }
 }
 
-pub fn steps(reached: &Reached) -> Result<Steps, String> {
+pub fn steps(reader: &Reader<'_>, reached: &Reached) -> Result<Steps, String> {
     let mut out = vec![Vec::new(); reached.states.len()];
     for step in &reached.steps {
-        let commands = expression(&Term::List(step.commands.clone()), "")?;
+        let commands = expression(reader, &Term::List(step.commands.clone()), "")?;
         out[step.from].push(format!(
             "<<{}, {}, {commands}>>",
             step.input + 1,
@@ -41,7 +41,7 @@ pub fn steps(reached: &Reached) -> Result<Steps, String> {
     let out = out.iter().map(|steps| format!("<<{}>>", steps.join(", ")));
     let values = |all: &[Term]| -> Result<String, String> {
         let all: Vec<String> = (all.iter())
-            .map(|value| expression(value, ""))
+            .map(|value| expression(reader, value, ""))
             .collect::<Result<_, _>>()?;
         Ok(all.join(",\n  "))
     };

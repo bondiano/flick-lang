@@ -5,7 +5,7 @@ use super::Reader;
 use crate::term::{Place, Term, Unsupported};
 
 /// More ways than these are not read.
-const MOST: usize = 2_000;
+const MOST: usize = 1_000;
 
 const LONGER: &str = "a list of more than";
 
@@ -30,14 +30,22 @@ impl Reader<'_> {
         let Some(longest) = self.longest else {
             return test;
         };
-        if is_beyond(&test, longest) {
+        let known = |way: &Way, test: Term| {
+            let known = way.gone[..way.next].iter();
+            known.fold(test, |test, (known, holds)| test.assume(known, *holds))
+        };
+        // a list that nothing is known of may be compared with any number
+        let is_long = |list: &Term| {
+            let most = list.clone().has_most(longest);
+            (self.way.as_ref()).is_none_or(|way| known(way, most).as_bool() == Some(false))
+        };
+        if is_beyond(&test, longest, &is_long) {
             return unknown(format!("{LONGER} {longest} items"));
         }
         let Some(way) = &mut self.way else {
             return test;
         };
-        let known = way.gone[..way.next].iter();
-        let test = known.fold(test, |test, (known, holds)| test.assume(known, *holds));
+        let test = known(way, test);
         if test.as_bool().is_some() || test.unknown().is_some() {
             return test;
         }
@@ -86,11 +94,12 @@ fn unknown(what: String) -> Term {
     Term::Unsupported(Unsupported { what, at })
 }
 
-/// Whether the condition asks for an item that no list may have.
-fn is_beyond(test: &Term, longest: usize) -> bool {
+/// Whether the condition asks for an item that no list may have, of one that
+/// the code walked up to there.
+fn is_beyond(test: &Term, longest: usize, is_long: &dyn Fn(&Term) -> bool) -> bool {
     let mut beyond = false;
     let _ = test.clone().rebuilt(&mut |term| {
-        beyond |= term.most().is_some_and(|(_, most)| most > longest);
+        beyond |= (term.most()).is_some_and(|(list, most)| most > longest && is_long(list));
         None
     });
     beyond

@@ -130,6 +130,9 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -139,9 +142,7 @@ jobs:
       - run: |
           curl -fsSLo "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           sha256sum "$RUNNER_TEMP/tla2tools.jar" | tee -a "$GITHUB_STEP_SUMMARY"
-          export FLICK_TLC="$RUNNER_TEMP/tla2tools.jar"
-          cargo test -p flick --test cli spec_tlc -- --ignored
-          cargo test -p flick-core --test compiler ruled -- --ignored
+          FLICK_TLC="$RUNNER_TEMP/tla2tools.jar" just e2e-tlc
 
   # What the run found, in one place: the summary says which of the jobs
   # failed, so the nightly is readable without opening each one, and a failed

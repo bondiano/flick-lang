@@ -1,6 +1,7 @@
 //! The steps of a module as the rules of the program: what it makes of each
 //! input, in terms of a state that TLC has found.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use flick_spec::{Channel, Reader, Term};
@@ -23,26 +24,31 @@ pub fn steps(
     model: Explored<'_>,
     reader: &mut Reader<'_>,
     inputs: &[(Channel, Term)],
+    names: &dyn Fn(&Term) -> String,
     depth: Option<usize>,
+    view: &Term,
 ) -> Steps {
     let mut given =
         format!("{WHOLE}\n\\* What the program makes of each input in the state `s`.\n");
     let mut stops = Vec::new();
-    let mut add = |name: &str, term: &Term, input: Option<usize>| {
-        let (text, whys) = computed(term, "s");
+    let mut add = |reader: &Reader<'_>, name: &str, term: &Term, input: Option<usize>| {
+        let (text, whys) = computed(reader, term, "s", model.initial());
         writeln!(given, "{name}(s) ==\n  {text}\n").expect("a string");
         if !whys.is_empty() {
             stops.push(Stops { input, whys });
         }
     };
     let mut cases = Vec::new();
+    // the way to read the code for one input of an action serves the others
+    let mut ways = BTreeMap::new();
     for (i, (channel, input)) in (1..).zip(inputs) {
-        let rule = model.rule_for(reader, *channel, input);
-        add(&format!("Decide_{i}"), &rule, Some(i));
+        let from = ways.entry(names(input)).or_default();
+        let rule = model.rule_for(reader, from, *channel, input);
+        add(reader, &format!("Decide_{i}"), &rule, Some(i));
         cases.push(format!("i = {i} -> Decide_{i}(s)"));
     }
-    add("Shows", &model.shown(reader), None);
-    add("First", model.initial(), None);
+    add(reader, "Shows", view, None);
+    add(reader, "First", model.initial(), None);
     if cases.is_empty() {
         cases.push("FALSE -> <<>>".to_owned());
     }
@@ -74,8 +80,14 @@ pub fn steps(
 
 /// That a step leads on from each state where something has to happen, with
 /// what that asks of a state.
-pub fn goes_on(done: &Term, depth: Option<usize>, inputs: usize) -> (String, String, Vec<String>) {
-    let (text, whys) = computed(done, "s");
+pub fn goes_on(
+    reader: &Reader<'_>,
+    done: &Term,
+    first: &Term,
+    depth: Option<usize>,
+    inputs: usize,
+) -> (String, String, Vec<String>) {
+    let (text, whys) = computed(reader, done, "s", first);
     // nothing was tried in a state at `max_depth`
     let far = depth.map_or_else(String::new, |depth| {
         format!("TLCGet(\"level\") > {depth} \\/ ")

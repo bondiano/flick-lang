@@ -4,6 +4,7 @@
 use flick_explore::{Explored, search_whole};
 use flick_spec::{Decision, Given, Term};
 
+use crate::exported::COUNT;
 use crate::specs::{read_with, upload};
 use crate::{charts, systems};
 
@@ -81,6 +82,24 @@ spec Rules for Upload {{
     Case::new(&format!("channel {policy}"), &modules, rules)
 }
 
+/// A program with rules that are hard to say for a state that is not known.
+fn caught() -> Case {
+    let rules = "import App.Client as Client
+
+spec Rules for Upload {
+  adapter Client.caught
+  invariant \"found lost\" on state = state.n != 1
+  invariant \"none left\" on state = state.count < 11
+}
+";
+    let client = include_str!("ruled/Caught.fl").to_owned();
+    Case::new(
+        "caught",
+        &[("Upload", upload()), ("Client", client)],
+        rules.to_owned(),
+    )
+}
+
 /// A rule gives in a known state what the program decides there, and it says
 /// what it knows of the state, not which state it is.
 fn rules_decide(case: &Case) {
@@ -97,7 +116,7 @@ fn rules_decide(case: &Case) {
             assert_eq!(given(&view, state), *shown, "{name}: {state}");
         }
         for (channel, input) in &reached.inputs {
-            let rule = model.rule_for(reader, *channel, input);
+            let rule = model.rule_for(reader, &mut 0, *channel, input);
             for state in &reached.whole {
                 let decided = match model.decide(reader, *channel, state, input) {
                     Ok(Decision::Accepted { state, commands }) => {
@@ -123,8 +142,34 @@ fn a_rule_decides_as_the_program_does() {
     let alone = Case::new("a machine", &systems::client()[..1], empty);
     let clients = ["volatile", "faulty"].map(|of| client(of, ""));
     let channels = [0, 7, 13].map(channel);
-    let all = [alone].into_iter().chain(clients).chain(channels);
+    let all = [alone, caught()].into_iter().chain(clients).chain(channels);
     for case in all.chain((0..4).map(made::machine)) {
         rules_decide(&case);
     }
+}
+
+/// TLC stops at an order of texts, so the module does not ask for one and the
+/// map tells where the program does.
+#[test]
+fn an_order_of_texts_is_named() {
+    let guard = "(Make p n s, Low) when s < \"b\" ->";
+    let machine = charts::changed(COUNT, "(Make p n _, Low) ->", guard);
+    let machine = charts::changed(
+        &machine,
+        "  | (Make p _ s, High)",
+        "  | (Make _ _ _, Low) -> Rejected Unhandled\n  | (Make p _ s, High)",
+    );
+    let machine = charts::changed(&machine, "(Decision(..))", "(Decision(..), Refusal(..))");
+    let rules = "spec Rules for Upload {
+  invariant \"order\" on state = state.s < \"b\"
+  invariant \"small\" on state = state.n < 2000000001
+  explore bounded { event_domain Put.text = [\"a\"] }
+}
+";
+    let case = Case::new("texts", &[("Upload", machine)], rules.to_owned());
+    let [_, of] = tlc::both(&case);
+    let left: Vec<_> = of.map.left.iter().map(|one| &*one.property).collect();
+    assert_eq!(left, ["order"]);
+    let stops: Vec<_> = of.map.stops.iter().flat_map(|one| &one.whys).collect();
+    assert_eq!(stops, ["an order of texts, which TLC does not compute"]);
 }

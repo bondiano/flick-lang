@@ -4,7 +4,7 @@
 //! itself. The conditions are formulas for TLC to compute, as far as TLA+ has a
 //! word for each of their parts.
 
-use flick_spec::{Channel, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Given, Place, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
 use crate::explored::Explored;
@@ -89,12 +89,23 @@ fn write_module(
     };
     let depth = depth.map_err(no_module)?;
     let given = inputs(model, &spec.domains);
-    let steps = match found {
-        Some(found) => table::steps(&found.reached).map_err(no_module)?,
-        None => rules::steps(model, reader, &given.all, depth),
+    let first;
+    let (steps, shown) = if let Some(found) = found {
+        let steps = table::steps(reader, &found.reached).map_err(no_module)?;
+        (steps, &found.reached.states[..])
+    } else {
+        let view = model.shown(reader);
+        first = [view.clone().given(Given::State, model.initial())];
+        if let Some(why) = first[0].unknown() {
+            let what = format!("{}, which every state needs to be shown", why.what);
+            return Err(Unsupported { what, at: why.at });
+        }
+        let steps = rules::steps(model, reader, &given.all, names, depth, &view);
+        (steps, &first[..])
     };
     let mut writer = Writer {
         found,
+        shown,
         given: &given,
         depth,
         reader,

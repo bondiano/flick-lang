@@ -20,6 +20,7 @@ mod looked;
 mod machine;
 pub mod outline;
 mod read;
+mod size;
 mod system;
 mod term;
 mod text;

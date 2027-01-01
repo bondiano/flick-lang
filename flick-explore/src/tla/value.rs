@@ -1,24 +1,42 @@
 //! Values and conditions of Flick as expressions of TLA+. A constructor is a
 //! sequence that begins with its name, a list and a tuple are sequences, and a
 //! record is a record. Two values of one type are equal in TLA+ when they are
-//! in Flick.
+//! in Flick. An error has its module in its name, as one type may have errors of
+//! several modules.
 
 use flick_ir::{Arith, BinOp, Lit, Num};
-use flick_spec::{Given, Term};
+use flick_spec::{Con, Given, Reader, Term};
 use serde_json::{Value, json};
 
 /// The expression for a term. `state` stands for what a condition is given.
 /// An error names what TLA+ cannot say, or TLC cannot compute.
-pub fn expression(term: &Term, state: &str) -> Result<String, String> {
-    let stops = None;
-    Words { state, stops }.of(term)
+pub fn expression(reader: &Reader<'_>, term: &Term, state: &str) -> Result<String, String> {
+    let (stops, first) = (None, None);
+    Words {
+        reader,
+        state,
+        stops,
+        first,
+    }
+    .of(term)
 }
 
 /// The expression for what a program computes, which ends the run of TLC where
-/// it comes to something without one. Gives the reasons for that too.
-pub fn computed(term: &Term, state: &str) -> (String, Vec<String>) {
-    let stops = Some(Vec::new());
-    let mut words = Words { state, stops };
+/// it comes to something without one. Gives the reasons for that too. `first`
+/// is one of the states.
+pub fn computed(
+    reader: &Reader<'_>,
+    term: &Term,
+    state: &str,
+    first: &Term,
+) -> (String, Vec<String>) {
+    let (stops, first) = (Some(Vec::new()), Some(first));
+    let mut words = Words {
+        reader,
+        state,
+        stops,
+        first,
+    };
     let text = words.of(term).unwrap_or_else(|why| stop(&why));
     (text, words.stops.unwrap_or_default())
 }
@@ -31,14 +49,24 @@ fn stop(why: &str) -> String {
     format!("Assert(FALSE, \"{why}\")")
 }
 
-struct Words<'s> {
+struct Words<'s, 'a> {
+    reader: &'s Reader<'a>,
     /// What the state is called.
     state: &'s str,
     /// What had no expression. None where nothing may be without one.
     stops: Option<Vec<String>>,
+    /// A state that shows what is a text.
+    first: Option<&'s Term>,
 }
 
-impl Words<'_> {
+impl Words<'_, '_> {
+    /// shortcut: a text that this state does not have is not seen, and TLC ends
+    /// there without a reason of ours. Terms with their types would tell.
+    fn is_text(&self, term: &Term) -> bool {
+        let value = |first| term.clone().given(Given::State, first);
+        (self.first).is_some_and(|first| matches!(value(first), Term::Lit(Lit::String(_))))
+    }
+
     fn of(&mut self, term: &Term) -> Result<String, String> {
         match (self.say(term), &mut self.stops) {
             (Err(why), Some(stops)) => {
@@ -68,7 +96,7 @@ impl Words<'_> {
             Term::Given(Given::State) => self.state.to_owned(),
             Term::Lit(lit) => literal(lit)?,
             Term::Con(con, fields) => {
-                let mut parts = vec![text(&con.name)?];
+                let mut parts = vec![text(&tag(self.reader, con))?];
                 parts.extend(self.all(fields)?);
                 format!("<<{}>>", parts.join(", "))
             }
@@ -91,7 +119,11 @@ impl Words<'_> {
             }
             Term::Length(_, value) => format!("Len({})", self.of(value)?),
             Term::Part(value, _, index) => format!("{}[{}]", self.of(value)?, index + 2),
-            Term::Is(value, con) => format!("({}[1] = {})", self.of(value)?, text(&con.name)?),
+            Term::Is(value, con) => format!(
+                "({}[1] = {})",
+                self.of(value)?,
+                text(&tag(self.reader, con))?
+            ),
             Term::Not(value) => format!("~{}", self.of(value)?),
             Term::Neg(Num::BigInt, value) => format!("(-{})", self.of(value)?),
             Term::Neg(Num::Int, value) if self.stops.is_some() => {
@@ -106,6 +138,11 @@ impl Words<'_> {
             {
                 let op = if *op == Arith::Add { "Plus" } else { "Minus" };
                 format!("{op}({}, {})", self.of(left)?, self.of(right)?)
+            }
+            Term::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, left, right)
+                if self.is_text(left) || self.is_text(right) =>
+            {
+                return Err("an order of texts, which TLC does not compute".to_owned());
             }
             Term::Binary(op, left, right) => {
                 let op = match op {
@@ -123,24 +160,34 @@ impl Words<'_> {
     }
 }
 
+/// The name of a constructor in a module.
+fn tag(reader: &Reader<'_>, con: &Con) -> String {
+    let declared = reader.declaration(&con.module, &con.ty);
+    if declared.is_some_and(|ty| ty.error) {
+        format!("{}.{}", con.module, con.name)
+    } else {
+        con.name.clone()
+    }
+}
+
 /// A value as TLC writes it in JSON. None for one that a module cannot have.
-pub fn written(term: &Term) -> Option<Value> {
-    let all = |terms: &[Term]| terms.iter().map(written).collect::<Option<Vec<_>>>();
+pub fn written(reader: &Reader<'_>, term: &Term) -> Option<Value> {
+    let of = |term: &Term| written(reader, term);
+    let all = |terms: &[Term]| terms.iter().map(of).collect::<Option<Vec<_>>>();
     Some(match term {
         Term::Lit(Lit::Bool(value)) => json!(value),
         Term::Lit(Lit::String(value)) => json!(value),
         Term::Lit(Lit::Unit) => json!([]),
         Term::Lit(lit) => json!(number(lit)?.parse::<i32>().ok()?),
         Term::Con(con, fields) => {
-            let mut parts = vec![json!(con.name)];
+            let mut parts = vec![json!(tag(reader, con))];
             parts.extend(all(fields)?);
             json!(parts)
         }
         Term::Tuple(items) | Term::List(items) => json!(all(items)?),
         Term::Record(fields) if fields.is_empty() => json!([]),
         Term::Record(fields) => {
-            let fields =
-                (fields.iter()).map(|(label, value)| Some((label.clone(), written(value)?)));
+            let fields = (fields.iter()).map(|(label, value)| Some((label.clone(), of(value)?)));
             Value::Object(fields.collect::<Option<_>>()?)
         }
         _ => return None,
@@ -170,8 +217,10 @@ pub fn measured(formula: &Term) -> Vec<Term> {
 /// Whether TLC computes these parts in `state`. One without a value there is
 /// behind a condition that does not hold.
 pub fn is_computed(parts: &[Term], state: &Term) -> bool {
-    // the conditions of a spec compute with numbers of any size
-    let value = |part: &Term| part.clone().given(Given::State, state).unbounded();
+    // the conditions of a spec compute with numbers of any size, and a product
+    // of two that have one would be reduced within it
+    let state = state.clone().unbounded();
+    let value = |part: &Term| part.clone().unbounded().given(Given::State, &state);
     let mut values = parts.iter().map(value);
     values.all(|value| match value {
         Term::Lit(Lit::String(_)) => false,
@@ -271,6 +320,11 @@ mod tests {
         Term::Con(con, fields)
     }
 
+    /// A reader of no modules.
+    fn nothing() -> Reader<'static> {
+        Reader::new(|_| None)
+    }
+
     #[test]
     fn a_value_is_written_by_its_shape() {
         let value = Term::record(vec![
@@ -283,7 +337,7 @@ mod tests {
             ("empty".into(), Term::record(vec![])),
         ]);
         assert_eq!(
-            expression(&value, "s").as_deref(),
+            expression(&nothing(), &value, "s").as_deref(),
             Ok(
                 r#"[empty |-> <<>>, items |-> <<1, (-2147483647 - 1)>>, phase |-> <<"Failed", <<"Lost">>, (-3)>>, text |-> "a \"b\" \\"]"#
             )
@@ -307,7 +361,7 @@ mod tests {
         let small = Term::Binary(less, Box::new(sum), Box::new(int(4)));
         let both = Term::Binary(BinOp::And, Box::new(lost), Box::new(small));
         assert_eq!(
-            expression(&both, "s").as_deref(),
+            expression(&nothing(), &both, "s").as_deref(),
             Ok("((s.phase[1] = \"Failed\") /\\ ((s.phase[2] + 1) < 4))")
         );
     }
@@ -323,7 +377,7 @@ mod tests {
             Term::Binary(quotient, Box::new(int(-7)), Box::new(int(2))),
             Term::Binary(wraps, Box::new(int(i32::MAX)), Box::new(int(1))),
         ] {
-            assert!(expression(&term, "s").is_err(), "{term}");
+            assert!(expression(&nothing(), &term, "s").is_err(), "{term}");
         }
     }
 }

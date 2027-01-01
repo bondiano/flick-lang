@@ -3,7 +3,7 @@
 
 use flick_core::project::{Descriptions, KnownSpec};
 use flick_core::source::SourceMap;
-use flick_explore::tla::Witness;
+use flick_explore::tla::{Map, Witness};
 use flick_explore::{Explored, Finding, How};
 use serde_json::{Value, json};
 
@@ -35,18 +35,35 @@ spec Rules for Upload {
 
 /// What the runs show of these properties, each by its number in the spec.
 fn found(rules: &str, runs: &[(&str, usize)]) -> Vec<Result<Finding, String>> {
+    found_with(rules, runs, &|_| {})
+}
+
+/// The same with another map beside the runs.
+fn found_with(
+    rules: &str,
+    runs: &[(&str, usize)],
+    edit: &dyn Fn(&mut Map),
+) -> Vec<Result<Finding, String>> {
     let mut sources = SourceMap::default();
     let compilation = compiled(&[("Upload", BELL), ("Rules", rules)], &mut sources);
     let code = Descriptions::new(&compilation.modules);
     let (machines, specs) = (code.machines(), code.specs());
     let mut reader = code.reader();
     let known = KnownSpec::new(&machines, &mut reader, &specs[0]).expect("a spec");
-    let (_, exported, _) = known.exported(&mut reader, &sources).expect("a module");
-    let (map, spec) = (&exported.map, &known.spec);
+    let (_, exported, found) = known.exported(&mut reader, &sources).expect("a module");
+    let (mut map, spec) = (exported.map.clone(), &known.spec);
+    edit(&mut map);
     let model = Explored::of(known.machine, spec);
     let judge = |&(run, property): &(&str, usize)| {
-        let run = Witness::read(run, map)?;
-        run.finding(model, &mut reader, spec, &spec.properties[property], map)
+        let run = Witness::read(run, &map)?;
+        let property = &spec.properties[property];
+        run.finding(
+            model,
+            &mut reader,
+            spec,
+            property,
+            (&exported, Some(&found.reached)),
+        )
     };
     runs.iter().map(judge).collect()
 }
@@ -98,6 +115,22 @@ fn the_machine_makes_the_runs_of_tlc_again() {
 
 type Edit<'a> = &'a dyn Fn(&mut Value);
 
+/// Gives a variable another value in state `n`, everywhere in the file.
+fn write(run: &mut Value, n: usize, name: &str, to: &Value) {
+    let steps = run["action"].as_array_mut().expect("steps");
+    let ends = steps.iter_mut().flat_map(|step| {
+        let [from, _, to] = &mut step.as_array_mut().expect("a step")[..] else {
+            panic!("a step");
+        };
+        [from, to]
+    });
+    let states = ends.collect::<Vec<_>>();
+    for state in states.into_iter().filter(|state| state[0] == n) {
+        state[1][name] = to.clone();
+    }
+    run["state"][n - 1][1][name] = to.clone();
+}
+
 /// The parts of a file in another order are the same run. A run of something
 /// else is none, whatever it says of the condition.
 #[test]
@@ -115,7 +148,9 @@ fn a_run_that_the_machine_does_not_make_is_refused() {
     assert!(found(BROKEN, &[(&turned, 0)])[0].is_ok());
 
     let shown = json!({ "phase": ["Loud"] });
-    let edits: [(&str, &str, Edit<'_>); 9] = [
+    let set =
+        |n: usize, name: &'static str, to: Value| move |run: &mut Value| write(run, n, name, &to);
+    let edits: [(&str, &str, Edit<'_>); 13] = [
         (
             "it has no list `counterexample.action`",
             INVARIANT,
@@ -140,7 +175,7 @@ fn a_run_that_the_machine_does_not_make_is_refused() {
             },
         ),
         (
-            "in state 2, `state[3]` is 1, and the machine has 0",
+            "in state 2, `state[3]` is not what the machine has",
             INVARIANT,
             &|run| {
                 // `Set` leaves the number at 0 or 1, and this one was for 0
@@ -153,6 +188,27 @@ fn a_run_that_the_machine_does_not_make_is_refused() {
         ("`Do_Left` has no input 2", INVARIANT, &|run| {
             run["action"][0][1]["context"]["i"] = json!(2);
         }),
+        // what only counts is of the same run
+        (
+            "in state 2, `at` is not 2",
+            INVARIANT,
+            &set(2, "at", json!(3)),
+        ),
+        (
+            "in state 2, `last` is not [1,1]",
+            INVARIANT,
+            &set(2, "last", json!([1, 2])),
+        ),
+        (
+            "in state 2, `turn` is not 1",
+            STEP,
+            &set(2, "turn", json!(0)),
+        ),
+        (
+            "in state 1, `shown.phase[1]` is \"Loud\", and the machine has \"Quiet\"",
+            INVARIANT,
+            &set(1, "shown", shown.clone()),
+        ),
         ("two steps lead on from 2", REST, &|run| {
             let end = run["action"][1].clone();
             run["action"].as_array_mut().expect("steps").push(end);
@@ -180,4 +236,25 @@ fn a_run_shows_only_what_the_condition_asks() {
             "a run of this kind says nothing of the condition",
         ]
     );
+}
+
+type MapEdit<'a> = &'a dyn Fn(&mut Map);
+
+/// The numbers of a run mean nothing without the map that they are of.
+#[test]
+fn a_run_of_another_module_is_refused() {
+    let edits: [(&str, MapEdit<'_>); 3] = [
+        ("its map is no `flick-tla` 1", &|map| map.version = 2),
+        ("its map is no `flick-tla` 1", &|map| {
+            map.format = "flick-system".into();
+        }),
+        (
+            "it is of another system than the spec is checked on now",
+            &|map| map.system = "0".repeat(64),
+        ),
+    ];
+    for (why, edit) in edits {
+        let found = found_with(BROKEN, &[(INVARIANT, 0)], edit);
+        assert_eq!(found[0].as_ref().map(|_| ()), Err(&why.to_owned()));
+    }
 }
