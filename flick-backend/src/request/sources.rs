@@ -109,7 +109,7 @@ pub fn validate_source_spans(program: &Program, texts: &[&str]) -> Result<(), St
 /// [`ProgramView`] against its UTF-8 source, applying each module's [`FileMap`].
 pub fn validate_source_spans_view(program: &ProgramView<'_>, texts: &[&str]) -> Result<(), String> {
     for view in &program.modules {
-        let module = view.module;
+        let module = view.module.read();
         let files = &view.files;
         for preamble in &module.preambles {
             if !valid(files.map_span(preamble.span), texts) {

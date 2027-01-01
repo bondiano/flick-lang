@@ -115,7 +115,7 @@ def items : List (Stmt × Cert) := [
 
 theorem prog_wf : prog.WF := Prog.wf?_sound (by decide)
 
-theorem checked : checkAll prog 256 [] items = true := by decide
+theorem checked : checkAll prog 256 [] items = true := by decide +kernel
 
 /-- Every statement holds of the definitions, at every instance of its type
 variables and every values of its variables. -/

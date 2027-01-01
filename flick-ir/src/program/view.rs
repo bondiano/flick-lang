@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde::ser::SerializeStruct;
 
+use super::ModuleRef;
 use crate::span::FileMapGuard;
 use crate::ty::wire::{EncodeGuard, collect_table};
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
 /// cloning or mutating `module`.
 #[derive(Debug, Clone)]
 pub struct ModuleView<'a> {
-    pub module: &'a Module,
+    pub module: ModuleRef<'a>,
     pub builtin: bool,
     pub files: FileMap,
 }
@@ -58,7 +59,7 @@ impl Serialize for ModuleView<'_> {
             package,
             exports,
             builtin: _,
-        } = self.module;
+        } = self.module.read();
         let wire = ModuleWire {
             name,
             items,
@@ -89,7 +90,7 @@ pub struct ProgramView<'a> {
 
 impl Serialize for ProgramView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (table, ids) = collect_table(self.modules.iter().map(|m| m.module));
+        let (table, ids) = collect_table(self.modules.iter().map(|m| m.module.read()));
         let len = if table.is_empty() { 5 } else { 6 };
         let mut state = serializer.serialize_struct("Program", len)?;
         state.serialize_field("ir_version", &self.ir_version)?;
@@ -118,7 +119,7 @@ impl Program {
                 .modules
                 .iter()
                 .map(|module| ModuleView {
-                    module,
+                    module: module.into(),
                     builtin: module.builtin,
                     files: FileMap::Identity,
                 })
@@ -150,7 +151,7 @@ impl ProgramView<'_> {
             .modules
             .iter()
             .map(|view| {
-                let mut module = view.module.clone();
+                let mut module = view.module.read().clone();
                 if !matches!(view.files, FileMap::Identity) {
                     module.each_span_mut(&mut |span| span.file = view.files.map(span.file));
                 }

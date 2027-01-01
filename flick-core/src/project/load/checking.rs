@@ -80,7 +80,7 @@ pub use deps::{Asked, Dependencies, dependencies};
 pub(super) use facts::exported_digest;
 pub(super) use graph::levels;
 use look::{Known, Look, Plain};
-pub(super) use queries::Kept;
+use queries::Kept;
 #[cfg(feature = "native-project")]
 pub use report::{CheckReport, InterfaceChange, QueryCount, Question, Renewed};
 use run::Whole;
@@ -261,6 +261,13 @@ impl ModuleCache {
             .collect()
     }
 
+    /// The parse kept for the module at `path`.
+    #[cfg(all(test, feature = "ide", feature = "native-project"))]
+    pub(super) fn parse_of(&self, path: &str) -> Option<Arc<Tree>> {
+        let (.., (tree, _)) = self.parses.get(Path::new(path))?;
+        Some(Arc::clone(tree))
+    }
+
     /// The parse kept of `path`, if it is of this file, text, and head
     /// catalog; of a store, the outline that the project at `root` has of the
     /// text.
@@ -362,7 +369,7 @@ impl<'a> Checking<'a> {
                 Arc::make_mut(&mut output.exported).package = Some(package.clone());
             }
         }
-        output.kept = Kept::new(output.ir.take());
+        output.kept = Kept::new(output.ir.take().map(|ir| Arc::unwrap_or_clone(ir).into()));
         output.lowering = lowering;
         output
     }

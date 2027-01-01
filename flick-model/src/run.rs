@@ -127,10 +127,18 @@ pub fn program(modules: &[Compiled]) -> Program {
 pub fn decls(modules: &[Compiled]) -> Decls {
     let mut decls = Decls::default();
     let builtins = build::builtin_declarations();
-    for d in modules.iter().map(|m| &m.declarations).chain(builtins) {
+    for d in modules
+        .iter()
+        .map(|m| m.declarations.shared())
+        .chain(builtins)
+    {
         decls.add_kinds(d);
     }
-    for d in modules.iter().map(|m| &m.declarations).chain(builtins) {
+    for d in modules
+        .iter()
+        .map(|m| m.declarations.shared())
+        .chain(builtins)
+    {
         decls.add(d);
     }
     for seen in modules

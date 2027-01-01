@@ -43,7 +43,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
         assert_eq!(body, Some(&ir::ExprKind::Lit(ir::Lit::Int(value))));
         let reader = warm.1["A.Use"].1.as_ref().expect("lowered reader");
         let reader_reason = if let Some(kept) = previous.as_ref() {
-            assert!(Arc::ptr_eq(kept, reader), "the importer retained its IR");
+            assert!(reader.ptr_eq(kept), "the importer retained its IR");
             "reused"
         } else {
             "no earlier entry"
@@ -55,7 +55,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
                 ("A.Use".into(), reader_reason.into())
             ]
         );
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 
@@ -149,7 +149,7 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
         {
             assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
         }
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 

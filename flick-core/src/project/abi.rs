@@ -25,7 +25,7 @@ pub fn interface(
     interface_of: &dyn Fn(&str) -> Option<Interface>,
 ) -> Result<Interface, String> {
     #[cfg_attr(slim, allow(unused_mut))]
-    let mut out = interface_without_dependencies(module, interface, package, interface_of);
+    let mut out = with_abi(interface, of(module, interface, package, interface_of));
     #[cfg(not(slim))]
     for name in imports {
         if let Some(dependency) = interface_of(name) {
@@ -38,25 +38,29 @@ pub fn interface(
     Ok(out)
 }
 
-/// The interface with its ABI and empty `dependencies`: callers that compute
+/// `interface` with its `abi` and empty `dependencies`: callers that compute
 /// fingerprints in a second pass (or omit them without `native-project`) avoid
 /// pulling interface serialization into the browser compiler.
-pub(super) fn interface_without_dependencies(
-    module: &Module,
-    interface: &Interface,
-    package: Option<&str>,
-    interface_of: &dyn Fn(&str) -> Option<Interface>,
-) -> Interface {
+pub(crate) fn with_abi(interface: &Interface, abi: Abi) -> Interface {
     let mut out = interface.clone();
-    out.abi = Some(Abi {
-        data: data(module, package),
-        dictionaries: dictionaries(module),
-        values: summaries(module, interface, interface_of),
-    });
+    out.abi = Some(abi);
     // only the js target compiles a library's modules
     out.targets = vec![Target::Js];
     out.dependencies = BTreeMap::new();
     out
+}
+
+pub(crate) fn of(
+    module: &Module,
+    interface: &Interface,
+    package: Option<&str>,
+    interface_of: &dyn Fn(&str) -> Option<Interface>,
+) -> Abi {
+    Abi {
+        data: data(module, package),
+        dictionaries: dictionaries(module),
+        values: summaries(module, interface, interface_of),
+    }
 }
 
 fn data(module: &Module, package: Option<&str>) -> Vec<Data> {

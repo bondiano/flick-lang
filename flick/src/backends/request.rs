@@ -14,7 +14,7 @@ use flick_backend::{Mode, Profile};
 use flick_core::build;
 use flick_core::codegen;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::{self, Target};
+use flick_core::iface::Target;
 use flick_core::parallel::parallel;
 use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
@@ -258,7 +258,7 @@ impl Prepared {
     ) -> Result<(), String> {
         let started = timings::enabled().then(Instant::now);
         let wants_interfaces = descriptor.reads_interfaces();
-        let interfaces = build::published_interfaces(
+        let interfaces = build::published(
             compilation,
             package,
             project.map(|p| p.root.as_path()),
@@ -275,9 +275,7 @@ impl Prepared {
         let path = build::javascript_module_paths(compilation, output.typescript);
         let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
         let own: Vec<usize> = (0..compilation.modules.len()).collect();
-        let texts = parallel(&own, |at| {
-            iface::write(&interfaces[compilation.modules[at].name.as_str()])
-        });
+        let texts = parallel(&own, |at| interfaces.file(&compilation.modules[at].name));
         for (module, text) in compilation.modules.iter().zip(texts) {
             let text = text?;
             let input = wants_interfaces.then(|| {
@@ -297,8 +295,8 @@ impl Prepared {
                 role: ModuleRole::Own,
                 package: module
                     .ir
-                    .package
-                    .clone()
+                    .package()
+                    .map(str::to_owned)
                     .or_else(|| module.package.clone())
                     .or_else(|| package.map(str::to_owned)),
                 output: path(&module.name),
@@ -333,7 +331,7 @@ impl Prepared {
             self.attach_memory_ir_projection(compilation, output, descriptor);
         });
         self.attach_plugin_projections(compilation, descriptor);
-        drop_apart(interfaces.into_values().collect::<Vec<_>>());
+        drop(interfaces);
         Ok(())
     }
 
@@ -355,9 +353,8 @@ impl Prepared {
     fn generic_foreign_bindings(&mut self, compilation: &Compilation, abi: &Abi) {
         let mut seen = HashSet::new();
         for module in &compilation.modules {
-            for item in &module.ir.items {
-                if let flick_ir::ItemKind::Foreign(foreign) = &item.kind
-                    && let flick_ir::Binding::Module { from, .. } = &foreign.binding
+            for (_, foreign) in module.ir.foreign_items() {
+                if let flick_ir::Binding::Module { from, .. } = &foreign.binding
                     && !from.starts_with("flick:")
                     && seen.insert((module.name.as_str(), from.as_str()))
                 {

@@ -144,13 +144,9 @@ impl Validator<'_> {
     pub(super) fn pat_is_gadt(&self, pat: &Pat) -> bool {
         match pat {
             Pat::Con(c, items) => {
-                let here = self
-                    .types
-                    .ctor_decls
-                    .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-                    .is_some_and(|(_, decl)| {
-                        decl.result_args.is_some() || !decl.existentials.is_empty()
-                    });
+                let here = self.types.constructor(c).is_some_and(|(_, decl)| {
+                    decl.result_args.is_some() || !decl.existentials.is_empty()
+                });
                 here || items.iter().any(|p| self.pat_is_gadt(p))
             }
             Pat::Tuple(items) | Pat::Or(items) => items.iter().any(|p| self.pat_is_gadt(p)),
@@ -165,11 +161,7 @@ impl Validator<'_> {
     }
 
     fn check_con_pat_type(&mut self, c: &Constructor, expected: &IrType) {
-        if let Some((tdecl, cdecl)) =
-            self.types
-                .ctor_decls
-                .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-        {
+        if let Some((tdecl, cdecl)) = self.types.constructor(c) {
             if c.type_args.len() == cdecl.type_params.len()
                 && (!c.type_args.is_empty() || cdecl.type_params.is_empty())
             {

@@ -90,7 +90,7 @@ impl Descriptor {
 }
 
 /// The id of the shared input of `flick.javascript@0.2.0`, a
-/// [`JavascriptSourcePaths`] that each [`JavascriptFile`] indexes.
+/// [`JavascriptSourcePaths`].
 pub const JAVASCRIPT_SOURCE_PATHS: &str = "javascript/source-paths";
 
 /// The records of the command interface a backend or a plugin implements.

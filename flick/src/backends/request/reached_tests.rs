@@ -1,5 +1,10 @@
-use flick_backend::{validate_request, validate_request_program};
+use std::collections::BTreeSet;
 
+use flick_backend::{validate_request, validate_request_program};
+use flick_core::project::ModuleIr;
+use flick_ir::ModuleRef;
+
+use super::reached::uses_of;
 use super::*;
 
 /// The emitter gives the same files from the items a program reaches as from
@@ -33,5 +38,21 @@ fn what_no_root_reaches_changes_no_output() {
                 parity(&Javascript, &prepared, &native);
             }
         }
+    }
+}
+
+/// What is kept beside the code of a module names what a walk over it finds.
+#[test]
+fn the_facts_of_a_module_name_what_its_items_use() {
+    let builtins = build::builtin_modules_of(false);
+    assert!(builtins.len() > 100);
+    for module in builtins {
+        let kept = ModuleIr::from(module.clone());
+        let [facts, walk] = [ModuleRef::Lazy(&kept), ModuleRef::Ready(module)].map(|module| {
+            let mut uses = Vec::new();
+            uses_of(module, &mut uses);
+            BTreeSet::from_iter(uses)
+        });
+        assert_eq!(facts, walk, "{}", module.name);
     }
 }

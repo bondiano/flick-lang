@@ -299,10 +299,23 @@ impl Checker<'_> {
             Some(g) if lawful.is_none() => self.proof_goal(g),
             _ => (Type::Error, None),
         };
+        let name = decl
+            .nodes()
+            .find(|n| n.kind == K::VarPat)
+            .map_or_default(|n| n.text(self.text).trim().to_owned());
         if lawful.is_none()
             && let Some(body) = body
         {
-            self.check(body, &proof_type(ty.clone()));
+            let proves = proof_type(ty.clone());
+            if same.is_none() {
+                let params = params.iter().zip(&premise).rev();
+                let own = params.fold(proves.clone(), |result, (param, premise)| {
+                    let param = param.clone();
+                    Type::pure_fun(if *premise { proof_type(param) } else { param }, result)
+                });
+                self.cx.own_proof = Some((name.clone(), own));
+            }
+            self.check(body, &proves);
         }
         self.settle_operators();
         self.solve_rows();
@@ -331,10 +344,6 @@ impl Checker<'_> {
             }
         };
         self.constructors_named(decl, &mut data);
-        let name = decl
-            .nodes()
-            .find(|n| n.kind == K::VarPat)
-            .map_or_default(|n| n.text(self.text).trim().to_owned());
         let info = ProofInfo {
             name,
             at: decl.range(),

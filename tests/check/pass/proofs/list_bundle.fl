@@ -1,0 +1,74 @@
+// The laws of an instance over a list, a proof that uses itself under a
+// premise, and one that goes two elements at a time.
+module App.ListBundle exposing (..)
+
+map_all : (a -> b)^c -> List a -> List b
+let map_all f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> [f x] ++ map_all f rest
+
+type Chain a = Chain (List a)
+
+instance Functor Chain =
+  let map = fun
+    | f, Chain xs -> Chain (map_all f xs)
+
+proof all_identity (xs : List a)
+where equal (map_all (fun x -> x) xs) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (all_identity rest)
+
+proof all_composition (g : b -> c) (f : a -> b) (xs : List a)
+where equal (map_all (fun x -> g (f x)) xs) (map_all g (map_all f xs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [g (f x)] ++ r) (all_composition g f rest)
+
+proof chain_identity (c : Chain a)
+where equal (map (fun x -> x) c) c =
+  match c with
+  | Chain xs -> cong (fun ys -> Chain ys) (all_identity xs)
+
+proof chain_composition (g : b -> c) (f : a -> b) (c : Chain a)
+where equal (map (fun x -> g (f x)) c) (map g (map f c)) =
+  match c with
+  | Chain xs -> cong (fun ys -> Chain ys) (all_composition g f xs)
+
+proof chain
+where lawful Functor Chain = {
+  identity = chain_identity
+  composition = chain_composition
+}
+
+zip_all : (a -> b -> c) -> List a -> List b -> List c
+let zip_all f xs ys =
+  match (xs, ys) with
+  | ([x, ...xs], [y, ...ys]) -> [f x y] ++ zip_all f xs ys
+  | _ -> []
+
+proof zip_empty (f : a -> b -> c) (xs : List a)
+where equal (zip_all f xs []) [] =
+  match xs with
+  | [] -> refl
+  | [_, ..._] -> refl
+
+proof by_pairs (xs : List a)
+where equal (map_all (fun x -> x) xs) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] ->
+    match rest with
+    | [] -> refl
+    | [y, ...less] -> cong (fun r -> [x, y] ++ r) (by_pairs less)
+
+proof under_a_premise (f : a -> b) (g : a -> b) (xs : List a) (h : equal f g)
+where equal (map_all f xs) (map_all g xs) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] ->
+    trans
+      ([f x] ++ map_all g rest)
+      (cong (fun r -> [f x] ++ r) (under_a_premise f g rest h))
+      (cong (fun k -> [k x] ++ map_all g rest) h)

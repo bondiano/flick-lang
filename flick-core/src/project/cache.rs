@@ -7,11 +7,8 @@
 use super::lock::LockedBackend;
 #[cfg(feature = "native-project")]
 use crate::ir::identity::ActionKey;
+use crate::query::Fingerprint;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-
-/// The digest of each part by its label, with the bytes it was taken of.
-pub type Digests = HashMap<String, (Vec<u8>, String)>;
 
 /// Directory of the cache, the run generations and the manifest.
 pub const DIR: &str = ".flick";
@@ -105,79 +102,19 @@ impl Key {
 
     /// [`Key::finish`], with the digest of each part by its label: what
     /// tells which input differs between two keys.
-    pub fn signed(self) -> (String, Vec<(String, String)>) {
-        self.signed_with(None)
-    }
-
-    /// [`Key::signed`], taking from `hashed` the digest of a part whose label
-    /// and bytes it holds, and keeping there each part it hashes: comparing
-    /// bytes is cheaper than hashing them.
-    pub fn signed_with(
-        mut self,
-        mut hashed: Option<&mut Digests>,
-    ) -> (String, Vec<(String, String)>) {
+    pub fn signed(mut self) -> (String, Vec<(String, String)>) {
         self.parts.sort();
         let parts: Vec<(String, String)> = (self.parts.into_iter())
-            .map(|(label, bytes)| {
-                let kept = hashed.as_deref().and_then(|h| h.get(&label));
-                if let Some((_, part)) = kept.filter(|(kept, _)| *kept == bytes) {
-                    return (label, part.clone());
-                }
-                let part = digest([bytes.as_slice()]);
-                if let Some(hashed) = hashed.as_deref_mut() {
-                    hashed.insert(label.clone(), (bytes, part.clone()));
-                }
-                (label, part)
-            })
+            .map(|(label, bytes)| (label, Fingerprint::of(&bytes).to_string()))
             .collect();
         let chunks = (parts.iter()).flat_map(|(label, part)| [label.as_bytes(), part.as_bytes()]);
-        (digest(chunks), parts)
-    }
-}
-
-/// 128 bits of two FNV-1a hashes over the length-prefixed `chunks`.
-fn digest<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> String {
-    let mut a = Fnv(0xcbf2_9ce4_8422_2325);
-    let mut b = Fnv(0x6c62_272e_07bb_0142);
-    for chunk in chunks {
-        let len = (chunk.len() as u64).to_le_bytes();
-        for h in [&mut a, &mut b] {
-            h.write(&len);
-            h.write(chunk);
-        }
-    }
-    format!("{:016x}{:016x}", a.0, b.0)
-}
-
-struct Fnv(u64);
-
-impl Fnv {
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
+        (Fingerprint::of_parts(chunks).to_string(), parts)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_kept_digest_serves_only_the_same_bytes() {
-        let mut hashed = Digests::new();
-        let mut signed = |text: &str| {
-            let mut k = Key::default();
-            k.add("part", text.as_bytes());
-            k.signed_with(Some(&mut hashed))
-        };
-        let (one, two) = (signed("one"), signed("two"));
-        assert_ne!(one.0, two.0);
-        assert_eq!(signed("one"), one);
-        let mut fresh = Key::default();
-        fresh.add("part", "one");
-        assert_eq!(fresh.signed(), one);
-    }
 
     fn key(parts: &[(&str, &str)]) -> String {
         let mut k = Key::default();

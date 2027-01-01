@@ -2,7 +2,7 @@
 //! make of a project, kept answers say what a clean run says.
 
 use std::panic::catch_unwind;
-use std::{fmt, fs};
+use std::{env, fmt, fs};
 
 use super::*;
 use crate::parallel::parallel;
@@ -219,6 +219,8 @@ fn any_edit_of_a_line_is_said_as_a_clean_run_says_it() {
     }
 }
 
+/// One history of each example; `FLICK_HISTORIES` asks for more, as the nightly
+/// run does, since 48 of them take longer than a pull request can wait.
 #[test]
 #[ignore = "takes minutes; run it after a change to what a check reads"]
 fn long_histories_of_line_edits_are_said_as_clean_runs_say_them() {
@@ -236,7 +238,10 @@ fn long_histories_of_line_edits_are_said_as_clean_runs_say_them() {
         "advent-of-typescript-2023",
         "first-slice",
     ];
-    let runs: Vec<usize> = (0..48).collect();
+    let histories = env::var("FLICK_HISTORIES").map_or(EXAMPLES.len(), |n| {
+        n.parse().expect("`FLICK_HISTORIES` is a number")
+    });
+    let runs: Vec<usize> = (0..histories).collect();
     let same = |n: &usize| {
         let name = EXAMPLES[n % EXAMPLES.len()];
         catch_unwind(|| each_edit_is_a_clean_run(name, *n as u64 + 1, 60)).is_ok()

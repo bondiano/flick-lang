@@ -267,14 +267,17 @@ fn recording_rejects_portable_aliases_between_stale_and_current_outputs() {
 fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     use super::{Said, Signed, entry_path, load, store};
     use crate::artifact::Artifact;
+    use flick_core::ir::identity::{ArtifactHash, DirectoryHost};
     use flick_core::project::cache::Key;
+    use flick_core::project::store::cache_dir;
 
     let root = env::temp_dir().join(format!("flick-cache-integrity-{}", process::id()));
     let first = Signed::from(Key::default());
     let mut other = Key::default();
     other.add("source", "different");
     let other = Signed::from(other);
-    let files = [Artifact::source("out.js".into(), "ORIGINAL".into())];
+    let contents = format!("the file of {}", process::id());
+    let files = [Artifact::source("out.js".into(), contents.clone())];
     let said = Said::default();
     store(&root, &first, (&files, &said));
     let path = entry_path(&root, &first);
@@ -286,9 +289,9 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     );
     let mut changed = original.clone();
     let at = changed
-        .windows(8)
-        .position(|s| s == b"ORIGINAL")
-        .expect("artifact body");
+        .windows(6)
+        .position(|s| s == b"out.js")
+        .expect("the path of the artifact");
     changed[at] = b'X';
     for invalid in [&changed[..], &original[..original.len() - 1]] {
         fs::write(&path, invalid).expect("corrupt build");
@@ -303,5 +306,14 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     assert!(load(&root, &first).is_none(), "valid bytes of another kind");
     store(&root, &first, (&files, &said));
     assert_eq!(load(&root, &first).expect("repaired build").0, files);
+    // the file itself lies in the store of the user
+    let object = DirectoryHost::new(&cache_dir().expect("a cache directory"))
+        .path(ArtifactHash::from_payload(contents.as_bytes()).into());
+    fs::write(&object, "damaged").expect("a damaged object");
+    assert!(load(&root, &first).is_none(), "the object is not the file");
+    store(&root, &first, (&files, &said));
+    assert_eq!(load(&root, &first).expect("the object again").0, files);
+    fs::remove_file(object).expect("cleanup");
+    assert!(load(&root, &first).is_none(), "the object is gone");
     fs::remove_dir_all(root).expect("cleanup");
 }
