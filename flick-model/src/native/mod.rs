@@ -81,6 +81,7 @@ natives! {
     RT, "toFloat32", 1 => numbers::to_float32;
     RT, "toFloat64", 1 => numbers::number;
     RT, "toBigInt", 1 => numbers::bigint;
+    RT, "bigintFromNumber", 1 => numbers::bigint_from_number;
     RT, "bytesLength", 1 => list_ops::length;
     RT, "bytesGet", 2 => list_ops::get;
     RT, "bytesSlice", 3 => binary::bytes_slice;
@@ -138,6 +139,7 @@ natives! {
     RT, "listEquals", 3 => list_ops::equals;
     RT, "listCompare", 3 => show::list_compare;
     RT, "listMap", 2 => list_ops::map;
+    RT, "listMapIndexed", 2 => list_ops::map_indexed;
     RT, "listMapEffect", 2 => list_ops::map;
     RT, "listEachEffect", 2 => list_ops::each;
     RT, "listFoldEffect", 3 => list_ops::fold;
@@ -151,6 +153,8 @@ natives! {
     RT, "listAll", 2 => list_ops::all;
     RT, "listAny", 2 => list_ops::any;
     RT, "listFilter", 2 => list_ops::filter;
+    RT, "listFind", 2 => list_ops::find;
+    RT, "listPartition", 2 => list_ops::partition;
     RT, "listSortBy", 2 => list_ops::sort_by;
     RT, "listSlice", 3 => list_slice::slice;
     RT, "listFlatMap", 2 => list_ops::flat_map;

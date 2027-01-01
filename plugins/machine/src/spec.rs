@@ -10,13 +10,15 @@ use crate::part::{Part, Read, refuse};
 pub mod code;
 pub mod editor;
 pub mod layout;
+pub mod model;
 pub mod temporal;
 
-use temporal::Formula;
+use temporal::{Action, Formula};
 
 /// The words that start a clause.
-const CLAUSES: [&str; 6] = [
+const CLAUSES: [&str; 7] = [
     "adapter",
+    "model",
     "scenario",
     "invariant",
     "temporal",
@@ -38,6 +40,11 @@ pub struct Spec {
 pub enum Clause {
     /// The system that the machine is checked in: `Client.volatile`.
     Adapter(Span),
+    /// What the system gets for a service that it calls.
+    Model {
+        service: Span,
+        value: Span,
+    },
     Scenario {
         name: Span,
         steps: Vec<(Span, Step)>,
@@ -51,10 +58,10 @@ pub enum Clause {
         name: Span,
         formula: Formula,
     },
-    /// An action that no run puts off for ever, with patterns for its values.
+    /// An action that no run puts off for ever.
     Fairness {
         strong: bool,
-        action: Value,
+        action: Action,
     },
     Explore(Vec<(Span, Limit)>),
 }
@@ -147,7 +154,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
     };
     let (stray, parts) = body.clauses(|word, _| found(&CLAUSES, word));
     if !stray.tokens.is_empty() {
-        let clauses = "expected a clause of the spec: `adapter`, `scenario`, `invariant`, `temporal`, `fairness` or `explore`";
+        let clauses = "expected a clause of the spec: `adapter`, `model`, `scenario`, `invariant`, `temporal`, `fairness` or `explore`";
         return refuse(clauses, stray.here());
     }
     let mut clauses = Vec::new();
@@ -163,6 +170,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
                 );
             }
             "adapter" => adapter(part, compiler)?,
+            "model" => model::model(part, compiler)?,
             "scenario" => scenario(part, compiler)?,
             "invariant" => invariant(part, compiler)?,
             "temporal" => temporal::temporal(part, compiler)?,
@@ -195,6 +203,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
         }
         clauses.push((part.whole(), clause));
     }
+    model::agree(block, &clauses)?;
     Ok(Spec {
         name,
         machine,
@@ -204,12 +213,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
 
 /// The name of a system, `Client.volatile`.
 fn adapter(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
-    let named = |(i, token): (usize, &Token)| match token.kind {
-        TokenKind::Con => i % 2 == 0 && i + 1 < part.tokens.len(),
-        TokenKind::Ident => i % 2 == 0 && i + 1 == part.tokens.len(),
-        _ => i % 2 == 1 && part.text(*token) == ".",
-    };
-    if part.tokens.is_empty() || !part.tokens.iter().enumerate().all(named) {
+    if model::path(part, TokenKind::Ident).is_none() {
         let message = "expected the name of a system, as `adapter Client.volatile`";
         return refuse(message, part.here());
     }

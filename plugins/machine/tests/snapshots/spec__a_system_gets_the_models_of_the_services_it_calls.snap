@@ -1,0 +1,9 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "expand(body).expect(\"a spec\")"
+---
+let Rules$models = { wire = (Channel.bounded { capacity = 2 }); http_client = two }
+let Rules$system = (House.empty Rules$models)
+/// The name of a spec. It has no values: `flick spec` reads the block.
+type alias Rules = Never
+let Rules$spec = (Machine.Spec.of_system (Door.model, Rules$system) [] ([(Machine.Spec.Always "few" [(Machine.Spec.Such (Machine.Spec.of_state (Machine.Spec.model_of Rules$system) (fun state -> (state.opened < 3))))])], [(Machine.Spec.Weak "Wire.deliver" (fun Spec$given -> (match Spec$given with | (Machine.Spec.Event (House.Wire Spec$choice)) -> (((Machine.Spec.actions_of (Rules$models).wire)).deliver Spec$choice) | _ -> false))), (Machine.Spec.Strong "Host.HttpClient.answer" (fun Spec$given -> (match Spec$given with | (Machine.Spec.Event (House.HttpClient Spec$choice)) -> (((Machine.Spec.actions_of (Rules$models).http_client)).answer Spec$choice) | _ -> false)))]) (Machine.Spec.Search { depth = None; states = None; domains = () }))

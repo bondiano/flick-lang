@@ -1,0 +1,74 @@
+---
+source: flick-core/tests/compiler/journals.rs
+expression: "found(\"durable\", limits, &clauses)"
+---
+a turn is stored and then its commands go: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+  Mark: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] }
+  Send: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] } -> Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] }, emits [Ran (Commit 2)]
+  Mark: Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] } -> Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0), (1, 1)]; stored = [1]; unsent = [] }
+  Confirm: Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0), (1, 1)]; stored = [1]; unsent = [] } -> Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0), (1, 1)]; stored = [1]; unsent = [] }
+  Store (Decide First): Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0), (1, 1)]; stored = [1]; unsent = [] } -> Publishing { received = [(1, 0), (1, 1)]; revision = 2; running = true; sent = [(1, 0), (1, 1)]; stored = [1, 2]; unsent = [] }
+  Store Answer: Publishing { received = [(1, 0), (1, 1)]; revision = 2; running = true; sent = [(1, 0), (1, 1)]; stored = [1, 2]; unsent = [] } -> Published { received = [(1, 0), (1, 1)]; revision = 2; running = true; sent = [(1, 0), (1, 1)]; stored = [1, 2]; unsent = [] }
+a turn has no encoding: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Refuse First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store Answer: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }, emits [NothingStored]
+  Send: refused as Unhandled in Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+another turn was first: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store Overtake: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = false; sent = []; stored = []; unsent = [] }, emits [Reloaded]
+  Load: Sealed { received = []; revision = 1; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 1; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 2; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 2; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 2; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+the answer of a stored turn is lost: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Lose: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+a turn is stored after the client asked for it: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store Lose: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] }, emits [InDoubt]
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Publish: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store (Decide First): Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+the client ends before it sends: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Crash: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: refused as Unhandled in Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Load: Publishing { received = []; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+the client ends before it notes what it sent: passed
+  Load: Sealed { received = []; revision = 0; running = false; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Publish: Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] }
+  Store (Decide First): Sealed { received = []; revision = 0; running = true; sent = []; stored = []; unsent = [] } -> Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Store Answer: Sealed { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = []; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Ran Audit]
+  Store Crash: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Load: Publishing { received = [(1, 0)]; revision = 1; running = false; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }
+  Send: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] }, emits [Again (1, 0)]
+  Mark: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = []; stored = [1]; unsent = [(1, 0), (1, 1)] } -> Publishing { received = [(1, 0)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] }
+  Send: Publishing { received = [(1, 0)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] } -> Publishing { received = [(1, 0), (1, 1)]; revision = 1; running = true; sent = [(1, 0)]; stored = [1]; unsent = [(1, 1)] }, emits [Ran (Commit 2)]
+nothing is sent before it is stored: VerifiedFinite
+no command is lost: VerifiedFinite
+the audit goes first: VerifiedFinite
+no deadlock: VerifiedFinite
+17 inputs, 1302 states, 4605 steps, 23 deep, Finished
