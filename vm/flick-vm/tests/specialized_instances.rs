@@ -241,11 +241,11 @@ fn compile_pair(
     let pass_time = frontend + start.elapsed();
     let start = Instant::now();
     let copies = perceus::specialize_for_vm(&modules, &roots).expect("specialize");
-    let copied: Vec<&Module> = copies.iter().map(AsRef::as_ref).collect();
-    let specialized = lower(&copied);
+    let module_refs: Vec<&Module> = copies.iter().map(AsRef::as_ref).collect();
+    let specialized = lower(&module_refs);
     let copy_time = frontend + start.elapsed();
     assert!(copies.iter().any(|m| matches!(m, Cow::Borrowed(_))));
-    inspect(&copied);
+    inspect(&module_refs);
     (passed, specialized, [pass_time, copy_time])
 }
 
