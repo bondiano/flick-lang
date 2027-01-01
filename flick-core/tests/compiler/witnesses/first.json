@@ -1,0 +1,9 @@
+{
+  "vars": ["at", "state", "shown", "turn", "last"],
+  "counterexample": {
+    "state": [
+      [1, {"state": ["Make", ["Quiet"], 0], "shown": {"phase": ["Quiet"]}, "at": 1, "last": [], "turn": 0}]
+    ],
+    "action": []
+  }
+}

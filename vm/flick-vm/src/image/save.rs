@@ -8,18 +8,13 @@ use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
 
-use super::format::{cbor_encode, sha256_bytes};
 use super::heap_snap::HeapSnapper;
 use super::heap_types::{HeapSnapshot, SnapValue};
 use super::{
-    GlobalEntry, ImageError, ImageManifest, ModuleRecord, PreparedMetadata, VmImage, compiler_hash,
-    memory_ir_hash,
+    GlobalEntry, ImageError, ImageManifest, ModuleRecord, VmImage, compiler_hash, memory_ir_hash,
 };
-use crate::engine::{self, PrepareError, PrepareOpts, Prepared};
 use crate::session::VmSession;
 use crate::session::program::collect_block_codes;
-
-const ENGINE_METADATA_VERSION: u32 = 1;
 
 /// Selects which modules of a [`VmSession`] to capture in an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,14 +133,6 @@ fn save_session_modules_inner(
         .filter(|n| selected.contains(&n.module))
         .cloned();
 
-    let prepared = if external_imports.is_empty() && globals.iter().all(|g| g.value.is_none()) {
-        entry
-            .as_ref()
-            .and_then(|e| try_prepare_metadata(&program, e))
-    } else {
-        None
-    };
-
     let manifest = ImageManifest {
         entry,
         root_layer,
@@ -166,7 +153,6 @@ fn save_session_modules_inner(
             manifest,
             interfaces,
             program,
-            prepared,
             globals,
             heap,
             repl_meta: None,
@@ -268,10 +254,6 @@ pub fn build_static_image(
         })
         .collect();
 
-    let prepared = entry
-        .as_ref()
-        .and_then(|e| try_prepare_metadata(&program, e));
-
     let manifest = ImageManifest {
         entry,
         root_layer,
@@ -287,40 +269,10 @@ pub fn build_static_image(
         manifest,
         interfaces,
         program,
-        prepared,
         globals,
         heap: HeapSnapshot::default(),
         repl_meta: None,
         vm_plugins: Vec::new(),
-    })
-}
-
-/// The bytecode whose counts the metadata of an image holds. It keeps helpers
-/// apart, as when the first images were written, so those still match; the
-/// bytecode that runs is prepared and verified on its own.
-pub(crate) fn prepare_counted(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    let opts = PrepareOpts {
-        nameless_helpers: false,
-        ..PrepareOpts::all()
-    };
-    engine::prepare_with_opts(program, entry, None, opts)
-}
-
-fn try_prepare_metadata(program: &Program, entry: &Name) -> Option<PreparedMetadata> {
-    let prepared = prepare_counted(program, entry).ok()?;
-    let stats = prepared.stats();
-    let ir_bytes = cbor_encode(program, "memory-ir").ok()?;
-    Some(PreparedMetadata {
-        entry: entry.clone(),
-        engine_version: ENGINE_METADATA_VERSION,
-        functions: stats.functions,
-        instructions: stats.instructions,
-        fused_compute: stats.fused_compute,
-        fused_compare_branch: stats.fused_compare_branch,
-        fused_update_cell: stats.fused_update_cell,
-        fused_match_flag: stats.fused_match_flag,
-        fused_tail_calls: stats.fused_tail_calls,
-        memory_ir_digest: sha256_bytes(&ir_bytes),
     })
 }
 

@@ -367,9 +367,10 @@ policy in effect. Readers reject unknown modes.
 ### Fingerprints
 
 The fingerprint of an interface is a 64-bit FNV-1a hash, as 16 hex digits,
-of its JSON without `dependencies`, `source`, `docs`, the `at` of exports, and
-documentation-only `param_name` fields on function arrows: moving, documenting,
-or renaming parameter labels changes nothing for importers. Equal fingerprints mean that code
+of its JSON without `dependencies`, `source`, `docs`, `targets`, the `at` of
+exports, and documentation-only `param_name` fields on function arrows, and then
+of the list of its `targets`: moving, documenting, or renaming parameter labels
+changes nothing for importers. Equal fingerprints mean that code
 compiled against one interface is valid against the other. `dependencies`
 records the fingerprint of every imported module's interface at build time.
 

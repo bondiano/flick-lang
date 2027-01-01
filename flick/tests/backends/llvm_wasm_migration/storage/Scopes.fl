@@ -1,0 +1,101 @@
+module Scopes exposing (closes, turns, deep, literal)
+
+import Arena exposing (Placed)
+import Buffer
+import BufferPool exposing (BufferPool)
+import Exit
+import Fiber
+import String
+import Ref
+import Scope
+
+type error Stop = Stop
+
+pool : Placed s Buffer.Managed ->{State, Scope s} Option (BufferPool s Buffer.Managed 1 Int)
+let pool arena =
+  Result.to_option
+    (BufferPool.make_in arena { element = Arena.i32; align = 4; capacity = Buffer.one } 3 0)
+
+// What a finalizer saw, as one more digit of the log.
+note : Ref Int -> Int ->{State} Unit
+let note log digit = Ref.modify log (fun seen -> ((), seen * 10 + digit))
+
+ended : Exit e a -> Int
+let ended exit = if Exit.is_success exit then 8 else if Exit.has_interrupts exit then 7 else 9
+
+// Three finalizers, before, between and after two leases, which an error leaves behind.
+held : BufferPool s Buffer.Managed 1 Int -> Ref Int -> Int ->{State; Stop} Unit
+let held slots log n = scope {
+  Scope.defer (\_ -> note log (BufferPool.free slots))
+  match BufferPool.acquire slots with
+  | Err _ -> ()
+  | Ok first ->
+    Scope.defer (\exit -> note log (ended exit))
+    match BufferPool.acquire slots with
+    | Err _ -> BufferPool.release first
+    | Ok second ->
+      Scope.defer (\_ -> note log (BufferPool.free slots))
+      if n == 1 then Fail.fail Stop
+      BufferPool.release second
+      BufferPool.release first
+}
+
+placed : Int ->{Scope s} Option (Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Result.to_option (Arena.make_in source limit)
+  | _ -> None
+
+@export "closes"
+closes : Int ->{Alloc, State} Int
+let closes n = scope {
+  match placed 100 with
+  | None -> -9
+  | Some arena ->
+    match pool arena with
+    | None -> -8
+    | Some slots ->
+      let log = Ref.make 0
+      try held slots log n with
+      | Stop -> ()
+      note log (BufferPool.free slots)
+      Ref.get log
+}
+
+once : Fiber.Outlives {s} t => BufferPool s Buffer.Managed 1 Int ->{State, Scope t} Int
+let once slots =
+  match BufferPool.acquire slots with
+  | Err _ -> -1000
+  | Ok lease ->
+    BufferPool.release lease
+    1
+
+// Two scopes borrow from one pool in turn.
+turn : BufferPool s Buffer.Managed 1 Int -> Int -> Int ->{State, Scope s} Int
+let rec turn slots n sum =
+  if n == 0 then
+    sum
+  else
+    let inner = scope { once slots }
+    turn slots (n - 1) (sum + inner + once slots)
+
+@export "turns"
+turns : Int ->{State} Int
+let turns n = scope {
+  match placed 100 with
+  | None -> -9
+  | Some arena ->
+    match pool arena with
+    | None -> -8
+    | Some slots -> turn slots n 0
+}
+
+// Each level keeps a scope on the stack of the module, and nothing in the heap.
+@export "deep"
+deep : Int ->{State} Int
+let rec deep n = if n == 0 then 0 else 1 + scope { deep (n - 1) }
+
+// The memory below the stack would hold this text, if the stack came after it.
+@export "literal"
+literal : Int -> Int
+let literal n = String.length (String.repeat n "a text no frame may reach")

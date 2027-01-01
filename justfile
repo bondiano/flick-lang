@@ -399,7 +399,7 @@ e2e-docs-site: e2e-js-prepare
 e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
       {{ if part != "" { "--partition slice:" + part } else { "" } }} \
-      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | binary_id(flick::plugins) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins) | test(~runtime_archive_builds_with_host_clang_and_llvm_ar))'
+      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | binary_id(flick::plugins) | test(~tlc_) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins) | test(~runtime_archive_builds_with_host_clang_and_llvm_ar))'
 
 # The documented commands of the type-level examples, run in the checkout
 # as the index page (docs handbook/type-level-examples) gives them: `check`,
@@ -697,6 +697,11 @@ conformance-rt: e2e-prepare
 # Run SQL queries against PostgreSQL in Docker
 e2e-postgres: e2e-prepare
     cargo test --profile e2e -p flick --test sql_postgres -- --ignored
+
+# What TLC finds of the exported specs, beside what Flick finds: needs Java and
+# the `tla2tools.jar` of TLC 1.8.0 in `FLICK_TLC`. The nightly run has both.
+e2e-tlc:
+    cargo test -p flick --test cli tlc_ -- --ignored
 
 # The Conduit example's Go server against the official RealWorld API suite:
 # needs Docker, Go and hurl (`nix shell nixpkgs#hurl -c just conduit-api`)

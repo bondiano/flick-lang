@@ -387,6 +387,8 @@ fn inspect_module(
         }
         Representation::Machine => machine::description(checked, index)
             .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
+        Representation::System => machine::systems(checked, index)
+            .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
         Representation::Iface => {
             let package = checked
                 .project

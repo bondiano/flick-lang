@@ -113,6 +113,14 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | What has to pass | `bounded` evidence, or what `--require` and the file of `--policy` say. The file names conditions of a spec, and each of them has to be checked: a condition that was removed, or left out of the command, is a failure. `states` is the one number for the scope of a search, since a lower limit, a shorter domain and a machine with fewer actions all reach fewer. | #2440 |
 | A violation in a file | `replay` says that it is still the same, and does not pass. So a job that only replays a file cannot be green with a violation in it. | #2440 |
 | The form of a file | `docs/public/schemas/evidence-v1.json`. A file with every kind of evidence is kept in the tests, and a reader of version 1 has to take it unchanged. | #2440 |
+| What a tool outside gets | `SystemDescription`, made from the same `Explored` that a search walks: the first state, the inputs, the models, the operations that the code calls and what is asked. It has a digest without any place, and the places beside it. The rules are not in it as a table, their digest is; a second reader of rules would be a second meaning. | #2464 |
+| A call without an answer | Does not reach a description: the type of a `System` leaves no row open, so a service without a model is an error of the type checker, and `model Wire = todo` makes the description fail at its place. `calls` lists what the code does call, which may be less than a row names. | #2460, #2464 |
+| The module of TLA+ | The graph of a whole search as tables, and the conditions as formulas over what is shown. TLC checks the conditions, `fairness` and how Flick judges both; it cannot check the search. A condition without a formula is a list of states or steps, and the map says so. | #2465 |
+| A step in that module | `[Next]_changes`, where `changes` has every variable but `last`. `turn` alternates at a step that leaves the state and has commands, so two reports in a row are two steps and rest is none. `last` is there only for a condition on a step and for one with `fairness`, as it makes one state several. Two inputs that join the same states are one step without it, and TLC names only one of them. | #2465 |
+| A part of a graph in it | `max_depth` and sampled values go into the map. A condition that needs the rest is left out with a reason, and so is one that Flick cannot decide or finds `vacuous`, since TLC would say no error of it. The head of the module and the command name what was not tried. A search that met `max_states` makes no module. | #2465 |
+| Who runs TLC | Nobody but `--backend tlc`: a check needs no Java, and Flick loads nothing down. One run of TLC for each condition, so that an answer is of that one, with one worker and one hash function, so that it is the same each time. It runs in a new directory that nobody else writes to, and `--out` gets a copy. The jar is named by the user; its version and SHA-256 go into `checker` of the evidence, as upstream builds the file of 1.8.0 anew. | #2467 |
+| An answer of TLC | Trusted only where Flick has nothing against it. "No error" with a run of Flick's own that breaks the condition is an `error`; no answer in time is `inconclusive`. `internal events settle` stays as Flick finds it, since TLC cannot be asked. | #2467 |
+| A run in JSON | Read without Java, by the numbers of the states and not by their order. It gives the inputs and nothing else: the machine makes the states and commands, and the first one that differs is an `error`. The last edge `n → n` is rest, `n → k` is a step that leads back, and `fairness` is asked over what repeats. | #2468, #2469 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
@@ -238,6 +246,12 @@ only in it would be one to a search.
   that a replay refuses.
 - `tests/check/projects/machine/src/App/Rules.fl`: where a wrong name, field,
   effect or value of a clause is shown.
+- `flick-core/tests/compiler/witnesses.rs`: runs that TLC 1.8.0 wrote, each made
+  again by its machine, and each way such a file can be wrong.
+- `flick/tests/cli/spec_tlc.rs`: `--backend tlc` with a script in the place of
+  Java that is late, cut off or wrong; every night `just e2e-tlc`: the five
+  configurations of #2429 with the real TLC, and the graph of a module written by hand against the
+  exported one, step by step.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
   specs of what is not the machine of a block.
 - `flick/tests/cli/spec_system.rs`: the command on that example.

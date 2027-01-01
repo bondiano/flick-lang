@@ -10,8 +10,11 @@ use crate::read::Reader;
 use crate::term::{Place, Term, Unsupported};
 
 pub struct System {
+    pub state: TypeRef,
     /// The type of what may happen.
     pub action: TypeRef,
+    pub command: TypeRef,
+    pub view: TypeRef,
     /// The declarations of the types of its values, as those of a machine.
     pub types: Vec<(String, TypeDecl)>,
     pub initial: Term,
@@ -35,8 +38,12 @@ impl System {
         at: Span,
     ) -> Result<Self, Unsupported> {
         let [initial, step, observe, asked] = model.model();
+        let [state, action, command, _, view] = types.map(TypeRef::clone);
         Ok(System {
-            action: types[1].clone(),
+            state,
+            action,
+            command,
+            view,
             types: reached(reader, &types),
             initial: known(initial, Place(Some(at)))?,
             asked,
