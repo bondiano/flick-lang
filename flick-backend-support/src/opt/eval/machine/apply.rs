@@ -64,6 +64,7 @@ impl<'a> Machine<'a, '_> {
                     body,
                     rec_group,
                     copying,
+                    ..
                 } => {
                     if !dict_params.is_empty() {
                         return Err(StopReason::UnsafeContext);

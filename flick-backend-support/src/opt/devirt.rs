@@ -109,6 +109,7 @@ impl<'a> Lookup<'a> {
                             dict_constraints: dict_constraints.clone(),
                             body: body.clone(),
                             projection: None,
+                            cases: Vec::new(),
                             inline: *inline,
                             optimize: *optimize,
                         },
