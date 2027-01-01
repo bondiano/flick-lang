@@ -2,7 +2,9 @@
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
 mod evidence;
+mod export;
 mod policy;
+mod tlc;
 mod trace;
 
 use std::process::ExitCode;
@@ -19,6 +21,7 @@ use flick_explore::{
 use flick_spec::{Channel, Machine, Place, Reader, Unsupported};
 
 use self::policy::Policy;
+use self::tlc::Tlc;
 use super::inspect::compile_on;
 use crate::args::{GlobalArguments, SpecCommand};
 use crate::command::Outcome;
@@ -42,6 +45,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
     let names = match command {
         SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names[..],
         SpecCommand::Verify(options) => &options.specs.names,
+        SpecCommand::Export(options) => &options.specs.names,
         SpecCommand::Trace(_) | SpecCommand::Replay { .. } => &[],
     };
     let report = Report::new(&compilation, &sources, names);
@@ -52,16 +56,25 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         });
     }
     let good = match command {
-        SpecCommand::Check(_) | SpecCommand::Test(_) if report.specs.is_empty() => Ok(no_specs()),
+        SpecCommand::Check(_) | SpecCommand::Test(_) | SpecCommand::Export(_)
+            if report.specs.is_empty() =>
+        {
+            Ok(no_specs())
+        }
         SpecCommand::Check(_) => Ok(report.check()),
         SpecCommand::Test(_) => Ok(report.test()),
-        SpecCommand::Verify(options) => Policy::read(&options.needs).map(|policy| {
-            if options.json {
-                report.record(policy)
-            } else {
-                report.verify(policy)
+        SpecCommand::Verify(options) => Policy::read(&options.needs).and_then(|policy| {
+            let tlc = Tlc::new(&options.checker)?;
+            if let Some(out) = tlc.as_ref().and_then(|tlc| tlc.out.as_deref()) {
+                report.ready(out)?;
             }
+            Ok(if options.json {
+                report.record(policy, tlc.as_ref())
+            } else {
+                report.verify(policy, tlc.as_ref())
+            })
         }),
+        SpecCommand::Export(options) => report.export(&options.out),
         SpecCommand::Trace(options) => report.trace(&options.file, options.json),
         SpecCommand::Replay { file, needs } => {
             Policy::read(needs).and_then(|policy| Ok(report.replay(&evidence::read(file)?, policy)))
@@ -228,7 +241,7 @@ impl<'a> Report<'a> {
 
     /// Whether every property of the specs has the evidence that `policy`
     /// asks for.
-    fn verify(&self, mut policy: Policy) -> bool {
+    fn verify(&self, mut policy: Policy, tlc: Option<&Tlc>) -> bool {
         if self.specs.is_empty() {
             no_specs();
         }
@@ -236,7 +249,7 @@ impl<'a> Report<'a> {
         let [mut passed, mut failed] = [0, 0];
         for of in &self.specs {
             println!("{}", title(of));
-            let KnownSpec { machine, spec, .. } = match self.read(&mut reader, of) {
+            let known = match self.read(&mut reader, of) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -244,16 +257,24 @@ impl<'a> Report<'a> {
                     continue;
                 }
             };
+            let spec = &known.spec;
             if spec.properties.is_empty() {
                 println!("  no `invariant` or `temporal` to check");
                 continue;
             }
-            let model = Explored::of(machine, &spec);
-            let found = search(model, &mut reader, &spec);
+            let model = Explored::of(known.machine, spec);
+            let found = match self.found(tlc, &known, &mut reader) {
+                Ok(found) => found,
+                Err(why) => {
+                    println!("  {why}");
+                    failed += 1;
+                    continue;
+                }
+            };
             for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate()
             {
                 self.finding(property, finding);
-                let evidence = Evidence::new(model, &mut reader, &spec, &found, i);
+                let evidence = Evidence::new(model, &mut reader, spec, &found, i);
                 let lacks = policy.lacks(whole(of), &property.name, &evidence);
                 match &lacks {
                     None => passed += 1,
@@ -263,7 +284,7 @@ impl<'a> Report<'a> {
                     println!("        {why}");
                 }
             }
-            extent(&found, &spec);
+            extent(&found, spec);
         }
         let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
@@ -274,6 +295,23 @@ impl<'a> Report<'a> {
             println!("\n{passed} passed, {failed} failed");
         }
         failed == 0
+    }
+
+    /// What a search finds of the spec, or what TLC does.
+    fn found(
+        &self,
+        tlc: Option<&Tlc>,
+        known: &KnownSpec<'_>,
+        reader: &mut Reader<'_>,
+    ) -> Result<Search, String> {
+        match tlc {
+            Some(tlc) => self.asked(tlc, known, reader),
+            None => Ok(search(
+                Explored::of(known.machine, &known.spec),
+                reader,
+                &known.spec,
+            )),
+        }
     }
 
     fn finding(&self, property: &Property, finding: &Finding) {

@@ -104,8 +104,11 @@ pub mod source_packages;
 pub mod spec_chart;
 pub mod spec_clock;
 pub mod spec_command;
+pub mod spec_export;
 pub mod spec_policy;
 pub mod spec_system;
+#[cfg(unix)]
+pub mod spec_tlc;
 pub mod spec_trace;
 pub mod spec_watch;
 pub mod std_bindings;

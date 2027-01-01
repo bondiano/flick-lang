@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
+use flick_ir::{Expr, ExprKind, ItemKind, Module, Span, TypeDecl, TypeRef};
 use flick_spec::{
     CHART_LABEL, LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, SYSTEM_LABEL, Unsupported,
     declared, known_host, machine, reached,
@@ -292,8 +292,9 @@ fn names(body: &Expr, of: &str, value: &str) -> bool {
     })
 }
 
-/// The modules whose code the value calls, itself or through others.
-fn uses(reader: &Reader<'_>, value: &Marked) -> BTreeSet<String> {
+/// Goes through each expression that the value reaches, itself or through
+/// others.
+fn each_reached(reader: &Reader<'_>, value: &Marked, found: &mut dyn FnMut(&Expr)) {
     let mut known = BTreeSet::from([(value.code.clone(), value.name.clone())]);
     let mut waiting: Vec<_> = known.iter().cloned().collect();
     while let Some((module, name)) = waiting.pop() {
@@ -301,6 +302,7 @@ fn uses(reader: &Reader<'_>, value: &Marked) -> BTreeSet<String> {
             continue;
         };
         body.walk_preorder(&mut |e| {
+            found(e);
             if let ExprKind::Global { module, name, .. } = &e.kind
                 && known.insert((module.clone(), name.clone()))
             {
@@ -308,7 +310,29 @@ fn uses(reader: &Reader<'_>, value: &Marked) -> BTreeSet<String> {
             }
         });
     }
-    known.into_iter().map(|(module, _)| module).collect()
+}
+
+/// The modules whose code the value calls.
+fn uses(reader: &Reader<'_>, value: &Marked) -> BTreeSet<String> {
+    let mut all = BTreeSet::from([value.code.clone()]);
+    each_reached(reader, value, &mut |e| {
+        if let ExprKind::Global { module, .. } = &e.kind {
+            all.insert(module.clone());
+        }
+    });
+    all
+}
+
+/// The operations that the value calls, each with its places.
+pub(super) fn calls(reader: &Reader<'_>, value: &Marked) -> Vec<(String, Span)> {
+    let mut all = Vec::new();
+    each_reached(reader, value, &mut |e| {
+        if let ExprKind::Perform { effect, op, .. } = &e.kind {
+            all.push((format!("{effect}.{op}"), e.span));
+        }
+    });
+    all.sort_by_key(|(_, at)| (at.file, at.start));
+    all
 }
 
 /// The origin of the modules beside a machine. A package has no name of its
