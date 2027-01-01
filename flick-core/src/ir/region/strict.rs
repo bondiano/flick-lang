@@ -5,7 +5,7 @@
 //! type an expression has. So a part is held to all of that first, whatever its
 //! evidence is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flick_ir::{
     Arm, Constructor, Expr, ExprKind, ItemKind, Lit, Module, Pat, Stmt, TypeRef, is_big_integer,
@@ -122,7 +122,7 @@ impl Source<'_> {
             Pat::Wild | Pat::Bind(_) => Ok(()),
             Pat::Lit(literal) => number(literal),
             Pat::Tuple(parts) => tuple(parts.len()).and_then(|()| all(parts)),
-            Pat::Or(parts) => all(parts),
+            Pat::Or(parts) => all(parts).and_then(|()| alternatives(parts)),
             Pat::List(parts, rest) => {
                 all(parts)?;
                 rest.as_deref().map_or(Ok(()), |rest| self.pattern(rest))
@@ -163,6 +163,23 @@ fn number(literal: &Lit) -> Result<(), String> {
         Lit::BigInt(digits) if !is_big_integer(digits) => Err(format!("`{digits}` is no integer")),
         _ => Ok(()),
     }
+}
+
+/// Whether all of `parts` bind the same names. Only those of the first are
+/// counted elsewhere.
+fn alternatives(parts: &[Pat]) -> Result<(), String> {
+    let names = |part: &Pat| {
+        let mut names = Vec::new();
+        part.binders(&mut names);
+        names
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+    };
+    if parts.windows(2).any(|two| names(&two[0]) != names(&two[1])) {
+        return Err("the alternatives of a pattern bind different names".into());
+    }
+    Ok(())
 }
 
 fn tuple(parts: usize) -> Result<(), String> {

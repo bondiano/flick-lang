@@ -129,8 +129,15 @@ impl Validator<'_> {
                 }
             }
             Pat::Or(alts) => {
+                let mut common = Vec::new();
+                bind(pat, &mut common);
                 for alt in alts {
                     self.check_pat_structure(alt, expected, bmap);
+                    // the rest is in no scope, and a backend may still print it
+                    let mut names = Vec::new();
+                    bind(alt, &mut names);
+                    names.retain(|name| !common.contains(name));
+                    names.iter().for_each(|name| self.check_name(name));
                 }
             }
             Pat::As(inner, name) => {

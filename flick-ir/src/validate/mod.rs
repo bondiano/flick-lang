@@ -120,12 +120,16 @@ impl Validator<'_> {
     }
 
     fn push_local(&mut self, name: String, ty: Option<TypeRef>, type_params: Vec<String>) {
-        if !is_name(&name) {
+        self.check_name(&name);
+        self.push_known(name, ty, type_params);
+    }
+
+    fn check_name(&mut self, name: &str) {
+        if !is_name(name) {
             let module = self.module;
             self.problems
                 .push(format!("`{module}` binds `{name}`, which is no name"));
         }
-        self.push_known(name, ty, type_params);
     }
 
     /// Also for a dictionary, whose name is its constraint.

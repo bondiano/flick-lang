@@ -298,6 +298,11 @@ fn a_name_is_bound_once_in_a_function() {
     );
     refused(offered(FALLS, nested, every()));
 
+    let either = Pat::Or(vec![Pat::Wild, bind("seen")]);
+    let kind = ExprKind::Match(Box::new(light("Red")), vec![arm(either, light("Red"))]);
+    let why = refused(offered(FALLS, typed(kind), every()));
+    assert_eq!(why, "the alternatives of a pattern bind different names");
+
     // a name of the function around the part
     let around = block(&[("light", light("Red"))], local("light"));
     refused(offered(FALLS, around, every()));
