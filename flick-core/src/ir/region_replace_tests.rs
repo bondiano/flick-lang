@@ -279,9 +279,14 @@ fn a_proof_of_something_else_changes_nothing() {
         left: right,
         right: left,
     };
-    turned.nodes.push(node(0, at.equation(&same), Step::Flip(0)));
+    turned
+        .nodes
+        .push(node(0, at.equation(&same), Step::Flip(0)));
     let forged = at.prove(&same, &turned);
-    assert!(matches!(invalid(forged), Some(Rejected::Step { node: 0, .. })));
+    assert!(matches!(
+        invalid(forged),
+        Some(Rejected::Step { node: 0, .. })
+    ));
 
     // a step that keeps less is no premise of one that keeps more
     let mut weaker = at.by_colour(&same);
@@ -354,12 +359,13 @@ fn a_task_is_about_one_region_of_one_program() {
     assert_eq!(try_it(&at), Some(Kept::Task("the region")));
     at.task = task.clone();
     at.task.semantics.interface += 1;
-    assert_eq!(try_it(&at), Some(Kept::Task("the version of the semantics")));
+    assert_eq!(
+        try_it(&at),
+        Some(Kept::Task("the version of the semantics"))
+    );
     at.task = task.clone();
     at.task.obligation = Obligation::Meets(FactHash::from_payload(b"a contract"));
-    let unsupported = |kept| {
-        matches!(kept, Some(Kept::Undecided(Undecided::Unsupported(_))))
-    };
+    let unsupported = |kept| matches!(kept, Some(Kept::Undecided(Undecided::Unsupported(_))));
     assert!(unsupported(try_it(&at)));
     at.task = task;
     assert_eq!(try_it(&at), None);

@@ -233,7 +233,9 @@ theorem of the rule comes from the checker.
   to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
   Trying again with more work can help only with the last one.
 
-Only the answer *equal* changes the program.
+Only the answer *equal* changes the program. It says that the candidate may stand
+there, not that it should: the grammar, the feasibility and the budget of the task
+are for whoever searches and chooses.
 
 ## 9. What is trusted
 
