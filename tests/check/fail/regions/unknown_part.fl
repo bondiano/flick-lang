@@ -1,0 +1,15 @@
+// A type with a part that is unknown does not say what its values hold, so the
+// one error is the name that nothing declares.
+module App.UnknownPart exposing (Pair(..), paired)
+
+type Pair a b = Pair { f : a -> b; g : a -> b }
+
+make : { f : a -> b; g : a -> b } -> Pair a b
+let make parts = Pair { f = parts.f; g = parts.g }
+
+paired : { wire : Int -> Int } -> Pair Int Nowhere
+let paired _ = make { f = todo; g = todo }
+
+//~ FLICK-T001 @10:44-10:51
+//~ FLICK-T022 @11:27-11:31
+//~ FLICK-T022 @11:37-11:41

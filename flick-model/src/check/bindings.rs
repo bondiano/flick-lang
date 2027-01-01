@@ -302,7 +302,7 @@ impl Checker<'_> {
         };
         let checked = self.check_qualified_forall(e, &bare, qualifier, rec.map(|f| (f, &s)), true);
         checked?;
-        if !self.local_blocks.is_empty() && matches!(e, Term::Lam(..) | Term::Task(_)) {
+        if matches!(e, Term::Lam(..) | Term::Task(_)) {
             s.body = Self::qualify_hidden(s.body, &[self.captured_storage(e)]);
         }
         Ok(s)

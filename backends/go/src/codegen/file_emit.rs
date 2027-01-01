@@ -291,6 +291,15 @@ pub(super) fn main_run_call<'a>(
         deps,
         has_init,
     );
+    run_call(a, inits, start)
+}
+
+/// The run of a program: its initializers, then `start`.
+pub(super) fn run_call<'a>(
+    a: &'a DocumentArena<'a>,
+    inits: Vec<Document<'a>>,
+    start: Document<'a>,
+) -> Document<'a> {
     let run = block(a, inits.into_iter().chain([statement(a, start)]));
     call(
         a,

@@ -1,6 +1,7 @@
 //! Decode only declared plain inputs, without compiler objects or callbacks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use flick_backend::{
     BuildRequest, Diagnostic, GoProjection, InputKind, Inputs, ModuleRole, Severity, Span,
@@ -85,6 +86,17 @@ fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Pro
 
 impl Data {
     pub fn read(request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<Self, Vec<Diagnostic>> {
+        Ok(Self {
+            bindings: read_bindings(request, inputs)?,
+            ..Self::read_unbound(request, inputs)?
+        })
+    }
+
+    /// Everything but the binding tables, which only compiling code needs.
+    pub fn read_unbound(
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<Self, Vec<Diagnostic>> {
         let program =
             Program::from_cbor(&request.program).map_err(|e| failure("P012", e.to_string()))?;
         let templates = read_templates(request, inputs, &program);
@@ -145,15 +157,6 @@ impl Data {
                 ));
             }
         }
-        let mut tables = Vec::new();
-        for input in (request.inputs.iter())
-            .filter(|i| i.kind == InputKind::Resource && i.id.starts_with(BINDINGS))
-        {
-            let text = String::from_utf8(read(&input.id, "binding table")?)
-                .map_err(|e| failure("P012", format!("binding table encoding: {e}")))?;
-            tables.push((input.id.as_str(), text));
-        }
-        let bindings = binding_tables(tables)?;
         let mut sources = Vec::with_capacity(request.sources.len());
         for source in &request.sources {
             let text = String::from_utf8(read(&source.input, "source")?)
@@ -174,7 +177,7 @@ impl Data {
                 .collect(),
             sources,
             foreign,
-            bindings,
+            bindings: Bindings::parse(iter::empty()),
             command: parsed.command,
             windows: parsed.windows,
             cgo: parsed.cgo,
@@ -192,6 +195,11 @@ impl Data {
             &self.program,
             &flick_ir::PRIVATE_STORAGE_CAPABILITIES,
         )?;
+        self.check_modules(request)
+    }
+
+    /// The checks of the modules' foreign bindings and exports.
+    pub fn check_modules(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
         let own_modules: BTreeSet<&str> = request
             .modules
             .iter()
@@ -229,6 +237,23 @@ impl Data {
         }
         Ok(())
     }
+}
+
+fn read_bindings(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+) -> Result<Bindings, Vec<Diagnostic>> {
+    let mut tables = Vec::new();
+    for input in (request.inputs.iter())
+        .filter(|i| i.kind == InputKind::Resource && i.id.starts_with(BINDINGS))
+    {
+        let bytes = (inputs.read(&input.id))
+            .map_err(|e| failure("P012", format!("binding table input: {e:?}")))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| failure("P012", format!("binding table encoding: {e}")))?;
+        tables.push((input.id.as_str(), text));
+    }
+    binding_tables(tables)
 }
 
 struct ParsedOptions {

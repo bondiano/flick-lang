@@ -1,0 +1,18 @@
+---
+source: flick-core/tests/compiler/clocks.rs
+expression: "both.join(\"\\n\\n\")"
+---
+an attempt has its time: VerifiedFinite
+no deadlock: VerifiedFinite
+27 inputs, 68 states, 118 steps, 10 deep, Finished
+
+an attempt has its time: does not hold
+  Publish: Sealed { fired = 0; issued = 0; now = 0; waiting = 0 } -> Publishing { fired = 0; issued = 1; now = 0; waiting = 1 }
+  Wire (Create First Refused): Publishing { fired = 0; issued = 1; now = 0; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 0; waiting = 1 }
+  Clock Advance: Publishing { fired = 0; issued = 1; now = 0; waiting = 1 } -> Publishing { fired = 0; issued = 1; now = 100; waiting = 1 }
+  Clock (Fire First): Publishing { fired = 0; issued = 1; now = 100; waiting = 1 } -> Publishing { fired = 1; issued = 1; now = 100; waiting = 0 }
+  Wire (Deliver First): Publishing { fired = 1; issued = 1; now = 100; waiting = 0 } -> Sealed { fired = 1; issued = 1; now = 100; waiting = 0 }
+  Publish: Sealed { fired = 1; issued = 1; now = 100; waiting = 0 } -> Publishing { fired = 1; issued = 2; now = 100; waiting = 1 }
+  Wake: Publishing { fired = 1; issued = 2; now = 100; waiting = 1 } -> Uncertain { fired = 0; issued = 2; now = 100; waiting = 1 }, emits [TimedOut 0n]
+no deadlock: VerifiedFinite
+27 inputs, 81 states, 143 steps, 10 deep, Finished

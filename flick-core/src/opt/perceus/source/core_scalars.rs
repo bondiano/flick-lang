@@ -86,7 +86,7 @@ impl Lower<'_> {
         let ExprKind::Global { module, name, .. } = &cur.kind else {
             return Ok(None);
         };
-        let Some(&item) = self.sources.get(&Name::new(module, name)) else {
+        let Some(&item) = self.cx.sources.get(&Name::new(module, name)) else {
             return Ok(None);
         };
         let ItemKind::Foreign(value) = &item.kind else {

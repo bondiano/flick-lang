@@ -146,7 +146,7 @@ pub(super) fn test_in_place(
 impl Lower<'_> {
     /// Whether the values `pattern` takes apart are no cells.
     pub(super) fn is_packed(&self, pattern: &Pat) -> bool {
-        (self.aggregates).pattern_is_aggregate_in(pattern, None, self.current_in_fallback)
+        (self.cx.aggregates).pattern_is_aggregate_in(pattern, None, self.current_in_fallback)
     }
 
     /// `match List.get i xs with | Some p -> a | None -> b` as a check of `i`
@@ -222,7 +222,7 @@ impl Lower<'_> {
         let ExprKind::Global { module, name, .. } = &head.kind else {
             return false;
         };
-        let item = self.sources.get(&Name::new(module, name));
+        let item = self.cx.sources.get(&Name::new(module, name));
         matches!(item.map(|item| &item.kind), Some(ItemKind::Foreign(value))
             if value.binding.module_export() == Some(("flick:rt", "listGet")))
     }

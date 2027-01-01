@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "after(\"  model Wire =\")"
+---
+refused `model`: expected a model

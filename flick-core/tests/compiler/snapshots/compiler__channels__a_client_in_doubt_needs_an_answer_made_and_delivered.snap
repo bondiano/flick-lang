@@ -1,0 +1,23 @@
+---
+source: flick-core/tests/compiler/channels.rs
+expression: "all.join(\"\\n\\n\")"
+---
+[]
+resolution: [Publish, Cancel] then [] for ever; 
+no deadlock: VerifiedFinite
+22 inputs, 215 states, 520 steps, 15 deep, Finished
+
+["deliver"]
+resolution: [Publish, Cancel] then [] for ever; Wire.deliver NotAfter(2)
+no deadlock: VerifiedFinite
+22 inputs, 215 states, 520 steps, 15 deep, Finished
+
+["create"]
+resolution: [Publish, Cancel, Wire (Create First Refused)] then [] for ever; Wire.create NotAfter(3)
+no deadlock: VerifiedFinite
+22 inputs, 215 states, 520 steps, 15 deep, Finished
+
+["create", "deliver"]
+resolution: VerifiedFinite
+no deadlock: VerifiedFinite
+22 inputs, 215 states, 520 steps, 15 deep, Finished

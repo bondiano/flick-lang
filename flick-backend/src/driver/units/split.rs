@@ -1,7 +1,7 @@
 //! One request for each module of a program, with nothing of the others: a
 //! change elsewhere leaves it, and its key, as they were.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::str;
 
 use serde::Serialize;
@@ -80,6 +80,9 @@ pub(super) struct Split<'a> {
     modules: HashMap<&'a str, usize>,
     said: HashMap<&'a str, Said<'a>>,
     source_paths: JavascriptSourcePaths,
+    /// The inputs no module names: they belong to the whole program, and
+    /// every call has them.
+    shared: Vec<&'a Input>,
 }
 
 impl<'a> Split<'a> {
@@ -111,10 +114,20 @@ impl<'a> Split<'a> {
             Some(bytes) => decode(bytes)?,
             None => JavascriptSourcePaths { tables: vec![] },
         };
+        let named: HashSet<&str> = (request.sources.iter().map(|s| &s.input))
+            .chain(request.modules.iter().filter_map(|m| m.interface.as_ref()))
+            .chain(request.foreign.iter().flat_map(|f| &f.inputs))
+            .chain(request.projections.iter().map(|p| &p.input))
+            .map(String::as_str)
+            .chain([JAVASCRIPT_SOURCE_PATHS])
+            .collect();
         Ok(Self {
             request,
             program,
             contents,
+            shared: (request.inputs.iter())
+                .filter(|input| !named.contains(input.id.as_str()))
+                .collect(),
             manifest: request.inputs.iter().map(|i| (i.id.as_str(), i)).collect(),
             modules: (program.modules.iter().enumerate())
                 .map(|(at, view)| (view.module.name.as_str(), at))
@@ -180,6 +193,9 @@ impl<'a> Split<'a> {
         }
         if let Some(interface) = &meta.interface {
             self.share(&mut unit, interface, interface.clone())?;
+        }
+        for input in &self.shared {
+            self.share(&mut unit, &input.id, input.id.clone())?;
         }
         if let Some(said) = self.said.get(meta.name.as_str()) {
             self.add(&mut unit, said, &sources)?;
@@ -305,6 +321,13 @@ impl<'a> Split<'a> {
         })
     }
 
+    /// The inputs of a call for the whole program, of [`Self::plan`]'s request.
+    pub fn shared_inputs(&self, request: &BuildRequest) -> Result<DeclaredInputs, String> {
+        DeclaredInputs::new(&request.inputs, |id| {
+            self.contents.slice(id).map(<[u8]>::to_vec)
+        })
+    }
+
     /// The request of the plan: the program's without any code, or anything
     /// that names a place in it.
     pub fn plan(&self) -> BuildRequest {
@@ -342,7 +365,7 @@ impl<'a> Split<'a> {
             projections: vec![],
             package_targets: self.request.package_targets.clone(),
             root_handlers: self.request.root_handlers.clone(),
-            inputs: vec![],
+            inputs: self.shared.iter().copied().cloned().collect(),
             toolchains: self.request.toolchains.clone(),
             runtime_dependencies: self.request.runtime_dependencies.clone(),
             declared_dependencies: self.request.declared_dependencies.clone(),
