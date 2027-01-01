@@ -227,6 +227,7 @@ fn build_never_module(sp: Span) -> (Module, Generic) {
         dict_constraints: vec![],
         body: ext_body,
         projection: Some(ext_proj),
+        cases: Vec::new(),
         inline: Some(InlineHint::Never),
         optimize: None,
     };
@@ -308,6 +309,7 @@ fn inline_always_expands_above_small_threshold_and_respects_small_budget_determi
                 sp,
             ),
             projection: None,
+            cases: Vec::new(),
             inline: hint,
             optimize: None,
         };
@@ -508,6 +510,7 @@ fn inline_always_declines_recursion_mutual_cycles_and_ineligible_barriers() {
             sp,
         ),
         projection: None,
+        cases: Vec::new(),
         inline: Some(InlineHint::Always),
         optimize: None,
     };

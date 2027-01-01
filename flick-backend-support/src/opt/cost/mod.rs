@@ -19,6 +19,7 @@ mod decision;
 mod helpers;
 #[cfg(all(test, feature = "typed-ir"))]
 mod hint_tests;
+mod own;
 mod pass;
 pub mod profile;
 mod retry;
@@ -41,6 +42,7 @@ use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, Primi
 use super::walk::size;
 use super::{Arity, Generics, Spans};
 use candidates::CallLookup;
+pub(super) use candidates::cases;
 pub(super) use pass::ItemMode;
 use pass::{PassEnv, WalkMode, run_walk};
 pub(in crate::opt) use profile::item_visitation_order;

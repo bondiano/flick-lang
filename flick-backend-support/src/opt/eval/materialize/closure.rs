@@ -9,6 +9,7 @@ use flick_ir::{IrType, TypeRef};
 
 use super::MaterializeContext;
 use super::subst::{collect_internal_binders, scan_free_uses};
+use crate::dict_norm::InstanceLookup;
 use crate::opt::eval::StopReason;
 use crate::opt::eval::defs::join_nul;
 use crate::opt::eval::value::{
@@ -30,6 +31,8 @@ pub(in crate::opt::eval) struct ClosureContext<'a> {
     pub fresh: &'a mut usize,
     pub export_generics: Generics<'a>,
     pub visible_external_globals: &'a HashSet<String>,
+    /// What other modules export.
+    pub names: &'a dyn InstanceLookup,
     pub preserve_types: bool,
 }
 
@@ -77,6 +80,18 @@ pub(super) fn can_emit_global(
     module == current_module
         || visible_external_globals.contains(global_key(module, name).as_str())
         || export_generics.head(module, name).is_some()
+}
+
+/// Whether the module may name the function that `site` names.
+pub(super) fn can_name(
+    site: &Expr,
+    ctx: &MaterializeContext<'_>,
+    cctx: &ClosureContext<'_>,
+) -> bool {
+    let ExprKind::Global { module, name, .. } = &site.kind else {
+        return false;
+    };
+    module == ctx.current_module || cctx.names.is_value_reachable(module, name)
 }
 
 pub(super) fn dict_value_to_ir(

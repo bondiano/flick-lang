@@ -544,6 +544,7 @@ fn the_first_external_definitions_up_to_the_cap_are_taken() {
             dict_constraints: Vec::new(),
             body: lam(&["n"], local("n")),
             projection: None,
+            cases: Vec::new(),
             inline: None,
             optimize: None,
         })

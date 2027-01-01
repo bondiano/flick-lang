@@ -27,6 +27,7 @@ use super::{
     evaluate, evaluate_with_telemetry,
 };
 use crate::Known;
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::opt::walk::Arity;
 use crate::opt::{Generics, bodies, cost, devirt};
 use analysis::analyze_module;
@@ -77,6 +78,7 @@ pub fn run_module_pass(
         lookup,
         generics,
         generics,
+        &NoInstanceLookup,
         &inliner,
         &|_, _| None,
         lang,
@@ -103,6 +105,7 @@ pub(crate) fn run_module_pass_with_opt(
     lookup: &devirt::Lookup<'_>,
     definitions: Generics<'_>,
     export_generics: Generics<'_>,
+    names: &dyn InstanceLookup,
     inliner: &cost::CostRound<'_>,
     arities: Arity<'_>,
     lang: &Known<'_>,
@@ -143,6 +146,7 @@ pub(crate) fn run_module_pass_with_opt(
         config,
         mat_ctx: &mat_ctx,
         export_generics,
+        names,
         visible_external_globals: &analysis.visible_external_globals,
         inliner,
         arities,
@@ -188,6 +192,7 @@ pub(super) struct PassCtx<'a, 'b> {
     pub(super) config: &'b EvalConfig,
     pub(super) mat_ctx: &'a MaterializeContext<'a>,
     pub(super) export_generics: Generics<'a>,
+    pub(super) names: &'a dyn InstanceLookup,
     pub(super) visible_external_globals: &'a HashSet<String>,
     pub(super) inliner: &'a cost::CostRound<'a>,
     pub(super) arities: Arity<'a>,

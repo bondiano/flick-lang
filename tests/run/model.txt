@@ -211,6 +211,7 @@ codegen/library_loops
 machine/channel
 machine/clock
 machine/journal
+machine/mapped
 machine/nested_upload
 machine/order
 machine/service
