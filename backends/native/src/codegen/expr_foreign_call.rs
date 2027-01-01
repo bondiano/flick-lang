@@ -35,20 +35,6 @@ impl FnLower<'_> {
         }
         let span = whole.span;
         let binding = self.lookup_foreign_binding(module, name);
-        if self.rt.profile.kind == super::target::TargetKind::Wasm32
-            && let Some(("flick:rt", member)) =
-                binding.as_ref().map(|(m, n)| (m.as_str(), n.as_str()))
-            && (member.starts_with("arena")
-                || member.starts_with("bufferPool")
-                || member == "staticArea")
-        {
-            return Err(CodegenError::at(
-                span,
-                format!(
-                    "direct Wasm does not support arenas or buffer pools: `{module}.{name}` needs the vm, js or go target"
-                ),
-            ));
-        }
         let is_kernel = module == "$transient"
             || binding.as_ref().is_some_and(|(m, _)| {
                 matches!(

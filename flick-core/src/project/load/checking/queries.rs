@@ -201,7 +201,7 @@ impl Tracked<'_, '_> {
 impl Look for Tracked<'_, '_> {
     fn exported(&self, name: &str) -> Option<Shared> {
         let interface = self.or_stop(self.interface(name)).flatten()?;
-        let placed = self.reads.context.placed_export(interface, &|owner| {
+        let placed = self.reads.context.placed_export(name, interface, &|owner| {
             let owner = self.reads.peek::<Exported>(owner);
             self.or_stop(owner)
                 .and_then(|interface| (*interface).clone())

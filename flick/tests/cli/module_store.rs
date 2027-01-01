@@ -48,6 +48,16 @@ fn flick(root: &Path, args: &[&str]) -> (Option<i32>, String, usize) {
 
 /// [`flick`] with a `std` of its own.
 fn flick_with(root: &Path, args: &[&str], std: Option<&Path>) -> (Option<i32>, String, usize) {
+    flick_in(root, "app", args, std)
+}
+
+/// [`flick_with`] in the project `root/app`.
+fn flick_in(
+    root: &Path,
+    app: &str,
+    args: &[&str],
+    std: Option<&Path>,
+) -> (Option<i32>, String, usize) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
     if let Some(std) = std {
         command.env("FLICK_STD_PATH", std);
@@ -55,7 +65,7 @@ fn flick_with(root: &Path, args: &[&str], std: Option<&Path>) -> (Option<i32>, S
     let out = command
         .arg("--timings")
         .args(args)
-        .current_dir(root.join("app"))
+        .current_dir(root.join(app))
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env("NO_COLOR", "1")
         .output()
@@ -167,7 +177,12 @@ fn a_build_takes_the_modules_saved_with_their_ir() {
 /// What `--timings` says the module cache did with each module of a check,
 /// as `module: reason`, in the order of their names.
 pub fn reasons(root: &Path, std: Option<&Path>) -> Vec<String> {
-    let (_, out, _) = flick_with(root, &["check", "--diagnostics", "json"], std);
+    reasons_in(root, "app", std)
+}
+
+/// [`reasons`] of the project `root/app`.
+pub fn reasons_in(root: &Path, app: &str, std: Option<&Path>) -> Vec<String> {
+    let (_, out, _) = flick_in(root, app, &["check", "--diagnostics", "json"], std);
     let timings: serde_json::Value = (out.lines())
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|event| event["type"] == "timings")

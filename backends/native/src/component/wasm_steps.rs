@@ -37,6 +37,7 @@ const WASM_CABI_EXPORTS: &[&str] = &[
     "flick_heap_allocations",
     "flick_heap_reuses",
     "flick_heap_in_place_reuses",
+    "flick_memory_grown_pages",
     "flick_cabi_lift_utf16",
     "flick_cabi_lower_utf16",
     "flick_cabi_lift_str_list",
@@ -48,6 +49,14 @@ const WASM_CABI_EXPORTS: &[&str] = &[
     "flick_cabi_finalizer_count",
     "flick_cabi_finalizer_at",
     "flick_cabi_finalizer_reset",
+];
+
+/// The counters of arenas, pools and static areas, in a module that has them.
+const WASM_STORAGE_EXPORTS: &[&str] = &[
+    "flick_storage_payload_bytes",
+    "flick_storage_payload_peak_bytes",
+    "flick_storage_record_bytes",
+    "flick_storage_record_peak_bytes",
 ];
 
 const WASM_ASYNC_CALLBACK_EXPORTS: &[&str] = &[
@@ -173,6 +182,8 @@ pub(super) fn append_wasm_link(
 
     let mut args = vec![
         "--no-entry".into(),
+        // below the data, so a stack that is too deep traps and writes over nothing
+        "--stack-first".into(),
         format!("--threads={BOUNDED_LINKER_THREADS}"),
     ];
     let (step_out_id, step_out_path, step_out_kind) =
@@ -204,6 +215,9 @@ pub(super) fn append_wasm_link(
             if emitted.runtime_usage.has_wasm_cabi() {
                 for sym in WASM_CABI_EXPORTS {
                     args.push(format!("--export={sym}"));
+                }
+                for sym in WASM_STORAGE_EXPORTS {
+                    args.push(format!("--export-if-defined={sym}"));
                 }
                 if wasm_async_callbacks {
                     for sym in WASM_ASYNC_CALLBACK_EXPORTS {

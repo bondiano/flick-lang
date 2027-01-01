@@ -38,20 +38,6 @@ impl FnLower<'_> {
                 .validate(op)
                 .map_err(|why| CodegenError::at(whole.span, why))?;
         }
-        if self.rt.profile.kind == super::target::TargetKind::Wasm32
-            && matches!(
-                op,
-                StorageOp::SlotLength
-                    | StorageOp::SlotLoad { .. }
-                    | StorageOp::SlotStore { .. }
-                    | StorageOp::SlotToList { .. }
-            )
-        {
-            return Err(CodegenError::at(
-                whole.span,
-                "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, js or go target",
-            ));
-        }
         if let Some(val) = self.try_lower_stack_buffer(op, args, whole, live_after)? {
             return Ok(val);
         }

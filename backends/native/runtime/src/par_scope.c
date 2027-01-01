@@ -3,6 +3,7 @@
 #include "flick_native_effect.h"
 #include "flick_native_posix.h"
 #include "flick_par_internal.h"
+#include "flick_storage.h"
 
 #ifndef __wasm__
 #include <pthread.h>
@@ -219,7 +220,16 @@ static void scope_fin_tramp(void *raw) {
     fc->fn(fc->cl, fc->exit_obj);
 }
 
-static void scope_push_fin(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr, int post) {
+void *flick_par_scope_fin(flick_par_close_fn fn, void *closure_ptr) {
+    flick_scope_fin_t *node = (flick_scope_fin_t *)malloc(sizeof(flick_scope_fin_t));
+    if (node == NULL) return NULL;
+    node->fn = fn;
+    node->closure_ptr = closure_ptr;
+    node->next = NULL;
+    return node;
+}
+
+void flick_par_scope_add_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
     flick_par_scope_t *sc = scope_ptr != NULL
         ? (flick_par_scope_t *)scope_ptr
         : (flick_par_scope_t *)flick_par_scope_current();
@@ -228,37 +238,46 @@ static void scope_push_fin(void *scope_ptr, flick_par_close_fn fn, void *closure
         return;
     }
     pthread_mutex_lock(&sc->mu);
-    if (!post && sc->state >= 2) {
+    if (sc->state >= 2) {
         void *ex = sc->exit_obj != NULL ? sc->exit_obj : flick_par_exit_static(0);
         pthread_mutex_unlock(&sc->mu);
         fn(closure_ptr, ex);
         if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
         return;
     }
-    flick_scope_fin_t *node = (flick_scope_fin_t *)malloc(sizeof(flick_scope_fin_t));
-    if (node == NULL) {
-        pthread_mutex_unlock(&sc->mu);
-        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
-        abort();
-    }
-    node->fn = fn;
-    node->closure_ptr = closure_ptr;
-    if (post) {
-        node->next = sc->post_head;
-        sc->post_head = node;
-    } else {
-        node->next = sc->head;
-        sc->head = node;
-    }
+    flick_scope_fin_t *node = (flick_scope_fin_t *)flick_par_scope_fin(fn, closure_ptr);
+    if (node == NULL) abort();
+    node->next = sc->head;
+    sc->head = node;
     pthread_mutex_unlock(&sc->mu);
 }
 
-void flick_par_scope_add_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
-    scope_push_fin(scope_ptr, fn, closure_ptr, 0);
+void flick_par_scope_add_post_close(void *scope_ptr, void *fin) {
+    flick_par_scope_t *sc = scope_ptr != NULL
+        ? (flick_par_scope_t *)scope_ptr
+        : (flick_par_scope_t *)flick_par_scope_current();
+    flick_scope_fin_t *node = (flick_scope_fin_t *)fin;
+    if (sc == NULL) {
+        flick_rc_release((flick_header_t *)node->closure_ptr);
+        free(node);
+        return;
+    }
+    pthread_mutex_lock(&sc->mu);
+    node->next = sc->post_head;
+    sc->post_head = node;
+    pthread_mutex_unlock(&sc->mu);
 }
 
-void flick_par_scope_add_post_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
-    scope_push_fin(scope_ptr, fn, closure_ptr, 1);
+flick_par_reclaim_t *flick_par_scope_reclaim(void *scope_ptr, flick_par_close_fn fn, const void *pool) {
+    flick_par_scope_t *sc = (flick_par_scope_t *)scope_ptr;
+    flick_par_reclaim_t *found = NULL;
+    pthread_mutex_lock(&sc->mu);
+    for (flick_scope_fin_t *cur = sc->post_head; cur != NULL && found == NULL; cur = cur->next) {
+        flick_par_reclaim_t *reclaim = (flick_par_reclaim_t *)cur->closure_ptr;
+        if (cur->fn == fn && reclaim->pool == pool) found = reclaim;
+    }
+    pthread_mutex_unlock(&sc->mu);
+    return found;
 }
 
 typedef struct scope_call_ctx {

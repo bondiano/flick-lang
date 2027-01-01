@@ -154,8 +154,7 @@ impl FnLower<'_> {
         if let Some(val) = self.try_lower_syncref_foreign(&fmod, &fname, evaled, raw_args, whole)? {
             return Ok(Some(val));
         }
-        if let Some(val) =
-            self.try_lower_arena_pool_foreign(&fmod, &fname, evaled, raw_args, whole)?
+        if let Some(val) = self.try_lower_arena_pool_foreign(&fmod, &fname, evaled, raw_args, whole)
         {
             return Ok(Some(val));
         }
