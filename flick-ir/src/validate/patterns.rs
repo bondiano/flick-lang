@@ -129,16 +129,10 @@ impl Validator<'_> {
                 }
             }
             Pat::Or(alts) => {
-                let mut common = Vec::new();
-                bind(pat, &mut common);
                 for alt in alts {
                     self.check_pat_structure(alt, expected, bmap);
-                    // the rest is in no scope, and a backend may still print it
-                    let mut names = Vec::new();
-                    bind(alt, &mut names);
-                    names.retain(|name| !common.contains(name));
-                    names.iter().for_each(|name| self.check_name(name));
                 }
+                self.check_dropped_names(pat, alts);
             }
             Pat::As(inner, name) => {
                 self.check_pat_structure(inner, expected, bmap);
@@ -146,6 +140,20 @@ impl Validator<'_> {
                     self.expect_agree(exp, actual, &format!("pattern binder `{name}`"));
                 }
             }
+        }
+    }
+
+    /// A name that only some of `alts` bind is in no scope, and a backend may
+    /// still print it.
+    fn check_dropped_names(&mut self, pat: &Pat, alts: &[Pat]) {
+        let mut common = Vec::new();
+        bind(pat, &mut common);
+        let mut names = Vec::new();
+        for alt in alts {
+            bind(alt, &mut names);
+        }
+        for name in names.iter().filter(|name| !common.contains(name)) {
+            self.check_name(name);
         }
     }
 
