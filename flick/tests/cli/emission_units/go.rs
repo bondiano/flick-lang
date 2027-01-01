@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::common::project;
-use super::{Files, build_with, differing};
+use super::{Files, build_with, clean, differing};
 
-const APP: &str = concat!(
+pub const APP: &str = concat!(
     "schema-version = 1
 
 [project]
@@ -98,17 +98,13 @@ fn a_go_build_emits_the_modules_an_edit_reaches() {
     assert_eq!(cold["units emitted"], cold["units"]);
     assert_eq!(cold["conclusions made"], 1);
 
-    let mut clean = 0;
-    let mut after = |file: &str, text: &str| {
+    let after = |file: &str, text: &str| {
         fs::write(root.join("app/src/App").join(file), text).expect("write");
         let (files, counts) = build_with(&root, "cache", &[]);
-        clean += 1;
-        let cache = format!("clean-{clean}");
-        let (expected, _) = build_with(&root, &cache, &[]);
-        assert_eq!(differing(&files, &expected), Vec::<PathBuf>::new());
+        assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
         // the generation of the whole program, which has the IR to show
-        let (whole, counted) = build_with(&root, &cache, &["--emit-ir"]);
-        assert_eq!(counted.get("units"), None);
+        let (whole, counted) = build_with(&root, "cache", &["--emit-ir"]);
+        assert_eq!((counted.get("units"), counted["generations"]), (None, 1));
         let (files, whole) = (sources(files), sources(whole));
         assert!(files.len() > 3, "{file}");
         assert_eq!(differing(&files, &whole), Vec::<PathBuf>::new());
@@ -169,8 +165,7 @@ fn a_caller_is_kept_until_the_way_it_calls_changes() {
         let (files, counts) = build_with(&root, "cache", &[]);
         let ran = (Command::new(&program).output()).expect("it runs");
         let code = files.get(&caller).expect("the caller").clone();
-        let (clean, _) = build_with(&root, "clean", &[]);
-        assert_eq!(differing(&files, &clean), Vec::<PathBuf>::new());
+        assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
         let printed = String::from_utf8(ran.stdout).expect("text");
         (printed, code, counts["units emitted"])
     };

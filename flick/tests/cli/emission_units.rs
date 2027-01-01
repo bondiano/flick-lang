@@ -91,6 +91,8 @@ fn run(root: &Path, cache: &str, args: &[&str]) -> Output {
         .args(["--diagnostics", "json"])
         .current_dir(root.join("app"))
         .env("XDG_CACHE_HOME", root.join(cache))
+        // Go's own, by the content of what it compiles
+        .env("GOCACHE", root.join("go-build"))
         .env_remove("FLICK_STORE")
         .output()
         .expect("flick runs")
@@ -121,6 +123,32 @@ fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
     (written(root), counts)
 }
 
+/// The files of a build of `root/app` that knows of no earlier one: neither
+/// by a cache directory, nor by what the project keeps of its builds, which
+/// would answer for it, nor by the files they wrote. Those are put back.
+fn clean(root: &Path, args: &[&str]) -> Files {
+    let (app, aside) = (root.join("app"), root.join("aside"));
+    let _ = fs::remove_dir_all(root.join("clean"));
+    fs::create_dir(&aside).expect("a directory");
+    let kept = [".flick", "dist"];
+    for name in kept {
+        fs::rename(app.join(name), aside.join(name)).expect("set aside");
+    }
+    let (files, counts) = build_with(root, "clean", args);
+    let emitted = counts.get("units emitted");
+    assert_eq!(emitted, counts.get("units"), "{counts:?}");
+    assert!(
+        emitted.is_some() || counts["generations"] == 1,
+        "{counts:?}"
+    );
+    for name in kept {
+        fs::remove_dir_all(app.join(name)).expect("built");
+        fs::rename(aside.join(name), app.join(name)).expect("put back");
+    }
+    fs::remove_dir(aside).expect("empty");
+    files
+}
+
 /// The files of the last build of `root/app`.
 fn written(root: &Path) -> Files {
     let files = files_under(&root.join("app/dist")).into_iter();
@@ -138,14 +166,11 @@ fn an_edit_emits_the_modules_it_reaches_and_the_files_of_a_clean_build() {
 
     // the build after `edit`: how many modules it summarized, plans it made
     // and units it emitted
-    let mut clean = 0;
-    let mut after = |file: &str, text: &str| {
+    let after = |file: &str, text: &str| {
         fs::write(root.join("app/src/App").join(file), text).expect("write");
         let (files, counts) = build(&root, "cache");
-        clean += 1;
-        let (expected, _) = build(&root, &format!("clean-{clean}"));
         assert_eq!(
-            differing(&files, &expected),
+            differing(&files, &clean(&root, &[])),
             Vec::<PathBuf>::new(),
             "{file}"
         );
@@ -188,10 +213,7 @@ fn a_damaged_pack_is_made_again() {
     fs::write(&base, BASE.replace("n * 2.0", "n * 3.0")).expect("write");
     let (files, again) = build(&root, "cache");
     assert_eq!(again, cold);
-    assert_eq!(
-        differing(&files, &build(&root, "clean").0),
-        Vec::<PathBuf>::new()
-    );
+    assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
 }
 
 #[test]
@@ -208,22 +230,22 @@ fn an_edit_is_one_unit_for_one_backend_and_the_program_for_another() {
         &format!("{main}\nmain : Unit -> Unit\nlet main () =\n  let _ = twice x\n  ()\n"),
     );
     // how many units and how many whole programs a build emitted
-    let emitted = |target: &str, cache: &str| {
-        let (files, counts) = build_with(&root, cache, &["--target", target]);
+    let emitted = |target: &str| {
+        let (files, counts) = build_with(&root, "cache", &["--target", target]);
         let units = counts.get("units emitted").copied();
         (files, (units, counts["generations"]))
     };
-    let (_, (units, whole)) = emitted("js", "cache");
+    let (_, (units, whole)) = emitted("js");
     assert!(units.is_some_and(|units| units > 1) && whole == 0);
     // another target has actions of its own, and leaves those of the first
-    assert_eq!(emitted("wasm", "cache").1, (None, 1));
-    assert_eq!(emitted("js", "cache").1, (None, 0));
+    assert_eq!(emitted("wasm").1, (None, 1));
+    assert_eq!(emitted("js").1, (None, 0));
 
     write("Base.fl", &base.replace("n * 2", "n * 3"));
     for (target, ran) in [("js", (Some(1), 0)), ("wasm", (None, 1))] {
-        let (files, counted) = emitted(target, "cache");
+        let (files, counted) = emitted(target);
         assert_eq!(counted, ran, "{target}");
-        let (clean, _) = emitted(target, "clean");
+        let clean = clean(&root, &["--target", target]);
         assert_eq!(differing(&files, &clean), Vec::<PathBuf>::new());
     }
 }
@@ -243,8 +265,5 @@ fn a_unit_that_fails_leaves_the_build_before_it() {
 
     let (after, counts) = build(&root, "cache");
     assert_eq!(counts["units emitted"], 1);
-    assert_eq!(
-        differing(&after, &build(&root, "clean").0),
-        Vec::<PathBuf>::new()
-    );
+    assert_eq!(differing(&after, &clean(&root, &[])), Vec::<PathBuf>::new());
 }
