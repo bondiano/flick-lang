@@ -10,22 +10,21 @@ use crate::ir::Module;
 use crate::ir::memory::Name as MemoryName;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::opt::perceus;
-use crate::parallel::drop_apart;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::parallel::parallel;
+use crate::parallel::{drop_apart, parallel};
 use crate::project::Compiled;
 
-/// The code of `modules`, which a release build optimizes first.
+/// The code of `modules`, which a release build optimizes first. That of a
+/// module kept from an earlier build is decoded here.
 pub(super) fn explicit_modules(modules: &[Compiled], release: bool) -> Vec<Cow<'_, Module>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if release {
-        let all: Vec<usize> = (0..modules.len()).collect();
-        return parallel(&all, |i| {
-            Cow::Owned(build::optimized(modules, &modules[i], false))
-        });
-    }
-    let _ = release;
-    modules.iter().map(|m| Cow::Borrowed(&*m.ir)).collect()
+    let all: Vec<usize> = (0..modules.len()).collect();
+    parallel(&all, |i| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if release {
+            return Cow::Owned(build::optimized(modules, &modules[i], false));
+        }
+        let _ = release;
+        Cow::Borrowed(&*modules[i].ir)
+    })
 }
 
 /// Ends the modules that are not borrowed where nobody waits for it.
