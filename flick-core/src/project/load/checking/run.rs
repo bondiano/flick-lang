@@ -1,5 +1,6 @@
 //! A run of the checks of all modules, and what it takes from each.
 
+use std::collections::HashSet;
 #[cfg(feature = "ide")]
 use std::iter;
 use std::mem;
@@ -16,12 +17,21 @@ use super::{CachedIr, Checking, Output, private_view, viewed};
 use super::{graph, levels};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::project::KeptInterface;
-#[cfg(feature = "ide")]
-use crate::project::load::Analyzed;
 use crate::project::load::shared::Shared;
-use crate::project::load::{Loaded, Loader, Mode};
+#[cfg(feature = "ide")]
+use crate::project::load::{Analyzed, Mode};
+use crate::project::load::{Loaded, Loader};
 use crate::query::{Engine, Reads, Stopped};
 use crate::resolve::Interface;
+use crate::source::FileId;
+
+/// The files with an error that their loading `said`.
+fn unloaded(said: &[Diagnostic]) -> HashSet<FileId> {
+    (said.iter())
+        .filter(|d| d.severity == Severity::Error)
+        .filter_map(|d| d.span.map(|span| span.file))
+        .collect()
+}
 
 impl Loader<'_> {
     /// Checks every module after the modules it imports; an import that closes
@@ -37,12 +47,8 @@ impl Loader<'_> {
             None => (graph::one_by_one(edges), true),
         };
         let mut said = mem::take(&mut self.diagnostics);
-        let unloaded = (said.iter())
-            .filter(|d| d.severity == Severity::Error)
-            .filter_map(|d| d.span.map(|span| span.file))
-            .collect();
         let viewed = viewed(&self.modules, &self.repl_private_access);
-        let known = Known::new(&self.modules, &levels, unloaded, viewed);
+        let known = Known::new(&self.modules, &levels, unloaded(&said), viewed);
         #[cfg(feature = "native-project")]
         if let Some(cache) = &mut self.cache {
             cache.report = None;
