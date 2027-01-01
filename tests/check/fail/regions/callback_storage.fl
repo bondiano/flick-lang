@@ -1,0 +1,68 @@
+// A callback that gets a handle of a block may read it. A value that holds the
+// handle stays with the callback: it does not come back as the result, and a
+// slot whose type hides it does not take it.
+module App.CallbackStorageFail exposing (..)
+
+import List
+
+type alias Cell a = { tag : Int; mut value : a }
+
+type alias Plain a = { tag : Int; mut value : a^{} }
+
+type Thunk = Thunk (Unit -> Int)
+
+with_cell : a -> (forall s. Local s (Cell a) ->{mut s} b) -> b
+let with_cell value f = mut {
+  let cell : Local s (Cell a) = { tag = 7; value }
+  f cell
+}
+
+kept : a -> (forall s. Local s (Cell a) ->{mut s} Unit) -> a
+let kept value f = mut {
+  let cell : Local s (Cell a) = { tag = 7; value }
+  f cell
+  cell.value
+}
+
+plain : a^{} -> (forall s. Local s (Plain a) ->{mut s} Unit) -> a
+let plain value f = mut {
+  let cell : Local s (Plain a) = { tag = 7; value }
+  f cell
+  cell.value
+}
+
+still : Thunk
+let still = Thunk (fun () -> 0)
+
+result : Unit -> Unit -> Int
+let result () = with_cell 0 (fun cell -> fun () -> cell.tag)
+
+wrapped : Unit -> Thunk
+let wrapped () = with_cell 0 (fun cell -> Thunk (fun () -> cell.tag))
+
+listed : Unit -> List Thunk
+let listed () = with_cell 0 (fun cell -> [Thunk (fun () -> cell.tag)])
+
+stored : Unit -> Thunk
+let stored () = kept still (fun cell -> cell.value = Thunk (fun () -> cell.tag))
+
+bounded : Unit -> Thunk
+let bounded () =
+  plain still (fun cell ->
+    let thunk = Thunk (fun () -> cell.tag)
+    cell.value = thunk
+  )
+
+// What the callback only computes with leaves it.
+sum : List Int -> Int
+let sum items =
+  with_cell 0 (fun cell ->
+    let add item = cell.value = cell.value + item * cell.tag
+    List.each add items
+    cell.value
+  )
+//~ FLICK-T007 @38:42-38:60 the type variable `s` would escape
+//~ FLICK-T007 @41:43-41:69 the type variable `s` would escape
+//~ FLICK-T007 @44:42-44:70 the type variable `s` would escape
+//~ FLICK-G001 @47:54-47:80 this value holds `s`
+//~ FLICK-G001 @53:18-53:23 this value holds `s`

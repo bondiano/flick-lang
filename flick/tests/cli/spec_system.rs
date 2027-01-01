@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use super::spec_policy;
-use crate::common::example;
+use crate::common::{example, flick_in};
 
 fn spec(dir: &Path, args: &[&str], code: i32) -> String {
     let [said, _] = spec_policy::spec(dir, args, code);
@@ -100,4 +100,61 @@ spec Rules for Upload {
     let rules = rules.replace("Shop.Idle as Idle", "Shop.Named as Idle");
     fs::write(dir.join("src/Shop/Rules.fl"), rules).expect("write");
     why_not(&made, idles);
+}
+
+/// A service that no model answers stops the claims about it, and the program
+/// runs as before.
+#[test]
+fn a_model_still_to_write_stops_the_claims_and_not_the_program() {
+    let dir = example("verified-upload", "examples/verified-upload-unmodelled");
+    let sender = include_str!("../../../flick-core/tests/compiler/channels/Client.fl")
+        .replace("module App.Client", "module Shop.Sender")
+        .replace("App.Upload", "Shop.Upload");
+    let rules = "module Shop.Rules exposing (Rules)
+
+import Machine.Channel as Channel
+import Machine.Spec exposing (plugin spec)
+import Shop.Sender as Sender
+import Shop.Upload as Upload
+
+spec Rules for Upload {
+  adapter Sender.volatile
+  model Wire = todo
+  invariant \"one outstanding commit\" on state = state.recipient.pending_count <= 1
+}
+";
+    let program = "module Shop.Main exposing (main)
+
+import Console
+import Host
+
+main : Unit ->{Host.Console} Unit
+let main () = Console.log \"the shop is open\"
+";
+    let write = |name: &str, text: &str| {
+        fs::write(dir.join(format!("src/Shop/{name}.fl")), text).expect("write");
+    };
+    write("Sender", &sender);
+    write("Main", program);
+    write(
+        "Rules",
+        &rules.replace("import Machine.Channel as Channel\n", ""),
+    );
+    let unknown = spec(&dir, &["verify"], 1);
+    let why = "cannot check `Shop.Sender.system`";
+    assert!(
+        unknown.contains(why) && unknown.contains("a `todo`"),
+        "{unknown}"
+    );
+    let ran = flick_in(&dir, &["run", "--target", "vm", "src/Shop/Main.fl"]);
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert_eq!(said, "the shop is open\n", "{ran:?}");
+
+    let bounded = "Channel.bounded { capacity = 2; attempts = 3; duplicates = true }";
+    write("Rules", &rules.replace("todo", bounded));
+    let found = spec(&dir, &["verify"], 0);
+    assert!(
+        found.contains("verified  one outstanding commit"),
+        "{found}"
+    );
 }

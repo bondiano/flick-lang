@@ -4,7 +4,7 @@
 
 use flick_plugin::{Compiler, Span, Token, TokenKind};
 
-use super::{Clause, Phase, Value, condition, named, phase};
+use super::{Clause, Phase, Value, condition, model, named, phase};
 use crate::part::{Part, Read, refuse};
 
 pub enum Formula {
@@ -40,6 +40,27 @@ pub enum Way {
     Such(Span, Option<Span>),
     /// Those in parentheses.
     Any(Side),
+}
+
+/// The inputs that a `fairness` clause is of.
+pub enum Action {
+    /// `Deliver`, with patterns for its values.
+    Such(Value),
+    /// `Wire.deliver`: the choices of this kind that the model of a service
+    /// has.
+    Of {
+        whole: Span,
+        service: Span,
+        kind: Token,
+    },
+}
+
+impl Action {
+    pub fn whole(&self) -> Span {
+        match self {
+            Action::Such(Value { whole, .. }) | Action::Of { whole, .. } => *whole,
+        }
+    }
 }
 
 const FORMS: &str = "expected `always P`, `eventually P` or `P leads_to Q`";
@@ -124,7 +145,7 @@ fn way(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Way> {
     Ok(Way::Such(holds, state))
 }
 
-/// `weak Deliver`, `strong Deliver 1` or `weak Deliver _`.
+/// `weak Deliver`, `strong Deliver 1`, `weak Deliver _` or `weak Wire.deliver`.
 pub fn fairness(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
     let strong = part.after("strong");
     let Some(action) = strong.or_else(|| part.after("weak")) else {
@@ -135,6 +156,25 @@ pub fn fairness(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
     let Some(whole) = action.span() else {
         return refuse(format!("expected {what}"), part.whole());
     };
+    let named = (action.tokens.iter()).position(|t| t.kind == TokenKind::Ident);
+    let (named, more) = action.tokens.split_at(named.map_or(0, |at| at + 1));
+    if let [service @ .., _, kind] = named
+        && model::path(action.with(named), TokenKind::Ident).is_some()
+        && let Some(service) = action.with(service).span()
+    {
+        if let Some(more) = action.with(more).span() {
+            let message =
+                "the model of the service says which choices this is of, so no value follows";
+            return refuse(message, more);
+        }
+        let action = Action::Of {
+            whole,
+            service,
+            kind: *kind,
+        };
+        let strong = strong.is_some();
+        return Ok(Clause::Fairness { strong, action });
+    }
     let (first, mut rest) = (action.tokens[0], action.with(&action.tokens[1..]));
     let mut read = |part: Part<'_>| part.parsed(what, |start, end| compiler.parse_pat(start, end));
     if first.kind != TokenKind::Con {
@@ -162,6 +202,6 @@ pub fn fairness(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
     };
     Ok(Clause::Fairness {
         strong: strong.is_some(),
-        action,
+        action: Action::Such(action),
     })
 }

@@ -7,7 +7,13 @@
 //! ```
 //!
 //! With `adapter Client.volatile` it is
-//! `Machine.Spec.of_system (Upload.model, Client.volatile) …`.
+//! `Machine.Spec.of_system (Upload.model, Client.volatile) …`, and with models
+//! for the system:
+//!
+//! ```text
+//! let UploadRules$models = { wire = Channel.bounded { … } }
+//! let UploadRules$system = Client.volatile UploadRules$models
+//! ```
 //!
 //! A constructor that the block writes by its own name is one of the module of
 //! the machine. An event, a command and a reason are of the module of the
@@ -16,7 +22,7 @@
 
 use flick_plugin::{Arena, Arm, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
 
-use super::temporal::{Formula, Side, Way};
+use super::temporal::{Action, Formula, Side, Way};
 use super::{Clause, Limit, Phase, Reason, Refused, Spec, Step, Value};
 use crate::code::Code;
 
@@ -47,7 +53,7 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
                 properties.push(code.temporal(*at, *name, formula));
             }
             Clause::Fairness { strong, action } => fairness.push(code.fair(*at, *strong, action)),
-            Clause::Adapter(_) | Clause::Explore(_) => {}
+            Clause::Adapter(_) | Clause::Model { .. } | Clause::Explore(_) => {}
         }
     }
     let search = code.search();
@@ -56,10 +62,15 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
     let [scenarios, properties, fairness] =
         [scenarios, properties, fairness].map(|items| code.b.expr(Expr::Items(items)));
     let properties = code.b.expr(Expr::Tuple(vec![properties, fairness]));
+    let mut declared = code.models();
     let (of, subject) = match system(spec) {
         None => ("Machine.Spec.of_model", model),
         Some(named) => {
-            let system = code.hole(named);
+            let system = if declared.is_empty() {
+                code.hole(named)
+            } else {
+                code.name(&code.system(named))
+            };
             code.b.at(block.whole());
             let both = code.b.expr(Expr::Tuple(vec![model, system]));
             ("Machine.Spec.of_system", both)
@@ -76,12 +87,13 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
     });
     let about = "The name of a spec. It has no values: `flick spec` reads the block.";
     let named = code.b.doc(about, alias);
-    let root = code.b.group(vec![named, value]);
+    declared.extend([named, value]);
+    let root = code.b.group(declared);
     code.b.finish(root)
 }
 
 /// The name of the system, when the machine is checked in one.
-fn system(spec: &Spec) -> Option<Span> {
+pub fn system(spec: &Spec) -> Option<Span> {
     match spec.clauses.first() {
         Some((_, Clause::Adapter(named))) => Some(*named),
         _ => None,
@@ -95,7 +107,7 @@ impl Code<'_, Spec> {
     }
 
     /// `name` of the module of the system, or of the machine without one.
-    fn of_own(&self, name: &str) -> String {
+    pub fn of_own(&self, name: &str) -> String {
         let of = match system(self.declared) {
             None => Some(self.block.text_of(self.declared.machine)),
             Some(named) => (self.block.text_of(named).rsplit_once('.')).map(|(module, _)| module),
@@ -155,7 +167,7 @@ impl Code<'_, Spec> {
         })
     }
 
-    fn spec(&mut self, name: &str, arguments: Vec<NodeId>) -> NodeId {
+    pub fn spec(&mut self, name: &str, arguments: Vec<NodeId>) -> NodeId {
         self.call(&format!("Machine.Spec.{name}"), arguments)
     }
 
@@ -212,7 +224,7 @@ impl Code<'_, Spec> {
         let model = match system(self.declared) {
             None => self.model(),
             Some(named) => {
-                let system = self.name(self.block.text_of(named));
+                let system = self.name(&self.system(named));
                 self.spec("model_of", vec![system])
             }
         };
@@ -252,15 +264,26 @@ impl Code<'_, Spec> {
     }
 
     /// `Weak "Deliver _" (fun given -> match given with | Event (Client.Deliver _) -> true | _ -> false)`.
-    fn fair(&mut self, at: Span, strong: bool, action: &Value) -> NodeId {
-        let pattern = match action.con {
-            None => self.b.at(action.whole).pat(Pat::Hole(action.whole)),
-            Some(con) => {
-                let holes = action.arguments.iter();
+    fn fair(&mut self, at: Span, strong: bool, action: &Action) -> NodeId {
+        let (pattern, holds) = match action {
+            Action::Such(Value {
+                whole, con: None, ..
+            }) => (self.b.at(*whole).pat(Pat::Hole(*whole)), None),
+            Action::Such(Value {
+                whole,
+                con: Some(con),
+                arguments,
+            }) => {
+                let holes = arguments.iter();
                 let arguments = holes.map(|&hole| self.b.at(hole).pat(Pat::Hole(hole)));
                 let arguments = arguments.collect();
                 let name = self.of_own(self.block.text_of(con.span));
-                self.b.at(action.whole).pat(Pat::Con { name, arguments })
+                let pattern = self.b.at(*whole).pat(Pat::Con { name, arguments });
+                (pattern, None)
+            }
+            Action::Of { service, kind, .. } => {
+                let (pattern, holds) = self.chosen(*service, kind.span);
+                (pattern, Some(holds))
             }
         };
         let event = self.b.pat(Pat::Con {
@@ -268,10 +291,12 @@ impl Code<'_, Spec> {
             arguments: vec![pattern],
         });
         let rest = self.b.pat(Pat::Wildcard);
-        let arms = [(event, true), (rest, false)].map(|(pattern, body)| Arm {
+        let holds = holds.unwrap_or_else(|| self.b.expr(Expr::Boolean(true)));
+        let other = self.b.expr(Expr::Boolean(false));
+        let arms = [(event, holds), (rest, other)].map(|(pattern, body)| Arm {
             pattern,
             guard: None,
-            body: self.b.expr(Expr::Boolean(body)),
+            body,
         });
         let scrutinee = self.name(GIVEN);
         let body = self.b.expr(Expr::Match {
@@ -280,7 +305,7 @@ impl Code<'_, Spec> {
         });
         let params = vec![self.var(GIVEN)];
         let takes = self.b.expr(Expr::Lambda { params, body });
-        let words = self.block.text_of(action.whole).split_whitespace();
+        let words = self.block.text_of(action.whole()).split_whitespace();
         let name = words.collect::<Vec<_>>().join(" ");
         let name = self.b.at(at).expr(Expr::Text(name));
         self.spec(if strong { "Strong" } else { "Weak" }, vec![name, takes])

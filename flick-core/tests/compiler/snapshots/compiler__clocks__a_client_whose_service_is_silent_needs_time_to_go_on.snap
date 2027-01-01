@@ -1,0 +1,28 @@
+---
+source: flick-core/tests/compiler/clocks.rs
+expression: "found.join(\"\\n\\n\")"
+---
+punctual
+it does not wait for ever: VerifiedFinite
+no deadlock: VerifiedFinite
+27 inputs, 68 states, 118 steps, 10 deep, Finished
+
+nobody looks
+it does not wait for ever: [Publish, Clock Advance, Clock (Fire First)] then [] for ever; Host.Clock.advance NotAfter(3), Host.Clock.fire NotAfter(3)
+no deadlock: VerifiedFinite
+27 inputs, 68 states, 118 steps, 10 deep, Finished
+
+time stands still
+it does not wait for ever: [Publish] then [] for ever; Host.Clock.fire NotAfter(1), Wake NotAfter(1)
+no deadlock: VerifiedFinite
+27 inputs, 68 states, 118 steps, 10 deep, Finished
+
+the horizon is before the deadline
+it does not wait for ever: [Publish, Clock Advance] then [] for ever; Host.Clock.advance NotAfter(2), Host.Clock.fire NotAfter(2), Wake NotAfter(2)
+no deadlock: VerifiedFinite
+27 inputs, 28 states, 39 steps, 7 deep, Finished
+
+timers may be late
+it does not wait for ever: VerifiedFinite
+no deadlock: VerifiedFinite
+27 inputs, 177 states, 358 steps, 11 deep, Finished
