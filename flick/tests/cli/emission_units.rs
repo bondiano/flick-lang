@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::project;
+use common::{files_under, project};
 
 const APP: &str = concat!(
     "schema-version = 1
@@ -123,20 +123,10 @@ fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
 
 /// The files of the last build of `root/app`.
 fn written(root: &Path) -> Files {
-    let mut files = BTreeMap::new();
-    let mut dirs = vec![root.join("app/dist")];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir).expect("the output") {
-            let path = entry.expect("an entry").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else {
-                let bytes = fs::read(&path).expect("a file");
-                files.insert(path, bytes);
-            }
-        }
-    }
+    let files = files_under(&root.join("app/dist")).into_iter();
     files
+        .map(|path| (path.clone(), fs::read(path).expect("a file")))
+        .collect()
 }
 
 #[test]
