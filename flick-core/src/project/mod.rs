@@ -81,7 +81,7 @@ pub use load::{
 #[cfg(feature = "contracts")]
 pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
-pub use load::{ModuleStore, SidecarMetadataMode, SidecarOptions};
+pub use load::{ModuleStore, PACKAGE_GRAPH, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "machines")]
 pub use machine_claims::{Again, KnownSpec, Stale};
 #[cfg(all(feature = "machines", feature = "ide"))]

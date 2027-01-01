@@ -31,6 +31,13 @@ entries there.
   [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
   before a rule decides it, with the state and the event, and at the decision.
   With `refused` it stops only at refusals.
+- `flick repl --attach` takes the debugger commands:
+  [breakpoints and steps](docs/src/content/docs/reference/repl.md#stopping-a-running-program)
+  stop the attached program, all of it, and `:pause` stops it where it is. It
+  runs on by itself when the REPL leaves or is silent for five minutes. A Rust
+  host refuses that with `AttachConfig::with_control(false)`.
+- In a REPL focused on a module `:break` takes the name of its function, and a
+  breakpoint on a function replaced with `:redef` stops in the new code.
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does

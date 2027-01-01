@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{self, Name, Program};
@@ -17,12 +18,12 @@ use crate::reference::ProgramOutcome;
 use crate::sandbox::{SandboxConfig, SandboxError, check_program_capabilities};
 use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
 
-use super::config::AttachDiagnosticSink;
+use super::control::{Control, ERR_NO_CONTROL};
 use super::handler_swap::{
     build_session_type_context, collect_global_infos, collect_known_globals, handle_hot_swap,
-    register_phrase_metadata, verify_hashes, with_attach_sandbox,
+    mark_client_files, register_phrase_metadata, verify_hashes, with_attach_sandbox,
 };
-use super::server::QueuedAttachWork;
+use super::server::{AttachServer, CLIENT_LEFT, QueuedAttachWork};
 use super::wire::{
     AttachDescribeResult, AttachEvalKind, AttachEvalOutcomeWire, AttachEvalRequest,
     AttachEvalResponse, AttachListGlobalsParams, AttachListGlobalsResult, AttachModuleInfo,
@@ -34,23 +35,99 @@ use super::wire::{
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_EXECUTION: i64 = -32010;
 
+/// How many requests are answered before `main` goes on, or the end of a pause
+/// is looked for: a client may send them faster than that.
+const REQUESTS_AT_ONCE: usize = 64;
+/// How long a program that has ended waits for its controller to ask.
+const LAST_ANSWER: Duration = Duration::from_millis(250);
+
+impl VmSession {
+    /// Services the queued [`AttachServer`] requests at the current VM safe
+    /// point, up to a limit that leaves time for others.
+    pub fn service_attach_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+    ) -> usize {
+        self.serve_pending(server, entry_module, None)
+    }
+
+    pub(super) fn serve_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+        mut control: Option<&mut Control<'_>>,
+    ) -> usize {
+        let mut count = 0;
+        while count < REQUESTS_AT_ONCE
+            && !server.asked_to_end()
+            && let Some(work) = server.try_recv_work()
+        {
+            dispatch_safe_point_work(self, &work, entry_module, server, control.as_deref_mut());
+            count += 1;
+        }
+        count
+    }
+
+    /// Answers what is asked as the program ends. Its controller learns of the
+    /// end from its next answer, and not from a connection that is cut.
+    pub(super) fn serve_last(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+        control: &mut Control<'_>,
+    ) {
+        let until = Instant::now() + LAST_ANSWER;
+        while control.has_news() && Instant::now() < until {
+            let left = until.saturating_duration_since(Instant::now());
+            let Some(work) = server.recv_work_timeout(left) else {
+                break;
+            };
+            dispatch_safe_point_work(self, &work, entry_module, server, Some(control));
+        }
+        let _ = self.serve_pending(server, entry_module, Some(control));
+    }
+}
+
 pub(super) fn dispatch_safe_point_work(
     session: &mut VmSession,
     work: &QueuedAttachWork,
     entry_module: Option<&str>,
-    attach_sandbox: &SandboxConfig,
-    eval_interrupt: &Arc<AtomicBool>,
-    diagnostics: &dyn AttachDiagnosticSink,
+    server: &AttachServer,
+    mut control: Option<&mut Control<'_>>,
 ) {
+    let attach_sandbox = server.config().sandbox();
+    let eval_interrupt = server.eval_interrupt();
     let result = match work.method.as_str() {
+        CLIENT_LEFT => {
+            if let Some(control) = &mut control {
+                control.client_left(session);
+            }
+            return;
+        }
+        method if method.starts_with("debug/") => match &mut control {
+            Some(control) => control.answer(session, method, &work.params),
+            None => Err((ERR_NO_CONTROL, "no program runs here".to_owned())),
+        },
         "describe" => handle_describe(session, entry_module),
         "listGlobals" => handle_list_globals(session, &work.params),
         "showValue" => handle_show_value(session, &work.params, attach_sandbox, eval_interrupt),
         "eval" => handle_eval(session, &work.params, attach_sandbox, eval_interrupt),
-        "hotSwap" => handle_hot_swap(session, &work.params, attach_sandbox, diagnostics),
+        "hotSwap" => {
+            if let Some(control) = &mut control {
+                control.code_changed();
+            }
+            handle_hot_swap(session, &work.params, attach_sandbox, server.diagnostics())
+        }
         "saveImage" => handle_save_image(session, &work.params, entry_module),
         other => Err((ERR_INVALID_PARAMS, format!("unsupported method `{other}`"))),
     };
+    // A look at the state is no work: a client may ask for it again and again.
+    if work.method != "debug/state"
+        && let Some(control) = &mut control
+    {
+        control.heard();
+    }
     match result {
         Ok(val) => work.reply_ok(&val),
         Err((code, msg)) => work.reply_err(code, &msg),
@@ -172,8 +249,9 @@ fn handle_eval(
     let req: AttachEvalRequest =
         serde_json::from_value(params.clone()).map_err(|e| (ERR_INVALID_PARAMS, e.to_string()))?;
     verify_hashes(&req.compiler_hash, &req.memory_ir_hash)?;
-    let program: Program =
+    let mut program: Program =
         decode_cbor_b64(&req.program_b64, "eval.program").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+    mark_client_files(&mut program);
     let known_set: BTreeSet<Name> = collect_known_globals(session).into_iter().collect();
     memory::validate_program_with_externals(&program, &known_set)
         .map_err(|e| (ERR_INVALID_PARAMS, format!("invalid attach memory IR: {e}")))?;

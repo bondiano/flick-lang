@@ -9,7 +9,7 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{Adapter, ForeignMode, Lit};
 use flick_core::types::OpClass;
-use flick_vm::engine;
+use flick_vm::engine::{self, native};
 use flick_vm::image::{ImageError, VmImage, build_static_image};
 use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::sandbox::bytecode_fuzz::malformed_bytecode_corpus;
@@ -437,6 +437,25 @@ fn bytecode_and_image_verifiers_enforce_security_boundary() {
             ),
             "`{name}` must fail execute_prepared_outcome: {:?}",
             rep.outcome
+        );
+        let host = HostMode::Deterministic;
+        let main = engine::execute_prepared_main_outcome_with_host(&mut h, &bad, 100, host);
+        assert!(
+            matches!(
+                main.outcome,
+                ProgramOutcome::Fault(Error::VerificationFailed(_))
+            ),
+            "`{name}` must not run as `main`: {:?}",
+            main.outcome
+        );
+        let tests = engine::execute_prepared_tests(&mut h, &bad, 0, 100, &[], host);
+        assert!(
+            matches!(tests, Err(Error::VerificationFailed(_))),
+            "`{name}` must not run as tests"
+        );
+        assert!(
+            native::compile_to_run(bad, false).is_err(),
+            "`{name}` must not compile"
         );
         h.finish().expect("zero leaks");
     }

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::config::{Dependency, Source};
-use super::super::lock::{LOCK_FILE, Lock};
+use super::super::lock::{LOCK_FILE, Lock, Locked};
 use super::super::{Host, store};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::{STD, is_implicit_package, is_official_package};
@@ -43,6 +43,13 @@ impl Fetched {
             store: store::store_dir(),
             std: host.std_override(),
         }
+    }
+
+    /// Whether `at` is in the directory that `entry` was fetched into, which
+    /// never changes.
+    pub(super) fn holds(&self, entry: &Locked, at: &Path) -> bool {
+        let store = self.store.as_deref();
+        store.is_some_and(|store| at.starts_with(super::super::normalize(&entry.dir(store))))
     }
 
     pub(super) fn dir(
