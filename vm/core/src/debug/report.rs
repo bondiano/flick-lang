@@ -2,6 +2,7 @@
 //! and the browser REPL print them alike. Each REPL resolves spans to
 //! places from its own sources.
 
+use std::mem;
 use std::path::Path;
 
 use flick_core::ir::memory::MemorySpan;
@@ -97,7 +98,8 @@ pub fn stop_report(
 
 /// The frames of `:stack`, `>` marking the selected one; with
 /// `with_handlers`, the operations each frame's handler handles. A
-/// generated helper is no frame of its own: its handler is its function's.
+/// generated helper is no frame of its own, unless a tail call has replaced
+/// the frame of its function: its handler and its mark are its function's.
 pub fn stack(
     snapshot: &DebugSnapshot,
     selected: usize,
@@ -106,6 +108,7 @@ pub fn stack(
 ) -> String {
     let mut lines = Vec::new();
     let mut pending: Vec<String> = Vec::new();
+    let mut marked = false;
     for (index, frame) in snapshot.frames.iter().enumerate() {
         pending.extend(
             frame
@@ -113,10 +116,12 @@ pub fn stack(
                 .iter()
                 .flat_map(|h| h.operations.iter().cloned()),
         );
-        if frame.helper {
+        marked |= index == selected;
+        let caller = snapshot.frames.get(index + 1);
+        if frame.helper && caller.is_some_and(|caller| caller.function == frame.function) {
             continue;
         }
-        let mark = if index == selected { '>' } else { ' ' };
+        let mark = if mem::take(&mut marked) { '>' } else { ' ' };
         let at = frame_place(frame, place(frame).as_ref());
         lines.push(format!("{mark}#{index} {at}"));
         if with_handlers && !pending.is_empty() {
@@ -263,5 +268,20 @@ mod tests {
             ">#0 Main.check (<repl:1>:2)\n #2 Main.run\n      handles Main.Ask.ask"
         );
         assert_eq!(handler_chain(&snapshot), vec!["Main.Ask.ask".to_owned()]);
+        assert_eq!(
+            stack(&snapshot, 1, false, |_| None),
+            " #0 Main.check\n>#2 Main.run"
+        );
+        let left = DebugSnapshot {
+            frames: vec![
+                frame("Effect.sleep", true, vec![]),
+                frame("Main.run", false, vec![]),
+            ],
+            ..DebugSnapshot::default()
+        };
+        assert_eq!(
+            stack(&left, 0, false, |_| None),
+            ">#0 Effect.sleep\n #1 Main.run"
+        );
     }
 }

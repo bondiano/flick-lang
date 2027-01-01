@@ -33,8 +33,9 @@ pub(super) fn handle_hot_swap(
 
     let (swap_req, old_schemes) = match &req.swap_b64 {
         Some(b64) => {
-            let payload: AttachSwapPayload =
+            let mut payload: AttachSwapPayload =
                 decode_cbor_b64(b64, "hotSwap.swap").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+            mark_client_files(&mut payload.incoming);
             for (target, _, _) in &payload.targets {
                 prepare_client_bytecode(&payload.incoming, target, &known_set)
                     .map_err(|e| (ERR_INVALID_PARAMS, e))?;
@@ -47,9 +48,10 @@ pub(super) fn handle_hot_swap(
 
     let (mig_batch, cell_specs) = match &req.migration_b64 {
         Some(b64) => {
-            let payload: AttachMigrationBatchPayload =
+            let mut payload: AttachMigrationBatchPayload =
                 decode_cbor_b64(b64, "hotSwap.migration").map_err(|e| (ERR_INVALID_PARAMS, e))?;
-            for step in &payload.migrations {
+            for step in &mut payload.migrations {
+                mark_client_files(&mut step.migrate_program);
                 prepare_client_bytecode(&step.migrate_program, &step.migrate_entry, &known_set)
                     .map_err(|e| (ERR_INVALID_PARAMS, e))?;
             }
@@ -74,8 +76,9 @@ pub(super) fn handle_hot_swap(
                 "send a post-migration alias separately".to_owned(),
             ));
         }
-        let program: Program =
+        let mut program: Program =
             decode_cbor_b64(prog_b64, "hotSwap.alias_prog").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+        mark_client_files(&mut program);
         let scheme = scheme_b64
             .as_deref()
             .map(|encoded| decode_cbor_b64::<Type>(encoded, "hotSwap.alias_scheme"))
@@ -155,6 +158,18 @@ fn swap_response(
         known_globals: collect_known_globals(session),
     };
     serde_json::to_value(resp).map_err(|e| (ERR_EXECUTION, e.to_string()))
+}
+
+/// Marks the files of code that a client compiled: it numbers them on its
+/// own, so a stop in such code must not show a line of the program's file.
+pub(super) fn mark_client_files(program: &mut Program) {
+    const CLIENT: u32 = 1 << 31;
+    let functions = program.debug.functions.values_mut();
+    let spans = (program.op_spans.values_mut())
+        .chain(functions.filter_map(|function| function.span.as_mut()));
+    for span in spans {
+        span.file |= CLIENT;
+    }
 }
 
 pub(super) fn verify_hashes(client_compiler: &str, client_ir: &str) -> Result<(), (i64, String)> {

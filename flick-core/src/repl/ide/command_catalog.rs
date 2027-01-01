@@ -183,6 +183,11 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
         ":finish",
         "run the paused phrase until its function returns",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":pause",
+        "stop the attached program where it is (`flick repl --attach`)",
+    ),
     (
         ":stack",
         "list the paused phrase's frames (`--handlers` with their handlers)",

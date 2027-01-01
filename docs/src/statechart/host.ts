@@ -21,11 +21,30 @@ export type Simulate = (source: string, run: string, signal: AbortSignal) => Pro
 /** The answer of the program at `address` to a question, both as text. */
 export type AskProgram = (address: string, question: string, signal: AbortSignal) => Promise<string>;
 
+/** What the reader does with the program under their control; `source` is its text and `module` the one of the machine. */
+export interface Drive {
+  readonly what: "start" | "go" | "finish" | "pause" | "leave";
+  readonly module: string;
+  readonly source: string;
+  readonly address: string;
+  readonly key: string;
+}
+
+/**
+ * The page's program that stops at the steps of a machine: `here` when the
+ * page runs it itself, else it connects to one. The answer to `start`, `go`
+ * and `finish` is where the program stopped or how it ended, as JSON.
+ */
+export interface Debugger {
+  readonly here: boolean;
+  readonly drive: (drive: Drive) => Promise<string>;
+}
+
 /** Shows a place of `source` in the editor beside the view. */
 export type Reveal = (source: string, start: Place, end: Place) => void;
 
 interface Update {
-  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "file" | "refused" | "fed" | "unfed" | "resized";
+  readonly about: "text" | "answer" | "failed" | "cursor" | "problems" | "ran" | "stuck" | "file" | "refused" | "fed" | "unfed" | "halted" | "lost" | "resized";
   readonly number: number;
   readonly file: string;
   readonly text: string;
@@ -69,6 +88,11 @@ const allowed = (address: string): boolean => {
   return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname));
 };
 
+interface DriveQuestion extends Omit<Drive, "module"> {
+  readonly number: number;
+  readonly module_name: string;
+}
+
 interface ProgramQuestion {
   readonly address: string;
   readonly question: string;
@@ -83,6 +107,7 @@ export class Host {
   readonly #reveal: Reveal;
   readonly #simulate: Simulate;
   readonly #askProgram: AskProgram;
+  readonly #debugger: Debugger;
   readonly #queue: Array<Update> = [];
   readonly #scope = new AbortController();
   readonly #pointers = new Map<number, { x: number; y: number }>();
@@ -93,11 +118,12 @@ export class Host {
   #dragged = false;
   #seen = false;
 
-  constructor(root: HTMLElement, reveal: Reveal, simulate: Simulate, askProgram: AskProgram) {
+  constructor(root: HTMLElement, reveal: Reveal, simulate: Simulate, askProgram: AskProgram, controlled: Debugger) {
     this.#root = root;
     this.#reveal = reveal;
     this.#simulate = simulate;
     this.#askProgram = askProgram;
+    this.#debugger = controlled;
     const { signal } = this.#scope;
     root.addEventListener("wheel", (event) => this.#wheel(event), { signal, passive: false });
     root.addEventListener("pointerdown", (event) => this.#down(event), { signal });
@@ -201,6 +227,20 @@ export class Host {
     signal.addEventListener("abort", () => clearTimeout(timer));
   }
 
+  /** The answer has the number of its question. */
+  drive({ number, module_name, what, source, address, key }: DriveQuestion): void {
+    const answer = this.#debugger.drive({ what, module: module_name, source, address, key });
+    if (what === "pause" || what === "leave") {
+      // the question before is the one that is answered
+      answer.catch(() => undefined);
+      return;
+    }
+    answer.then(
+      (reply) => this.#tell({ ...nothing, about: "halted", number, reply }),
+      (error: unknown) => this.#tell({ ...nothing, about: "lost", number, reply: error instanceof Error ? error.message : String(error) }),
+    );
+  }
+
   leaveProgram(): void {
     this.#following.abort();
   }
@@ -242,6 +282,12 @@ export class Host {
   focus(id: string): void {
     const found = [...this.#root.querySelectorAll<SVGElement>("[id]")].find((element) => element.id === id);
     found?.focus({ preventScroll: true });
+  }
+
+  /** The same when the element that had the focus is gone. */
+  refocus(id: string): void {
+    const { activeElement, body } = this.#root.ownerDocument;
+    if (activeElement === null || activeElement === body) this.focus(id);
   }
 
   /** The last word of each kind that the view has not taken in is enough. */
@@ -312,6 +358,7 @@ export const next = (host: Host, signal: AbortSignal): Promise<Update> => host.n
 export const showSource = (host: Host, source: string, start: Place, end: Place): void => host.showSource(source, start, end);
 export const runMachine = (host: Host, source: string, number: number, run: string): void => host.runMachine(source, number, run);
 export const askProgram = (host: Host, asked: ProgramQuestion): void => host.askProgram(asked);
+export const drive = (host: Host, asked: DriveQuestion): void => host.drive(asked);
 export const leaveProgram = (host: Host): void => host.leaveProgram();
 export const chooseFile = (host: Host): void => host.chooseFile();
 export const writeClipboard = (_: Host, text: string): void => void navigator.clipboard.writeText(text).catch(() => undefined);
@@ -319,3 +366,4 @@ export const pane = (host: Host): { width: number; height: number } => host.pane
 export const viewport = (host: Host): Viewport => host.view;
 export const look = (host: Host, view: Viewport): void => host.look(view);
 export const focus = (host: Host, id: string): void => host.focus(id);
+export const refocus = (host: Host, id: string): void => host.refocus(id);
