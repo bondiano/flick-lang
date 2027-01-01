@@ -122,6 +122,25 @@ let total n = mut {
 }
 
 #[test]
+fn a_callback_names_the_region_of_its_parameter() {
+    let module = lowered(
+        r"with_counter : Int -> (forall s. Local s Counter ->{mut s} Int) -> Int
+let with_counter n body = mut { body (counter n) }
+
+read : Int -> Int
+let read n = with_counter n (fun c -> c.value)
+",
+    );
+    let mut loads = Vec::new();
+    regions_and_loads(find_body(&module, "read"), &mut Vec::new(), &mut loads);
+    assert_eq!(
+        loads,
+        ["s"],
+        "a backend reads it in the type of the callback"
+    );
+}
+
+#[test]
 fn nested_helpers_bind_distinct_regions_unless_they_share_one() {
     let module = lowered(
         r"apart : Int -> Int
