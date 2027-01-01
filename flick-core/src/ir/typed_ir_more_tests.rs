@@ -319,7 +319,7 @@ let folded () = (wrap 42, fact 5)
     optimize(
         &mut module,
         &|n| n == "local_poly" || n == "folded",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
     );
     let problems = validate_module(&module);
@@ -338,7 +338,9 @@ fn every_passing_fixture_optimizes_preserving_valid_types() {
         let text = fs::read_to_string(&path).expect("utf-8");
         match lower_text("Fixture", &text) {
             Ok(mut module) => {
-                optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+                optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+                    None
+                });
                 let problems = validate_module(&module);
                 if !problems.is_empty() {
                     failures.push(format!("{}: {problems:?}", path.display()));
@@ -371,7 +373,9 @@ let result () =
     let mut module = lower_text("App", source).expect("lowers");
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "pre-opt: {problems:?}");
-    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+        None
+    });
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
@@ -421,7 +425,9 @@ let update orig = { ...orig; count = 2 }
         )
     )));
 
-    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+        None
+    });
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
@@ -582,7 +588,7 @@ let spread_poly () =
     optimize(
         &mut module,
         &|n| n == "step_down" || n == "spread_poly",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
     );
     let problems = validate_module(&module);

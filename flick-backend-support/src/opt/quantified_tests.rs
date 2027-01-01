@@ -314,7 +314,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
     normalize_module_dicts(&mut module, &lookup);
     super::specialize::specialize_with_types(
         &mut module,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &known,
         &lookup,
         true,

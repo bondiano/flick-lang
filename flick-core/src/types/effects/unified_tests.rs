@@ -345,7 +345,9 @@ fn lower_and_validate(src: &str) -> flick_ir::Module {
         );
     };
     check_ir(&module, "pre-opt");
-    opt::optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+        None
+    });
     check_ir(&module, "post-opt");
     module
 }

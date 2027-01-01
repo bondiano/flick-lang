@@ -12,7 +12,6 @@ mod retry;
 mod walk;
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, DefaultHasher};
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, OptimizeMode, Pat};
 
@@ -20,7 +19,7 @@ pub use self::retry::RetryTracker;
 use super::materialize::{MaterializeContext, expr_cost};
 use super::pattern::{PatMatch, match_pat};
 use super::telemetry::{
-    BodyKey, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry, callee_label,
+    EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry, callee_label,
 };
 use super::value::{DictEnv, Env, Value};
 use super::{
@@ -125,8 +124,10 @@ pub(crate) fn run_module_pass_with_opt(
     {
         return Vec::new();
     }
-    let defs = DefTable::build_with_exports(module, lookup, definitions, export_generics, lang);
-    let body_labels = telemetry.as_ref().map(|_| defs.body_labels());
+    let mut defs = DefTable::of_module(module, lookup, definitions, export_generics);
+    if telemetry.is_some() {
+        defs = defs.labelled();
+    }
     let analysis = analyze_module(module, exported);
     let current_module = module.name.clone();
     let mat_ctx = MaterializeContext {
@@ -137,7 +138,6 @@ pub(crate) fn run_module_pass_with_opt(
 
     let mut ctx = PassCtx {
         defs: &defs,
-        body_labels: body_labels.as_ref(),
         lang,
         primitives,
         config,
@@ -182,9 +182,7 @@ pub(crate) fn run_module_pass_with_opt(
 }
 
 pub(super) struct PassCtx<'a, 'b> {
-    pub(super) defs: &'a DefTable,
-    pub(super) body_labels:
-        Option<&'a HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>>,
+    pub(super) defs: &'a DefTable<'a>,
     pub(super) lang: &'a Known<'a>,
     pub(super) primitives: &'b dyn PrimitiveEval,
     pub(super) config: &'b EvalConfig,
@@ -346,7 +344,6 @@ impl<'a> PassCtx<'a, '_> {
                 self.lang,
                 self.primitives,
                 &mut budget,
-                self.body_labels,
                 self.telemetry.as_deref_mut(),
             );
             *self.module_steps_remaining = budget.module_steps_remaining;

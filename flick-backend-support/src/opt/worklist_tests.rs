@@ -121,7 +121,7 @@ fn single_foldable_body_among_many_unrelated_functions_skips_unrelated_in_round_
     let cfg = EvalConfig::default();
     let ctx = OptimizeContext::minimal(
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &lang,
         &|_| false,
@@ -199,7 +199,7 @@ fn unchanged_module_skips_entire_second_round() {
     let cfg = EvalConfig::default();
     let ctx = OptimizeContext::minimal(
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &lang,
         &|_| false,
