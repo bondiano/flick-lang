@@ -115,11 +115,12 @@ fn a_flood_of_questions_does_not_hold_the_program_up() {
             client.claim_steps();
             ready.send(()).expect("start");
             client.stopped().expect("a stop");
-            // always more of them than the program has answered
+            // always more of them than the program answers at once, and fewer
+            // than a connection holds: what nobody read is lost with it
             let mut asked: VecDeque<_> = VecDeque::new();
             let since = Instant::now();
             loop {
-                while asked.len() < 2000 {
+                while asked.len() < 100 {
                     asked.push_back(client.send("debug/state", &json!({})));
                 }
                 let next = asked.pop_front().expect("a question");
