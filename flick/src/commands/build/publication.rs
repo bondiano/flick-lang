@@ -8,6 +8,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 
 use super::{BuildPlan, Emission, unwritten};
 use crate::artifact::{self, Artifact};
+#[cfg(feature = "wasm-backends")]
+use crate::backends::launch;
 use crate::cache;
 use crate::progress::Progress;
 use crate::publish;
@@ -38,6 +40,11 @@ pub(super) fn publish_if(
         .iter()
         .any(|d| d.severity == Severity::Error)
     {
+        return;
+    }
+    #[cfg(feature = "wasm-backends")]
+    if let Err(why) = launch::seal(&mut emitted.artifacts) {
+        (emitted.diagnostics).push(Diagnostic::new(codes::P013, Severity::Error, why));
         return;
     }
     if let Err(diagnostic) = publish(output, &emitted.artifacts, progress, root, current) {

@@ -12,6 +12,10 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   used and can be deleted.
 - Two clean `native` builds with debug information write the same executable.
   Before, it named a temporary directory of the build.
+- `.flick-backend.cbor`, which a build writes beside its output, names the
+  program by one digest for all targets, and lists the target, its options, the
+  tools and every file with its digest. See
+  [the record of a build](docs/backends/registry.md#the-record-of-a-build).
 - A `package.json`, or another file or directory of installed packages, that
   cannot be read is an error that names it, in `flick doctor` too. Before, it
   passed for a missing one, and an editor went on without the package after the
