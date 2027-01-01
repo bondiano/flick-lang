@@ -45,6 +45,9 @@ pub(super) enum DeclineReason {
 pub(super) enum LookupEntry {
     Candidate(Rc<Callee>),
     Declined(DeclineReason),
+    /// A function of another module without a hint: the parameters it takes
+    /// apart, whose code [`CallLookup::with_cases`] reads.
+    Cases(Rc<[bool]>),
 }
 
 /// Compact bitset of static policy eligibility flags precomputed once per callee.
@@ -116,11 +119,6 @@ impl CalleeFlags {
     /// Whether a call with a known case is worth a trial.
     pub(super) fn has_cases(self) -> bool {
         self.0 & Self::CASES != 0
-    }
-
-    /// The flags of a function of another module that asks for no inlining.
-    fn without_hint(self) -> Self {
-        Self(self.0 & Self::CASES)
     }
 
     pub(super) fn any_eligible(self) -> bool {
@@ -209,7 +207,7 @@ impl<'a> CallLookup<'a> {
         {
             return cached.clone();
         }
-        // only a hint lets the code of another module be copied
+        // without a hint the code of another module is not read here, see `with_cases`
         let head = self.generics.head(module, name);
         let hinted = (head.as_ref()).is_some_and(|g| {
             g.inline.is_some_and(|hint| hint != InlineHint::Never)
@@ -235,6 +233,39 @@ impl<'a> CallLookup<'a> {
             .or_default()
             .insert(name.to_owned(), found.clone());
         found
+    }
+
+    /// The function `name` of another module that takes the parameters `cases`
+    /// apart, read for a call that names the case of one.
+    pub(super) fn with_cases(
+        &self,
+        module: &str,
+        name: &str,
+        cases: &[bool],
+    ) -> Option<Rc<Callee>> {
+        let generic = self.generics.body(module, name)?;
+        let ExprKind::Lambda { params, body } = generic.body.into_kind() else {
+            return None;
+        };
+        let callee = Rc::new(Callee {
+            type_params: generic.type_params,
+            dicts: generic.dicts,
+            params,
+            body_nodes: size(&body),
+            body: *body,
+            origin: CalleeOrigin::ExternalHinted,
+            inline: None,
+            flags: CalleeFlags(CalleeFlags::CASES),
+            takes_apart_params: cases.to_vec(),
+            projection_path: None,
+        });
+        let entry = Some(LookupEntry::Candidate(Rc::clone(&callee)));
+        let mut foreign = self.foreign.borrow_mut();
+        foreign
+            .entry(module.to_owned())
+            .or_default()
+            .insert(name.to_owned(), entry);
+        Some(callee)
     }
 
     pub(super) fn get(&self, module: &str, name: &str) -> Option<Rc<Callee>> {
@@ -271,6 +302,25 @@ pub(super) fn collect_takes_apart(params: &[Param], body: &Expr, enabled: bool) 
         .iter()
         .map(|p| matches!(&p.pat, Pat::Bind(x) if takes_apart(body, x)))
         .collect()
+}
+
+/// Which parameters the function `name` of `module` takes apart, when a call in
+/// another module that names the case of one may take its code.
+pub(in crate::opt) fn cases(module: &str, name: &str, params: &[Param], body: &Expr) -> Vec<bool> {
+    let simple = |p: &Param| p.stage == Stage::Pure && inline::simple(&p.pat);
+    let mut taken = collect_takes_apart(params, body, params.iter().all(simple));
+    // a wrapper hands the known case on to the function that takes it apart
+    if is_call(body) && size(body) <= inline::WRAPPER {
+        taken.fill(true);
+    }
+    if taken.contains(&true)
+        && (size(body) > inline::ONCE
+            || !inline::analyze_purity(body).plain_choosing()
+            || inline::calls(body, module, name))
+    {
+        taken.clear();
+    }
+    taken
 }
 
 fn external_projection_entry(summary: &flick_ir::Projection) -> LookupEntry {
@@ -372,8 +422,10 @@ fn foreign_callee(
         return Some(LookupEntry::Declined(DeclineReason::HintNever));
     }
     let hinted = generic.inline;
-    if let (None, Some(projection)) = (hinted, &generic.projection) {
-        return Some(external_projection_entry(projection));
+    if hinted.is_none() {
+        let cases =
+            || (generic.cases.contains(&true)).then(|| LookupEntry::Cases(generic.cases.into()));
+        return (generic.projection.as_ref().map(external_projection_entry)).or_else(cases);
     }
     let origin = CalleeOrigin::ExternalHinted;
     let is_always = hinted == Some(InlineHint::Always);
@@ -409,13 +461,11 @@ fn foreign_callee(
         })
         .flatten();
     let body_nodes = size(&body);
-    let may_have_cases =
-        no_dicts && !params.is_empty() && body_nodes <= inline::ONCE && purity.plain_choosing();
-    let mut takes_apart_params = collect_takes_apart(&params, &body, may_have_cases);
-    // a wrapper hands the known case on to the function that takes it apart
-    if may_have_cases && body_nodes <= inline::WRAPPER && is_call(&body) {
-        takes_apart_params.fill(true);
-    }
+    let takes_apart_params = if no_dicts {
+        cases(module, name, &params, &body)
+    } else {
+        Vec::new()
+    };
     let has_cases = takes_apart_params.contains(&true);
     let max_limit = cost_callee_nodes
         .max(inline::SHAPED)
@@ -430,7 +480,8 @@ fn foreign_callee(
             DeclineReason::Ineligible
         });
     }
-    let is_shaped = may_have_cases && body_nodes <= inline::SHAPED;
+    let is_shaped =
+        no_dicts && !params.is_empty() && body_nodes <= inline::SHAPED && purity.plain_choosing();
     let flags = compute_flags(&FlagInputs {
         no_dicts,
         has_params: !params.is_empty(),
@@ -448,7 +499,6 @@ fn foreign_callee(
         always_callee_nodes,
         cost_and_always_safe: no_dicts || dicts_cross_module_safe(&body, module),
     });
-    let flags = hinted.map_or(flags.without_hint(), |_| flags);
     if !flags.any_eligible() {
         return decline(if is_always && body_nodes > always_callee_nodes {
             DeclineReason::Oversized

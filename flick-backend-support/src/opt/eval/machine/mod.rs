@@ -160,6 +160,7 @@ impl<'a, 'b> Machine<'a, 'b> {
                 body,
                 rec_group: &[],
                 copying,
+                named: None,
             },
         ))))
     }
@@ -279,7 +280,7 @@ impl<'a, 'b> Machine<'a, 'b> {
                 module,
                 name,
                 type_args,
-            } => return self.step_global(module, name, type_args, expr.ty.as_ref(), &env),
+            } => return self.step_global(expr, module, name, type_args, &env),
             ExprKind::Method { dict, name, .. } => {
                 return self.step_method(dict, name, expr.ty.as_ref(), &env);
             }

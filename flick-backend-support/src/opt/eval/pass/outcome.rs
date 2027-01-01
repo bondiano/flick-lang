@@ -51,6 +51,7 @@ impl<'a> PassCtx<'a, '_> {
             fresh: self.fresh,
             export_generics: self.export_generics,
             visible_external_globals: self.visible_external_globals,
+            names: self.names,
             preserve_types: self.preserve_types,
         };
         let mut mat = materialize_with_closures(val, e.span, self.mat_ctx, &mut cctx, scratch)

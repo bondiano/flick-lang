@@ -10,10 +10,11 @@ use flick_ir::{
 use super::super::materialize::expr_cost;
 use super::{app, bin, ctor, empty_module, ex, global, int, lam, local, val_item};
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{
     DefTable, DictEnv, Env, EvalBudget, EvalConfig, EvalOutcome, NoPrimitives, StopReason, evaluate,
 };
-use crate::opt::{optimize_with_eval, simplify};
+use crate::opt::{Generic, optimize_with_eval, simplify};
 
 #[test]
 fn top_level_records_of_closures_materialize_with_distinct_captures_and_collapse() {
@@ -96,6 +97,57 @@ fn top_level_records_of_closures_materialize_with_distinct_captures_and_collapse
     );
 }
 
+/// `{ run = large }.run` is `large` of another module, not its code.
+#[test]
+fn a_large_named_function_is_written_back_as_its_name() {
+    let grown = (0..12).fold(local("n"), |sum, _| {
+        bin(BinOp::Arith(Arith::Add, Num::Int), sum, local("n"))
+    });
+    let parts = ex(ExprKind::Record(vec![(
+        "run".into(),
+        global("Ext", "large"),
+    )]));
+    let run = ex(ExprKind::Field(
+        Box::new(app(global("App", "id"), parts)),
+        RecordField::from("run".to_owned()),
+    ));
+    let mut module = empty_module(
+        "App",
+        vec![
+            val_item("id", lam(&["r"], local("r"))),
+            val_item("use", lam(&["n"], app(run, local("n")))),
+        ],
+    );
+    let large = lam(&["n"], grown);
+    let generics = move |owner: &str, name: &str| {
+        (owner == "Ext" && name == "large").then(|| Generic {
+            type_params: vec![],
+            dicts: vec![],
+            dict_constraints: vec![],
+            body: large.clone(),
+            projection: None,
+            cases: vec![],
+            inline: None,
+            optimize: None,
+        })
+    };
+    optimize_with_eval(
+        &mut module,
+        &|_| true,
+        &generics,
+        &|_, _| None,
+        &Known::of(&[]),
+        &|_| false,
+        &EvalConfig::default(),
+        &NoPrimitives,
+    );
+    let ItemKind::Value { body, .. } = &module.items[1].kind else {
+        panic!("`use` is a value");
+    };
+    let call = lam(&["n"], app(global("Ext", "large"), local("n")));
+    assert_eq!(body.kind, call.kind);
+}
+
 /// `{ put = fun x -> wrap x }` with a constructor for `wrap`.
 #[test]
 fn a_constructor_that_a_function_keeps_is_written_back() {
@@ -121,7 +173,7 @@ fn a_constructor_that_a_function_keeps_is_written_back() {
     optimize_with_eval(
         &mut module,
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &Known::of(&[]),
         &|_| false,
@@ -238,6 +290,7 @@ fn closure_materialization_rejects_free_mutable_var_and_private_external_dict_va
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     assert_eq!(
@@ -352,6 +405,7 @@ fn closure_materialization_instantiates_dict_apply_parameters() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     let mat =
@@ -432,6 +486,7 @@ fn closure_materialization_rejects_unbound_given_dict_in_dict_apply() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     assert_eq!(
@@ -509,6 +564,7 @@ fn closure_materialization_declines_uninstantiated_foreign_type_var() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: true,
     };
     assert_eq!(

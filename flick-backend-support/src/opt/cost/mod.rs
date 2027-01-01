@@ -42,6 +42,7 @@ use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, Primi
 use super::walk::size;
 use super::{Arity, Generics};
 use candidates::CallLookup;
+pub(super) use candidates::cases;
 pub(super) use pass::ItemMode;
 use pass::{PassEnv, WalkMode, run_walk};
 pub(in crate::opt) use profile::item_visitation_order;

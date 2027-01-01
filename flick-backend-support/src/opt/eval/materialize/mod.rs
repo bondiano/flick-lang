@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use flick_ir::{Constructor, Dict, Expr, ExprKind, Lang, Span, Stage};
 
-use self::closure::{CaptureTarget, can_emit_global, dict_value_to_ir, prepare_closure};
+use self::closure::{CaptureTarget, can_emit_global, can_name, dict_value_to_ir, prepare_closure};
 pub(super) use self::closure::{ClosureContext, contains_callable, global_key};
 pub(super) use self::cost::decode_utf16;
 pub use self::cost::{ExprCost, check_profitability, expr_cost};
@@ -25,6 +25,8 @@ use super::defs::join_nul;
 use super::value::{Callable, FIELD_BYTES, SLOT_BYTES, Value};
 use super::{EvalConfig, StopReason};
 use crate::Known;
+use crate::opt::inline::WRAPPER;
+use crate::opt::walk::size;
 
 /// Result of successfully materializing a [`Value`] into portable Flick IR.
 #[derive(Debug, Clone)]
@@ -310,6 +312,18 @@ fn materialize_inner<'v>(
                         return Err(StopReason::Unmaterializable);
                     };
                     match &**callable {
+                        // a large function is called, not copied
+                        Callable::Closure {
+                            named: Some(site),
+                            body,
+                            ..
+                        } if size(body) > WRAPPER && can_name(site, ctx, cctx) => {
+                            acc.charge(1, 0)?;
+                            let mut function = (*site).clone();
+                            function.span = span;
+                            ready = Some(function);
+                            None
+                        }
                         Callable::Closure {
                             env,
                             dict_params,
@@ -317,6 +331,7 @@ fn materialize_inner<'v>(
                             body,
                             rec_group,
                             copying,
+                            ..
                         } => {
                             let (lambda, mut targets, mut values) = prepare_closure(
                                 env,

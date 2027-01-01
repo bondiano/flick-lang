@@ -99,9 +99,10 @@ pub(super) fn takes_apart(body: &Expr, name: &str) -> bool {
     }
 }
 
-/// Whether the call gives a known case to a parameter that `callee` takes apart.
-pub(super) fn gives_a_known_case(callee: &Callee, args: &[&Expr], data: &[String]) -> bool {
-    (callee.takes_apart_params.iter().zip(args)).any(|(&takes, a)| takes && is_known_data(a, data))
+/// Whether the call gives a known case to a parameter that the callee takes
+/// apart, as `taken` says.
+pub(super) fn gives_a_known_case(taken: &[bool], args: &[&Expr], data: &[String]) -> bool {
+    (taken.iter().zip(args)).any(|(&taken, a)| taken && is_known_data(a, data))
 }
 
 /// Whether every branch of `e` ends in a tuple literal (such as `Option.partition_map`).
@@ -238,7 +239,7 @@ pub(super) fn evaluate_shape_benefit(
             _ => SubstKind::None,
         })
         .collect();
-    let apart = gives_a_known_case(callee, args, data);
+    let apart = gives_a_known_case(&callee.takes_apart_params, args, data);
     let forwarding_wrapper = callee.flags.is_forwarding_wrapper_eligible()
         && callee.params.iter().zip(args).any(|(p, a)| {
             matches!(

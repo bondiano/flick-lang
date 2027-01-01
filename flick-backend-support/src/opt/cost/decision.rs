@@ -117,6 +117,16 @@ pub(super) fn decide_call_site(
     }
     let callee = match st.env.lookup.lookup(raw.module, raw.name) {
         Some(LookupEntry::Candidate(callee)) => callee,
+        // the code of another module is read only where the call may take it
+        Some(LookupEntry::Cases(cases)) => {
+            let known =
+                raw.args.len() == cases.len() && gives_a_known_case(&cases, &raw.args, data);
+            let callee = known.then(|| st.env.lookup.with_cases(raw.module, raw.name, &cases));
+            match callee.flatten() {
+                Some(callee) => callee,
+                None => return false,
+            }
+        }
         Some(LookupEntry::Declined(reason)) => {
             record_declined(st, e, &raw, reason);
             return false;
@@ -187,7 +197,7 @@ pub(super) fn decide_call_site(
     let try_case = !try_always
         && !try_cost
         && callee.flags.has_cases()
-        && gives_a_known_case(&callee, &raw.args, data);
+        && gives_a_known_case(&callee.takes_apart_params, &raw.args, data);
     if (!try_always && !try_cost && !try_case)
         || !matches!(st.mode, WalkMode::Full | WalkMode::TrialNested)
     {
