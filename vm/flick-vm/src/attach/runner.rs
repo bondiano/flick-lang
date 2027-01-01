@@ -265,31 +265,6 @@ impl VmSession {
         }
     }
 
-    /// Services all currently queued [`AttachServer`] requests at the current VM safe point.
-    pub fn service_attach_pending(
-        &mut self,
-        server: &AttachServer,
-        entry_module: Option<&str>,
-    ) -> usize {
-        self.serve_pending(server, entry_module, None)
-    }
-
-    fn serve_pending(
-        &mut self,
-        server: &AttachServer,
-        entry_module: Option<&str>,
-        mut control: Option<&mut Control<'_>>,
-    ) -> usize {
-        let mut count = 0;
-        while !server.asked_to_end()
-            && let Some(work) = server.try_recv_work()
-        {
-            dispatch_safe_point_work(self, &work, entry_module, server, control.as_deref_mut());
-            count += 1;
-        }
-        count
-    }
-
     /// Executes `entry` using the `main` protocol on this session while servicing
     /// authenticated [`AttachServer`] requests at cooperative safe points.
     ///
@@ -380,7 +355,7 @@ impl VmSession {
                 }
                 MainPoll::Finished(report) => {
                     control.program_ended(self);
-                    let _ = self.serve_pending(server, entry_module, Some(&mut control));
+                    self.serve_last(server, entry_module, &mut control);
                     return AttachMainOutcome { report };
                 }
             }

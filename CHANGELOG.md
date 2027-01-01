@@ -70,6 +70,11 @@ entries there.
   place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
 - `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
   read and change at once, each operation in one step for all of them.
+- A `native/wasm32` module runs `scope`, arenas, buffer pools and static areas in
+  [its linear memory](docs/src/content/docs/reference/regions.md#storage-of-a-nativewasm32-module),
+  also behind WIT. A stack that is too deep stops it; before, it wrote over
+  data. Debug builds of `flick/native` run a loop over a `mut` region in
+  constant stack.
 - **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
   wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
   `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
@@ -254,6 +259,16 @@ entries there.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
+- A `scope` waits for a foreign call that starts while the last one settles. It
+  ran the finalizers under such a call, on JS and Go.
+- On JS a `FiberSet`, `FiberMap` or `FiberHandle` made in a finalizer is closed
+  at once, as on the other targets: a task given to it does not run. It ran on,
+  and nobody stopped it. `Events.listen` in a finalizer fails on JS with Effect
+  too, as the closing scope admits no handler.
+- `Events.attach` is not interrupted between `add` and `remove`: an interrupted
+  fiber could leave its listener registered for good.
+- The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
+  added (`hook`) and that starts (`hooked`).
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.

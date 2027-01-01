@@ -45,6 +45,9 @@ pub fn steps(reader: &Reader<'_>, reached: &Reached) -> Result<Steps, String> {
             .collect::<Result<_, _>>()?;
         Ok(all.join(",\n  "))
     };
+    // what the program does not show is no part of a message
+    let whole = values(&reached.whole)
+        .map_err(|_| "its state has a value that TLC cannot have".to_owned())?;
     let kept = |name, first: &str, next: &str| (name, first.to_owned(), next.to_owned());
     let mut all = vec![
         kept("at", "1", "Out[at][n][2]"),
@@ -74,7 +77,7 @@ Shown == <<
 >>
 ",
             out.collect::<Vec<_>>().join(",\n  "),
-            values(&reached.whole)?,
+            whole,
             values(&reached.states)?,
         ),
         take: "\\E n \\in 1..Len(Out[at]) :\n  /\\ Out[at][n][1] \\in inputs".to_owned(),

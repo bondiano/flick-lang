@@ -1,0 +1,74 @@
+// Listeners that come late. The handler of one runs as a child of the owner, so
+// a closing owner refuses it (C0). One whose fiber is interrupted while it is
+// attached is removed all the same: nothing comes between `add` and the closing
+// hook for `remove` (C1).
+module App.Main exposing (main)
+
+import Deferred
+import Duration
+import Effect
+import Events
+import Fiber
+import Host
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+quiet : Failure none ->{IO} Unit
+let quiet _ = ()
+
+handle : Int -> Eff {IO} none Unit
+let handle n = task { say ("handled " ++ show n) }
+
+in_a_finalizer : Unit ->{IO, Async} Unit
+let in_a_finalizer () =
+  let closed : Exit none Unit =
+    Effect.exit
+      (task {
+        scope owner {
+          Scope.add_finalizer (task { say "first finalizer" })
+          Scope.add_finalizer
+            (task {
+              let _ = Events.listen owner (Events.queue 1) quiet handle
+              say "not reached: the owner admits no handler"
+            })
+          say "body"
+        }
+      })
+  say ("refused, a defect: " ++ show (Exit.has_dies closed))
+
+pause : Float ->{Async} Unit
+let pause millis =
+  match Duration.millis millis with
+  | Ok d -> Effect.sleep d
+  | Err _ -> ()
+
+interrupted : Unit ->{IO, Async} Unit
+let interrupted () = scope owner {
+  let begun : Deferred.Deferred none Unit = Deferred.make ()
+  let adding =
+    Fiber.spawn
+      owner
+      quiet
+      (task {
+        Events.attach
+          (Events.listen owner (Events.queue 1) quiet handle)
+          (fun _ ->
+            ignore (Deferred.succeed () begun)
+            pause 30
+            say "added"
+          )
+          (fun _ -> say "removed")
+      })
+  Deferred.await_ begun
+  ignore (Fiber.interrupt adding)
+  say "interrupted"
+}
+
+main : Unit ->{IO, Async; AppError} Unit
+let main () =
+  in_a_finalizer ()
+  interrupted ()
+  say "closed"

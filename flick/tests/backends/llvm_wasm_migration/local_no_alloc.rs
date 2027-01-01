@@ -1,4 +1,4 @@
-//! `storage.local` reclamation behind WIT, confined/arena/async/`@no_alloc` refusals, and confirmed `@no_alloc` loops.
+//! `storage.local` reclamation behind WIT, confined/async/`@no_alloc` refusals, and confirmed `@no_alloc` loops.
 
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Instance, Module, Store};
@@ -159,7 +159,7 @@ fn native_wasm32_local_storage_releases_values_and_runs_behind_wit() -> wasmtime
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "table-driven negative preflight assertions for confined storage, @no_alloc violations, arenas, and async WIT"
+    reason = "table-driven negative preflight assertions for confined storage, @no_alloc violations, and async WIT"
 )]
 fn native_wasm32_refuses_confined_storage_async_wit_and_no_alloc_violations() {
     let confined = project(
@@ -267,32 +267,6 @@ fn native_wasm32_refuses_confined_storage_async_wit_and_no_alloc_violations() {
         assert!(err.contains("FLICK-T145"), "{name}: {err}");
         assert!(err.contains(expected_msg), "{name}: {err}");
     }
-
-    let arena_bad = project(
-        "llvm_wasm_arena_refusal",
-        &[
-            (
-                "flick.toml",
-                &format!(
-                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\
-                     [dependencies]\nstd = {{ path = \"{std_path}\" }}\n\
-                     [build]\nenvironment = \"native/wasm32-node\"\n{NATIVE_TOOLS}"
-                ),
-            ),
-            (
-                "src/App/Main.fl",
-                "module App.Main exposing (main)\nimport Arena\nmain : Unit ->{State} Unit\nlet main () = scope {\n  let slots = Arena.make ()\n  let _ = Arena.alloc slots 1\n  ()\n}\n",
-            ),
-        ],
-    );
-    let check_arena = flick_in(&arena_bad, &["check", "--offline"]);
-    let arena_err = String::from_utf8_lossy(&check_arena.stderr);
-    assert!(!check_arena.status.success(), "{arena_err}");
-    assert!(
-        arena_err.contains("FLICK-P012")
-            && arena_err.contains("direct Wasm does not support arenas"),
-        "{arena_err}"
-    );
 
     let async_wit = project(
         "llvm_wasm_async_refusal",

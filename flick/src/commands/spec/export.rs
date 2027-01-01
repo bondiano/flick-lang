@@ -1,5 +1,6 @@
 //! `flick spec export`: each spec as a module of TLA+ in files of its own.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fs, io};
@@ -48,8 +49,8 @@ fn is_of(module: &str, name: &str) -> bool {
 
 /// The names of the files that an earlier run wrote for the spec with this
 /// module. Without its map they are of the user.
-fn earlier(out: &Path, module: &str) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
+fn earlier(out: &Path, module: &str) -> Result<BTreeSet<String>, String> {
+    let mut found = BTreeSet::new();
     for entry in fs::read_dir(out).map_err(|why| failed(out, &why))? {
         let name = entry.map_err(|why| failed(out, &why))?.file_name();
         found.extend(name.into_string().ok().filter(|name| is_of(module, name)));
@@ -69,9 +70,31 @@ fn earlier(out: &Path, module: &str) -> Result<Vec<String>, String> {
 /// Puts the files of a module in the place of those of an earlier run, so that
 /// nobody checks one that is no more. Another `flick` does it before or after.
 pub fn publish(out: &Path, module: &str, files: &[Artifact]) -> Result<(), String> {
-    let mut old = earlier(out, module)?;
-    old.retain(|name| files.iter().all(|file| file.path != *name));
-    commit_if(out, files, &old, None, &|| Ok(())).map_err(|why| failed(out, &why))
+    // another run is between two of its files only while it has the lock
+    let look = || {
+        let old = OnceCell::new();
+        let now = || {
+            old.get_or_init(|| earlier(out, module));
+            Ok(())
+        };
+        commit_if(out, &[], &[], None, &now).map_err(|why| failed(out, &why))?;
+        old.into_inner().expect("a commit without files asks")
+    };
+    loop {
+        let old = look()?;
+        let is_new = |name: &&String| files.iter().any(|file| file.path == **name);
+        let removes: Vec<String> = old.iter().filter(|name| !is_new(name)).cloned().collect();
+        // the first look under the lock, before anything is written
+        let same = OnceCell::new();
+        let as_before = || {
+            let same = same.get_or_init(|| earlier(out, module).is_ok_and(|now| now == old));
+            (same.then_some(())).ok_or_else(|| io::Error::other("its files have changed"))
+        };
+        let done = commit_if(out, files, &removes, None, &as_before);
+        if same.get() != Some(&false) {
+            return done.map_err(|why| failed(out, &why));
+        }
+    }
 }
 
 pub fn failed(path: &Path, why: &io::Error) -> String {
@@ -144,5 +167,43 @@ impl Report<'_> {
             }
         }
         Ok(good)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, process, thread};
+
+    use super::*;
+
+    /// A run that breaks a condition leaves one file more than a run that does
+    /// not. Whoever comes last, nothing of the other one stays.
+    #[test]
+    fn two_runs_at_once_leave_the_files_of_one() {
+        let out = env::temp_dir().join(format!("flick-two-exports-{}", process::id()));
+        let map = format!(
+            r#"{{ "format": "{FORMAT}", "version": {VERSION}, "system": "", "spec": "", "module": "M",
+                "text": "", "config": "", "states": 0, "steps": 0, "graph": "", "max_depth": null,
+                "variables": [], "sampled": [], "untried": [], "inputs": [], "actions": [],
+                "properties": [], "left": [] }}"#
+        );
+        let file = |kind: &str, text: &str| Artifact::source(format!("M.{kind}"), text.to_owned());
+        let good = [file("tla", "good"), file("map.json", &map)];
+        let bad = [
+            file("tla", "bad"),
+            file("map.json", &map),
+            file("Asked_1.trace.json", "{}"),
+        ];
+        for _ in 0..100 {
+            fs::create_dir_all(&out).expect("dir");
+            thread::scope(|all| {
+                let bad = all.spawn(|| publish(&out, "M", &bad));
+                publish(&out, "M", &good).expect("the files");
+                bad.join().expect("no panic").expect("the files");
+            });
+            let is_bad = fs::read(out.join("M.tla")).expect("a module") == b"bad";
+            assert_eq!(out.join("M.Asked_1.trace.json").exists(), is_bad);
+            fs::remove_dir_all(&out).expect("remove");
+        }
     }
 }

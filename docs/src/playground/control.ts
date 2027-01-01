@@ -5,11 +5,14 @@ import { WorkerClient } from "../repl/worker-client.ts";
 import type { Debugger } from "../statechart/statechart.ts";
 import { surroundings } from "./compiler.ts";
 
-/** One program at a time, in a worker that ends with it. */
-let worker: WorkerClient<VmWorkerOperation, VmWorkerEvent> | undefined;
+interface Run {
+  readonly worker: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
+  /** What the program has printed since the last answer. */
+  printed: string;
+}
 
-/** What the program has printed since the last answer. */
-let printed = "";
+/** One program at a time, in a worker that ends with it. */
+let current: Run | undefined;
 
 // A program that waits for its reader takes no time of its own, so only its
 // work has a limit: that of the Run button.
@@ -17,23 +20,23 @@ const LIMITS = { fuel: 100_000_000, heapBytes: 32 * 1024 * 1024, wallTimeMs: Num
 
 const spawn = (): Worker => new Worker(new URL("../repl/vm.worker.ts", import.meta.url), { type: "module" });
 
-const running = (): NonNullable<typeof worker> => {
-  if (worker === undefined) throw new Error("the program has ended");
-  return worker;
+const running = (): Run => {
+  if (current === undefined) throw new Error("the program has ended");
+  return current;
 };
 
-const leave = (): void => {
-  worker?.terminate();
-  worker = undefined;
-  printed = "";
+/** Ends `run`. One that another has replaced leaves that one alone. */
+const leave = (run = current): void => {
+  run?.worker.terminate();
+  if (current === run) current = undefined;
 };
 
-const submit = (input: string): Promise<SubmitResult> => running().request<SubmitResult>({ action: "submit", input });
+const submit = ({ worker }: Run, input: string): Promise<SubmitResult> => worker.request<SubmitResult>({ action: "submit", input });
 
-const command = (input: string): Promise<SubmitResult> => running().request<SubmitResult>({ action: "debug", input });
+const command = ({ worker }: Run, input: string): Promise<SubmitResult> => worker.request<SubmitResult>({ action: "debug", input });
 
-const debug = async (input: string): Promise<SubmitResult> => {
-  const result = await command(input);
+const debug = async (run: Run, input: string): Promise<SubmitResult> => {
+  const result = await command(run, input);
   if (result.outcome.kind === "fault") throw new Error(result.outcome.message);
   return result;
 };
@@ -64,11 +67,11 @@ const reason = (outcome: SubmitResult["outcome"]): string => {
 };
 
 /** Where the program is, as the view reads it. */
-const told = ({ outcome, machineStep }: SubmitResult): string => {
-  const output = printed;
-  printed = "";
+const told = (run: Run, { outcome, machineStep }: SubmitResult): string => {
+  const output = run.printed;
+  run.printed = "";
   const stopped = outcome.kind === "debugger";
-  if (!stopped) leave();
+  if (!stopped) leave(run);
   return JSON.stringify({
     at: stopped ? "stopped" : "ended",
     step: machineStep ?? undefined,
@@ -77,40 +80,44 @@ const told = ({ outcome, machineStep }: SubmitResult): string => {
   });
 };
 
-const start = async (module: string, source: string): Promise<string> => {
-  leave();
+const start = async (run: Run, module: string, source: string): Promise<string> => {
   const { packages, alone } = surroundings();
   if (!alone) throw new Error("only a program of one file can be stopped in a page");
   const main = /^module\s+([\w.]+)/m.exec(source)?.[1] ?? "Main";
-  const print = (text: string): void => { printed += text; };
-  worker = new WorkerClient(spawn, print, print);
+  const { worker } = run;
   await worker.request({ action: "init", config: LIMITS });
-  const seen = await running().request<{ readonly packages: ReadonlyArray<string> }>({ action: "select_packages", packages });
+  const seen = await worker.request<{ readonly packages: ReadonlyArray<string> }>({ action: "select_packages", packages });
   const missing = packages.filter((name) => !seen.packages.includes(name));
   if (missing.length > 0) throw new Error(`the VM of a page cannot run a program with ${missing.join(", ")}`);
-  const saved = await running().request<SaveSourceResult>({ action: "save_program", module: main, text: source });
+  const saved = await worker.request<SaveSourceResult>({ action: "save_program", module: main, text: source });
   if (!saved.ok) throw new Error(saved.diagnostics.find((one) => one.severity === "error")?.message ?? "the program does not check");
   // the VM has the code of the machine once a phrase has named `main`
-  const loaded = await submit(`${main}.main`);
-  if (loaded.outcome.kind !== "value") return told(loaded);
-  await debug(`:break machine ${module}`);
-  return told(await submit(`${main}.main ()`));
+  const loaded = await submit(run, `${main}.main`);
+  if (loaded.outcome.kind !== "value") return told(run, loaded);
+  await debug(run, `:break machine ${module}`);
+  return told(run, await submit(run, `${main}.main ()`));
 };
 
 export const controlled: Debugger = {
   here: true,
   async drive({ what, module, source }) {
     switch (what) {
-      case "start":
-        return start(module, source).catch((error: unknown) => {
-          leave();
+      case "start": {
+        leave();
+        const print = (text: string): void => { run.printed += text; };
+        const run: Run = { worker: new WorkerClient(spawn, print, print), printed: "" };
+        current = run;
+        return start(run, module, source).catch((error: unknown) => {
+          leave(run);
           throw error;
         });
+      }
       case "finish":
-        await debug(":delete 1");
-        return told(await command(":continue"));
-      case "go":
-        return told(await command(":continue"));
+      case "go": {
+        const run = running();
+        if (what === "finish") await debug(run, ":delete 1");
+        return told(run, await command(run, ":continue"));
+      }
       case "leave":
         leave();
         return "";

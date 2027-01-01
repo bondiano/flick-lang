@@ -195,10 +195,10 @@ impl DebugRun {
         let span =
             (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != prologue);
         let line = span.map(|span| line_of(&self.lines, span));
-        let enters = line.map(|line| {
-            let midway = mem::take(&mut top.midway);
-            top.line.replace(line) != Some(line) && !midway
-        });
+        // A frame seen first in the middle may stand at the start of its line
+        // as well: a breakpoint does not miss that, and a step goes on.
+        let midway = line.is_some() && mem::take(&mut top.midway);
+        let enters = line.map(|line| top.line.replace(line) != Some(line));
         let depth = self.marks.position().map_or(0, |at| at.depth);
         self.leaves = self.stepping.leaves(site, depth);
         if self.stepping.stays(site.fiber, depth) {
@@ -210,6 +210,7 @@ impl DebugRun {
         if let Some(id) = self.breakpoint_at(site, span, enters == Some(true)) {
             return self.halt(StopReason::Breakpoint(id));
         }
+        let enters = enters.map(|enters| enters && !midway);
         self.stepping.ends(site, depth, enters) && self.halt(StopReason::Step)
     }
 
@@ -348,6 +349,23 @@ mod tests {
             !run.before(&site(7, false, 16, 1), |_| false, |_| None),
             "the caller is still on it"
         );
+    }
+
+    #[test]
+    fn a_line_breakpoint_set_in_a_running_frame_does_not_miss_its_line() {
+        let mut run = DebugRun::default();
+        let line = Armed::Line {
+            id: 1,
+            codes: BTreeSet::from([7]),
+            file: 0,
+            start: 10,
+            end: 20,
+        };
+        run.arm(vec![line], false, lines());
+        assert!(run.before(&site(7, false, 10, 1), |_| false, |_| None));
+        run.resume(StepMode::Continue);
+        assert!(run.take_resume());
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
     }
 
     #[test]
