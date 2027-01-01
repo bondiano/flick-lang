@@ -535,20 +535,23 @@ of each kind of input (`source_bytes`, `interface_bytes`,
 `target_facts_bytes`, `foreign_bytes`, `resource_bytes`, `lockfile_bytes`),
 and `request_bytes`, both together.
 
-`Generation` is one run of the backend component, with the time that passed and
-the time a processor worked on its calls. The calls run at once, so the second
+`Generation` is the work of the backend component for one build, with the time
+that passed and the time a processor worked on its calls. The calls run at once, so the second
 number may be larger than the first; it is smaller when a call waited for a
 processor. Below it are the phases that the component names, such as `optimizer:
 inline` and `print`, each with its own time, without the phases inside it, and by
 how much the memory of the component grew in it. With `outside the phases` they
-add up to the first `generate` call. Then come counts, among them why the
+add up to all its calls but the replays. A build in units has one call for each
+module that is summarized or emitted, and the phases of all of them are
+together. Then come counts, among them why the
 optimizer stopped: at a limit of its rounds, its work or the size of the code.
 The JavaScript component names phases. With `--diagnostics json` they are
 `generations`, each with its `run`, `micros`, `cpu-micros` (`null` where the
-system does not measure it), `calls`, `phases` and `counters`. Runs with the same
+system does not measure it), `calls` by operation with their `count`, `phases`
+and `counters`. Runs with the same
 beginning of `run` had the same request. What is measured cannot change what is
-built: the component gets no time, and its second run, which nobody listens to,
-has to give the same files.
+built: the component gets no time, and the replay of each call, which nobody
+listens to, has to give the same.
 
 The report also says what the module cache did with each module of the
 run: `reused` (kept in memory by a watching command), `taken from the store`

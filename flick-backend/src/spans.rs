@@ -66,6 +66,14 @@ pub struct PhaseTime {
     pub grown: u64,
 }
 
+impl PhaseTime {
+    fn add(&mut self, other: &Self) {
+        self.spans += other.spans;
+        self.own += other.own;
+        self.grown = self.grown.saturating_add(other.grown);
+    }
+}
+
 /// Where a whole call went: its phases, and what was in none.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SpanReport {
@@ -80,6 +88,23 @@ impl SpanReport {
     #[must_use]
     pub fn total(&self) -> Duration {
         self.phases.iter().map(|phase| phase.own).sum::<Duration>() + self.rest.own
+    }
+
+    /// Adds another call of the same component, which may name other phases.
+    pub fn add(&mut self, other: Self) {
+        self.rest.add(&other.rest);
+        for phase in other.phases {
+            match self.phases.iter_mut().find(|own| own.name == phase.name) {
+                Some(own) => own.add(&phase),
+                None => self.phases.push(phase),
+            }
+        }
+        for (name, amount) in other.counters {
+            match self.counters.iter_mut().find(|(own, _)| *own == name) {
+                Some((_, own)) => *own = own.saturating_add(amount),
+                None => self.counters.push((name, amount)),
+            }
+        }
     }
 }
 

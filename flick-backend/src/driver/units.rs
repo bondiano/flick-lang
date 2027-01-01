@@ -8,7 +8,7 @@ mod split;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
-use std::{panic, thread};
+use std::{iter, panic, thread};
 
 use flick_ir::{ModuleChecker, ProgramView};
 
@@ -41,8 +41,10 @@ pub trait UnitStore: Sync {
 }
 
 /// How much of a build in units ran.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitCounts {
+    /// The digest of the request and of every module of its program.
+    pub request: String,
     /// The modules of the program.
     pub modules: usize,
     /// Those whose summary was made anew.
@@ -153,7 +155,11 @@ impl Units<'_> {
     fn build(&self) -> Result<(BuildResult, UnitCounts), Stop> {
         let units = self.units()?;
         let outlines = self.outlines(&units)?;
+        let keys = units.iter().map(|unit| unit.key.clone());
         let mut counts = UnitCounts {
+            request: key(&iter::once(cache_key(&self.split.plan()))
+                .chain(keys)
+                .collect::<Vec<_>>()),
             modules: units.len(),
             summarized: outlines.iter().filter(|o| o.ran).count(),
             ..UnitCounts::default()

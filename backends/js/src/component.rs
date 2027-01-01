@@ -28,8 +28,6 @@ use flick_backend::{
     TargetSupport, TypeFormAttribute, ValueKind, Verb, VersionRange, command,
 };
 
-use spans::Work;
-
 /// The same implementation serves the component and development parity tests.
 #[derive(Default)]
 pub struct Javascript;
@@ -401,14 +399,11 @@ impl Backend for Javascript {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        let spans = spans::begin(inputs);
-        let read = || {
+        let data = spans::read(inputs, |inputs| {
             let data = data::Data::read(request, inputs)?;
             data.check(request)?;
-            Ok::<_, Vec<Diagnostic>>(data)
-        };
-        let mut data = spans::timed(spans, Work::Read, read)?;
-        data.spans = spans;
+            Ok(data)
+        })?;
         emit::generate(request, &data)
     }
 }
