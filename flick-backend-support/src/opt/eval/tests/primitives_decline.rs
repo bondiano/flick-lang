@@ -291,7 +291,7 @@ fn budget_exhaustion_preserves_call_and_never_turns_into_none() {
     let counters = optimize_with_eval(
         &mut module,
         &|_| true,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|m| matches!(m, "Prelude" | "Int" | "String" | "Instances"),

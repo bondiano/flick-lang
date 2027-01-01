@@ -7,6 +7,9 @@ use flick_core::build::runner_file;
 
 use super::{APP, flick_in, project};
 
+/// The phase of a build that is not taken from its cache.
+const GENERATED: &str = " ms  backend units: generate\n";
+
 const MAIN: &str = r#"module App.Main exposing (main)
 
 import App.Lib
@@ -73,12 +76,12 @@ fn an_inlined_projection_tracks_the_body_and_changes_to_eligibility() {
         fs::write(dir.join("src/App/Lib.fl"), library(get)).expect("edit body");
         let log = build(&dir);
         if i < 3 {
-            assert!(log.contains("backend generate #1: guest call"), "{log}");
+            assert!(log.contains(GENERATED), "{log}");
         }
         let js = caller(&dir);
         assert_eq!(!js.contains("get"), embedded, "{js}");
         assert_eq!(execute(&dir), format!("[\"{value}\"]\n"));
-        assert!(!build(&dir).contains("backend generate #1: guest call"));
+        assert!(!build(&dir).contains(GENERATED));
 
         let clean = app("inlined_body_clean", get);
         build(&clean);
@@ -112,7 +115,7 @@ fn a_symbolic_caller_rebinds_without_replacing_its_artifact() {
     let body = "user = user.name ++ \"2\"";
     let edited = library(body);
     fs::write(dir.join("src/App/Lib.fl"), &edited).expect("change the callee");
-    assert!(build(&dir).contains("backend generate #1: guest call"));
+    assert!(build(&dir).contains(GENERATED));
     assert_eq!(caller(&dir), bytes);
     assert_eq!(modified(), stamp);
     assert_eq!(execute(&dir), "[\"Ada2\"]\n");
