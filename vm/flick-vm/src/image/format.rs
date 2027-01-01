@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use flick_core::ir::cbor;
 use flick_core::ir::memory::{self, Program};
+use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
 use serde::Serialize;
@@ -87,8 +88,15 @@ fn cbor_decode<T: DeserializeOwned>(slice: &[u8], label: &str) -> Result<T, Imag
 /// Encodes `image` into the self-framing `FLKM` binary format.
 pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     let manifest_bytes = cbor_encode(&image.manifest, "manifest")?;
-    let interfaces_bytes = cbor_encode(&image.interfaces, "interfaces")?;
-    let memory_ir_bytes = cbor_encode(&image.program, "memory-ir")?;
+    // the sections that grow with the program, each on a thread of its own
+    let mut large = parallel(&[0, 1, 2], |section| match section {
+        0 => cbor_encode(&image.interfaces, "interfaces"),
+        1 => cbor_encode(&image.program, "memory-ir"),
+        _ => cbor_encode(&image.requirements(), "service requirements"),
+    });
+    let requirements_bytes = large.remove(2)?;
+    let memory_ir_bytes = large.remove(1)?;
+    let interfaces_bytes = large.remove(0)?;
     let memory_ir_digest = sha256_bytes(&memory_ir_bytes).to_vec();
     let globals_bytes = cbor_encode(&image.globals, "globals")?;
     let heap_bytes = cbor_encode(&image.heap, "heap-snapshot")?;
@@ -105,10 +113,7 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
         sections.push((TAG_REPL_META, meta.clone()));
     }
 
-    sections.push((
-        TAG_REQUIREMENTS,
-        cbor_encode(&image.requirements(), "service requirements")?,
-    ));
+    sections.push((TAG_REQUIREMENTS, requirements_bytes));
     if !image.vm_plugins.is_empty() {
         sections.push((
             TAG_VM_PLUGINS,

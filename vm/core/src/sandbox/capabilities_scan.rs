@@ -1,6 +1,6 @@
 //! Static link-time capability verification over reachable memory-IR blocks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flick_core::ir::memory::{
     Block, CodeId, Exit, Instruction, Intrinsic, MemorySpan, Name, Operation, Program,
@@ -68,12 +68,9 @@ fn walk(
     extra: &BTreeSet<CodeId>,
     visit: &mut OperationVisitor<'_>,
 ) -> Result<(), ()> {
-    fn initializers(source: &Program) -> BTreeMap<&Name, CodeId> {
-        let mut map = BTreeMap::new();
-        for global in &source.globals {
-            map.insert(&global.name, global.initializer);
-        }
-        map
+    fn initializers(source: &Program) -> HashMap<&Name, CodeId> {
+        let globals = source.globals.iter();
+        globals.map(|g| (&g.name, g.initializer)).collect()
     }
     let incoming = initializers(program);
     let live = existing.map_or_default(initializers);
@@ -105,7 +102,7 @@ fn walk(
     }
     work.extend(extra.iter().map(|&code| ((0, code), None)));
     let sources = [program, existing.unwrap_or(program)];
-    let mut visited = [BTreeSet::new(), BTreeSet::new()];
+    let mut visited = [HashSet::new(), HashSet::new()];
     while let Some(((index, code), inherited_span)) = work.pop() {
         if !visited[index].insert(code) {
             continue;
@@ -115,15 +112,17 @@ fn walk(
             continue;
         };
         let mut op_idx = 0usize;
+        let mut spans = source.op_spans.range((code, 0)..=(code, usize::MAX));
+        let mut next = spans.next();
         scan_block(&func.body, &mut |instruction| {
             let current = op_idx;
             op_idx += 1;
+            while next.is_some_and(|((_, at), _)| *at < current) {
+                next = spans.next();
+            }
             if let Instruction::Let { value, .. } = instruction {
-                let span = source
-                    .op_spans
-                    .get(&(code, current))
-                    .copied()
-                    .or(inherited_span);
+                let own = next.filter(|((_, at), _)| *at == current);
+                let span = own.map(|(_, span)| *span).or(inherited_span);
                 visit(value, span)?;
                 let target = match value {
                     Operation::Global(name) => lookup(name),

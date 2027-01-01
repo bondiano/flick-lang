@@ -15,12 +15,11 @@ use flick_core::build;
 use flick_core::codegen;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{self, Target};
-use flick_core::parallel::parallel;
+use flick_core::parallel::{drop_apart, parallel};
 use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
-use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::commands::build::BuildPlan;
 #[cfg(test)]

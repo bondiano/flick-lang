@@ -52,7 +52,7 @@ pub use plugins::{
 };
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
-    save_session_modules,
+    save_session_modules, static_image_of_lowered,
 };
 pub use tier_run::{
     execute_image_main_engine_with_sink, execute_image_main_native_with_sink,

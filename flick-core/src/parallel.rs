@@ -71,6 +71,22 @@ pub fn parallel<T>(items: &[usize], f: impl Fn(usize) -> T) -> Vec<T> {
     items.iter().map(|&i| f(i)).collect()
 }
 
+/// Drops `value` on another thread: the trees and IR of a compilation are
+/// some hundred thousand allocations, and nobody waits for their end.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn drop_apart<T: Send + 'static>(value: T) {
+    use std::thread;
+    // a thread that cannot start drops the value here
+    let _ = thread::Builder::new()
+        .name("drop".into())
+        .spawn(move || drop(value));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn drop_apart<T>(value: T) {
+    drop(value);
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::parallel;

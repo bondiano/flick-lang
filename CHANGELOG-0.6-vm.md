@@ -12,6 +12,10 @@ The VM part of the [changelog](CHANGELOG.md).
   damaged byte is refused; an image without an entry was not checked. Bytecode is
   verified by the run, before its first instruction, and now also by `flick run`
   of sources. Rebuild older images.
+- `flick build --target vm` reads the library while the project compiles, encodes
+  the parts of an image side by side and checks the lowered program once, not
+  twice. In a project of 22,000 lines a build after an edit takes @@A@@ s in debug,
+  not @@B@@.
 - `FLICK_MEMORY=run.json flick-vm run app.fvm` writes what the run took from
   memory, part by part and as the peak of the allocator, and
   `flick build --memory-report` shows it beside the file that ran. Executables
