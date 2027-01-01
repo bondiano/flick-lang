@@ -1,0 +1,5 @@
+---
+source: flick-core/tests/compiler/steps.rs
+expression: "reach_of(\"Append { size : Size }\", \"Append { size : Size; at : Int }\")"
+---
+not every value can be tried of Append.at

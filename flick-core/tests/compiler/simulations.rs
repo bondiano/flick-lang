@@ -7,7 +7,7 @@ use flick_explore::sim::{Pair, Unlike};
 
 use crate::machines::compiled;
 
-const UPLOAD: &str = "module App.Upload exposing (..)
+pub const UPLOAD: &str = "module App.Upload exposing (..)
 
 import Machine exposing (plugin machine)
 

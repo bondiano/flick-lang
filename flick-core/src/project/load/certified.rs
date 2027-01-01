@@ -19,9 +19,6 @@ impl Compilation {
     /// compilation as a plugin got it in the bytes `input`: the modules of the
     /// project, without the library.
     ///
-    /// shortcut: this closes the code of the whole library, close what the
-    /// changes reach when a build with such a plugin has to be fast
-    ///
     /// # Errors
     ///
     /// As [`Source::accept`]. Then the program stays as it is.
@@ -31,6 +28,25 @@ impl Compilation {
         (result, written): (&Certified, &[Module]),
         terms: &Terms,
     ) -> Result<Accepted, Denied> {
+        self.with_source(given, |source| {
+            source.accept((&given.modules, input), (result, written), terms)
+        })?
+    }
+
+    /// What `ask` finds in `given`, the modules of the project, with the library
+    /// and the addresses of the code of both.
+    ///
+    /// shortcut: this closes the code of the whole library, close what the
+    /// changes reach when a build with such a plugin has to be fast
+    ///
+    /// # Errors
+    ///
+    /// When the program has no addresses.
+    pub fn with_source<T>(
+        &self,
+        given: &Program,
+        ask: impl FnOnce(&Source<'_>) -> T,
+    ) -> Result<T, Denied> {
         let unnamed = |why: SidecarError| Denied::Addresses(why.to_string());
         // the names are for this build alone, and the code says which one it is
         let mut origins = PackageOrigins::new("build").unwrap_or_default();
@@ -53,13 +69,12 @@ impl Compilation {
             .collect();
         let closed = close_modules(&modules, &provenance);
         let lang = lang_types();
-        let source = Source {
+        Ok(ask(&Source {
             modules: &modules,
             provenance: &provenance,
             closed: &closed,
             interfaces,
             lang: &lang,
-        };
-        source.accept((&given.modules, input), (result, written), terms)
+        }))
     }
 }
