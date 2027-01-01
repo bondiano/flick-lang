@@ -75,6 +75,8 @@ use look::{Known, Look, Plain};
 pub(super) use queries::Kept;
 use run::Whole;
 #[cfg(feature = "native-project")]
+pub use shared_packages::PACKAGE_GRAPH;
+#[cfg(feature = "native-project")]
 pub use stored::ModuleStore;
 #[cfg(all(test, feature = "native-project"))]
 pub(super) use stored::Saved;

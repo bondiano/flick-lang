@@ -54,11 +54,11 @@ mod unknown;
 
 use checking::Kept;
 pub use checking::ModuleCache;
-#[cfg(feature = "native-project")]
-pub use checking::ModuleStore;
 pub(crate) use checking::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use checking::prove_file;
+#[cfg(feature = "native-project")]
+pub use checking::{ModuleStore, PACKAGE_GRAPH};
 #[cfg(feature = "contracts")]
 pub use definitions::{Definitions, definitions};
 pub use entry::{MainKind, host_services, main_kind};

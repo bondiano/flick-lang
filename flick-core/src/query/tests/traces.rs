@@ -436,6 +436,26 @@ mod saved {
         }
     }
 
+    /// Parts of two graphs joined again and again: an answer that no one asks
+    /// for is a step older each time, and one that is asked for is not.
+    #[test]
+    fn joined_graphs_keep_what_one_of_them_asks_for() {
+        let files = Files::of(&[("a", "1"), ("b", "2")]);
+        let mut first = Graph::default();
+        asked::<Number>(&mut first, &files, "b");
+        let mut joined = first.save();
+        for step in 0..=15 {
+            let mut graph = Graph::default();
+            asked::<Number>(&mut graph, &files, "a");
+            let mut all = Graph::restore(&graph.save()).expect("a saved graph");
+            all.adopt(Graph::restore(&joined).expect("a saved graph"));
+            joined = all.save();
+            let all = Graph::restore(&joined).expect("a saved graph");
+            assert_eq!(all.reads_of(Number::NAME, "b").is_some(), step < 15);
+            assert!(all.reads_of(Number::NAME, "a").is_some());
+        }
+    }
+
     #[test]
     fn a_part_of_a_graph_is_what_its_queries_read() {
         let files =

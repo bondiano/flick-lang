@@ -425,7 +425,8 @@ impl Libraries<'_> {
             source_dir: Some(super::normalize(&at.join(&library.source_dir))),
             library: Some(Library {
                 origin: locked.map(|entry| entry.source.clone()),
-                checksum: locked.map(|entry| entry.checksum.clone()),
+                checksum: (locked.filter(|entry| self.fetched.holds(entry, &at)))
+                    .map(|entry| entry.checksum.clone()),
                 version: (locked.map(|entry| &entry.version))
                     .or(library.package.as_ref().map(|p| &p.version))
                     .cloned(),

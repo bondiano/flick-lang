@@ -141,10 +141,9 @@ impl Graph {
 
     /// Takes the answers of `other` too. They are of other projects, and like
     /// all of an earlier process count only once their reads are the same.
-    /// Saved without a request, they are a step nearer to being left out.
+    /// They are a step nearer to being left out.
     #[cfg(feature = "native-project")]
     pub(crate) fn adopt(&mut self, other: Self) {
-        self.revision += 1;
         let state = (self.state.get_mut()).unwrap_or_else(PoisonError::into_inner);
         let other = (other.state.into_inner()).unwrap_or_else(PoisonError::into_inner);
         let kinds: Vec<u16> = (other.kinds.iter())
@@ -162,7 +161,12 @@ impl Graph {
                         ..*read
                     })
                     .collect();
-                let answer = Answer { reads, ..answer };
+                let idle = answer.idle.saturating_add(1);
+                let answer = Answer {
+                    reads,
+                    idle,
+                    ..answer
+                };
                 let mut known = at.answer.iter().chain(&at.older);
                 if known.any(|known| known.reads == answer.reads) {
                     continue;
