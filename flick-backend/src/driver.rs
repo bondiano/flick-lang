@@ -29,6 +29,8 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use calls::{CallTimings, CheckCall, Checked, GenerateCall};
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use units::Reader;
+#[cfg(not(target_arch = "wasm32"))]
 pub use units::{UnitCounts, UnitStore, emits_units, generate_units};
 
 #[derive(Debug)]

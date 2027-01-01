@@ -1,0 +1,338 @@
+/// The fiber that closes an owner, as the runtimes write it, with the children,
+/// the foreign calls and the code of others around it. Each step asks the
+/// contract, `Scope.Owner`, and the system remembers a step that it refused.
+///
+/// The owner starts with two children, a pending call, a hook and two
+/// finalizers. One more call, one more hook and one late finalizer may come.
+module Scope.Runtime exposing (
+  Action(..),
+  At(..),
+  Note(..),
+  Watching(..),
+  View,
+  World,
+  early,
+  hasty,
+  restless,
+  torn,
+  whole,
+)
+
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+import Scope.Owner as Owner exposing (
+  Before(..),
+  Child(..),
+  Ended(..),
+  Event(..),
+  Phase(..),
+  Slot(..),
+)
+
+/// Where the fiber that closes the owner is.
+type At =
+  | Body
+  /// It runs the hooks there are, then asks the children to stop.
+  | Hooking
+  /// It saw that no hook is left, and asks the children.
+  | Asking
+  | Joining
+  /// It runs the hooks that came meanwhile.
+  | Draining
+  /// It waits until no call is pending.
+  | Waiting
+  /// It saw that no call is pending, and looks at the hooks.
+  | Looking
+  | Releasing
+  | Left
+
+type Watching =
+  /// The child failed, and its supervisor is called.
+  | Hears
+  /// The supervisor adds a hook, as by making a fiber group.
+  | HearsAndHooks
+  /// The supervisor is done, or there was nothing to hear.
+  | Returns
+  /// The supervisor dies of a defect.
+  | Dies
+
+type Action =
+  /// The fiber that closes takes its next step.
+  | Run
+  | Ends Slot Ended
+  /// The fiber that watches this child takes its next step.
+  | Watches Slot Watching
+  /// A foreign call settles, and may start the other one before that.
+  | Settles Slot
+  | SettlesAndCalls
+  /// The code of others adds a hook from a callback, or starts a call, while
+  /// nothing of the owner runs.
+  | CallsBack
+  | CallsAgain
+  /// A finalizer adds one more, which runs at once.
+  | AddsLate
+  | RunsLate
+
+type Note =
+  | Asked Slot
+  | Ran Int
+  /// The program hears of it when it ends.
+  | Defect
+
+/// How the fiber that closes looks at what is left.
+type Loop =
+  /// At all of it at once, and then it goes on.
+  | Whole
+  /// The same, but something may come before it asks the children to stop.
+  | Early
+  /// After C3 first at the calls and then at the hooks, and something may come
+  /// between.
+  | Torn
+  /// The hooks are not looked at again after the calls.
+  | Hasty
+
+/// What the code of others does.
+type Others =
+  | Bounded
+  /// A call that settles always starts the next one.
+  | Restless
+
+type alias World = {
+  owner : Owner.State
+  at : At
+  /// The places of the finalizers that ran, in this order.
+  ran : List Int
+  more_calls : Bool
+  more_hooks : Bool
+  more_late : Bool
+  /// The contract has no such step.
+  refused : Bool
+}
+
+type alias View = {
+  phase : Phase
+  at : At
+  owner : Owner.View
+  ran : List Int
+  refused : Bool
+}
+
+type alias Next = Decision World Note Never
+
+/// The owner after an event that the contract takes.
+given : Owner.Event -> Owner.State -> Owner.State
+let given event owner =
+  match Owner.step owner event with
+  | Accepted next _ -> next
+  | Rejected _ -> owner
+
+initial : World
+let initial = {
+  owner =
+    Owner.initial
+    |> given (Spawn First)
+    |> given (Spawn Second)
+    |> given (Track First)
+    |> given AddHook
+    |> given AddFinalizer
+    |> given AddFinalizer
+  at = Body
+  ran = []
+  more_calls = true
+  more_hooks = true
+  more_late = true
+  refused = false
+}
+
+/// What happens whether the contract has it or not.
+does : Owner.Event -> List Note -> World -> Next
+let does event notes world =
+  match Owner.step world.owner event with
+  | Accepted owner _ -> Accepted { ...world; owner } notes
+  | Rejected _ -> Accepted { ...world; refused = true } notes
+
+/// What somebody does where it is possible.
+may : Owner.Event -> List Note -> World -> Next
+let may event notes world =
+  match Owner.step world.owner event with
+  | Accepted owner _ -> Accepted { ...world; owner } notes
+  | Rejected _ -> Rejected Unhandled
+
+then_ : (World -> Next) -> Next -> Next
+let then_ next before =
+  match before with
+  | Accepted world _ -> next world
+  | Rejected _ -> before
+
+also : Owner.Event -> Next -> Next
+let also event before = before |> then_ (may event [])
+
+/// Whether a call is pending.
+calling : World -> Bool
+let calling world =
+  let calls = (Owner.observe world.owner).calls
+  calls.first || calls.second
+
+/// It asks each child that still runs to stop.
+stop : World -> Next
+let stop world =
+  let children = (Owner.observe world.owner).children
+  let one slot child = if child == Running then [Asked slot] else []
+  let asked = List.append (one First children.first) (one Second children.second)
+  does Stop asked { ...world; at = Joining }
+
+finalize : World -> Next
+let finalize world = does Finalize [] { ...world; at = Releasing }
+
+/// Whether a hook has not run.
+hooked : World -> Bool
+let hooked world = (Owner.observe world.owner).hooks > 0
+
+/// It runs the next hook, or goes on `otherwise`.
+hook_or : (World -> Next) -> World -> Next
+let hook_or otherwise world = if hooked world then does RunHook [] world else otherwise world
+
+goes : At -> World -> Next
+let goes at world = Accepted { ...world; at } []
+
+/// The hooks there are have run since C3.
+drained : Loop -> World -> Next
+let drained loop world =
+  let at_once = loop == Whole || loop == Early
+  if at_once && not (calling world) then finalize world else goes Waiting world
+
+/// It goes on when no call is pending any more.
+wait : Loop -> World -> Next
+let wait loop world =
+  match loop with
+  | _ when calling world -> Rejected Unhandled
+  | Whole | Early -> goes Draining world
+  | Torn -> goes Looking world
+  | Hasty -> finalize world
+
+/// No call is pending, and here it sees whether a hook is left.
+look : World -> Next
+let look world = if hooked world then goes Draining world else finalize world
+
+release : World -> Next
+let release world =
+  let place = (Owner.observe world.owner).stack
+  if place > 0 then
+    does (RunFinalizer place) [Ran place] { ...world; ran = List.append world.ran [place] }
+  else
+    does Finish [] { ...world; at = Left }
+
+/// The next step of the fiber that closes. It is refused where it waits.
+run : Loop -> World -> Next
+let run loop world =
+  match world.at with
+  | Body -> does Close [] { ...world; at = Hooking }
+  | Hooking -> hook_or (if loop == Early then goes Asking else stop) world
+  | Asking -> stop world
+  | Joining -> may Stopped [] { ...world; at = Draining }
+  | Draining -> hook_or (drained loop) world
+  | Waiting -> wait loop world
+  | Looking -> look world
+  | Releasing -> release world
+  | Left -> Rejected Unhandled
+
+/// The first call starts the second one before it settles.
+settles_and_calls : World -> Next
+let settles_and_calls world =
+  if world.more_calls then
+    may (Settle First) [] { ...world; more_calls = false } |> also (Track Second)
+  else
+    Rejected Unhandled
+
+/// One more hook, once.
+hook : World -> Next
+let hook world =
+  if world.more_hooks then may AddHook [] { ...world; more_hooks = false } else Rejected Unhandled
+
+/// The code of others comes back while the owner waits for it.
+back : (World -> Next) -> World -> Next
+let back what world =
+  if (Owner.observe world.owner).phase == Before Settling then what world else Rejected Unhandled
+
+call_again : World -> Next
+let call_again world =
+  if world.more_calls then
+    may (Track Second) [] { ...world; more_calls = false }
+  else
+    Rejected Unhandled
+
+add_late : World -> Next
+let add_late world =
+  if world.at == Releasing && world.more_late then
+    may AddLate [] { ...world; more_late = false }
+  else
+    Rejected Unhandled
+
+settles : Others -> Slot -> World -> Next
+let settles others slot world =
+  let next = if slot == First then Second else First
+  match others with
+  | Bounded -> may (Settle slot) [] world
+  | Restless -> may (Settle slot) [] world |> also (Track next)
+
+watches : Slot -> Watching -> World -> Next
+let watches slot what world =
+  match what with
+  | Hears -> may (Supervise slot) [] world
+  | HearsAndHooks -> may (Supervise slot) [] world |> then_ hook
+  | Returns -> may (Watch slot) [] world
+  | Dies -> may (Watch slot) [Defect] world
+
+/// What happens around the fiber that closes.
+around : Others -> World -> Action -> Next
+let around others world action =
+  match action with
+  | Run -> Rejected Unhandled
+  | Ends slot ended -> may (End slot ended) [] world
+  | Watches slot what -> watches slot what world
+  | Settles slot -> settles others slot world
+  | SettlesAndCalls -> settles_and_calls world
+  | CallsBack -> back hook world
+  | CallsAgain -> back call_again world
+  | AddsLate -> add_late world
+  | RunsLate -> may RunLate [] world
+
+step : Loop -> Others -> World -> Action -> Next
+let step loop others world action =
+  if world.refused then
+    Rejected Unhandled
+  // a late finalizer runs inside the one that added it
+  else if action == Run && (Owner.observe world.owner).late == 0 then
+    run loop world
+  else
+    around others world action
+
+observe : World -> View
+let observe world =
+  let owner = Owner.observe world.owner
+  { phase = owner.phase; at = world.at; owner; ran = world.ran; refused = world.refused }
+
+done : World -> Bool
+let done world = world.at == Left || world.refused
+
+made : Loop -> Others -> System World Action Note Never View
+let made loop others =
+  // a restless one never leaves room for one more
+  let first = { ...initial; more_calls = others == Bounded }
+  System.make { initial = first; step = step loop others; observe; done }
+
+/// The close as the runtimes have it.
+whole : System World Action Note Never View
+let whole = made Whole Bounded
+
+early : System World Action Note Never View
+let early = made Early Bounded
+
+torn : System World Action Note Never View
+let torn = made Torn Bounded
+
+hasty : System World Action Note Never View
+let hasty = made Hasty Bounded
+
+restless : System World Action Note Never View
+let restless = made Whole Restless

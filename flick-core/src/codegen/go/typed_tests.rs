@@ -121,7 +121,7 @@ fn scan_by_places_compiles_with_no_flickrt_value() {
             opt::optimize(
                 &mut ir,
                 &|name: &str| name == "main",
-                &|_, _| None,
+                &|_: &str, _: &str| None,
                 &|_, _| None,
             );
         }

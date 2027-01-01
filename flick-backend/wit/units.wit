@@ -8,7 +8,9 @@ package flick:backend@0.1.0;
 /// The host keeps each answer under a digest of everything the call was
 /// given, together with the component's own digest. A call therefore gets all
 /// that it may use, and the emission of a module learns of the others only
-/// what the plan tells it in `facts`.
+/// what the plan tells it in `facts` and what it reads of their offers. The
+/// host notes each offer an emission read, and keeps the answer until one of
+/// them is another.
 ///
 /// The files of the emitted units and of the plan are those `generate` gives
 /// for the whole program, byte for byte. When a call refuses, because the
@@ -17,7 +19,13 @@ package flick:backend@0.1.0;
 interface units {
     use types.{artifact, build-request, build-result, diagnostic};
 
-    /// What `summarize` answered for one module.
+    /// What the emission of a module may read of another one. It reads it as
+    /// the input `offer:<module>:<name>`, which is `unavailable` when the
+    /// module does not offer it.
+    record offer { name: string, value: list<u8> }
+    /// What a plan needs to know of a module, and what the module offers.
+    record module-outline { summary: list<u8>, offers: list<offer> }
+    /// The summary of one module.
     record module-summary { module: string, summary: list<u8> }
     /// A module the build may need, with what its emission may know of the
     /// rest of the program.
@@ -43,13 +51,19 @@ interface units {
         /// What `conclude` needs to know of this code.
         report: list<u8>,
     }
+    variant conclusion {
+        finished(build-result),
+        /// More units, which the reports led to. This plan takes the place of
+        /// what was emitted of the modules it names.
+        more(emission-plan),
+    }
     /// What `emit` reported of one unit.
     record unit-report { module: string, report: list<u8> }
 
     /// Checks the module `request.module-root`, the only one of the request,
-    /// and tells what a plan needs to know of it. The files of the request
+    /// and tells what the others need to know of it. The files of the request
     /// are only those of the module.
-    summarize: func(request: build-request) -> result<list<u8>, list<diagnostic>>;
+    summarize: func(request: build-request) -> result<module-outline, list<diagnostic>>;
     /// Plans the emission from the summaries of all modules, in the order of
     /// `request.modules`. The program of the request has no modules and no
     /// files, so its exports have empty spans. Its inputs are those no module
@@ -59,8 +73,9 @@ interface units {
     /// accepted.
     emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
     /// Makes the remainder of a plan that asked for it, from the reports of the
-    /// emitted units in the order of the program. The request is that of `plan`.
-    conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<build-result, list<diagnostic>>;
+    /// emitted units in the order of the program, or plans more of them. The
+    /// request is that of `plan`.
+    conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<conclusion, list<diagnostic>>;
 }
 
 /// Optional world exported alongside `world backend` by backends that emit in units.

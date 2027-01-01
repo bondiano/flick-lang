@@ -1,0 +1,20 @@
+/// Prints the trace of a runtime as a record for `flick spec trace`. The
+/// arguments are the digest of the machine, a name for the runtime and the file.
+module Scope.Main exposing (main)
+
+import FileSystem
+import Host
+import Platform
+import PlatformError
+import Scope.Recorded as Recorded
+
+main : Unit ->{Host.Console, Host.Arguments, Async} Unit
+let main () =
+  match Platform.args () with
+  | [digest, runtime, file] ->
+    try
+      let trace = provide FileSystem.node { FileSystem.read_file_string file }
+      Platform.stdout_line (String.join "\n" (Recorded.record { digest; runtime } trace))
+    with
+    | PlatformError.PlatformError why -> Platform.stderr_line "cannot read \{file}: \{show why}"
+  | _ -> Platform.stderr_line "needs a digest, the name of a runtime and a file"

@@ -86,7 +86,7 @@ fn run_go_output(prefix: &str, out: &Output) -> String {
 fn build_release(module: &str, src: &str) -> Output {
     let mut ir = lower_text(module, src).expect("lowers");
     let exported = |name: &str| name == "main";
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     go_release(&Input {
         own: &[&ir],

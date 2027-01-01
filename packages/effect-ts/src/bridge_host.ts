@@ -93,9 +93,7 @@ export const hostOwnerOf = (owner: Owner): HostOwner => {
     return Effect.asVoid(callEffect(() => {
       made.closing.add(once);
       const run = () => fromEffect(once());
-      if (owner.finalizing || made.finalizing) return run();
-      owner.closing.add(run);
-      return undefined;
+      return made.finalizing || !owner.onClose(run) ? run() : undefined;
     }));
   };
   addTo(owner, (exit: Exit) => fromEffect(closeHost(made, exit.cause === undefined ? EExit.void : EExit.failCause(causeToEffect(exit.cause)))), true);
