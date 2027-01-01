@@ -30,10 +30,7 @@ enum Open<'a> {
 /// Whether `bytes` is one canonical CBOR item under `limits`: `Ok` exactly
 /// when [`decode_canonical`](super::decode_canonical) accepts it, and
 /// otherwise its error.
-pub(in crate::ir::identity) fn verify_canonical(
-    bytes: &[u8],
-    limits: DecodeLimits,
-) -> Result<(), CborError> {
+pub(crate) fn verify_canonical(bytes: &[u8], limits: DecodeLimits) -> Result<(), CborError> {
     if bytes.len() > limits.max_bytes {
         return Err(CborError::LimitExceeded(LimitKind::Bytes {
             limit: limits.max_bytes,
@@ -46,7 +43,7 @@ pub(in crate::ir::identity) fn verify_canonical(
 /// Whether `bytes` is a canonical frame of `expected_domain` with a schema up
 /// to `max_supported_schema`: `Ok` exactly when
 /// [`decode_frame`](super::decode_frame) accepts it, and otherwise its error.
-pub(in crate::ir::identity) fn verify_frame(
+pub(crate) fn verify_frame(
     bytes: &[u8],
     expected_domain: &str,
     max_supported_schema: u8,

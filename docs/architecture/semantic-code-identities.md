@@ -202,7 +202,7 @@ body from being passed to an API expecting closed code or an action. Source
 and artifact producers supply the actual file or artifact bytes. A semantic
 producer owns its projection, stable ordering and dependency coverage. A
 typed digest alone cannot establish that the producer included all inputs.
-[Address API](../../flick-core/src/ir/identity/address.rs)
+[Address API](../../flick-core/src/canonical/address.rs)
 
 `project::cache::Key::action_key(provider)` encodes a labeled action's
 canonical octets as CBOR `[provider, pin, [[label, digest], ...]]`, with text
@@ -245,7 +245,7 @@ Semantic objects use a strict RFC 8949 §4.2.1 deterministic CBOR codec with no
 external CBOR decoder quirks, bounded decoding before allocation, and
 byte-for-byte round-trip invariance (`encode_canonical(&decode_canonical(bytes,
 limits)?) == bytes`). Map insertion order and `TypeInterner` entry order do not
-change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/ir/identity/cbor.rs)
+change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/canonical/cbor.rs)
 
 ### Major types and head encoding
 
@@ -556,7 +556,7 @@ cargo test --locked -p flick-core --doc ir::identity
 
 Closed checker types, quantified schemes, rows, qualifiers, constraints, and
 checked declaration contracts serialize under the D04 deterministic CBOR profile
-and hash into typed [`TypeHash`](../../flick-core/src/ir/identity/address.rs)
+and hash into typed [`TypeHash`](../../flick-core/src/canonical/address.rs)
 and `InterfaceHash` addresses. This captures checker-only facts that
 executable `IrType` lowering erases (service, error, capture and region rows,
 `Effects.direct`, `Effects.provides`, `Ownership`, static constraints such as
@@ -914,7 +914,7 @@ faster than a `Program` CBOR round-trip (~0.85–0.95 ms even unoptimized).
 
 Naive recursive Merkle hashing diverges on mutually recursive definitions such
 as `even` / `odd` and on value/instance mutual recursion. Closed code identity
-(`"flick:code-group:v1"`, schema `1`, [`CodeHash`](../../flick-core/src/ir/identity/address.rs)
+(`"flick:code-group:v1"`, schema `1`, [`CodeHash`](../../flick-core/src/canonical/address.rs)
 wire header `01 01 05 01`) therefore condenses the complete runtime
 code-reference graph into strongly connected components (SCCs) and addresses
 every member as `CodeRef { group: CodeHash, member: u32 }`.
@@ -2248,5 +2248,5 @@ A reader accepts at most 1 MiB, 65,536 items and a depth of 8, and the writer
 refuses what the reader would. Tables are sorted by name, and a name is not empty.
 
 The key of a claim says which question was asked. It is no answer: an answer found
-under it has to be a certificate that is checked again, whose address is a
-`ProofHash`. The two types do not convert into each other.
+under it has to be a [proof](../formal/rewrites.md#7-the-stored-proof) that is
+checked again, whose address is a `ProofHash`. The two types do not convert into each other.

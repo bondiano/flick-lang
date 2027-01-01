@@ -11,6 +11,8 @@ mod pat;
 
 pub use admit::{admit_contract, admit_term_ctors, lookup_data};
 pub use declared::declaration;
+#[cfg(not(slim))]
+pub use declared::{declare_v1, declared_type};
 pub use pat::{
     PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, int_parts, match_pat,
 };

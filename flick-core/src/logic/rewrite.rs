@@ -4,20 +4,33 @@
 //! it: what the part is, what its place gives it, and which theorems speak of
 //! every run. Nothing the proposer says is taken for a fact.
 
-use std::fmt;
 use std::rc::Rc;
+use std::{fmt, iter};
 
-use flick_ir::Expr;
+use flick_ir::{Expr, Pat as IrPat};
 
-use super::term::{Pat, Refused, Term, term};
+pub use decide::{Asked, Assignment, Basis, Evidence, Rulebook, Undecided, Verdict, Witness};
+pub use premise::{Premise, Theorem};
+pub use rules::Rules;
+
+use super::contract::LangTypes;
+use super::term::{Pat, Refused, Term, pat, term};
 use super::{
     Data, Equation, Goal, Lemma, Program, Statement, TUPLES, Ty, admit as admit_definitions,
 };
 use crate::source::Span;
 
+mod certify;
+mod decide;
+pub mod numbers;
+mod premise;
+pub mod proof;
 pub mod registry;
+mod rules;
 #[cfg(test)]
 mod tests;
+mod typed;
+mod written;
 
 /// The runs a theorem speaks of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +60,15 @@ pub const PURE_VALUE: Profile = Profile {
     runs: Runs::Every,
 };
 
-const PROFILES: [&Profile; 1] = [&PURE_VALUE];
+/// The value of a region of operators on numbers, the same in every run. All
+/// `NaN`s are one value.
+pub const NUMBERS: Profile = Profile {
+    name: "numbers",
+    version: 1,
+    runs: Runs::Every,
+};
+
+const PROFILES: [&Profile; 2] = [&PURE_VALUE, &NUMBERS];
 
 impl Profile {
     pub fn find(name: &str, version: u32) -> Option<&'static Self> {
@@ -99,6 +120,8 @@ pub enum Refusal {
     Unbound { local: String },
     /// The local may hold a function of the program, which may not end.
     Unknown { local: String },
+    /// The program may give a value of this type a function, which may not end.
+    Takes { ty: String },
     /// The place does not establish this fact.
     Assumption { name: String },
 }
@@ -118,6 +141,10 @@ impl fmt::Display for Refusal {
             Self::Unknown { local } => write!(
                 f,
                 "`{local}` may hold a function, and nothing shows that it ends"
+            ),
+            Self::Takes { ty } => write!(
+                f,
+                "the program may give a value of `{ty}` a function, and nothing shows that it ends"
             ),
             Self::Assumption { name } => {
                 write!(f, "nothing around this region establishes `{name}`")
@@ -145,7 +172,7 @@ pub fn admit(
     plan: Plan,
     region: &Region,
     data: &Data,
-    program: &dyn Program,
+    (program, lang): (&dyn Program, &LangTypes),
 ) -> Result<Admission, Refusal> {
     let (name, version) = plan.profile;
     let profile = Profile::find(name, version).ok_or_else(|| Refusal::Profile {
@@ -161,6 +188,11 @@ pub fn admit(
             law: law.lemma.statement.name.clone(),
         });
     }
+    if may_take_function(&region.ty, data, &mut Vec::new()) {
+        return Err(Refusal::Takes {
+            ty: region.ty.to_string(),
+        });
+    }
     let facts = plan
         .assumes
         .iter()
@@ -171,7 +203,7 @@ pub fn admit(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let admission = Admission {
+    let mut admission = Admission {
         profile,
         span: region.body.span,
         ty: region.ty.clone(),
@@ -181,12 +213,39 @@ pub fn admit(
         lemmas: plan.laws.iter().map(|law| law.lemma.clone()).collect(),
         data: data.clone(),
     };
-    admission.total(&admission.region, program)?;
-    for (_, fact) in &admission.facts {
-        admission.total(&fact.left, program)?;
-        admission.total(&fact.right, program)?;
+    let facts = (admission.facts.iter()).flat_map(|(_, f)| [(&f.left, &f.ty), (&f.right, &f.ty)]);
+    let mut data = data.clone();
+    for side in iter::once((&admission.region, &admission.ty)).chain(facts) {
+        admission.total(side, &mut data, (program, lang))?;
     }
+    admission.data = data;
     Ok(admission)
+}
+
+/// The one value that `pattern` matches, over the names it binds. `None` when it
+/// leaves a part of the value open.
+pub fn matched(pattern: &IrPat, span: Span) -> Option<Term> {
+    fn value(pattern: &Pat) -> Option<Term> {
+        Some(match pattern {
+            Pat::Wild => return None,
+            Pat::Bind(name) => Term::Var(name.clone()),
+            Pat::Lit(literal) => Term::Lit(literal.clone()),
+            Pat::Con(constructor, fields) => {
+                let constructor = Term::Con(constructor.clone());
+                (fields.iter()).try_fold(constructor, |built, field| {
+                    Some(Term::App(Rc::new(built), Rc::new(value(field)?)))
+                })?
+            }
+        })
+    }
+    value(&pat(pattern, span).ok()?)
+}
+
+/// Whether `t` reads the local `name`.
+pub fn reads(t: &Term, name: &str) -> bool {
+    let mut used = Vec::new();
+    free(t, &mut Vec::new(), &mut used);
+    used.iter().any(|local| &**local == name)
 }
 
 impl Admission {
@@ -199,9 +258,20 @@ impl Admission {
         &self.lemmas
     }
 
-    /// What a certificate has to prove for `candidate` to stand for the region.
-    pub fn statement(&self, candidate: Term, program: &dyn Program) -> Result<Statement, Refusal> {
-        self.total(&candidate, program)?;
+    /// What a certificate has to prove for `candidate` to stand for the region,
+    /// and the data types that it may speak of.
+    ///
+    /// # Errors
+    ///
+    /// When `candidate` is not held to what the region is, has another type or
+    /// may end without a value.
+    pub fn statement(
+        &self,
+        candidate: Term,
+        names: (&dyn Program, &LangTypes),
+    ) -> Result<(Statement, Data), Refusal> {
+        let mut data = self.data.clone();
+        self.total((&candidate, &self.ty), &mut data, names)?;
         let mut used = Vec::new();
         for side in [&self.region, &candidate]
             .into_iter()
@@ -209,7 +279,7 @@ impl Admission {
         {
             free(side, &mut Vec::new(), &mut used);
         }
-        Ok(Statement {
+        let statement = Statement {
             name: format!("{}-v{}", self.profile.name, self.profile.version),
             span: self.span,
             params: (self.locals.iter())
@@ -222,13 +292,21 @@ impl Admission {
                 left: self.region.clone(),
                 right: candidate,
             }),
-        })
+        };
+        Ok((statement, data))
     }
 
-    /// Whether `t` ends with a value in every run: its definitions are of the
-    /// domain, and its locals are bound here and hold nothing that may not end.
-    fn total(&self, t: &Term, program: &dyn Program) -> Result<(), Refusal> {
-        admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
+    /// Whether `t` ends with a value of `ty` in every run: its definitions are
+    /// of the domain, its locals are bound here and hold nothing that may not
+    /// end, it has the type and covers every case of its matches. The data types
+    /// that it names are added to `data`.
+    fn total(
+        &self,
+        (t, ty): (&Term, &Ty),
+        data: &mut Data,
+        (program, lang): (&dyn Program, &LangTypes),
+    ) -> Result<(), Refusal> {
+        let defs = admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
         let mut used = Vec::new();
         free(t, &mut Vec::new(), &mut used);
         for local in used {
@@ -238,39 +316,80 @@ impl Admission {
                     local: local.to_string(),
                 });
             };
-            if may_hold_function(ty, &self.data) {
+            if may_hold_function(ty, &self.data, &mut Vec::new()) {
                 return Err(Refusal::Unknown {
                     local: local.to_string(),
                 });
             }
         }
-        Ok(())
+        typed::check(
+            (t, ty),
+            &self.locals,
+            &defs,
+            data,
+            (program, lang),
+            self.span,
+        )
+        .map_err(Refusal::Outside)
     }
 }
 
+/// The data types that a walk has been in.
+type Seen = Vec<(String, String)>;
+
 /// Whether a value of `ty` may hold a function. The domain gives every function
 /// it names an end. A function that the program passes around has no such proof.
-fn may_hold_function(ty: &Ty, data: &Data) -> bool {
+fn may_hold_function(ty: &Ty, data: &Data, seen: &mut Seen) -> bool {
     match ty {
         Ty::Fun(..) | Ty::Refused(_) => true,
         // its value is only passed on: nothing of the domain calls it
         Ty::Rigid(_) | Ty::Bool | Ty::Int => false,
-        Ty::Data { module, name, args } => {
-            if args.iter().any(|arg| may_hold_function(arg, data)) {
-                return true;
-            }
-            if module == TUPLES {
-                return false;
-            }
-            let Some(decl) = data.get(&(module.clone(), name.clone())) else {
-                return true;
-            };
-            // the fields of a recursive type do not end either
-            decl.recursive
-                || (decl.constructors.iter().flat_map(|(_, fields)| fields))
-                    .any(|field| may_hold_function(field, data))
+        Ty::Data { args, .. } => {
+            args.iter().any(|arg| may_hold_function(arg, data, seen))
+                || any_field(ty, data, seen, may_hold_function)
         }
     }
+}
+
+/// Whether the program may give a function to a value of `ty`.
+fn may_take_function(ty: &Ty, data: &Data, seen: &mut Seen) -> bool {
+    match ty {
+        Ty::Refused(_) => true,
+        Ty::Rigid(_) | Ty::Bool | Ty::Int => false,
+        Ty::Fun(a, b) => {
+            may_hold_function(a, data, &mut Vec::new()) || may_take_function(b, data, seen)
+        }
+        Ty::Data { module, args, .. } if module == TUPLES => {
+            args.iter().any(|arg| may_take_function(arg, data, seen))
+        }
+        // a field may be a function that takes what an argument stands for
+        Ty::Data { args, .. } => {
+            (args.iter()).any(|arg| may_hold_function(arg, data, &mut Vec::new()))
+                || any_field(ty, data, seen, may_take_function)
+        }
+    }
+}
+
+/// Whether `found` holds of a field of the data type `ty`, as it is declared. A
+/// type inside itself adds nothing.
+fn any_field(
+    ty: &Ty,
+    data: &Data,
+    seen: &mut Seen,
+    found: impl Fn(&Ty, &Data, &mut Seen) -> bool,
+) -> bool {
+    let Ty::Data { module, name, .. } = ty else {
+        return false;
+    };
+    let key = (module.clone(), name.clone());
+    if module == TUPLES || seen.contains(&key) {
+        return false;
+    }
+    let Some(decl) = data.get(&key) else {
+        return true;
+    };
+    seen.push(key);
+    (decl.constructors.iter().flat_map(|(_, fields)| fields)).any(|field| found(field, data, seen))
 }
 
 /// The locals `t` reads that `bound` and its own binders do not give.

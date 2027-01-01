@@ -119,7 +119,7 @@ The body elaborates to a finite certificate (`logic/cert.rs`). The checker decid
 | `trans m p q` | `l = r` | `p` proves `l = m` and `q` proves `m = r` |
 | `cong (fun x -> e) p` | `l = r` | `p` proves `a = b`, stated by a premise or a `let`, and `e[a/x]`, `e[b/x]` have the normal forms of `l`, `r` |
 | `funext (fun x -> p)` | `f = g` at `A -> B` | `p` proves `f x = g x` for a fresh `x : A` |
-| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; in each arm `v` is `C xs` for fresh `xs` |
+| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; a base type, such as `String`, has no cases, so its split needs the `_` arm; in each arm `v` is `C xs` for fresh `xs` |
 | `h` | `l = r` | `h` is a premise, or a proof a `let` named, of the same normal forms |
 | `let h = p` then `q` | the goal | `p`'s equation is written by its rules (a premise, a lemma, `symm`, `trans`), and `q` proves the goal with `h` |
 | `name args` | the lemma's goal of `args` | `name` is a proof of this module before this one, which checked; `args` give a value of its type for each parameter and a proof of each premise, in its order, and the lemma's type variables stand for one type each in every use (`types/proof_lemmas.rs`); its instance is the goal with definitions folded (exact subject) |

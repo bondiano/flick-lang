@@ -13,7 +13,7 @@ mod eval;
 #[cfg(test)]
 pub(crate) mod lean;
 pub mod omega;
-#[cfg(not(slim))]
+#[cfg(all(feature = "contracts", not(slim)))]
 pub mod rewrite;
 #[cfg(not(slim))]
 mod search;

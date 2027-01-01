@@ -1,8 +1,9 @@
 # The catalog of rewrite rules
 
 Status: **contract** of which rules a checked rewrite may apply. The registry is
-implemented in `flick-core/src/logic/rewrite/registry.rs` and admits no rule
-yet. [Rewrites](rewrites.md) says what a checked rewrite is.
+implemented in `flick-core/src/logic/rewrite/registry.rs`. It admits rules for
+bindings and calls, for a `match` of known data and for three functions of `Option`. [Rewrites](rewrites.md) says what a
+checked rewrite is.
 
 The release optimizer makes many of the rewrites below, and its tests pass. That
 is not enough for a proof to use one. A proof may apply a rule only if the
@@ -63,15 +64,14 @@ Each family has two tables. The first says what a rule is, the second how far it
 is. In the first:
 
 - **Relation** is what the two sides have in common. `value`: the
-  [profile](rewrites.md#1-what-is-observed) `pure-value`, with both sides in its
-  domain. `every run`: the same
+  [profile](rewrites.md#1-what-is-observed) `pure-value`, or `numbers` for a rule on
+  numbers, with both sides in its domain. `every run`: the same
   value, defect or divergence and the same effects in the same order. `may`: one
   side can end in what the other can, which no profile accepts. `machine`: the
   same decision, next state and ordered commands for each state and event.
   `same search`: the optimizer writes the same
   [record](../architecture/optimizer-experiments.md#the-record). Only `value` has
-  a profile so far, and its domain has no arithmetic. The rules on numbers need a
-  version with it.
+  a profile so far.
 - **Premises** are what the checker has to find out at the place of the rule:
   `Value(e)`, `e` is a literal, a function, an immutable local or a constructor of
   such; `DropSafe(e)`, `e` ends with a value and has no effect, so it can be left
@@ -109,13 +109,13 @@ later.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-B01` | `beta.rs` | `an_applied_composition_is_the_nested_call` | — | — | 1 |
-| `RW-B02` | `beta.rs` | `an_operand_that_runs_code_is_evaluated_once_before` | — | — | 1 |
-| `RW-B03` | `propagation.rs`, `constants.rs` | `a_private_literal_constant_inlines_at_its_uses` | — | — | 1 |
-| `RW-B04` | `propagation.rs` | `already_evaluated_aliases_and_old_context_owner_can_still_substitute` | — | — | 1 |
-| `RW-B05` | `propagation.rs` | `unused_pure_code_is_dropped_and_effects_stay` | — | — | 1 |
-| `RW-B06` | `simplify.rs` | `flatten_keeps_mutable_bindings_in_order_around_a_rewrite` | — | — | 1 |
-| `RW-B07` | `cost/pass.rs` | `a_small_function_of_another_module_is_inlined` | `Equiv.Ends.inl` (may) | — | 1 |
+| `RW-B01` | `beta.rs` | `an_applied_composition_is_the_nested_call` | — | `certify.rs` | 1 |
+| `RW-B02` | `beta.rs` | `an_operand_that_runs_code_is_evaluated_once_before` | — | `certify.rs` | 1 |
+| `RW-B03` | `propagation.rs`, `constants.rs` | `a_private_literal_constant_inlines_at_its_uses` | — | `certify.rs` | 1 |
+| `RW-B04` | `propagation.rs` | `already_evaluated_aliases_and_old_context_owner_can_still_substitute` | — | `certify.rs` | 1 |
+| `RW-B05` | `propagation.rs` | `unused_pure_code_is_dropped_and_effects_stay` | — | `certify.rs` | 1 |
+| `RW-B06` | `simplify.rs` | `flatten_keeps_mutable_bindings_in_order_around_a_rewrite` | — | `certify.rs` | 1 |
+| `RW-B07` | `cost/pass.rs` | `a_small_function_of_another_module_is_inlined` | `Equiv.Ends.inl` (may) | `certify.rs` | 1 |
 | `RW-B08` | `eta.rs` | `a_partially_applied_value_is_the_function_it_stands_for` | `Equiv.eta` (may) | — | 3 |
 | `RW-B09` | `specialize/mod.rs` | `a_numeric_function_is_copied_for_the_instances_it_is_called_with` | `Equiv.specialize` (may) | — | 3 |
 | `RW-B10` | `devirt.rs` | `a_default_through_generic_is_the_method_written_by_hand` | `Equiv.specialize_method` (may) | — | 3 |
@@ -139,16 +139,16 @@ later.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-D01` | `devirt_match.rs` | `a_match_of_a_known_constructor_is_the_arm_it_takes` | — | — | 1 |
-| `RW-D02` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | — | 1 |
-| `RW-D03` | `fold.rs` | `a_known_or_copied_condition_leaves_no_branch` | — | — | 1 |
-| `RW-D04` | — | — | — | — | 1 |
-| `RW-D05` | `RW-D06`, `RW-B05` | `a_partial_tuple_match_folds_into_one_binding_per_element_in_order` | — | — | 1 |
+| `RW-D01` | `devirt_match.rs` | `a_match_of_a_known_constructor_is_the_arm_it_takes` | — | `certify.rs` | 1 |
+| `RW-D02` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | `certify.rs` | 1 |
+| `RW-D03` | `fold.rs` | `a_known_or_copied_condition_leaves_no_branch` | — | `certify.rs` | 1 |
+| `RW-D04` | — | — | — | `certify.rs` | 1 |
+| `RW-D05` | `RW-D06`, `RW-B05` | `a_partial_tuple_match_folds_into_one_binding_per_element_in_order` | — | `certify.rs` | 1 |
 | `RW-D06` | `tuple_match.rs` | `a_nested_tuple_pattern_folds_through_both_levels` | — | — | 3 |
 | `RW-D07` | `shape.rs` | `every_field_runs_once_in_order_selected_or_not` | — | — | 3 |
 | `RW-D08` | `known.rs` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | — | 3 |
 | `RW-D09` | — | — | `ExhVariant.inArm` (typing) | — | 3 |
-| `RW-D10` | `fold.rs` (for `Bool`) | `a_known_or_copied_condition_leaves_no_branch` | — | — | 1 |
+| `RW-D10` | `fold.rs` (for `Bool`) | `a_known_or_copied_condition_leaves_no_branch` | — | `certify.rs` | 1 |
 | `RW-D11` | `sroa.rs`, `variant_sroa/mod.rs` | `choice_read_by_two_matches_with_intervening_statements_splits` | — | — | 3 |
 | `RW-D12` | `variant_sroa/hoist.rs` | `hoist_constants_lifts_and_deduplicates_inside_functions` | — | — | 3 |
 
@@ -177,7 +177,7 @@ false both ways.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-N01` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | — | 1 |
+| `RW-N01` | `fold.rs` | `literal_expressions_fold_with_js_semantics` | — | `numbers.rs` | 1 |
 | `RW-N02` | — | — | — | — | 2 |
 | `RW-N03` | — | — | — | — | 2 |
 | `RW-N04` | — | — | — | — | 2 |
@@ -201,7 +201,7 @@ every element before it calls `g`.
 | `RW-C01` | `Option.map f None` is `None` | value | `Value(f)` | `RW-B07`, `RW-D01` | local |
 | `RW-C02` | `Option.map g (Option.map f o)` is `Option.map (fun x -> g (f x)) o` | every run | — | `RW-B07`, `RW-D08` | local |
 | `RW-C03` | `Option.map f (Some v)` is `Some (f v)` | every run | `Value(f)`, `Value(v)` | `RW-B07`, `RW-D01` | local |
-| `RW-C04` | `Option.and_then f (Some v)` is `f v`, and of `None` is `None` | every run | `Value(f)`, `Value(v)` | `RW-B07`, `RW-D01` | local |
+| `RW-C04` | `Option.bind f (Some v)` is `f v`, and of `None` is `None` | every run | `Value(f)`, `Value(v)` | `RW-B07`, `RW-D01` | local |
 | `RW-C05` | `Option.map (fun x -> x) o` is `o` | value | `Value(o)` | `RW-D10` | local |
 | `RW-C06` | `Option.with_default d (Some v)` is `v`, and of `None` is `d` | value | `Value(d)`, `Value(v)` | `RW-B07`, `RW-D01` | local |
 | `RW-C07` | `List.map g (List.map f xs)` is one `List.map`, and so for `filter` | every run | `TotalPure` of a call of `f` or of `g` | — | local |
@@ -213,12 +213,12 @@ every element before it calls `g`.
 
 | ID | Pass | Test | Lean | Certificate | Priority |
 | - | - | - | - | - | - |
-| `RW-C01` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | — | 1 |
+| `RW-C01` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | `certify.rs` | 1 |
 | `RW-C02` | `RW-B07`, `RW-D08` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | — | 3 |
-| `RW-C03` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | — | 1 |
-| `RW-C04` | `RW-B07`, `RW-D01` | — | — | — | 1 |
+| `RW-C03` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | `certify.rs` | 1 |
+| `RW-C04` | `RW-B07`, `RW-D01` | — | — | `certify.rs` | 1 |
 | `RW-C05` | — | — | — | — | 3 |
-| `RW-C06` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | — | 1 |
+| `RW-C06` | `RW-B07`, `RW-D01` | `a_value_built_only_to_be_taken_apart_is_not_built` | — | `certify.rs` | 1 |
 | `RW-C07` | `fuse.rs` | `combinators_of_a_for_fuse_into_its_loop` | — | — | 3 |
 | `RW-C08` | `fuse_list/mod.rs` | `fuses_range_map_filter_fold_into_single_loop` | `Equiv.map_filter_fold_ctxEquiv` (may) | — | 3 |
 | `RW-C09` | `fuse_list/shared.rs` | `two_parts_that_can_fail_keep_their_passes` | — | — | 3 |
@@ -315,10 +315,71 @@ no ID, since no certificate is planned for them.
 
 ## 5. What is admitted
 
-Nothing yet. The registry is at version 0. An admission adds a row here:
+The registry is at version 26. An admission adds a row here:
 
 | Variant | Version | Profile | Mode | Since | Revoked |
 | - | - | - | - | - | - |
+| `RW-B01/value` | 1 | `pure-value` | local | 1 | |
+| `RW-B02/let` | 1 | `pure-value` | local | 2 | |
+| `RW-B03/value` | 1 | `pure-value` | local | 3 | |
+| `RW-B04/local` | 1 | `pure-value` | local | 4 | |
+| `RW-B05/unused` | 1 | `pure-value` | local | 5 | |
+| `RW-B06/nested` | 1 | `pure-value` | local | 6 | |
+| `RW-B07/one` | 1 | `pure-value` | local | 7 | |
+| `RW-B07/two` | 1 | `pure-value` | local | 8 | |
+| `RW-B07/three` | 1 | `pure-value` | local | 9 | |
+| `RW-D01/none-1` | 1 | `pure-value` | local | 10 | |
+| `RW-D01/some-2` | 1 | `pure-value` | local | 11 | |
+| `RW-D01/some-1` | 1 | `pure-value` | local | 12 | |
+| `RW-D01/none-2` | 1 | `pure-value` | local | 13 | |
+| `RW-D02/literal` | 1 | `pure-value` | local | 14 | |
+| `RW-D03/literal` | 1 | `pure-value` | local | 15 | |
+| `RW-D04/value` | 1 | `pure-value` | local | 16 | |
+| `RW-D05/pair-1` | 1 | `pure-value` | local | 17 | |
+| `RW-D05/pair-2` | 1 | `pure-value` | local | 18 | |
+| `RW-D10/bool` | 1 | `pure-value` | local | 19 | |
+| `RW-C01/value` | 1 | `pure-value` | local | 20 | |
+| `RW-C03/value` | 1 | `pure-value` | local | 21 | |
+| `RW-C04/some` | 1 | `pure-value` | local | 22 | |
+| `RW-C04/none` | 1 | `pure-value` | local | 23 | |
+| `RW-C06/some` | 1 | `pure-value` | local | 24 | |
+| `RW-C06/none` | 1 | `pure-value` | local | 25 | |
+| `RW-N01/literal` | 1 | `numbers` | local | 26 | |
+
+The equations are in `flick-core/src/logic/rewrite/rules.rs` and, for the 16 with a
+`D` or a `C`, in `rules/data.rs` beside it. A test proves each of them with the
+kernel. `RW-N01` has no equation: each operator is computed again
+([Rewrites](rewrites.md), section 8, "Numbers"). No rule is
+admitted for its own sake: what both sides of a rewrite compute to is compared
+without one ([Rewrites](rewrites.md), section 8), and a rule says in the proof what
+was done and why it may be.
+
+A variant is narrower than its rule. `f`, `d`, `a`, `b`, `v` and `p` are its
+variables. What is not in the last column has no premise:
+
+| Variant | The step | Premises |
+| - | - | - |
+| `RW-B07/one`, `/two`, `/three` | A call of a definition with so many arguments | `Exact` of the definition, and its body |
+| `RW-D01/none-1`, `/some-2` | `match None with None -> d, Some x -> f x` is `d`, and of `Some v` it is `let x = v in f x` | |
+| `RW-D01/some-1`, `/none-2` | The same with the arm of `Some` first | |
+| `RW-D02/literal`, `RW-D03/literal` | `if` of the literal `true`, of the literal `false` | |
+| `RW-D04/value` | `if p then a else a` is `a` | `Value(p)` |
+| `RW-D05/pair-1`, `/pair-2` | `match (v1, v2) with (x, _) -> x` is `v1`; with `(_, x)` it is `v2` | `Value(v1)`, `Value(v2)` |
+| `RW-D10/bool` | `if p then true else false` is `p` | `Value(p)` |
+| `RW-C01/value` | `Option.map f None` is `None` | `Value(f)`, the definition |
+| `RW-C03/value` | `Option.map f (Some v)` is `Some (f v)` | `Value(f)`, `Value(v)`, the definition |
+| `RW-C04/some`, `/none` | `Option.bind f (Some v)` is `f v`, and of `None` it is `None` | `Value(f)`, `Value(v)`, the definition |
+| `RW-C06/some`, `/none` | `Option.with_default d (Some v)` is `v`, and of `None` it is `d` | `Value(d)`, `Value(v)`, the definition |
+| `RW-N01/literal` | Operators of literals are the literal they give: `+`, `-`, `*`, unary `-` and the comparisons of each number with a width, `/` of all of them, and `%` of integers | The type of each operand is that of the operator |
+
+`Option` here is the one of the Prelude. `Option.map` and `Option.bind` are their
+pure copies, which the IR calls `map_pure` and `bind_pure`. The **definition** is a
+premise with a step of its own: the function has to compute to the `match` of the
+standard library, the arm of `None` first. So a proof holds only in a program with
+this code, and no other function of the same type will do. A `match` of data that a
+program declares, one with a name for a part that it does not use, and a tuple of
+three parts have no variant. A rewrite of them can still have a proof that both
+sides compute to the same.
 
 Checked by: `flick-core/src/logic/rewrite/registry/tests.rs`, which reads the
 tables of this page. A rename of a pass, a test or a theorem named here needs

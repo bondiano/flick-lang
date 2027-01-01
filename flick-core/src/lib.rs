@@ -8,6 +8,7 @@ pub mod syntax;
 
 pub mod api_diff;
 pub mod build;
+mod canonical;
 mod clock;
 pub mod codegen;
 pub mod consteval;

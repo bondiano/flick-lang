@@ -4,9 +4,15 @@
 //! far each one is. Nothing there allows an application. Only an entry of
 //! [`REGISTRY`] does, for one version of one variant in one [`Mode`].
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use super::Profile;
+use super::numbers::LITERALS;
+use super::rules::{
+    CALL_AS_LET, CALL_OF_VALUE, DATA, DEFINITION, LET_IN_LET, LET_OF_LOCAL, LET_OF_VALUE,
+    LET_UNUSED,
+};
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +53,34 @@ pub enum Change {
 pub struct Registry(&'static [Change]);
 
 /// What the checker of this compiler admits.
-pub const REGISTRY: Registry = Registry(&[]);
+pub const REGISTRY: Registry = Registry(&[
+    Change::Admit(CALL_OF_VALUE, Mode::Local),
+    Change::Admit(CALL_AS_LET, Mode::Local),
+    Change::Admit(LET_OF_VALUE, Mode::Local),
+    Change::Admit(LET_OF_LOCAL, Mode::Local),
+    Change::Admit(LET_UNUSED, Mode::Local),
+    Change::Admit(LET_IN_LET, Mode::Local),
+    Change::Admit(DEFINITION[0], Mode::Local),
+    Change::Admit(DEFINITION[1], Mode::Local),
+    Change::Admit(DEFINITION[2], Mode::Local),
+    Change::Admit(DATA[0], Mode::Local),
+    Change::Admit(DATA[1], Mode::Local),
+    Change::Admit(DATA[2], Mode::Local),
+    Change::Admit(DATA[3], Mode::Local),
+    Change::Admit(DATA[4], Mode::Local),
+    Change::Admit(DATA[5], Mode::Local),
+    Change::Admit(DATA[6], Mode::Local),
+    Change::Admit(DATA[7], Mode::Local),
+    Change::Admit(DATA[8], Mode::Local),
+    Change::Admit(DATA[9], Mode::Local),
+    Change::Admit(DATA[10], Mode::Local),
+    Change::Admit(DATA[11], Mode::Local),
+    Change::Admit(DATA[12], Mode::Local),
+    Change::Admit(DATA[13], Mode::Local),
+    Change::Admit(DATA[14], Mode::Local),
+    Change::Admit(DATA[15], Mode::Local),
+    Change::Admit(LITERALS, Mode::Local),
+]);
 
 /// That a proof may apply a variant. Only a [`Registry`] makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +128,12 @@ impl Permit {
 }
 
 impl Registry {
+    /// The registry that a test needs.
+    #[cfg(all(test, feature = "native-project"))]
+    pub(crate) const fn of(changes: &'static [Change]) -> Self {
+        Self(changes)
+    }
+
     pub fn version(self) -> u32 {
         u32::try_from(self.0.len()).unwrap_or(u32::MAX)
     }
@@ -103,6 +142,18 @@ impl Registry {
     pub fn at(self, version: u32) -> Result<Self, Denied> {
         let list = usize::try_from(version).ok().and_then(|n| self.0.get(..n));
         list.map(Self).ok_or(Denied::Registry { version })
+    }
+
+    /// What a new proof may apply in `mode`, each in its last version.
+    pub fn admitted(self, mode: Mode) -> BTreeMap<String, u32> {
+        let listed = self.0.iter().filter_map(|change| match change {
+            Change::Admit(variant, _) => Some(variant),
+            Change::Revoke { .. } => None,
+        });
+        listed
+            .filter(|rule| self.permit(rule.name, rule.version, mode).is_ok())
+            .map(|rule| (rule.name.to_owned(), rule.version))
+            .collect()
     }
 
     /// Whether a new proof may apply `name` of `version` in `mode`.

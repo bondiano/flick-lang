@@ -1,9 +1,14 @@
 # Rewrites: when one part of a program may stand for another
 
 Status: **contract** of the checker of optimizer rewrites. The admission of a
-region is implemented in `flick-core/src/logic/rewrite.rs`. Certificates and
-the rules that use them are not yet: [the catalog](rewrite-catalog.md) lists the
-rules and says when a proof may apply one. [Changing the release
+region is implemented in `flick-core/src/logic/rewrite.rs`, how it is read from a
+program in `flick-core/src/ir/region.rs`, the stored proof of §7 in
+`flick-core/src/logic/rewrite/proof.rs`, and the answer of §8 in
+`flick-core/src/logic/rewrite/decide.rs`. `Source::certify` writes a proof for
+what a pass of the optimizer did (§8), and `flick-core/src/logic/rewrite/numbers.rs`
+checks what is about numbers. The release build does not ask for one yet.
+[The catalog](rewrite-catalog.md) lists the rules and says when a proof may apply
+one. [Changing the release
 optimizer](../architecture/optimizer-experiments.md) says when a rewrite needs
 this checker.
 
@@ -15,9 +20,10 @@ page fixes those three.
 ## 1. What is observed
 
 A **profile** names what an accepted rewrite keeps. It has a version, and
-evidence for one version is none for another. There is one:
+evidence for one version is none for another. The first one is `pure-value`,
+version 1:
 
-| | `pure-value`, version 1 |
+| | `pure-value` |
 | - | - |
 | Value | The same value. Two values are the same when they have the same constructor with the same fields, when they are the same literal, or when they are functions that give the same value for each argument. |
 | Runs | Every run. What holds only for some runs is no evidence (§4). |
@@ -27,6 +33,12 @@ evidence for one version is none for another. There is one:
 | Numbers | A literal equals itself: an `Int` by its value, a `Float` by its bits, so `0.0` is not `-0.0`. There is no arithmetic. An `Int` operation is refused, since `Int` wraps and the integers of a proof do not. |
 | Cost, memory and the stack | Not observed. A rewrite can change what a program allocates and how deep it goes. |
 | Contexts | Every place where the region stood. |
+
+The second one is `numbers`, version 1, for a region that only computes with
+numbers and compares them. It differs in two rows. The arithmetic is that of the
+[numeric policy](../backends/numeric-policy.md): a width wraps, and a division by
+zero gives zero. All `NaN`s are one value, because no program can tell them apart.
+`0.0` is still not `-0.0`. Evidence for one of the two is refused for the other.
 
 The region and its replacement stand at the same place and are evaluated when
 that place is. So the rewrite moves no effect, and a region inside a function, a
@@ -45,9 +57,11 @@ nothing: `admit` finds out the rest.
 | The form of the region | it has a form outside [`PureTotalV1`](proofs.md#3-the-domain-puretotalv1): an effect, a loop, a mutable variable, arithmetic, a record |
 | What it calls, and what that calls | a definition is foreign, calls itself, or takes dictionaries |
 | The locals it reads | one is not bound there, or may hold a function |
+| The type of the region | the program may give its value a function, as in `(a -> b) -> c` |
 | The facts of the plan | the branches around the region do not give them |
 | The theorems of the plan | one speaks of fewer runs than the profile keeps |
-| The replacement | any of the above holds of it |
+| The types, and the cases of each `match` | a part has the wrong type, or a `match` leaves a value out |
+| The replacement | any of the above holds of it, or it is not of the type of the region |
 
 `foreign pure` is refused like any foreign code. The word says that the author
 promises no effect. It does not say that the code ends, that it has no defect or
@@ -62,11 +76,23 @@ the passes of the reference optimizer, which this page does not describe.
 recursion and no foreign code, so each ends with a value. Lean proves it of the
 calculus: `terminates` in `formal/Formal/Proofs/Fundamental.lean`.
 
+The theorem is about terms with a type, whose matches cover every value. The
+type checker has seen the program, and it has not seen a replacement. The kernel
+does not notice: it compares values, so `let x = match b with | true -> 1` before
+`y` equals `y` for it, and fails when it runs with a `b` that is `false`. So
+admission finds the type of each term and the cases of each `match` itself
+(`flick-core/src/logic/rewrite/typed.rs`). It reads the bodies of the
+definitions, and no type that the IR says. A `let` has one type there: a term
+that uses one local at two types is refused.
+
 The same theorem needs every function parameter of a statement to be total. In
 a proof that is part of the statement. In a program a parameter `f : a -> b` can
 be any function, also one that never ends. So a local whose type has a function
 in it, alone, in a tuple or in a field of a constructor, is refused. A value of
 a type variable is accepted, because a term of the domain can only pass it on.
+A region whose own value takes a function is refused for the same reason:
+`fun h -> true` and `fun h -> let y = h true in true` have one value for each `h`
+that ends, and the program around them may have another one.
 
 **Congruence.** If two closed total terms are equal, a program with one is
 equal to the program with the other, since the relation of `fundamental` is kept
@@ -106,12 +132,242 @@ body. The same holds for two instances of a class with the same type.
 A certificate can also unfold definitions itself, without a theorem. Then the
 two bodies are compared, and the names do not matter.
 
-## 6. What is trusted
+## 6. Taking a region and putting one back
+
+`Source::take` goes from the body of a function to the region, one step into a
+part at a time. On the way it collects what the next part may use:
+
+| The way goes | Bound | Known after |
+| - | - | - |
+| into a function | its parameters | |
+| past `let x = e` in a block | `x` | `e` is `x` |
+| into a branch of `if c` | | `c` is `true`, or `false` |
+| into an arm of `match e` | the names of the pattern | `e` is the value of the pattern, if the pattern says all of it |
+| past a guard `if c` | | `c` is `true` |
+| into an argument, a tuple, a list, a field, an operand or a task | | |
+
+- A name that is bound anew hides the old local and ends every fact about it.
+  `let x = not x` gives no fact: its two `x` are not the same.
+- A fact whose expression is outside the domain is not written down.
+- The way ends at any other form: a loop, a handler, a local function, an update
+  of a record. They bind names or run their parts in ways that are not read yet.
+- The type of the region is the one in the IR. Without one, there is no region.
+
+What is taken is bound to its source by three digests: the place (the code of the
+function and the path), the region with its locals and the code it reaches, and
+the declarations of the program. The last one is there because a proof by cases
+names the constructors of a type, and the code may not: with one more colour, two
+functions with a wildcard arm can differ where they did not before.
+
+`Source::put` takes the region again from the program it is given. When one of the
+three has changed, or when the replacement is not the expression that was
+checked, it changes nothing. So a checked replacement outlives an edit elsewhere
+in the program, and no edit of what it speaks about. The new body has to pass the
+validation of the IR, as the result of every pass.
+
+It also has to leave true what the module says about who owns its values.
+`(first p, last p)` has the value of `p`, but it is a new pair, and a caller that
+holds the only one may write to it. When such a summary or claim of any function
+in the module does not follow from the new code, `put` answers `Ownership`.
+
+Three things are not in the checked IR, so nothing here looks at them: that a type
+is linear, how often a function may be called, and the mode of a capture. A term
+of the domain has no effect, so it cannot give a resource back, and a replacement
+cannot lose the place where that happens.
+
+## 7. The stored proof
+
+A proof is a list of steps in canonical CBOR, `"flick:rewrite-proof:v1"`. Each
+step has a scope, a profile and an equation, and says why the equation holds:
+
+| Step | Gives the equation from |
+| - | - |
+| Compute | nothing: both sides have one normal form |
+| Flip | a step with the sides exchanged |
+| Chain | two steps with a common middle |
+| Under | a step, and a term with a hole: each side stands in the hole |
+| Pointwise | a step about the two functions at a new local |
+| Cases | a step for each form of one local |
+| Given | a fact of the place, by its name |
+| Apply | a rule in one version, a type and a term for each of its variables, and a step for each of its premises |
+
+The first scope has the locals and the facts of the place. Another one adds a
+local of any value, or says which constructor a local has and names its fields. A
+step uses steps of its own scope and of those around it. Only Pointwise and Cases
+use a step of an inner scope, and only of the one that they open. So nothing that
+is known in one case is used in another.
+
+**The header** has the key of the [claim](../architecture/semantic-code-identities.md#rewrite-tasks-and-claims-v1)
+and the version of the registry. Nothing in a proof says that it was checked.
+
+**One form.** A local is a number, and so is a name that a term binds. Equal
+terms, types, scopes and steps are written once. Steps that nothing uses are
+dropped, and the others stand in the order of a walk from the last one. So the
+names that a prover chose and the order of its work do not change the address of
+a proof. A reader refuses any other form of the same steps.
+
+**Limits.** A step uses only steps before it, so there are no cycles. A reader
+accepts at most 1 MiB, a depth of 256 and 262,144 items, and checks that before it
+builds anything. A proof has at most 4,096 steps, 16,384 uses of a step and a
+chain of 1,024 of them. A scope has at most 256 locals. A term is written once and
+can be used by each step, so the sum over all uses is limited too, to 1,048,576
+items.
+
+**Replay** checks a proof against a question: the claim, the registry, the
+profile and the statement that `Admission::statement` built from the program. The
+locals, the facts and the last equation have to be the same. Then each term is
+typed in its scope and each step is asked of the kernel, with the steps it uses as
+premises. Steps meet only in terms that are written the same. A rule is looked up
+by its name and version, and the proof cannot bring one. The answer is one of
+four: accepted, another question, a step that does not follow, or too much work.
+The last one says nothing about the proof.
+
+## 8. Evidence and answers
+
+`Source::replace` takes a region, the
+[task](../architecture/semantic-code-identities.md#rewrite-tasks-and-claims-v1) it
+was taken for, and an offer: a candidate, the facts of the place that it relies on,
+and some evidence. It makes the new module, or says why the region stays. What
+the offer says is not believed:
+
+- The task has to be about this region: the place, the code, the declarations and
+  the version of the semantics are compared with what was taken.
+- The equation, the locals and their types come from the program, as in §2.
+- The address of the candidate and the key of the claim are computed here.
+
+| Evidence | The checker | Can answer |
+| - | - | - |
+| `Proof`, a stored proof | checks every step again (§7) | equal (`Kernel`) |
+| `EveryCase`, nothing | runs both sides on every value of the locals, when there are at most 4,096 | equal (`Cases`), different |
+| `Samples`, some values of the locals | checks their types and the facts of the place, then runs both sides | different |
+| `Folds`, what each operator of literals gives | computes each of them again | equal (`Folds`) |
+| `Linear`, nothing | asks the prover of contracts about both sides | equal (`Linear`), different |
+
+The last two are for `numbers`, and the others for `pure-value`.
+
+A proof may apply a rule in the version that the task allows, if the registry of
+the checker admits it too, both as it was for the task and as it is now. The
+theorem of the rule comes from the checker.
+
+A rule of the [catalog](rewrite-catalog.md) also has premises that no equation
+states. The application names a term for each variable, and the checker finds out
+the rest in the scope of the step (`flick-core/src/logic/rewrite/premise.rs`):
+
+| Premise | The term | Refused, for example |
+| - | - | - |
+| `Value` | is a literal, a function, a definition, a local or a constructor of such | `f x` |
+| `Local` | is a local | `next x` |
+| `Total`, for `DropSafe` and `TotalPure` | calls no function that the domain does not know | `h true` where `h` is a local of the step |
+| `Exact` | is a definition, or a method of one instance | a local of the same type |
+| `Fact` | is an equation of the theorem, proved by a step of its own | `go = true` where the branch gives `go = false` |
+
+An application has no field for a claim that a premise holds. Recursion, foreign
+code and an open `match` are refused in each term of a proof, as they are in a
+region.
+
+The step also has to be **written** as the rule is, up to the names that it binds
+(`flick-core/src/logic/rewrite/written.rs`). Where a side of the theorem calls a
+variable that stands for `fun x -> e`, it is `e` with the argument for `x`, and no
+name of the place is caught by a binder. The kernel would ask for less. It
+compares values, so `let x = a in e` and `e` are equal to it for any total `a`, and
+the name of a rule would not say what was done.
+
+**Writing a proof.** The passes of the optimizer do not say what they did, and need
+not. `Source::certify` takes the region and what a pass made of it, and tries each
+rule of the task on the two sides (`flick-core/src/logic/rewrite/certify.rs`). The
+proof names the first rule that says this step, or none, if both sides only compute
+to the same. It is a proof like any other: `replace` checks it, and a mistake in the
+writer loses a proof and accepts nothing.
+
+**Numbers.** The kernel has no arithmetic, so there are two other ways. Neither
+looks at the facts of the place, and an offer that names one is refused.
+
+`Folds` is for a region of operators and literals alone, and needs the rule
+`RW-N01/literal`. The certificate names the version of the policy and, in the order
+in which they run, each operator with its type, its operands and its result. The
+checker takes the operators from the region and computes them in integers of 128 bits
+before it wraps them, without the functions that the optimizer and the backends
+share. A float is added, subtracted, multiplied and divided by the machine of the
+compiler, in its own width. What is not in the list has no answer: `**`, `%` of a
+float, `BigInt`, a text, a call, a method of a class, and a local, since `x + 0.0` is
+not `x` for `-0.0`.
+
+`Linear` is for two sides that add, subtract, negate and compare `Int`s, with `if`,
+`let`, `&&`, `||` and `not`. Their types are found out here, from the operators and
+from the locals of the place. `Int` wraps and the integers of a proof do not. So the
+prover of [contracts](proofs.md#12-the-contracts-of-puretotalv2) has to show that the sides are equal **and** that
+each step of both is in the range of `Int`, and its own checker accepts the
+certificate. `a + 1 - 1` is `a` for every `Int`, and still has no answer: `a + 1`
+wraps for the largest one, and the proof would be about another sum.
+
+- **Different** comes with a witness: values that the place allows, and what the
+  two sides gave for them. It comes only from a run here. When the kernel refuses
+  a proof, that says nothing about the two sides.
+- **Samples prove nothing**, even if they are all the values there are. They end as
+  `Tested`, which is no answer.
+- **No answer** has a reason, and the reasons stay apart: the question is outside the
+  domain (`Refused`), the proof is about something else or a step does not follow
+  (`Invalid`), a number does not come out or a step may leave the range of `Int`
+  (`Numbers`), a sample does not fit the locals (`Sample`), the checker has no way
+  to decide it (`Unsupported`), or the work for one answer is done (`Exhausted`).
+  Trying again with more work can help only with the last one.
+
+Only the answer *equal* changes the program. It says that the candidate may stand
+there, not that it should: the grammar, the feasibility and the budget of the task
+are for whoever searches and chooses.
+
+## 9. What a plugin gives back
+
+An [IR plugin](../src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
+may send evidence with its program, as the frame `"flick:certified-ir:v1"`:
+
+```text
+[input, program, [change, ...]]
+change   = [module, function, [step, ...], [fact, ...], evidence]
+evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
+```
+
+`input` is the SHA-256 of the bytes that the plugin got, and `program` a `Program`
+in CBOR. A change names a region by the way to it (§6) and the facts of the place
+that its evidence uses.
+
+The host takes all of it or nothing. It looks, in this order, at:
+
+1. the digest of the input, so a result is taken once and not for another program;
+2. the form and the types of the program, as for a plugin without evidence;
+3. each change: the region at its place, taken from the program of the host, and
+   the evidence for what stands there now, as in §8;
+4. the rest of the program: the input with exactly these parts replaced has to be
+   the program of the plugin, down to the types and the spans, and it says the
+   same about who owns a value.
+
+Each change is checked against the program before all of them. That is enough:
+when a part is replaced by its equal, every definition keeps its values, so what was
+shown of another part still holds. No two changes may lie inside one another.
+
+A result has no field for a profile, a rule or a registry. The kind of evidence
+decides the profile, and the host says which profiles and rules it takes.
+
+The plugins of a build are a **chain** (`flick-core/src/ir/region/chain.rs`). Each
+step has the digest of its component, the digest of the program it gave and the
+claims that were checked. A step without evidence ends the certified part. What a
+later step claims is then about the program that this one left, and not about the
+source. The digest of the chain covers all steps in their order.
+
+## 10. What is trusted
 
 - The kernel and its reading of the IR into terms, as in [proofs §11](proofs.md).
 - That the locals, their types and the facts of a region are those of its place.
-  `Region` holds what the reader of the IR found, and a plan cannot write to it.
+  Only `Source::take` makes one from a program, and a plan cannot write to it.
 - That the emitted code of a pure total term computes its value. This is
   the same trust as for a program without rewrites.
+- For numbers (§8), the floats of the machine that compiles, and the prover of
+  contracts with its reading of the IR.
+- For the result of a plugin (§9), nothing that the plugin says. What a build
+  takes without evidence is the plugin's to answer for.
+- For a stored proof (§7), that one step of it is one question to the kernel: the
+  check of the types of its terms and the way its steps are put together.
 
-Checked by: `flick-core/src/logic/rewrite/tests.rs`.
+Checked by: `cargo test -p flick-core --lib -- logic::rewrite ir::region`. For the
+stored proof, one test changes every number, text and row of four proofs, one at a
+time, and all changed proofs are refused.
