@@ -9,7 +9,9 @@ use std::{fmt, iter};
 
 use flick_ir::{Expr, Pat as IrPat};
 
-pub use decide::{Asked, Assignment, Basis, Evidence, Rulebook, Undecided, Verdict, Witness};
+pub use decide::{
+    Asked, Assignment, Basis, Evidence, Reach, Rulebook, Undecided, Verdict, Witness,
+};
 pub use premise::{Premise, Theorem};
 pub use rules::Rules;
 
@@ -68,7 +70,16 @@ pub const NUMBERS: Profile = Profile {
     runs: Runs::Every,
 };
 
-const PROFILES: [&Profile; 2] = [&PURE_VALUE, &NUMBERS];
+/// The decision of a state machine in each state that it can reach, or another
+/// value of such states: the same in every run. The region may compute with
+/// numbers and records, as long as there are few states and inputs to try.
+pub const MACHINE_STEP: Profile = Profile {
+    name: "machine-step",
+    version: 1,
+    runs: Runs::Every,
+};
+
+const PROFILES: [&Profile; 3] = [&PURE_VALUE, &NUMBERS, &MACHINE_STEP];
 
 impl Profile {
     pub fn find(name: &str, version: u32) -> Option<&'static Self> {

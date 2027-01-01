@@ -41,6 +41,18 @@ pub enum Evidence<'a> {
     /// Nothing: both sides add, subtract and compare `Int`s, and a prover that
     /// knows their range is asked.
     Linear,
+    /// The states of the machine that the region is about. They are found again.
+    Steps(&'a Reach),
+}
+
+/// A machine of the program and the states that it can reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The module and the name of the machine.
+    pub machine: (String, String),
+    pub states: usize,
+    /// Of the digests of the states, sorted.
+    pub digest: [u8; 32],
 }
 
 /// The rules that a proof may apply, with their theorems. The checker has one,
@@ -83,6 +95,9 @@ pub enum Basis {
     /// A checked proof about integers, each step of which is in the range of
     /// `Int`.
     Linear,
+    /// They gave one value in each state that a machine can reach and for each
+    /// of its inputs, so many times.
+    Steps(usize),
 }
 
 /// Values that the place allows, for which the two sides differ.
@@ -222,6 +237,10 @@ impl Admission {
             }
             Evidence::Folds(_) | Evidence::Linear => {
                 let why = "the kernel has no arithmetic";
+                Err(Undecided::Unsupported(why.into()))
+            }
+            Evidence::Steps(_) => {
+                let why = "the evidence is about the states of a machine";
                 Err(Undecided::Unsupported(why.into()))
             }
         }

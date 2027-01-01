@@ -26,7 +26,7 @@ mod term;
 mod text;
 
 pub use chart::{Chart, End, Inside, Microstep};
-pub use decide::Decision;
+pub use decide::{Decision, known};
 pub use graph::{Accepted, GRAPH, Graph, Named, Transition};
 pub use looked::{Answer, Levels, Looked};
 pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, reached, same_model};

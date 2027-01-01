@@ -22,12 +22,14 @@ use crate::logic::contract::{LangTypes, declaration, declared_type};
 use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched, reads};
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, term};
 
-pub use replace::{Kept, Offer};
+pub use replace::{Instance, Kept, Offer};
 
 pub mod certified;
 pub mod chain;
 mod replace;
 pub mod run;
+#[cfg(feature = "machines")]
+mod steps;
 #[cfg(test)]
 #[path = "region_tests.rs"]
 mod tests;

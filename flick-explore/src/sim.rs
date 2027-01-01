@@ -81,28 +81,27 @@ impl Simulation {
         reference: Explored<'_>,
         candidate: Explored<'_>,
     ) -> Result<Self, Unlike> {
-        // a machine that waits for no answer may stand beside a bare model
-        let taken = |model: Explored<'_>| -> Vec<_> {
-            let all = model.inputs().into_iter();
-            all.filter(|(_, ty)| !is_never(ty))
-                .map(|(channel, ty)| (channel, ty.clone()))
-                .collect()
+        let (walk, accepted) = Walk::new(reader, reference, candidate)?;
+        let inputs = walk.inputs.len();
+        let digests = |known: HashMap<String, usize>| {
+            let mut digests: Vec<_> = known.into_iter().collect();
+            digests.sort_by_key(|(_, node)| *node);
+            digests.into_iter().map(|(digest, _)| digest)
         };
-        if taken(reference) != taken(candidate) {
-            return Err(Unlike::Inputs);
-        }
-        let given = inputs(reference, &[]);
-        let untried = given.untried();
-        if !untried.is_empty() {
-            return Err(Unlike::Endless(untried));
-        }
-        Walk {
-            models: [reference, candidate],
-            inputs: given.all,
-            nodes: Vec::new(),
-            known: Default::default(),
-        }
-        .run(reader)
+        let [reference, candidate] = walk.known.map(digests);
+        let pairs = reference.zip(candidate);
+        let mut pairs: Vec<Pair> = pairs
+            .map(|(reference, candidate)| Pair {
+                reference,
+                candidate,
+            })
+            .collect();
+        pairs.sort();
+        Ok(Self {
+            pairs,
+            inputs,
+            accepted,
+        })
     }
 
     /// Whether the two machines are still what the simulation says of them. It
@@ -132,6 +131,24 @@ impl Simulation {
     }
 }
 
+/// Every state that a machine can reach, the first one first.
+///
+/// # Errors
+///
+/// When not every state and input can be tried.
+pub fn states(reader: &mut Reader<'_>, model: Explored<'_>) -> Result<Vec<Term>, Unlike> {
+    let (walk, _) = Walk::new(reader, model, model)?;
+    Ok(walk
+        .nodes
+        .into_iter()
+        .map(
+            |Node {
+                 states: [state, _], ..
+             }| state,
+        )
+        .collect())
+}
+
 /// A pair of states, and the input that led there from an earlier one.
 struct Node {
     states: [Term; 2],
@@ -146,8 +163,39 @@ struct Walk<'m> {
     known: [HashMap<String, usize>; 2],
 }
 
-impl Walk<'_> {
-    fn run(mut self, reader: &mut Reader<'_>) -> Result<Simulation, Unlike> {
+impl<'m> Walk<'m> {
+    fn new(
+        reader: &mut Reader<'_>,
+        reference: Explored<'m>,
+        candidate: Explored<'m>,
+    ) -> Result<(Self, usize), Unlike> {
+        // a machine that waits for no answer may stand beside a bare model
+        let taken = |model: Explored<'_>| -> Vec<_> {
+            let all = model.inputs().into_iter();
+            all.filter(|(_, ty)| !is_never(ty))
+                .map(|(channel, ty)| (channel, ty.clone()))
+                .collect()
+        };
+        if taken(reference) != taken(candidate) {
+            return Err(Unlike::Inputs);
+        }
+        let given = inputs(reference, &[]);
+        let untried = given.untried();
+        if !untried.is_empty() {
+            return Err(Unlike::Endless(untried));
+        }
+        let mut walk = Walk {
+            models: [reference, candidate],
+            inputs: given.all,
+            nodes: Vec::new(),
+            known: Default::default(),
+        };
+        let accepted = walk.run(reader)?;
+        Ok((walk, accepted))
+    }
+
+    /// Goes to every pair of states. Gives how many inputs were accepted.
+    fn run(&mut self, reader: &mut Reader<'_>) -> Result<usize, Unlike> {
         let [asked, other] = self.models.map(Explored::asked);
         let first = self.models.map(|model| model.initial().clone());
         let same = same(
@@ -168,24 +216,7 @@ impl Walk<'_> {
             }
             next += 1;
         }
-        let [reference, candidate] = self.known.map(|known| {
-            let mut digests: Vec<_> = known.into_iter().collect();
-            digests.sort_by_key(|(_, node)| *node);
-            digests.into_iter().map(|(digest, _)| digest)
-        });
-        let pairs = reference.zip(candidate);
-        let mut pairs: Vec<Pair> = pairs
-            .map(|(reference, candidate)| Pair {
-                reference,
-                candidate,
-            })
-            .collect();
-        pairs.sort();
-        Ok(Simulation {
-            pairs,
-            inputs: self.inputs.len(),
-            accepted,
-        })
+        Ok(accepted)
     }
 
     /// Whether the input is accepted by both. An error when only one does, or
@@ -265,7 +296,7 @@ impl Walk<'_> {
 }
 
 /// Whether two values are one. A float is one by its bits.
-fn same(one: &Term, other: &Term) -> bool {
+pub fn same(one: &Term, other: &Term) -> bool {
     digest(one) == digest(other)
 }
 

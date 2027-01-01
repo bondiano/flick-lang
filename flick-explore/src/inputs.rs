@@ -252,6 +252,11 @@ const fn literal(lit: &Lit) -> &'static str {
     }
 }
 
+/// Every value of a type, when it has no more than [`MOST`].
+pub fn values(known: &Types, ty: &TypeRef) -> Option<Vec<Term>> {
+    all(known, ty, &mut Vec::new())
+}
+
 /// Every value of a type, or none where they have no end or are too many.
 /// `within` are the types that this one is a part of.
 ///

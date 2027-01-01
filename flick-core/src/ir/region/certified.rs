@@ -22,7 +22,9 @@ use crate::ir::identity::{
 use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::registry::{Mode, REGISTRY};
-use crate::logic::rewrite::{Basis, Evidence, NUMBERS, PURE_VALUE, Profile, Rulebook, Rules};
+use crate::logic::rewrite::{
+    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, Reach, Rulebook, Rules,
+};
 
 /// A program with evidence for each part in which it differs from the one that
 /// the plugin was given.
@@ -54,6 +56,7 @@ pub enum Offered {
     EveryCase,
     Folds(Folds),
     Linear,
+    Steps(Reach),
 }
 
 /// What the host holds every plugin to.
@@ -142,6 +145,7 @@ impl Offered {
         match self {
             Self::Proof(_) | Self::EveryCase => &PURE_VALUE,
             Self::Folds(_) | Self::Linear => &NUMBERS,
+            Self::Steps(_) => &MACHINE_STEP,
         }
     }
 
@@ -151,6 +155,7 @@ impl Offered {
             Self::EveryCase => Evidence::EveryCase,
             Self::Folds(folds) => Evidence::Folds(folds),
             Self::Linear => Evidence::Linear,
+            Self::Steps(reach) => Evidence::Steps(reach),
         }
     }
 }
@@ -160,7 +165,7 @@ impl<'a> Terms<'a> {
     /// run before a backend does, so no backend is named.
     pub fn of_build(rules: &'a Rules, compiler: &str) -> Self {
         Self {
-            profiles: &[PURE_VALUE, NUMBERS],
+            profiles: &[PURE_VALUE, NUMBERS, MACHINE_STEP],
             rules: REGISTRY.admitted(Mode::Local),
             book: Rulebook {
                 registry: REGISTRY,

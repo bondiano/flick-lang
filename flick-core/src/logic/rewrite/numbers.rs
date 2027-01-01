@@ -274,7 +274,10 @@ impl Region<'_> {
                 Ok(Verdict::Equal(Basis::Folds(folds.steps.len())))
             }
             Evidence::Linear => self.linear(candidate, names),
-            Evidence::Proof(_) | Evidence::EveryCase | Evidence::Samples(_) => {
+            Evidence::Proof(_)
+            | Evidence::EveryCase
+            | Evidence::Samples(_)
+            | Evidence::Steps(_) => {
                 let why = "the evidence is not about numbers";
                 Err(Undecided::Unsupported(why.into()))
             }

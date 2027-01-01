@@ -25,7 +25,7 @@ mod written;
 
 pub use claim::{Assumption, Claim, Fairness, Form, Statement, Subject};
 pub use explored::Explored;
-pub use inputs::{Given, Inputs, inputs};
+pub use inputs::{Given, Inputs, inputs, values};
 pub use inside::{Fault, Inner, Unsettled};
 pub use record::{At, Checker, Evidence, Graph, Record, Report, Sample, Tool, Unread, digest};
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};

@@ -216,6 +216,17 @@ impl<'a> Reader<'a> {
         answer
     }
 
+    /// What an expression gives where its locals have these values.
+    pub fn given(&mut self, e: &'a Expr, locals: &[(String, Term)]) -> Term {
+        self.refresh();
+        let known = self.functions.len();
+        let locals = locals.iter().cloned();
+        let env = locals.map(|(name, value)| (name, Rc::new(value))).collect();
+        let answer = self.expr(e, &Rc::new(env));
+        self.functions.truncate(known);
+        answer
+    }
+
     fn literal(&self, lit: &Lit) -> Term {
         let lit = literal::plain(lit);
         Term::Lit(if self.unbounded {

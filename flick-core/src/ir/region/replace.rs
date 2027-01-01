@@ -5,14 +5,16 @@ use std::fmt;
 
 use flick_ir::{Expr, Module};
 
+#[cfg(feature = "machines")]
+use super::steps::Steps;
 use super::{Source, Stale, Taken};
 use crate::ir::identity::{
     ActionKey, Obligation, RewriteClaim, RewriteMode, RewriteTask, RewriteTerm, SemanticProfile,
 };
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::{
-    Admission, Asked, Basis, Evidence, NUMBERS, Plan, Refusal, Rulebook, Undecided, Verdict,
-    Witness,
+    Admission, Asked, Basis, Evidence, MACHINE_STEP, NUMBERS, Plan, Profile, Refusal, Rulebook,
+    Undecided, Verdict, Witness,
 };
 use crate::logic::{Program, Term, term};
 
@@ -34,7 +36,33 @@ pub enum Kept {
     Undecided(Undecided),
     /// They are not.
     Different(Witness),
+    /// They differ in a step of a machine. What the place knows of the locals
+    /// was not asked.
+    Step(Instance),
     Stale(Stale),
+}
+
+/// What comes of one run where the two sides differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    /// The locals with their values, as a program writes them.
+    pub locals: Vec<(String, String)>,
+    pub region: String,
+    pub candidate: String,
+}
+
+impl fmt::Display for Instance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let locals: Vec<_> = (self.locals.iter())
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect();
+        let (region, candidate) = (&self.region, &self.candidate);
+        write!(
+            f,
+            "with {} the part gives {region}, and the new one {candidate}",
+            locals.join(", ")
+        )
+    }
 }
 
 impl fmt::Display for Kept {
@@ -43,6 +71,7 @@ impl fmt::Display for Kept {
             Self::Task(what) => write!(f, "the task differs in {what}"),
             Self::Undecided(why) => why.fmt(f),
             Self::Different(_) => f.write_str("the two parts give different values"),
+            Self::Step(instance) => instance.fmt(f),
             Self::Stale(Stale::Region) => f.write_str("the program is another one now"),
             Self::Stale(Stale::Candidate) => f.write_str("the new part has no address"),
             Self::Stale(Stale::Ownership) => {
@@ -104,16 +133,19 @@ impl Source<'_> {
         book: Rulebook<'b>,
     ) -> Result<(Module, Basis), Kept> {
         let names = (self as &dyn Program, self.lang);
-        let (checked, decided) = if (&*task.profile.0, task.profile.1)
-            == (NUMBERS.name, NUMBERS.version)
-        {
+        let profile = Profile::find(&task.profile.0, task.profile.1);
+        let (checked, decided) = if profile == Some(&NUMBERS) || profile == Some(&MACHINE_STEP) {
             asks(task, taken)?;
             if !offer.assumes.is_empty() {
-                let why = "no fact of the place is used for numbers";
+                let why = "no fact of the place is used for numbers and machines";
                 return Err(Kept::Undecided(Undecided::Unsupported(why.into())));
             }
             let (checked, asked) = self.about(taken, task, offer.candidate, book)?;
-            let decided = (taken.region).compute(offer.candidate, offer.evidence, &asked, names);
+            let decided = if profile == Some(&NUMBERS) {
+                (taken.region).compute(offer.candidate, offer.evidence, &asked, names)
+            } else {
+                Ok(Verdict::Equal(self.step(taken, offer)?))
+            };
             (checked, decided)
         } else {
             let asking = self.ask(taken, task, (offer.candidate, offer.assumes), book)?;
@@ -127,6 +159,26 @@ impl Source<'_> {
         };
         let module = (self.put(taken, &checked, offer.candidate)).map_err(Kept::Stale)?;
         Ok((module, basis))
+    }
+
+    /// Why the candidate decides as the region does, in each state of a machine.
+    fn step(&self, taken: &Taken, offer: &Offer<'_>) -> Result<Basis, Kept> {
+        let unsupported = |why: &str| Kept::Undecided(Undecided::Unsupported(why.into()));
+        let Evidence::Steps(reach) = offer.evidence else {
+            return Err(unsupported("the evidence is not about a machine"));
+        };
+        #[cfg(feature = "machines")]
+        return match self.steps(taken, offer.candidate, reach) {
+            Ok(runs) => Ok(Basis::Steps(runs)),
+            Err(Steps::Different(instance)) => Err(Kept::Step(instance)),
+            Err(Steps::Exhausted) => Err(Kept::Undecided(Undecided::Exhausted)),
+            Err(Steps::Unknown(why)) => Err(unsupported(&why)),
+        };
+        #[cfg(not(feature = "machines"))]
+        {
+            let _ = (taken, reach);
+            Err(unsupported("this compiler reads no machines"))
+        }
     }
 
     /// A proof to offer for what a pass of the optimizer made of `taken`, by
