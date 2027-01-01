@@ -48,6 +48,14 @@ impl<'m> Explored<'m> {
         }
     }
 
+    /// The types of a state, of what is shown of it and of a command.
+    pub fn values(self) -> [&'m TypeRef; 3] {
+        match self {
+            Explored::Machine(machine) => [&machine.state, &machine.view, &machine.command],
+            Explored::System(system) => [&system.state, &system.view, &system.command],
+        }
+    }
+
     /// The type of the inputs of each kind.
     pub fn inputs(self) -> Vec<(Channel, &'m TypeRef)> {
         match self {

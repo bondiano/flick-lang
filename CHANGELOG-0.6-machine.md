@@ -27,3 +27,7 @@ and the tools for state machines.
   a value, whose choices a check tries in every order. `Machine.Channel`,
   `Machine.Clock` and `Machine.Journal` model a network, time and a store that
   takes a turn with its commands.
+- `flick spec export` writes a `spec` as
+  [a module of TLA+](docs/src/content/docs/reference/machine-spec.md#checking-a-spec-with-tlc),
+  and `flick spec verify --backend tlc` has TLC check it. `flick inspect --emit system`
+  prints what a spec is checked on.
