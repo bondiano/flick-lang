@@ -137,8 +137,8 @@ pub(crate) mod schedule {
             let ready: Vec<usize> = (0..left.len()).filter(|&at| !waits(left[at])).collect();
             let mut choice = DefaultHasher::new();
             (seed, left.len()).hash(&mut choice);
-            let choice = choice.finish() as usize % ready.len();
-            let place = left.swap_remove(ready[choice]);
+            let choice = choice.finish() % ready.len() as u64;
+            let place = left.swap_remove(ready[usize::try_from(choice).expect("an index")]);
             done.push((place, f(items[place])));
         }
         done.sort_unstable_by_key(|(place, _)| *place);

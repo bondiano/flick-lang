@@ -15,6 +15,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "native-project")]
 use std::str;
+#[cfg(feature = "native-project")]
 use std::sync::Arc;
 
 use super::{Compiled, Fresh, Loader};
