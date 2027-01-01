@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{self, CodeId, DebugInfo, Name, Program};
+use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
 
@@ -226,10 +227,11 @@ pub fn build_static_image(
         .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
 
     let mut iface_by_name: BTreeMap<String, Interface> = BTreeMap::new();
+    let all: Vec<usize> = (0..raw_interfaces.len()).collect();
+    let closed = parallel(&all, |i| check_closed(&raw_interfaces[i]));
+    closed.into_iter().collect::<Result<(), _>>()?;
     for raw in raw_interfaces {
-        let name = raw.module.clone();
-        let closed = sanitize_closed_interface(raw)?;
-        iface_by_name.insert(name, closed);
+        iface_by_name.insert(raw.module.clone(), without_local_schemes(raw));
     }
 
     let mut modules_set: BTreeSet<String> = iface_by_name.keys().cloned().collect();
@@ -337,17 +339,27 @@ pub(crate) fn canonical_closed_interface(
 }
 
 fn sanitize_closed_interface(iface: Interface) -> Result<Interface, ImageError> {
-    let module = iface.module.clone();
+    check_closed(&iface)?;
+    Ok(without_local_schemes(iface))
+}
+
+fn without_local_schemes(iface: Interface) -> Interface {
     #[cfg(not(target_arch = "wasm32"))]
     let iface = {
         let mut iface = iface;
         iface.local_schemes.clear();
         iface
     };
+    iface
+}
+
+fn check_closed(iface: &Interface) -> Result<(), ImageError> {
     // `iface::fingerprint` enforces closedness via `flick_core::iface::closed`.
-    let _ = iface::fingerprint(&iface)
-        .map_err(|detail| ImageError::OpenInterface { module, detail })?;
-    Ok(iface)
+    let checked = iface::fingerprint(iface).map(|_| ());
+    checked.map_err(|detail| ImageError::OpenInterface {
+        module: iface.module.clone(),
+        detail,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

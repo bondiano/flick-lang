@@ -48,10 +48,10 @@ impl Lower<'_> {
         if !supports(value) {
             return Err(unsupported("App.fail ownership adapter", span));
         }
-        let declarations = self
-            .declarations
-            .as_ref()
-            .ok_or_else(|| unsupported("App.fail requires a checked declaration context", span))?;
+        let declarations =
+            self.cx.declarations.as_ref().ok_or_else(|| {
+                unsupported("App.fail requires a checked declaration context", span)
+            })?;
         let source = Name::new(
             &name.module,
             value.source_name.as_deref().unwrap_or(&value.name),
