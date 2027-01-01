@@ -164,16 +164,22 @@ impl Prepared {
         })
     }
 
-    /// The functions that a run may enter from the initializers of `globals`,
-    /// with those of the globals they read.
-    pub fn functions_reached_from(&self, globals: &[usize]) -> BTreeSet<usize> {
-        let mut reached = BTreeSet::new();
-        let mut pending: Vec<usize> = globals.iter().map(|&at| self.globals[at]).collect();
+    /// Gives `visit` all code that a run may enter from the initializer of
+    /// `global`, with that of the globals it reads, but no function that is in
+    /// `reached`, where it puts them.
+    pub fn visit_reached_from(
+        &self,
+        global: usize,
+        reached: &mut BTreeSet<usize>,
+        mut visit: impl FnMut(&Instr),
+    ) {
+        let mut pending = vec![self.globals[global]];
         while let Some(code) = pending.pop() {
             if !reached.insert(code) {
                 continue;
             }
             for instr in &self.functions.look(code).instructions {
+                visit(instr);
                 instr.for_each_code_ref(|code| pending.push(code));
                 instr.for_each_global_ref(|global| pending.push(self.globals[global]));
                 if let Instr::LoadPool { pool_id, .. } = instr {
@@ -181,6 +187,5 @@ impl Prepared {
                 }
             }
         }
-        reached
     }
 }

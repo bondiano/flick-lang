@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_auto_arena_scan::{
-    Candidate, Flows, collect_loop_body_codes, compute_param_borrows, func_has_disallowed_ops,
+    Candidate, Flows, Summary, compute_param_borrows, func_has_disallowed_ops,
     guarded_fallback_map, has_self_tail_call, scan_candidates,
 };
 
@@ -39,13 +39,8 @@ pub(super) fn optimize_auto_arenas(prepared: &mut Prepared) {
     prepared.arena_plans.clear();
     let mut report = VmArenaReport::default();
 
-    let loop_body_codes = collect_loop_body_codes(prepared);
-    let param_borrows = compute_param_borrows(prepared);
-    let fn_guards: Vec<Vec<(usize, usize)>> = prepared
-        .functions
-        .looks()
-        .map(|f| guarded_fallback_map(&f).1)
-        .collect();
+    let summary = Summary::of(prepared);
+    let param_borrows = compute_param_borrows(prepared, &summary);
 
     for (code, func) in prepared.functions.looks().enumerate() {
         if prepared.held.contains(&code) {
@@ -61,12 +56,12 @@ pub(super) fn optimize_auto_arenas(prepared: &mut Prepared) {
             report.skipped_effectful_or_complex += cands.len();
             continue;
         }
-        let is_iter_fn = loop_body_codes.contains(&code) || has_self_tail_call(code, &func);
+        let is_iter_fn = summary.loop_bodies.contains(&code) || has_self_tail_call(code, &func);
         if let Some(plan) = analyze_function(
             &func,
             &cands,
             &param_borrows,
-            &fn_guards,
+            &summary.guards,
             is_iter_fn,
             &mut report,
         ) && !plan.sites.is_empty()

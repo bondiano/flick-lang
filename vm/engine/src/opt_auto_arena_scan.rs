@@ -49,16 +49,35 @@ pub(super) struct Candidate {
     pub(super) fields: Vec<usize>,
 }
 
-pub(super) fn collect_loop_body_codes(prepared: &Prepared) -> BTreeSet<usize> {
-    let mut out = BTreeSet::new();
-    for func in prepared.functions.looks() {
-        for instr in &func.instructions {
-            if let Instr::Loop { code, .. } = instr {
-                out.insert(*code);
+/// What the placement asks of all functions, found in one look at each.
+#[derive(Default)]
+pub(super) struct Summary {
+    /// The functions that are the body of a loop.
+    pub(super) loop_bodies: BTreeSet<usize>,
+    /// Whether each parameter may turn out to be borrowed.
+    borrows: Vec<Vec<bool>>,
+    /// Both answers of [`guarded_fallback_map`].
+    fallbacks: Vec<Vec<bool>>,
+    pub(super) guards: Vec<Vec<(usize, usize)>>,
+}
+
+impl Summary {
+    pub(super) fn of(prepared: &Prepared) -> Self {
+        let mut all = Self::default();
+        for (code, func) in prepared.functions.looks().enumerate() {
+            for instr in &func.instructions {
+                if let Instr::Loop { code, .. } = instr {
+                    all.loop_bodies.insert(*code);
+                }
             }
+            let may_borrow = !prepared.held.contains(&code) && !func_has_disallowed_ops(&func);
+            all.borrows.push(vec![may_borrow; func.params.len()]);
+            let (is_fallback, guards) = guarded_fallback_map(&func);
+            all.fallbacks.push(is_fallback);
+            all.guards.push(guards);
         }
+        all
     }
-    out
 }
 
 pub(super) fn has_self_tail_call(self_code: usize, func: &CompiledFunction) -> bool {
@@ -333,26 +352,9 @@ fn raise(flag: &mut bool, to: bool) -> bool {
 
 /// Computes monotone fixpoint callee parameter-borrowing summary (`true` = param
 /// never escapes or gets stored into an escaping value).
-pub(super) fn compute_param_borrows(prepared: &Prepared) -> Vec<Vec<bool>> {
+pub(super) fn compute_param_borrows(prepared: &Prepared, all: &Summary) -> Vec<Vec<bool>> {
     let n = prepared.functions.len();
-    let mut borrows: Vec<Vec<bool>> = prepared
-        .functions
-        .looks()
-        .enumerate()
-        .map(|(code, f)| {
-            if prepared.held.contains(&code) || func_has_disallowed_ops(&f) {
-                vec![false; f.params.len()]
-            } else {
-                vec![true; f.params.len()]
-            }
-        })
-        .collect();
-
-    let fallbacks: Vec<Vec<bool>> = prepared
-        .functions
-        .looks()
-        .map(|func| guarded_fallback_map(&func).0)
-        .collect();
+    let mut borrows = all.borrows.clone();
     let max_rounds = n.saturating_add(1).min(32);
     let mut converged = false;
     for _ in 0..max_rounds {
@@ -363,7 +365,7 @@ pub(super) fn compute_param_borrows(prepared: &Prepared) -> Vec<Vec<bool>> {
                 continue;
             }
             let func = prepared.functions.look(code);
-            let mut flows = Flows::of(&func, &fallbacks[code], &prev);
+            let mut flows = Flows::of(&func, &all.fallbacks[code], &prev);
             // an object of the callee is counted when the callee has no arena
             flows
                 .escapes

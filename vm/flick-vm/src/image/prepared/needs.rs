@@ -1,6 +1,8 @@
 //! Which capabilities and services a prepared program needs, said by its
 //! manifest and checked in its code.
 
+use std::collections::BTreeSet;
+
 use flick_core::ir::memory::{Intrinsic, MemorySpan, Name, Operation, Program};
 use serde::{Deserialize, Serialize};
 
@@ -59,21 +61,22 @@ pub(super) fn check(
             Err(_) => return corrupt(format!("unknown capability `{}`", need.capability)),
         }
     }
-    let mut used = Vec::new();
-    visit_host_operations(bytecode, &[bytecode.entry], |op| {
-        note_capabilities(op, None, &mut used);
+    let (mut needed, mut used, mut reached) = (Vec::new(), Vec::new(), BTreeSet::new());
+    visit_host_operations(bytecode, bytecode.entry, &mut reached, |op| {
+        note_capabilities(op, None, &mut needed);
+        note_requirements(op, None, &mut used);
     });
-    if let Some(need) = used.iter().find(|need| !named.contains(need.capability)) {
+    if let Some(root) = bytecode.root {
+        visit_host_operations(bytecode, root, &mut reached, |op| {
+            note_requirements(op, None, &mut used);
+        });
+    }
+    if let Some(need) = needed.iter().find(|need| !named.contains(need.capability)) {
         return corrupt(format!(
             "the code uses `{}`, which needs the capability `{}` that the manifest leaves out",
             need.binding, need.capability
         ));
     }
-    let globals: Vec<usize> = [bytecode.entry].into_iter().chain(bytecode.root).collect();
-    let mut used = Vec::new();
-    visit_host_operations(bytecode, &globals, |op| {
-        note_requirements(op, None, &mut used);
-    });
     let is_named = |req: &&Requirement| services.iter().any(|named| named.service == req.service);
     match used.iter().find(|req| !is_named(req)) {
         Some(req) => corrupt(format!(
@@ -84,11 +87,13 @@ pub(super) fn check(
     }
 }
 
-/// Gives `visit` what the code reached from `globals` asks of the host, as the
-/// operations of the IR that the checks of a program know.
+/// Gives `visit` what the code reached from `global` and not yet in `reached`
+/// asks of the host, as the operations of the IR that the checks of a program
+/// know.
 fn visit_host_operations(
     bytecode: &Prepared,
-    globals: &[usize],
+    global: usize,
+    reached: &mut BTreeSet<usize>,
     mut visit: impl FnMut(&Operation),
 ) {
     let perform = |op_id: usize| {
@@ -100,28 +105,26 @@ fn visit_host_operations(
             args: Vec::new(),
         }
     };
-    for code in bytecode.functions_reached_from(globals) {
-        for instr in &bytecode.functions.look(code).instructions {
-            let op = match instr {
-                Instr::HostIntrinsic { kind, .. } | Instr::Primitive { kind, .. } => {
-                    Operation::Intrinsic {
-                        kind: *kind,
-                        args: Vec::new(),
-                    }
-                }
-                Instr::HostService { op, .. } => Operation::Intrinsic {
-                    kind: Intrinsic::HostService(*op),
+    bytecode.visit_reached_from(global, reached, |instr| {
+        let op = match instr {
+            Instr::HostIntrinsic { kind, .. } | Instr::Primitive { kind, .. } => {
+                Operation::Intrinsic {
+                    kind: *kind,
                     args: Vec::new(),
-                },
-                Instr::Perform { op_id, .. }
-                | Instr::PerformScalar { op_id, .. }
-                | Instr::PerformUnitMemo { op_id, .. } => perform(*op_id),
-                Instr::Global { global, .. } => {
-                    Operation::Global(bytecode.global_names[*global].clone())
                 }
-                _ => continue,
-            };
-            visit(&op);
-        }
-    }
+            }
+            Instr::HostService { op, .. } => Operation::Intrinsic {
+                kind: Intrinsic::HostService(*op),
+                args: Vec::new(),
+            },
+            Instr::Perform { op_id, .. }
+            | Instr::PerformScalar { op_id, .. }
+            | Instr::PerformUnitMemo { op_id, .. } => perform(*op_id),
+            Instr::Global { global, .. } => {
+                Operation::Global(bytecode.global_names[*global].clone())
+            }
+            _ => return,
+        };
+        visit(&op);
+    });
 }
