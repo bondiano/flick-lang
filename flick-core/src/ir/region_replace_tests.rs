@@ -13,8 +13,11 @@ use crate::ir::identity::{
 use crate::ir::region::{Kept, Offer, Source, Stale, Taken};
 use crate::logic::rewrite::proof::{Application, Graph, Node, Proof, Rejected, Scope, Step};
 use crate::logic::rewrite::registry::{Change, Mode, Permit, REGISTRY, Registry, Variant};
-use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Rulebook, Undecided};
+use crate::logic::rewrite::{Basis, Evidence, PURE_VALUE, Premise, Rulebook, Theorem, Undecided};
 use crate::logic::{Ctor, Def, Equation, Failure, Goal, Lemma, Pat, Statement, Term, Ty, term};
+
+#[path = "region_premise_tests.rs"]
+mod premise;
 
 const ROUND: &str = "RW-T01/round";
 
@@ -100,24 +103,34 @@ fn theorem() -> Lemma {
     }
 }
 
-/// `turn` with a candidate for its body, and the claim that this is.
+/// A region with the task to replace it, and the one rule that there is.
 struct Place<'a> {
     built: &'a Built,
     source: Source<'a>,
     taken: Taken<'a>,
     task: RewriteTask,
+    lemma: Lemma,
+    premises: &'static [Premise],
+    assumes: &'static [&'static str],
 }
 
 impl<'a> Place<'a> {
     fn new(built: &'a Built) -> Self {
+        Self::at(built, TURN)
+    }
+
+    fn at(built: &'a Built, place: (&'a str, &[u32])) -> Self {
         let source = built.source();
-        let taken = source.lights(TURN).expect("a region");
+        let taken = source.lights(place).expect("a region");
         let task = task(&taken);
         Self {
             built,
             source,
             taken,
             task,
+            lemma: theorem(),
+            premises: &[],
+            assumes: &[],
         }
     }
 
@@ -195,13 +208,16 @@ impl<'a> Place<'a> {
         evidence: Evidence<'_>,
         registry: Registry,
     ) -> Result<(Module, Basis), Kept> {
-        let round = theorem();
         let offer = Offer {
             candidate,
-            assumes: &[],
+            assumes: self.assumes,
             evidence,
         };
-        let theorem = |permit: &Permit| (permit.variant().name == ROUND).then_some(&round);
+        let round = Theorem {
+            lemma: &self.lemma,
+            premises: self.premises,
+        };
+        let theorem = |permit: &Permit| (permit.variant().name == ROUND).then_some(round);
         let book = Rulebook {
             registry,
             theorem: &theorem,

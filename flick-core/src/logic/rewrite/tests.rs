@@ -2,6 +2,7 @@
 //! the kernel's answer about what was admitted.
 
 mod decide;
+mod premise;
 
 use std::rc::Rc;
 

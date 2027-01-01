@@ -48,6 +48,7 @@ nothing: `admit` finds out the rest.
 | The form of the region | it has a form outside [`PureTotalV1`](proofs.md#3-the-domain-puretotalv1): an effect, a loop, a mutable variable, arithmetic, a record |
 | What it calls, and what that calls | a definition is foreign, calls itself, or takes dictionaries |
 | The locals it reads | one is not bound there, or may hold a function |
+| The type of the region | the program may give its value a function, as in `(a -> b) -> c` |
 | The facts of the plan | the branches around the region do not give them |
 | The theorems of the plan | one speaks of fewer runs than the profile keeps |
 | The types, and the cases of each `match` | a part has the wrong type, or a `match` leaves a value out |
@@ -80,6 +81,9 @@ a proof that is part of the statement. In a program a parameter `f : a -> b` can
 be any function, also one that never ends. So a local whose type has a function
 in it, alone, in a tuple or in a field of a constructor, is refused. A value of
 a type variable is accepted, because a term of the domain can only pass it on.
+A region whose own value takes a function is refused for the same reason:
+`fun h -> true` and `fun h -> let y = h true in true` have one value for each `h`
+that ends, and the program around them may have another one.
 
 **Congruence.** If two closed total terms are equal, a program with one is
 equal to the program with the other, since the relation of `fundamental` is kept
@@ -152,6 +156,16 @@ checked, it changes nothing. So a checked replacement outlives an edit elsewhere
 in the program, and no edit of what it speaks about. The new body has to pass the
 validation of the IR, as the result of every pass.
 
+It also has to leave true what the module says about who owns its values.
+`(first p, last p)` has the value of `p`, but it is a new pair, and a caller that
+holds the only one may write to it. When such a summary or claim of any function
+in the module does not follow from the new code, `put` answers `Ownership`.
+
+Three things are not in the checked IR, so nothing here looks at them: that a type
+is linear, how often a function may be called, and the mode of a capture. A term
+of the domain has no effect, so it cannot give a resource back, and a replacement
+cannot lose the place where that happens.
+
 ## 7. The stored proof
 
 A proof is a list of steps in canonical CBOR, `"flick:rewrite-proof:v1"`. Each
@@ -221,6 +235,23 @@ the offer says is not believed:
 A proof may apply a rule in the version that the task allows, if the registry of
 the checker admits it too, both as it was for the task and as it is now. The
 theorem of the rule comes from the checker.
+
+A rule of the [catalog](rewrite-catalog.md) also has premises that no equation
+states. The application names a term for each variable, and the checker finds out
+the rest in the scope of the step (`flick-core/src/logic/rewrite/premise.rs`):
+
+| Premise | The term | Refused, for example |
+| - | - | - |
+| `Value` | is a literal, a function, a definition, a local or a constructor of such | `f x` |
+| `Total`, for `DropSafe` and `TotalPure` | calls no function that the domain does not know | `h true` where `h` is a local of the step |
+| `Exact` | is a definition, or a method of one instance | a local of the same type |
+| `Fact` | is an equation of the theorem, proved by a step of its own | `go = true` where the branch gives `go = false` |
+
+An application has no field for a claim that a premise holds. Recursion, foreign
+code and an open `match` are refused in each term of a proof, as they are in a
+region. Steps are compared by value, so in this domain the equation holds even
+without `Value` and `Total`. They are there so that a rule means the same as in
+the catalog, whose other profiles need them.
 
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses

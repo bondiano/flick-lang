@@ -10,6 +10,7 @@ use std::{fmt, iter};
 use flick_ir::{Expr, Pat as IrPat};
 
 pub use decide::{Asked, Assignment, Basis, Evidence, Rulebook, Undecided, Verdict, Witness};
+pub use premise::{Premise, Theorem};
 
 use super::contract::LangTypes;
 use super::term::{Pat, Refused, Term, pat, term};
@@ -19,6 +20,7 @@ use super::{
 use crate::source::Span;
 
 mod decide;
+mod premise;
 pub mod proof;
 pub mod registry;
 #[cfg(test)]

@@ -10,15 +10,17 @@ use std::rc::Rc;
 
 use flick_ir::Lit;
 
-use super::proof::{Proof, Question, Rejected};
+use super::premise::Theorem;
+use super::proof::{Graph, Node, Proof, Question, Rejected, Step};
 use super::registry::{Mode, Permit, Registry, Replay};
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
 use crate::ir::identity::ActionKey;
 use crate::logic::eval::{Env, Machine, Nf, STEPS, Stop, distinct};
 use crate::logic::term::{Ctor, tuple};
 use crate::logic::{
-    Admitted, Data, Equation, Goal, Lemma, Literal, Program, Statement, TUPLES, Term, Ty,
+    Admitted, Data, Equation, Failure, Goal, Literal, Program, Statement, TUPLES, Term, Ty,
 };
+use crate::source::Span;
 
 /// A value for each local that one of the two sides reads.
 pub type Assignment = Vec<(Rc<str>, Term)>;
@@ -39,7 +41,7 @@ pub enum Evidence<'a> {
 #[derive(Clone, Copy)]
 pub struct Rulebook<'a> {
     pub registry: Registry,
-    pub theorem: &'a dyn Fn(&Permit) -> Option<&'a Lemma>,
+    pub theorem: &'a dyn Fn(&Permit) -> Option<Theorem<'a>>,
 }
 
 /// What a stored proof has to be about, made from the program and the task.
@@ -99,13 +101,30 @@ pub enum Undecided {
 impl<'a> Asked<'a> {
     /// The theorem of a rule, if the task and the registry both allow it in a
     /// pass that works at one place.
-    fn theorem(&self, name: &str, version: u32) -> Option<&'a Lemma> {
+    fn theorem(&self, name: &str, version: u32) -> Option<Theorem<'a>> {
         let allowed = self.rules.get(name) == Some(&version);
         let registry = self.book.registry;
         match registry.replay(self.registry, name, version, Mode::Local) {
             Ok(Replay::Stands(permit)) if allowed => (self.book.theorem)(&permit),
             _ => None,
         }
+    }
+
+    /// Whether each rule that `graph` applies may be applied to its terms.
+    fn premises(&self, graph: &Graph, data: &Data, span: Span) -> Result<(), Rejected> {
+        for (node, Node { scope, step, .. }) in graph.nodes.iter().enumerate() {
+            let Step::Apply(rule) = step else { continue };
+            // the replay refuses a rule without a theorem
+            let theorem = self.theorem(&rule.rule, rule.version);
+            for premise in theorem.iter().flat_map(|theorem| theorem.premises) {
+                let met = premise.check(rule, (graph, *scope), data);
+                met.map_err(|why| Rejected::Step {
+                    node,
+                    why: Box::new(Failure::Invalid { span, why }),
+                })?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -133,8 +152,9 @@ impl Admission {
                     statement: &statement,
                     data: &data,
                 };
-                let rules = |name: &str, version| asked.theorem(name, version);
+                let rules = |name: &str, version| Some(asked.theorem(name, version)?.lemma);
                 (proof.replay(&question, names, &rules, PROOF_STEPS))
+                    .and_then(|()| asked.premises(proof.graph(), &data, self.span))
                     .map(|()| Verdict::Equal(Basis::Kernel))
                     .map_err(|why| match why {
                         Rejected::Exhausted => Undecided::Exhausted,
