@@ -96,6 +96,8 @@ pub enum Callable<'a> {
         rec_group: &'a [Stmt],
         /// Where its code may be written, as its definition says.
         copying: Copying,
+        /// What names it, when it is a definition without type parameters.
+        named: Option<&'a Expr>,
     },
     /// Partially or freshly bound built-in class method awaiting arguments.
     Method {
@@ -387,6 +389,7 @@ impl<'a> Env<'a> {
                     body: body.as_ref(),
                     rec_group: group,
                     copying: Copying::WhereVisible,
+                    named: None,
                 }));
                 env = env.with(rc_str(name), closure);
             }

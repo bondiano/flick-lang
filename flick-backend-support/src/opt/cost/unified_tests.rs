@@ -461,6 +461,7 @@ fn builtin_identity_confers_no_ordinary_inlining_privilege() {
             sp,
         ),
         projection: None,
+        cases: Vec::new(),
         inline: None,
         optimize: None,
     };

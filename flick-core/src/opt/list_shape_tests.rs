@@ -32,7 +32,7 @@ fn js_prims() -> ReviewedPrimitives {
 }
 
 /// The release JS of `HEAD` followed by `decls`.
-fn js(decls: &str) -> String {
+pub(super) fn js(decls: &str) -> String {
     emit_js_with_reviewed_primitives(&format!("{HEAD}{decls}"), &EvalConfig::default()).0
 }
 

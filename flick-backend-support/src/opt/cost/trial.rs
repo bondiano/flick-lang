@@ -1,5 +1,5 @@
-//! Bounded speculative trial execution for target `InlineCost` and
-//! `@inline always` call-site decisions.
+//! Bounded speculative trial execution for target `InlineCost`, known cases of
+//! hinted callees and `@inline always` call-site decisions.
 
 use crate::ir::{Expr, ExprKind, Pat};
 use flick_ir::{Dict, InlineHint, OptimizeMode, Span, TypeRef};
@@ -23,18 +23,10 @@ pub(super) fn try_inline_trial(
     raw: &RawCall<'_>,
     callee: &Callee,
     scope: &CostScope<'_>,
+    known_case: bool,
 ) -> Option<Expr> {
     let is_always = callee.inline == Some(InlineHint::Always) && callee.flags.is_always();
-    let policy = if is_always {
-        InlinePolicy::HintAlways
-    } else {
-        match st.optimize {
-            Some(OptimizeMode::Speed) => InlinePolicy::OptimizeSpeed,
-            Some(OptimizeMode::Size) => InlinePolicy::OptimizeSize,
-            Some(OptimizeMode::None) => return None,
-            None => InlinePolicy::CostTrial,
-        }
-    };
+    let policy = policy_of(st, is_always, known_case)?;
     if policy == InlinePolicy::CostTrial && !st.env.inline_cost.may_save_boundary(e, scope) {
         return None;
     }
@@ -127,6 +119,20 @@ pub(super) fn try_inline_trial(
     }
     *st.fresh = trial_fresh;
     Some(trial)
+}
+
+/// Why the trial is made: `None` where the caller asks for no optimization.
+fn policy_of(st: &WalkState<'_, '_>, is_always: bool, known_case: bool) -> Option<InlinePolicy> {
+    if is_always {
+        return Some(InlinePolicy::HintAlways);
+    }
+    match st.optimize {
+        Some(OptimizeMode::Speed) => Some(InlinePolicy::OptimizeSpeed),
+        Some(OptimizeMode::Size) => Some(InlinePolicy::OptimizeSize),
+        Some(OptimizeMode::None) => None,
+        None if known_case => Some(InlinePolicy::KnownCase),
+        None => Some(InlinePolicy::CostTrial),
+    }
 }
 
 fn classify_trial(

@@ -9,6 +9,7 @@ use flick_ir::{IrType, TypeRef};
 
 use super::MaterializeContext;
 use super::subst::{collect_internal_binders, scan_free_uses};
+use crate::dict_norm::InstanceLookup;
 use crate::opt::eval::StopReason;
 use crate::opt::eval::defs::join_nul;
 use crate::opt::eval::value::{
@@ -30,6 +31,8 @@ pub(in crate::opt::eval) struct ClosureContext<'a> {
     pub fresh: &'a mut usize,
     pub export_generics: Generics<'a>,
     pub visible_external_globals: &'a HashSet<String>,
+    /// What other modules export.
+    pub names: &'a dyn InstanceLookup,
     pub preserve_types: bool,
 }
 
@@ -67,16 +70,30 @@ pub(super) enum CaptureTarget {
     },
 }
 
+/// Whether the module may name `name` of `module`. That a function can be copied
+/// does not say so: its module may keep the function itself to itself.
 pub(super) fn can_emit_global(
     module: &str,
     name: &str,
-    current_module: &str,
-    visible_external_globals: &HashSet<String>,
-    export_generics: Generics<'_>,
+    ctx: &MaterializeContext<'_>,
+    cctx: &ClosureContext<'_>,
 ) -> bool {
-    module == current_module
-        || visible_external_globals.contains(global_key(module, name).as_str())
-        || export_generics.head(module, name).is_some()
+    module == ctx.current_module
+        || (cctx.visible_external_globals).contains(global_key(module, name).as_str())
+        || cctx.names.is_value_reachable(module, name)
+            && cctx.export_generics.head(module, name).is_some()
+}
+
+/// Whether the module may name the function that `site` names.
+pub(super) fn can_name(
+    site: &Expr,
+    ctx: &MaterializeContext<'_>,
+    cctx: &ClosureContext<'_>,
+) -> bool {
+    let ExprKind::Global { module, name, .. } = &site.kind else {
+        return false;
+    };
+    module == ctx.current_module || cctx.names.is_value_reachable(module, name)
 }
 
 pub(super) fn dict_value_to_ir(
@@ -105,13 +122,7 @@ pub(super) fn dict_value_to_ir(
             class: (**class).to_owned(),
         }),
         DictValue::Value { module, name } => {
-            if !can_emit_global(
-                module,
-                name,
-                ctx.current_module,
-                cctx.visible_external_globals,
-                cctx.export_generics,
-            ) {
+            if !can_emit_global(module, name, ctx, cctx) {
                 return Err(StopReason::Unmaterializable);
             }
             Ok(Dict::Value {
@@ -249,15 +260,7 @@ fn dict_is_visible(root: &Dict, ctx: &MaterializeContext<'_>, cctx: &ClosureCont
     let mut stack = vec![root];
     while let Some(d) = stack.pop() {
         match d {
-            Dict::Value { module, name }
-                if !can_emit_global(
-                    module,
-                    name,
-                    ctx.current_module,
-                    cctx.visible_external_globals,
-                    cctx.export_generics,
-                ) =>
-            {
+            Dict::Value { module, name } if !can_emit_global(module, name, ctx, cctx) => {
                 return false;
             }
             Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
@@ -282,15 +285,7 @@ fn body_is_visible(root: &Expr, ctx: &MaterializeContext<'_>, cctx: &ClosureCont
     let mut stack = vec![root];
     while let Some(e) = stack.pop() {
         match &e.kind {
-            ExprKind::Global { module, name, .. }
-                if !can_emit_global(
-                    module,
-                    name,
-                    ctx.current_module,
-                    cctx.visible_external_globals,
-                    cctx.export_generics,
-                ) =>
-            {
+            ExprKind::Global { module, name, .. } if !can_emit_global(module, name, ctx, cctx) => {
                 return false;
             }
             ExprKind::Con(c) if !ctx.can_emit_ctor(c) => return false,
