@@ -59,8 +59,8 @@ each comes to a step that the contract does not have:
 | `Early` | asks the children to stop some time after it has looked at the hooks | a hook that came between the two |
 
 `Torn` is how the JS and Go runtimes closed an owner before this model, and
-`Early` is how Go did. Now one look finds both, and nothing comes between it and
-the next step.
+`Early` is how Go and JS with Effect did. Now one look finds both, and nothing
+comes between it and the next step.
 
 ## A real close
 
