@@ -456,11 +456,11 @@ impl<'b> Env<'b> {
     /// Finds the newest imported `Repl.P<n>` phrase module exporting a `proof`
     /// named `name`, so cross-phrase REPL proofs can cite earlier lemmas
     /// unqualified without changing non-REPL module scoping.
-    pub(super) fn repl_lemma(&self, name: &str) -> Option<&str> {
+    pub(super) fn repl_lemma(&self, name: &str) -> Option<(&str, Option<&Type>)> {
         if !self.module.starts_with("Repl.") {
             return None;
         }
-        let mut best: Option<(usize, &str)> = None;
+        let mut best: Option<(usize, &str, Option<&Type>)> = None;
         for (module, iface) in &self.interfaces {
             let Some(n) = module
                 .strip_prefix("Repl.P")
@@ -471,11 +471,11 @@ impl<'b> Env<'b> {
             let Some(iface) = iface else {
                 continue;
             };
-            if iface.proofs.iter().any(|p| p == name) && best.is_none_or(|(prev, _)| n > prev) {
-                best = Some((n, module.as_str()));
+            if iface.proofs.iter().any(|p| p == name) && best.is_none_or(|(prev, ..)| n > prev) {
+                best = Some((n, module.as_str(), iface.lemmas.get(name)));
             }
         }
-        best.map(|(_, module)| module)
+        best.map(|(_, module, lemma)| (module, lemma))
     }
 
     /// Builds a standalone type environment from loaded module interfaces and

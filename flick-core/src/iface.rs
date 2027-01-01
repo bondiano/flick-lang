@@ -37,7 +37,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 61;
+pub const IFACE_VERSION: u32 = 62;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -244,6 +244,9 @@ pub struct Interface {
     /// as `M.name` (`docs/formal/proofs.md` §7). A proof is no value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<String>,
+    /// The type of each of `proofs` that is a lemma: what it takes and proves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lemmas: BTreeMap<String, Type>,
     /// Which of `proofs` certify a named dictionary, for module contracts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificates: Vec<Certificate>,

@@ -68,6 +68,7 @@ later arguments do not enter that lexical environment.
 | `instances` | the instances of the module and of every module it depends on, except built-in ones; omitted when empty |
 | `invariants` | the invariant of each exported type with one the compiler proves, such as a refined type, of the module and of every module it depends on: the type, its hidden constructor, its `check` and `value`, the member that proves one, the base and the check as a formula; an importer checks it against the exports before `T.prove` reads it; omitted when empty |
 | `proofs` | the names of the proofs the module declares, which a proof of an importer may use as `M.name`: the importer replays each one before it relies on it, so no success is read from the interface; omitted when empty |
+| `lemmas` | the type of each of `proofs` as a lemma: the types of its parameters, a `proof` of each premise, and the `proof` of its goal as the result. A proof of an importer that gives it a value of another type is refused with `FLICK-T003`; omitted when empty |
 | `certificates` | each proof among `proofs` that certifies a named dictionary, `lawful C T from value`: its name, the constraint `C T` and the module and name of the value. A module contract's `proof` requirement matches it, and where the contract is used the proof is replayed against the module's definitions, so no success is read from the interface; omitted when empty |
 | `machines` | the [state machines](../machine/#reading-the-rules) of the module: each with its `name`, the version `semantics`, a `digest` of its code, its `graph` and, with `publish model`, its `model`. A name the module does not export appears as `_1`. Not part of the fingerprint: an importer checks the same whatever a rule says; omitted when empty |
 | `abi` | how the compiled code represents what the module defines, see [ABI](#abi); written by `flick build`, absent from `flick check` |
@@ -383,7 +384,7 @@ class contracts match quantified superclasses up to class-parameter and binder
 alpha-renaming while checking exact class-parameter ownership.
 
 Persistent `.iface` files, `ModuleCache`/`ModuleStore`, and `PackageCache` are
-keyed by compiler and schema versions (`IFACE_VERSION = 61`, IR `0.37.0`) and
+keyed by compiler and schema versions (`IFACE_VERSION = 62`, IR `0.37.0`) and
 are independent of per-run local solver memoization:
 
 - Comment or documentation edits preserve `iface::fingerprint` and reuse
@@ -402,7 +403,7 @@ are independent of per-run local solver memoization:
 The verified cross-version compatibility matrix (pinned under
 `tests/compat/quantified/`) is:
 
-| Artifact | Producer revision / version | Current reader (`v61` / IR `0.37.0`) |
+| Artifact | Producer revision / version | Current reader (`v62` / IR `0.37.0`) |
 | - | - | - |
 | `.iface` v51 (plain pre-quantified or initial quantified) | Pre-v52 compilers (`iface-version: 51`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v52 (value summaries without inline hints) | Pre-v53 compilers (`iface-version: 52`) | Rejected by version (`FLICK-P010`); rebuild package |
@@ -414,13 +415,14 @@ The verified cross-version compatibility matrix (pinned under
 | `.iface` v58 (before the borrowed arguments of foreign functions) | Pre-v59 compilers (`iface-version: 58`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v59 (before the state machines of a module) | Pre-v60 compilers (`iface-version: 59`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v60 (before the states inside others of a machine) | Pre-v61 compilers (`iface-version: 60`) | Rejected by version (`FLICK-P010`); rebuild package |
-| `.iface` v61 (statecharts + borrowed foreign arguments + canonical pure arrows with `stage` + owner element + storage capability contracts + unified arrows + sealed `Alloc`/`State`/`IO` + quantified superclasses + ABI with inline hints + `type module` + optional `param_name`) | Current compiler (`iface-version: 61`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
-| `.iface` v62+ (future unknown `form`) | Future compilers (`iface-version > 61`) | Rejected by `iface-version` before full payload decode |
+| `.iface` v61 (before the types of lemmas) | Pre-v62 compilers (`iface-version: 61`) | Rejected by version (`FLICK-P010`); rebuild package |
+| `.iface` v62 (types of lemmas + statecharts + borrowed foreign arguments + canonical pure arrows with `stage` + owner element + storage capability contracts + unified arrows + sealed `Alloc`/`State`/`IO` + quantified superclasses + ABI with inline hints + `type module` + optional `param_name`) | Current compiler (`iface-version: 62`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
+| `.iface` v63+ (future unknown `form`) | Future compilers (`iface-version > 62`) | Rejected by `iface-version` before full payload decode |
 | Portable IR `0.24.0` to `0.36.0` / `0.38.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
 | Portable IR `0.37.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints, `Pat::As`, contravariant `Lift::Stage.param`, budgeted arena intrinsics, buffer pool intrinsics, storage requirements per reached item, the static area intrinsic, the `@no_alloc` demands, host stack buffers, bytes and loans of a foreign call) | Current compiler (`0.37.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.37.0` fail with `Error::Format` |
 | Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
 
-Compatibility outside this matrix (for example mixing pre-v61 `.iface` files or
+Compatibility outside this matrix (for example mixing pre-v62 `.iface` files or
 pre-`0.37.0` backend components without rebuilding) is unsupported and fails
 closed at version gates rather than silently reusing stale evidence.
 
