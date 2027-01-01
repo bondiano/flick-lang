@@ -480,7 +480,7 @@ mod tests {
             let _ = optimize(
                 &mut module,
                 &|name| name == "v0",
-                &|_, _| None,
+                &|_: &str, _: &str| None,
                 &|_, _| None,
                 &Known::of(&[]),
                 &|_| false,

@@ -35,7 +35,7 @@ let echo = greeting
         let project = library(&mut sources);
         let cache = PackageCache {
             salt: "one",
-            identity: &|dir, _| Some(dir.display().to_string()),
+            identity: &|_, dir, _| Some(dir.display().to_string()),
             saved: &|key| saved.get(key).cloned(),
         };
         let (diagnostics, _, fresh) = compile_with(

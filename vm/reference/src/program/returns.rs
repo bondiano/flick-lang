@@ -53,9 +53,15 @@ impl Machine<'_, '_> {
             }
             Destination::Initialize { name, binding } => {
                 let value = self.pending.take().expect("returned token");
-                self.globals.insert(name.clone(), Some(value));
-                let root = self.globals[&name].as_ref().expect("initialized global");
-                let owned = self.heap.dup(root)?;
+                // Another evaluation may have computed it while this one was
+                // paused. The first value stays.
+                let owned = if matches!(self.globals.get(&name), Some(Some(_))) {
+                    value
+                } else {
+                    let shared = self.heap.dup(&value)?;
+                    self.globals.insert(name.clone(), Some(value));
+                    shared
+                };
                 self.deliver(&binding.map_or(Destination::Top, Destination::Bind), owned)?;
             }
             Destination::Modify { cell, binding } => {

@@ -3,26 +3,24 @@
 
 use std::mem;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
+use super::offers::Reads;
 use crate::BuildResult;
-use crate::units::{EmissionPlan, EmittedUnit, Remainder};
+use crate::units::{Conclusion, EmissionPlan, EmittedUnit, Remainder};
 
 pub(super) trait Answer: Sized {
     fn encode(&self) -> Vec<u8>;
     /// `None` for bytes [`Self::encode`] never gives.
-    fn decode(bytes: &[u8]) -> Option<Self>;
+    fn decode(bytes: Vec<u8>) -> Option<Self>;
 }
 
-impl Answer for Vec<u8> {
-    fn encode(&self) -> Vec<u8> {
-        self.clone()
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        Some(bytes.to_vec())
-    }
+/// An emitted unit with the offers it depends on.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Traced {
+    pub reads: Reads,
+    pub unit: EmittedUnit,
 }
 
 /// A record whose byte lists are kept apart.
@@ -47,10 +45,19 @@ impl Payloads for BuildResult {
     }
 }
 
-impl Payloads for EmittedUnit {
+impl Payloads for Conclusion {
     fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
-        let artifacts = self.artifacts.iter_mut().map(|a| &mut a.bytes);
-        artifacts.chain([&mut self.report]).collect()
+        match self {
+            Self::Finished(result) => result.payloads(),
+            Self::More(plan) => plan.payloads(),
+        }
+    }
+}
+
+impl Payloads for Traced {
+    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
+        let artifacts = self.unit.artifacts.iter_mut().map(|a| &mut a.bytes);
+        artifacts.chain([&mut self.unit.report]).collect()
     }
 }
 
@@ -67,7 +74,8 @@ impl<T: Payloads> Answer for T {
         out
     }
 
-    fn decode(mut bytes: &[u8]) -> Option<Self> {
+    fn decode(bytes: Vec<u8>) -> Option<Self> {
+        let mut bytes = &bytes[..];
         let (mut record, lengths): (T, Vec<usize>) = ciborium::from_reader(&mut bytes).ok()?;
         let payloads = record.payloads();
         if payloads.len() != lengths.len() {
@@ -84,7 +92,9 @@ impl<T: Payloads> Answer for T {
 
 #[cfg(test)]
 mod tests {
-    use super::{Answer, EmittedUnit};
+    use super::super::offers::{Offers, Outline, Reader};
+    use super::{Answer, EmittedUnit, Traced};
+    use crate::units::{ModuleOutline, Offer};
     use crate::{Artifact, ArtifactKind};
 
     #[test]
@@ -104,9 +114,43 @@ mod tests {
             needs: vec!["List".into()],
             report: b"seen".to_vec(),
         };
+        let reads = Reader::new(&Offers::new([])).reads();
+        let unit = Traced { reads, unit };
         let bytes = unit.encode();
-        assert_eq!(EmittedUnit::decode(&bytes), Some(unit));
-        assert_eq!(EmittedUnit::decode(&bytes[..bytes.len() - 1]), None);
-        assert_eq!(EmittedUnit::decode(&[bytes, vec![0]].concat()), None);
+        let read = Traced::decode(bytes.clone()).expect("a whole record");
+        assert_eq!(read.unit, unit.unit);
+        assert!(Traced::decode(bytes[..bytes.len() - 1].to_vec()).is_none());
+        assert!(Traced::decode([bytes, vec![0]].concat()).is_none());
+    }
+
+    #[test]
+    fn an_answer_holds_while_the_offers_it_read_are_the_same() {
+        let offers = |list: &[(&str, &str)]| {
+            let offers = list.iter().map(|(name, value)| Offer {
+                name: (*name).into(),
+                value: value.as_bytes().to_vec(),
+            });
+            let outline = Outline::new(&ModuleOutline {
+                summary: b"sum".to_vec(),
+                offers: offers.collect(),
+            });
+            let kept = Outline::decode(outline.encode()).expect("a whole outline");
+            assert_eq!(kept.summary(), b"sum");
+            Offers::new([("M".to_owned(), kept)])
+        };
+        let reader = Reader::new(&offers(&[("a", "1"), ("b", "2")]));
+        assert_eq!(reader.read("M", "a"), Some(&b"1"[..]));
+        assert_eq!(reader.read("M", "c"), None);
+        assert_eq!(reader.read("N", "a"), None);
+        let reads = reader.reads();
+        assert!(reads.hold(&offers(&[("a", "1"), ("b", "2")])));
+        // what it did not read may change, go, or stand elsewhere
+        assert!(reads.hold(&offers(&[("b", "3"), ("a", "1")])));
+        assert!(reads.hold(&offers(&[("a", "1")])));
+        assert!(!reads.hold(&offers(&[("a", "2"), ("b", "2")])));
+        assert!(!reads.hold(&offers(&[("b", "2")])));
+        // what it found missing is there now
+        assert!(!reads.hold(&offers(&[("a", "1"), ("c", "")])));
+        assert!(!reads.hold(&Offers::new([])));
     }
 }

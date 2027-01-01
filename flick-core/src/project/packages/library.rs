@@ -3,12 +3,13 @@
 use crate::project::config::{Source, TargetDependency};
 
 /// What the modules of a library of `[dependencies]` depend on besides the
-/// project: its sources, which `flick.lock` pins by checksum when they are
-/// fetched, and the libraries it depends on.
+/// project: its sources and the libraries it depends on.
 #[derive(Debug)]
 pub struct Library {
     /// Locked fetch origin, including its resolved revision and subdirectory.
     pub origin: Option<String>,
+    /// What `flick.lock` pins its sources by. None for those in another place
+    /// than the fetched package, such as a checkout that stands for it.
     pub checksum: Option<String>,
     /// The version `flick.lock` pins, else its `[package]` version.
     pub version: Option<String>,

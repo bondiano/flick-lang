@@ -1,15 +1,9 @@
 /*
- * POSIX budgeted `Arena` (`PlacedArena`, `Arena.Buffer`), `BufferPool`, and
+ * Budgeted `Arena` (`PlacedArena`, `Arena.Buffer`), `BufferPool`, and
  * `Static.area` runtime matching `runtime/src/core/{Arena,BufferPool}.ts`.
  */
 #define _POSIX_C_SOURCE 200809L
-#include "flick_native_effect.h"
-#include "flick_par_internal.h"
-
-#ifndef __wasm__
-#include <pthread.h>
-#include <stdlib.h>
-#include <string.h>
+#include "flick_storage.h"
 
 enum {
     FLICK_ARENA_SLOT_BYTES = 16,
@@ -35,16 +29,22 @@ struct flick_par_bufpool {
     pthread_mutex_t mu;
     int32_t slot_count;
     int32_t free_count;
-    uint64_t next_gen;
     flick_par_abuf_t **slots;
+    /* the `flick_par_reclaim_t` of the scope with the slot, or this pool without a scope */
     void **holders;
-    uint64_t *gens;
     uint8_t *zero_on_return;
 };
 
 static void drop_par_abuf(flick_header_t *hdr) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)hdr;
     if (b->arena != NULL) { flick_rc_release(&b->arena->header); b->arena = NULL; }
+    FLICK_RECORD_GIVEN(sizeof(flick_par_abuf_t));
+}
+
+/* The record of a pool and its tables: a slot, its holder and a flag. */
+static size_t bufpool_bytes(const flick_par_bufpool_t *p) {
+    return sizeof(flick_par_bufpool_t)
+        + (size_t)p->slot_count * (2u * sizeof(void *) + sizeof(uint8_t));
 }
 
 static void drop_par_bufpool(flick_header_t *hdr) {
@@ -59,8 +59,8 @@ static void drop_par_bufpool(flick_header_t *hdr) {
         free(p->slots);
     }
     free(p->holders);
-    free(p->gens);
     free(p->zero_on_return);
+    FLICK_RECORD_GIVEN(bufpool_bytes(p));
     pthread_mutex_destroy(&p->mu);
 }
 
@@ -85,7 +85,7 @@ static uint64_t abuf_read_raw_locked(const uint8_t *block, int32_t at, int32_t c
 /* ---------------- Budgeted `Arena` ---------------- */
 
 void *flick_par_arena_support(int32_t code) {
-    if (code == 0) return flick_utf16_from_ascii("", 0u);
+    if (code == 0 || code == FLICK_LINEAR_LOCATION) return flick_utf16_from_ascii("", 0u);
     const char *loc = "this location";
     if (code == 1) loc = "WebAssembly linear memory";
     else if (code == 2) loc = "internal RAM";
@@ -93,30 +93,16 @@ void *flick_par_arena_support(int32_t code) {
     else if (code == 4) loc = "read-only flash";
     char msg[96];
     size_t p = 0u;
-    const char *pref = "native has no allocator for ";
+    const char *pref = FLICK_LINEAR_LOCATION < 0 ? "native has no allocator for " : "native/wasm32 has no allocator for ";
     while (pref[p] != '\0') { msg[p] = pref[p]; ++p; }
     size_t q = 0u;
     while (loc[q] != '\0' && p + 1u < sizeof(msg)) { msg[p++] = loc[q++]; }
     return flick_utf16_from_ascii(msg, (uint32_t)p);
 }
 
-static flick_par_arena_t *alloc_placed_arena(int32_t bytes, int attach_scope, void *scope_ptr) {
-    if (bytes < 1) return NULL;
-    uint8_t *blk = (uint8_t *)calloc(1u, (size_t)bytes);
-    if (blk == NULL) return NULL;
-    flick_par_arena_t *a = attach_scope
-        ? (flick_par_arena_t *)flick_par_arena_make(scope_ptr)
-        : (flick_par_arena_t *)flick_par_arena_make_detached();
-    a->block = blk;
-    a->budget = (int64_t)bytes;
-    a->offset = 0;
-    a->requests = 0;
-    return a;
-}
-
 void *flick_par_arena_make_in(void *scope_ptr, int32_t code, int32_t bytes) {
-    if (code != 0 || bytes < 1) return NULL;
-    return alloc_placed_arena(bytes, 1, scope_ptr);
+    if ((code != 0 && code != FLICK_LINEAR_LOCATION) || bytes < 1) return NULL;
+    return flick_par_arena_open(scope_ptr, false, bytes);
 }
 
 int32_t flick_par_arena_remaining(void *arena_ptr) {
@@ -149,7 +135,7 @@ void *flick_par_arena_place(void *arena_ptr, uint64_t val_bits, uint32_t val_is_
             flick_rc_release((flick_header_t *)(uintptr_t)val_bits);
         }
         flick_rc_release(&a->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     int64_t rem = a->budget - a->offset - (int64_t)FLICK_ARENA_SLOT_BYTES * a->requests;
     if (rem < (int64_t)FLICK_ARENA_SLOT_BYTES) {
@@ -184,6 +170,7 @@ static flick_par_abuf_t *arena_buffer_in_locked(
     flick_par_abuf_t *b = (flick_par_abuf_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_par_abuf_t), FLICK_TAG_FOREIGN, drop_par_abuf);
     if (b == NULL) abort();
+    FLICK_RECORD_TAKEN(sizeof(flick_par_abuf_t));
     (void)flick_rc_retain(&a->header);
     b->arena = a;
     b->pool = NULL;
@@ -201,7 +188,7 @@ void *flick_par_arena_buffer_in(void *arena_ptr, int32_t spec, int32_t count, ui
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
         flick_rc_release(&a->header);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     flick_par_abuf_t *b = arena_buffer_in_locked(a, spec, count, fill_bits);
     pthread_mutex_unlock(&a->mu);
@@ -269,16 +256,16 @@ int32_t flick_par_abuf_alignment(const void *buf_ptr) {
 
 uint64_t flick_par_abuf_read_u64(const void *buf_ptr, int32_t idx) {
     const flick_par_abuf_t *b = (const flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     if (idx < 0 || idx >= b->count) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena buffer index out of range", 31u));
+        flick_defect_ascii("arena buffer index out of range");
     }
     uint64_t v = abuf_read_raw_locked(a->block, b->start + idx * g_elem_widths[b->code], b->code);
     pthread_mutex_unlock(&a->mu);
@@ -287,16 +274,16 @@ uint64_t flick_par_abuf_read_u64(const void *buf_ptr, int32_t idx) {
 
 void flick_par_abuf_write_u64(void *buf_ptr, int32_t idx, uint64_t val_bits) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     if (idx < 0 || idx >= b->count) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena buffer index out of range", 31u));
+        flick_defect_ascii("arena buffer index out of range");
     }
     abuf_write_raw_locked(a->block, b->start + idx * g_elem_widths[b->code], b->code, val_bits);
     pthread_mutex_unlock(&a->mu);
@@ -304,12 +291,12 @@ void flick_par_abuf_write_u64(void *buf_ptr, int32_t idx, uint64_t val_bits) {
 
 void *flick_par_abuf_elements(const void *buf_ptr) {
     const flick_par_abuf_t *b = (const flick_par_abuf_t *)buf_ptr;
-    if (b == NULL || b->arena == NULL) flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+    if (b == NULL || b->arena == NULL) flick_defect_ascii("arena is closed");
     flick_par_arena_t *a = b->arena;
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     uint32_t w = (uint32_t)g_elem_widths[b->code];
     uint32_t n = (uint32_t)b->count;
@@ -338,7 +325,6 @@ static void return_slot_locked(flick_par_bufpool_t *p, int32_t idx) {
         p->zero_on_return[idx] = 0u;
     }
     p->holders[idx] = NULL;
-    p->gens[idx] = 0u;
     p->free_count += 1;
 }
 
@@ -353,7 +339,7 @@ static flick_par_bufpool_t *make_bufpool_on(
     pthread_mutex_lock(&a->mu);
     if (a->closed != 0 || a->block == NULL) {
         pthread_mutex_unlock(&a->mu);
-        flick_effect_die(flick_utf16_from_ascii("arena is closed", 15u));
+        flick_defect_ascii("arena is closed");
     }
     int64_t rem = a->budget - a->offset - (int64_t)FLICK_ARENA_SLOT_BYTES * a->requests;
     int64_t at = a->offset;
@@ -375,11 +361,11 @@ static flick_par_bufpool_t *make_bufpool_on(
     pthread_mutex_init(&p->mu, NULL);
     p->slot_count = slot_count;
     p->free_count = slot_count;
-    p->next_gen = 0u;
     p->slots = (flick_par_abuf_t **)calloc((size_t)slot_count, sizeof(flick_par_abuf_t *));
     p->holders = (void **)calloc((size_t)slot_count, sizeof(void *));
-    p->gens = (uint64_t *)calloc((size_t)slot_count, sizeof(uint64_t));
     p->zero_on_return = (uint8_t *)calloc((size_t)slot_count, sizeof(uint8_t));
+    if (p->slots == NULL || p->holders == NULL || p->zero_on_return == NULL) abort();
+    FLICK_RECORD_TAKEN(bufpool_bytes(p));
     for (int32_t k = 0; k < slot_count; ++k) {
         flick_par_abuf_t *sl = arena_buffer_in_locked(a, spec, elem_count, fill_bits);
         if (sl == NULL) abort();
@@ -407,7 +393,7 @@ void *flick_par_static_area(int32_t spec, int32_t elem_count, uint64_t fill_bits
     int32_t w = (code >= 0 && code < 7) ? g_elem_widths[code] : 1;
     int32_t bytes = 2 * FLICK_ARENA_SLOT_BYTES + (align > 0 ? align : 0) + elem_count * w;
     if (bytes < 32) bytes = 32;
-    flick_par_arena_t *a = alloc_placed_arena(bytes, 0, NULL);
+    flick_par_arena_t *a = flick_par_arena_open(NULL, true, bytes);
     if (a == NULL) abort();
     flick_par_bufpool_t *p = make_bufpool_on(a, spec, elem_count, 1, fill_bits);
     flick_rc_release(&a->header);
@@ -425,36 +411,40 @@ int32_t flick_par_bpool_free(void *pool_ptr) {
     return n;
 }
 
-typedef struct bpool_reclaim_box {
-    flick_header_t header;
-    flick_par_bufpool_t *pool;
-    int32_t slot_idx;
-    uint64_t lease_gen;
-} bpool_reclaim_box_t;
-
-static void drop_reclaim_box(flick_header_t *hdr) {
-    bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)hdr;
-    if (rb->pool != NULL) { flick_rc_release(&rb->pool->header); rb->pool = NULL; }
+static void drop_reclaim(flick_header_t *hdr) {
+    flick_rc_release((flick_header_t *)((flick_par_reclaim_t *)hdr)->pool);
+    FLICK_RECORD_GIVEN(sizeof(flick_par_reclaim_t));
 }
 
+/* Returns every slot its scope still has. */
 static void bpool_scope_reclaim(void *cl_ptr, void *exit_ptr) {
     (void)exit_ptr;
-    bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)cl_ptr;
-    if (rb == NULL || rb->pool == NULL) return;
-    flick_par_bufpool_t *p = rb->pool;
+    flick_par_bufpool_t *p = (flick_par_bufpool_t *)((flick_par_reclaim_t *)cl_ptr)->pool;
     pthread_mutex_lock(&p->mu);
-    if (rb->slot_idx >= 0 && rb->slot_idx < p->slot_count
-        && p->holders[rb->slot_idx] != NULL && p->gens[rb->slot_idx] == rb->lease_gen) {
-        return_slot_locked(p, rb->slot_idx);
+    for (int32_t i = 0; p->free_count < p->slot_count && i < p->slot_count; ++i) {
+        if (p->holders[i] == cl_ptr) return_slot_locked(p, i);
     }
     pthread_mutex_unlock(&p->mu);
+}
+
+/* One for each scope and pool, so a scope that borrows again adds nothing. */
+static void *reclaim_of(flick_par_bufpool_t *p, void *scope) {
+    flick_par_reclaim_t *found = flick_par_scope_reclaim(scope, bpool_scope_reclaim, p);
+    if (found != NULL) return found;
+    flick_par_reclaim_t *reclaim = (flick_par_reclaim_t *)flick_rc_alloc(
+        (uint32_t)sizeof(flick_par_reclaim_t), FLICK_TAG_FOREIGN, drop_reclaim);
+    void *fin = reclaim != NULL ? flick_par_scope_fin(bpool_scope_reclaim, reclaim) : NULL;
+    if (fin == NULL) abort();
+    FLICK_RECORD_TAKEN(sizeof(flick_par_reclaim_t));
+    reclaim->pool = flick_rc_retain(&p->header);
+    flick_par_scope_add_post_close(scope, fin);
+    return reclaim;
 }
 
 void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
     flick_par_bufpool_t *p = (flick_par_bufpool_t *)pool_ptr;
     if (p == NULL) return NULL;
-    void *holder = scope_ptr != NULL ? scope_ptr : flick_par_scope_current();
-    void *holder_key = holder != NULL ? holder : (void *)p;
+    void *scope = scope_ptr != NULL ? scope_ptr : flick_par_scope_current();
     pthread_mutex_lock(&p->mu);
     int32_t found = -1;
     if (p->free_count > 0) {
@@ -471,24 +461,11 @@ void *flick_par_bpool_acquire(void *scope_ptr, void *pool_ptr, int32_t zeroed) {
         zero_slot_locked(p->slots[found]);
         p->zero_on_return[found] = 1u;
     }
-    p->holders[found] = holder_key;
-    uint64_t gen = ++p->next_gen;
-    p->gens[found] = gen;
+    p->holders[found] = scope != NULL ? reclaim_of(p, scope) : (void *)p;
     p->free_count -= 1;
     flick_par_abuf_t *lease = p->slots[found];
     (void)flick_rc_retain(&lease->header);
     pthread_mutex_unlock(&p->mu);
-
-    if (holder != NULL) {
-        bpool_reclaim_box_t *rb = (bpool_reclaim_box_t *)flick_rc_alloc(
-            (uint32_t)sizeof(bpool_reclaim_box_t), FLICK_TAG_FOREIGN, drop_reclaim_box);
-        if (rb == NULL) abort();
-        (void)flick_rc_retain(&p->header);
-        rb->pool = p;
-        rb->slot_idx = found;
-        rb->lease_gen = gen;
-        flick_par_scope_add_close(holder, bpool_scope_reclaim, rb);
-    }
     flick_rc_release(&p->header);
     return lease;
 }
@@ -497,7 +474,7 @@ void flick_par_bpool_release(void *lease_ptr) {
     flick_par_abuf_t *b = (flick_par_abuf_t *)lease_ptr;
     if (b == NULL || b->pool == NULL || b->pool_slot_idx < 0) {
         if (b != NULL) flick_rc_release(&b->header);
-        flick_effect_die(flick_utf16_from_ascii("the lease belongs to no pool", 28u));
+        flick_defect_ascii("the lease belongs to no pool");
     }
     flick_par_bufpool_t *p = b->pool;
     int32_t idx = b->pool_slot_idx;
@@ -505,11 +482,9 @@ void flick_par_bpool_release(void *lease_ptr) {
     if (p->holders[idx] == NULL) {
         pthread_mutex_unlock(&p->mu);
         flick_rc_release(&b->header);
-        flick_effect_die(flick_utf16_from_ascii("the lease is not held", 21u));
+        flick_defect_ascii("the lease is not held");
     }
     return_slot_locked(p, idx);
     pthread_mutex_unlock(&p->mu);
     flick_rc_release(&b->header);
 }
-
-#endif /* !__wasm__ */

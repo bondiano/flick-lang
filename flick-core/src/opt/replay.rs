@@ -116,8 +116,8 @@ impl<'a> ReplayProgram<'a> {
             .collect();
         let ctx = OptimizeContext {
             exported: &exported,
-            generics: &|owner, name| of(owner, name, &|name| exports(owner, name)),
-            definitions: &|owner, name| of(owner, name, &|_| true),
+            generics: &|owner: &str, name: &str| of(owner, name, &|name| exports(owner, name)),
+            definitions: &|owner: &str, name: &str| of(owner, name, &|_| true),
             arity: &arity_of,
             lang: &Known::of_program(&self.lang, &own),
             builtin: &|owner| self.modules.get(owner).is_some_and(|ir| ir.builtin),

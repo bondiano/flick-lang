@@ -733,8 +733,9 @@ interface keeps getting the whole program.
 
 The interface has four operations, with the host imports of the other calls:
 
-- `summarize(request) -> list<u8>` checks one module and tells what a plan
-  needs to know of it. The request is `per-module` with that module as its
+- `summarize(request) -> module-outline` checks one module. Its `summary` is
+  what a plan needs to know of the module, and its `offers` are named facts that
+  the emission of other modules may read. The request is `per-module` with that module as its
   `module-root`, built-in modules included. It holds the module's IR, sources,
   foreign bindings, projections and exports alone, with the files numbered
   anew, so a change in another module leaves it as it was. Its
@@ -747,16 +748,21 @@ The interface has four operations, with the host imports of the other calls:
   emitted in any case, and a remainder: the files, steps and launches that hold
   no module's code, or the facts `conclude` makes them from.
 - `emit(request, facts) -> emitted-unit` emits the module `summarize`
-  accepted. A module the emitted code `needs` is emitted too when the plan
+  accepted. `inputs.read("offer:<module>:<name>")` gives it what a module
+  offers, and `unavailable` for what no module does. A module the emitted code `needs` is emitted too when the plan
   has it. Its `report` tells `conclude` what it needs to know of the code.
-- `conclude(request, facts, reports) -> build-result` makes the remainder when the
-  plan asked for it, from the request of `plan` and the reports of the emitted
-  units. It runs again only when a report or its facts change.
+- `conclude(request, facts, reports) -> conclusion` closes a plan that asked for
+  it, from the request of `plan` and the reports of the emitted units. It either
+  has `finished` the remainder, or plans `more`: the units of the new plan take
+  the place of those emitted of the same modules, and the new plan is closed in
+  turn. It runs again only when a report or its facts change.
 
 The host keeps an answer under a digest of everything the call was given and the
 component's own digest. The plan is keyed by the digests of the summaries, so an
 edit that leaves a module's summary as it was makes no new plan, and a module
-whose facts stay the same is not emitted again. A call must therefore depend on
+whose facts stay the same is not emitted again, unless an offer it read is
+another one or is there only now. The host notes each offer an emission asks
+for, also one that no module has. A call must therefore depend on
 its arguments alone, also when its instance has served other units of the build.
 Each call that runs is made twice, in separate instances, and a different second
 answer fails the build as in `generate`.
@@ -778,9 +784,39 @@ diagnostics are the ones reported.
 
 The CLI keeps the answers in its content store, in a few packs for each project
 and target. `--timings` counts the modules summarized and the units emitted. The
-official `flick/js` component emits debug builds of applications in units;
-TypeScript, declarations, libraries, `--schema-aot` and release builds use the
-whole program.
+official `flick/js` component emits applications in units, and `flick/go` their
+debug builds; TypeScript, declarations, libraries, `--schema-aot` and release
+builds on Go use the whole program.
+
+In a release build of `flick/js`, a module offers each of these by name, and the
+emission of another is kept until one it read changes:
+
+| Offer | What it says | Read for |
+| - | - | - |
+| `about` | the output paths, the package, whether it is built in | every module the code names |
+| `shape <name>` | the parameters, the type and the foreign binding of a function, and who may name it | a call of the function or of its worker |
+| `head <name>` | a function without its code: dictionaries, hints, whether others may copy it | whether a copy is of use |
+| `body <name>` | the code of a function, of a method (`<instance>#<method>`) or of a superclass (`<instance>^<class>`) | a copy of it, or its evaluation at compile time |
+| `instance <name>` | the context and the methods of an instance, without their code | a dictionary that is known |
+| `type <name>` | the declaration of a type | equality of a closed type |
+
+The program's own modules come first. The library is planned from what their
+optimized code uses, in as many rounds as the optimizer finds new functions.
+
+Code of the host reaches the calls that read it. No provider tells which
+bindings of a file or a table a module uses, so an edit of one that nobody binds
+counts like any other:
+
+| Where a binding comes from | What depends on it | Of an edit |
+| - | - | - |
+| Go code beside the module | the module that binds it | that module is summarized and emitted |
+| a JavaScript file beside the module | the record of the build; the output imports the file where it is | no module is emitted |
+| an npm package | the record of the build, by the package's content | no module is emitted |
+| a binding table of a package (`src/go/*.txt`) | every module | all modules are summarized and emitted |
+| code in the module itself | the module | as of any edit of the module |
+
+Every request lists the program's language items, so the first use of a library
+module that declares one emits all modules once.
 
 ## Optional spans
 

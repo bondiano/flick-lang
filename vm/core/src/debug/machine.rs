@@ -9,8 +9,9 @@ mod code;
 
 use flick_core::ir::memory::{MemorySpan, Name};
 use flick_core::repl::{PrintOptions, PrintableValue, format_printable};
+use serde::{Deserialize, Serialize};
 
-pub use code::MachineCode;
+pub use code::{MachineCode, machines};
 
 use super::{Armed, BreakpointId, Site, StopReason, preview};
 
@@ -21,7 +22,8 @@ const MACHINE: &str = "State$machine";
 const MAX_VALUE_CHARS: usize = 120;
 
 /// What asked a machine for a step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum InputKind {
     Event,
     /// The result of a command the machine asked for.
@@ -31,15 +33,21 @@ pub enum InputKind {
 }
 
 /// A state as the machine's own types write it: `Writing { bytes = 3 }`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineState {
     pub phase: String,
+    /// The name of the phase with those around it, `Active.Writing`. The VM
+    /// does not know the states: what one holds may be named after them, so
+    /// `Waiting (Some 1)` is `Waiting.Some`.
+    pub path: String,
     /// The shared data, in a machine that has such.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
 }
 
 /// What a step came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "lowercase")]
 pub enum Decision {
     Accepted {
         state: MachineState,
@@ -55,20 +63,24 @@ pub enum Decision {
 }
 
 /// One step of a machine at a stop, its values in Flick syntax.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineStep {
     /// The value of the machine and its module.
     pub machine: Name,
     pub kind: InputKind,
     pub input: String,
     /// The state before the step; `None` when the rules do not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<MachineState>,
     /// `None` at the stop before the step is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
     /// Where the block is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<MemorySpan>,
     /// The rule that decided, or the last one whose condition failed; `None`
     /// before the decision, and when no rule was for the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<MemorySpan>,
 }
 
@@ -246,6 +258,17 @@ fn shown_items(value: &PrintableValue) -> Vec<String> {
     items.iter().map(shown).chain(more).collect()
 }
 
+/// The names of a phase and of those inside it, without what they hold.
+fn path(value: &PrintableValue) -> String {
+    match value {
+        PrintableValue::Constructor { name, fields } => match fields.first() {
+            Some(inner @ PrintableValue::Constructor { .. }) => format!("{name}.{}", path(inner)),
+            _ => name.clone(),
+        },
+        _ => String::new(),
+    }
+}
+
 /// The input of a step. A block with one kind of input has no wrapper.
 fn asked(value: &PrintableValue) -> (InputKind, &PrintableValue) {
     if let PrintableValue::Constructor { name, fields } = value
@@ -266,10 +289,12 @@ impl MachineState {
         match value {
             PrintableValue::Constructor { name, fields } if name == "State$Make" => Self {
                 phase: fields.first().map_or_default(shown),
+                path: fields.first().map_or_default(path),
                 data: fields.get(1).map(shown),
             },
             _ => Self {
                 phase: shown(value),
+                path: path(value),
                 data: None,
             },
         }

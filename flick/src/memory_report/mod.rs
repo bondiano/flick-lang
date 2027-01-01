@@ -11,7 +11,7 @@ use flick_core::project::memory::{Entry, Fit, Known, Measured, Profile, Use};
 use serde::Serialize;
 
 use crate::artifact::Artifact;
-use crate::static_areas::{self, StaticArea, StaticAreas};
+use crate::static_areas::{self, LIBRARY, StaticArea, StaticAreas};
 
 mod parts;
 #[cfg(test)]
@@ -271,9 +271,10 @@ fn program(
     let stage = file.and_then(parts::stage);
     match file.zip(stage) {
         None | Some((_, Stage::GeneratedSource)) => figures = parts::sources(input.artifacts),
-        Some((file, stage)) => figures = parts::figures(file, stage, &mut known),
+        Some((file, stage)) => figures = parts::figures(input.target, file, stage, &mut known),
     }
-    let areas = entry.and_then(|(name, _)| input.static_areas.get(name));
+    let name = entry.map_or(LIBRARY, |(name, _)| name);
+    let areas = input.static_areas.get(name);
     // an engine reserves the areas of the modules it loads, which may be fewer
     let loads = matches!(stage, None | Some(Stage::GeneratedSource));
     if let Some(bytes) = areas.and_then(|areas| static_areas::total(areas))

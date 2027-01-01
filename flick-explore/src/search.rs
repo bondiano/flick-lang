@@ -36,6 +36,8 @@ pub struct Search {
     /// The fields whose values the spec gives.
     pub given: Vec<Given>,
     pub stop: Stop,
+    /// The first code that kept a decision from being known.
+    pub gap: Option<Unsupported>,
     pub reached: Reached,
 }
 
@@ -47,7 +49,11 @@ pub struct Reached {
     pub inputs: Vec<(Channel, Term)>,
     /// What is shown of each state. Two that look alike differ in the rest.
     pub states: Vec<Term>,
+    /// The states with all that later steps depend on, where that was asked for.
+    pub whole: Vec<Term>,
     pub steps: Vec<Move>,
+    /// How many of the states got every input: the first ones.
+    pub tried: usize,
     /// The number of steps to the furthest state.
     pub depth: usize,
     /// Of all states and steps.
@@ -160,6 +166,8 @@ struct Searcher<'m, 'r, 'a> {
     graph: Sha256,
     /// The first code that kept a decision from being known.
     gap: Option<Unsupported>,
+    /// Whether to go on when nothing more is to be found.
+    whole: bool,
 }
 
 /// Checks the properties of `spec` on every state of `model` that its limits
@@ -168,6 +176,16 @@ struct Searcher<'m, 'r, 'a> {
 /// A completion is given in every state, also where the machine has asked for
 /// no such command: what holds then, holds for the outcomes that do arrive.
 pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Search {
+    searched(model, reader, spec, false)
+}
+
+/// The same with every state that the limits allow, also after each property
+/// has a counterexample.
+pub fn search_whole(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Search {
+    searched(model, reader, spec, true)
+}
+
+fn searched(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec, whole: bool) -> Search {
     let inputs = inputs(model, &spec.domains);
     let sampled = inputs.given.iter().any(|given| !given.complete);
     let mut searcher = Searcher {
@@ -184,6 +202,7 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
         steps: Vec::new(),
         graph: Sha256::new(),
         gap: None,
+        whole,
     };
     let (stop, rest) = match limits(spec) {
         Err(what) => (Stop::Unstarted, Finding::Error(what)),
@@ -203,16 +222,24 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
         }
     };
     let findings = searcher.findings.into_iter();
+    let depth = searcher.nodes.last().map_or(0, |node| node.depth);
+    let nodes = searcher.nodes.into_iter();
+    let (whole, states) = nodes
+        .map(|node| (whole.then_some(node.state), node.shown))
+        .unzip::<_, _, Vec<_>, Vec<_>>();
     Search {
         findings: findings
             .map(|f| f.unwrap_or_else(|| rest.clone()))
             .collect(),
         given: searcher.inputs.given,
         stop,
+        gap: searcher.gap,
         reached: Reached {
+            tried: searcher.given,
             inputs: searcher.inputs.all,
-            depth: searcher.nodes.last().map_or(0, |node| node.depth),
-            states: searcher.nodes.into_iter().map(|node| node.shown).collect(),
+            depth,
+            states,
+            whole: whole.into_iter().flatten().collect(),
             steps: searcher.steps,
             digest: format!("{:x}", searcher.graph.finalize()),
         },
@@ -220,7 +247,7 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
 }
 
 /// `max_depth` and `max_states`.
-fn limits(spec: &Spec) -> Result<(Option<usize>, usize), String> {
+pub fn limits(spec: &Spec) -> Result<(Option<usize>, usize), String> {
     let depth = spec.depth.map(usize::try_from).transpose();
     let depth = depth.map_err(|_| "`max_depth` is less than zero".to_owned())?;
     match spec.states.map(usize::try_from) {
@@ -242,7 +269,7 @@ impl Searcher<'_, '_, '_> {
             for input in 0..self.inputs.all.len() {
                 let settled =
                     |found: &Option<Finding>| found.as_ref().is_some_and(Finding::is_last);
-                if self.findings.iter().all(settled) {
+                if !self.whole && self.findings.iter().all(settled) {
                     return Stop::Settled;
                 }
                 match self.give(next, input, states) {
@@ -291,6 +318,9 @@ impl Searcher<'_, '_, '_> {
         let same = same.copied().find(|&i| self.nodes[i].state == state);
         let to = same.unwrap_or(self.nodes.len());
         (self.graph).update(format!("{} {} {to}\n", edge.node, edge.input));
+        for command in &edge.commands {
+            self.graph.update(digest(command));
+        }
         if same.is_none() && self.nodes.len() >= states {
             return Err(Stop::States);
         }
@@ -464,9 +494,9 @@ impl Searcher<'_, '_, '_> {
     }
 
     /// What is known of the properties without a finding of their own.
-    fn rest(&mut self, stop: Stop, states: usize) -> Finding {
-        if let Some(why) = self.gap.take() {
-            return Finding::Unsupported(why);
+    fn rest(&self, stop: Stop, states: usize) -> Finding {
+        if let Some(why) = &self.gap {
+            return Finding::Unsupported(why.clone());
         }
         if stop == Stop::States {
             let what = format!("the machine has more than {states} states: raise `max_states`");

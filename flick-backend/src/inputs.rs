@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sha2::{Digest, Sha256};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::driver::Reader;
 use crate::spans::Spans;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::units::offer_of;
 use crate::{BuildRequest, Input, InputError};
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -20,7 +24,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 }
 
 /// The only side-input operation available to a backend.
-pub trait Inputs {
+pub trait Inputs: Send {
     fn read(&mut self, id: &str) -> Result<Vec<u8>, InputError>;
 
     /// Borrow a pre-verified snapshot directly when this `Inputs` is a
@@ -69,6 +73,9 @@ pub struct DeclaredInputs {
     snapshot: Arc<Snapshot>,
     /// Whether a host that runs the call is to time its phases.
     pub(crate) timed: bool,
+    /// What other modules offer the emission of one.
+    #[cfg(not(target_arch = "wasm32"))]
+    offers: Option<Reader>,
 }
 
 impl fmt::Debug for DeclaredInputs {
@@ -79,7 +86,7 @@ impl fmt::Debug for DeclaredInputs {
             .field("digests", &self.snapshot.digests)
             .field("copies", &self.copies())
             .field("timed", &self.timed)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -141,6 +148,8 @@ impl DeclaredInputs {
                 request_size: None,
             }),
             timed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            offers: None,
         }
     }
 
@@ -185,7 +194,26 @@ impl DeclaredInputs {
                 request_size,
             }),
             timed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            offers: None,
         })
+    }
+
+    /// The same inputs with the offers `offers` reads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn offering(self, offers: Reader) -> Self {
+        Self {
+            offers: Some(offers),
+            ..self
+        }
+    }
+
+    /// The offer `id` names, or that there is none; `None` for another input.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn offer(&self, id: &str) -> Option<Result<&[u8], InputError>> {
+        let (module, name) = offer_of(id)?;
+        let offer = self.offers.as_ref()?.read(module, name);
+        Some(offer.ok_or(InputError::Unavailable))
     }
 
     /// Number of declared inputs verified with SHA-256 when constructing this snapshot.
@@ -216,6 +244,9 @@ impl DeclaredInputs {
 
     #[cfg(feature = "host")]
     pub(crate) fn size_of(&self, id: &str) -> Option<u64> {
+        if let Some(offer) = self.offer(id) {
+            return Some(offer.map_or(0, <[u8]>::len) as u64);
+        }
         self.snapshot.entries.get(id).map(|e| e.size)
     }
 
@@ -228,6 +259,10 @@ impl DeclaredInputs {
 
 impl Inputs for DeclaredInputs {
     fn read(&mut self, id: &str) -> Result<Vec<u8>, InputError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(offer) = self.offer(id) {
+            return offer.map(<[u8]>::to_vec);
+        }
         match self.snapshot.entries.get(id) {
             Some(entry) => {
                 self.snapshot.copies.fetch_add(1, Ordering::Relaxed);

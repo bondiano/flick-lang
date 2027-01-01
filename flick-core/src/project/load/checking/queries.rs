@@ -88,8 +88,6 @@ impl<'a> Query<Checking<'a>> for Module {
 fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
     let checking = reads.context;
     let loaded = checking.at(path);
-    #[cfg(test)]
-    checking.stop_at(loaded);
     reads.fingerprint::<Source>(path)?;
     if !checking.stores() {
         reads.fingerprint::<File>(path)?;
@@ -116,6 +114,9 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
         named: RefCell::default(),
         stopped: Cell::new(None),
     };
+    reads.run_to_end();
+    #[cfg(test)]
+    checking.stop_at(loaded);
     let output = checking.module(loaded, &look);
     if let Some(stopped) = look.stopped.take() {
         return Err(stopped);
@@ -201,7 +202,7 @@ impl Tracked<'_, '_> {
 impl Look for Tracked<'_, '_> {
     fn exported(&self, name: &str) -> Option<Shared> {
         let interface = self.or_stop(self.interface(name)).flatten()?;
-        let placed = self.reads.context.placed_export(interface, &|owner| {
+        let placed = self.reads.context.placed_export(name, interface, &|owner| {
             let owner = self.reads.peek::<Exported>(owner);
             self.or_stop(owner)
                 .and_then(|interface| (*interface).clone())

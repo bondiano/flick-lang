@@ -20,7 +20,7 @@ fn hom_package_templates_survive_serialization_and_missing_sources() {
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
     let empty = PackageCache {
         salt: "hom",
         identity: &identity,
@@ -109,7 +109,7 @@ fn hom_save_package(
 ) -> BTreeMap<String, Vec<super::CachedModule>> {
     let empty = super::PackageCache {
         salt: "hom",
-        identity: &|_, _| Some("immutable-package-v1".to_owned()),
+        identity: &|_, _, _| Some("immutable-package-v1".to_owned()),
         saved: &|_| None,
     };
     let (diagnostics, _, fresh) = super::compile_with(
@@ -155,7 +155,7 @@ fn hom_package_private_implementation_access_stays_lexical() {
     host.0.retain(|path, _| !path.starts_with("/lib/src"));
     let cache = super::PackageCache {
         salt: "hom",
-        identity: &|_, _| Some("immutable-package-v1".to_owned()),
+        identity: &|_, _, _| Some("immutable-package-v1".to_owned()),
         saved: &|key| saved.get(key).cloned(),
     };
     let root = PathBuf::from("/p/src/App/Root.fl");
@@ -202,7 +202,7 @@ fn hom_package_templates_detect_modified_immutable_sources() {
         .push_str("// changed immutable source\n");
     let cache = super::PackageCache {
         salt: "hom",
-        identity: &|_, _| Some("immutable-package-v1".to_owned()),
+        identity: &|_, _, _| Some("immutable-package-v1".to_owned()),
         saved: &|key| saved.get(key).cloned(),
     };
     let (diagnostics, _, _) = super::compile_with(
@@ -284,7 +284,7 @@ let narrow_sink s = s
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-var-pkg-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-var-pkg-v1".to_owned());
     let empty = PackageCache {
         salt: "var",
         identity: &identity,

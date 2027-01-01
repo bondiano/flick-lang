@@ -136,37 +136,49 @@ impl FnLower<'_> {
         Ok(self.coerce(raw, ret_ty))
     }
 
-    pub(super) fn lower_read_owner_evidence(
-        &mut self,
-        span: Span,
-    ) -> Result<LlvmVal, CodegenError> {
-        self.ensure_posix_par(span)?;
+    pub(super) fn lower_read_owner_evidence(&mut self) -> LlvmVal {
+        self.require_scope_runtime();
         let reg = self.fw.fresh_reg("scope.cur");
         self.fw
             .emit(&format!("{reg} = call ptr @flick_par_scope_current()"));
-        Ok(LlvmVal::new(LlvmType::Ptr, reg))
+        LlvmVal::new(LlvmType::Ptr, reg)
+    }
+
+    /// Lowers `inner` with `owner` as the current scope and puts the previous
+    /// one back; `emit_wasm_err_unwind` does so for an error on wasm32.
+    fn lower_in_scope(
+        &mut self,
+        owner: &LlvmVal,
+        inner: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.require_scope_runtime();
+        let prev = self.fw.fresh_reg("scope.prev");
+        self.fw.emit(&format!(
+            "{prev} = call ptr @flick_par_scope_swap(ptr {})",
+            owner.repr
+        ));
+        self.wasm_scope_swaps.push(prev.clone());
+        let out = self.lower_expr_live(inner, live_after)?;
+        self.wasm_scope_swaps.pop();
+        if !self.fw.terminated {
+            self.fw
+                .emit(&format!("call ptr @flick_par_scope_swap(ptr {prev})"));
+        }
+        Ok(out)
     }
 
     pub(super) fn lower_with_owner_evidence(
         &mut self,
         owner_expr: &SpecExpr,
         inner: &SpecExpr,
-        span: Span,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        self.ensure_posix_par(span)?;
         let mut owner_live = live_after.clone();
         collect_used_locals(inner, &self.direct_closures, &mut owner_live);
         let owner = self.lower_expr_live(owner_expr, &owner_live)?;
-        let prev = self.fw.fresh_reg("scope.prev");
-        self.fw.emit(&format!(
-            "{prev} = call ptr @flick_par_scope_swap(ptr {})",
-            owner.repr
-        ));
-        let out = self.lower_expr_live(inner, live_after)?;
+        let out = self.lower_in_scope(&owner, inner, live_after)?;
         if !self.fw.terminated {
-            self.fw
-                .emit(&format!("call ptr @flick_par_scope_swap(ptr {prev})"));
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &owner);
         }
         Ok(out)
@@ -179,21 +191,10 @@ impl FnLower<'_> {
         span: Span,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        self.ensure_posix_par(span)?;
         let owner = self.locals.get(owner_name).cloned().ok_or_else(|| {
             CodegenError::at(span, format!("unresolved owner evidence `{owner_name}`"))
         })?;
-        let prev = self.fw.fresh_reg("scope.prev");
-        self.fw.emit(&format!(
-            "{prev} = call ptr @flick_par_scope_swap(ptr {})",
-            owner.repr
-        ));
-        let out = self.lower_expr_live(inner, live_after)?;
-        if !self.fw.terminated {
-            self.fw
-                .emit(&format!("call ptr @flick_par_scope_swap(ptr {prev})"));
-        }
-        Ok(out)
+        self.lower_in_scope(&owner, inner, live_after)
     }
 
     /// Lowers error-only `try body with | ErrPat -> ...` using thread-local `flick_err_try_call`.

@@ -16,7 +16,7 @@ import initVm, {
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
 import { loadCompiler } from "../playground/builtin-interfaces.ts";
-import { PluginComponent } from "../playground/plugin-component.ts";
+import { registerBundled } from "../playground/bundled-packages.ts";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
@@ -33,6 +33,7 @@ import type {
   RestoredLostBindingInfo,
   RestoredPhraseInfo,
   SaveReplImageResult,
+  SaveSourceResult,
   SubmitResult,
   VmInitResult,
   VmWorkerEvent,
@@ -60,44 +61,6 @@ import { handleReloadSource, handleRunWatches, handleSaveSource } from "./vm.wor
 const STEP_FUEL_SLICE = 50_000;
 const DEFAULT_REPL_VM_CAPABILITIES = ["clock", "random", "env"] as const;
 
-interface BundledPluginAssets {
-  readonly sourcesJson: string;
-  readonly plugin: PluginComponent;
-}
-
-const uiSourcesUrl = new URL("../playground/wasm/ui-sources.json", import.meta.url);
-const uiManifestUrl = new URL("../playground/wasm/ui-manifest.json", import.meta.url);
-const uiPluginUrl = new URL("../playground/wasm/ui-plugin.wasm", import.meta.url);
-let uiAssetsPromise: Promise<BundledPluginAssets> | undefined;
-let uiRegisteredOn: ReplSession | undefined;
-
-const loadUiAssets = async (): Promise<BundledPluginAssets> => {
-  const [sourcesRes, manifestRes, wasmRes] = await Promise.all([
-    fetch(uiSourcesUrl),
-    fetch(uiManifestUrl),
-    fetch(uiPluginUrl),
-  ]);
-  if (!sourcesRes.ok) throw new Error(`Failed to fetch ui package sources (HTTP ${sourcesRes.status})`);
-  if (!manifestRes.ok) throw new Error(`Failed to fetch ui plugin manifest (HTTP ${manifestRes.status})`);
-  if (!wasmRes.ok) throw new Error(`Failed to fetch ui plugin component (HTTP ${wasmRes.status})`);
-  const sourcesJson = await sourcesRes.text();
-  const manifest = (await manifestRes.json()) as { readonly package: string; readonly sha256: string };
-  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
-  const plugin = await PluginComponent.load(manifest.package || "ui", wasmBytes, manifest.sha256);
-  return { sourcesJson, plugin };
-};
-
-const ensureUiRegistered = async (current: ReplSession): Promise<void> => {
-  if (uiRegisteredOn === current) return;
-  const assets = await (uiAssetsPromise ??= loadUiAssets().catch((error) => {
-    uiAssetsPromise = undefined;
-    throw error;
-  }));
-  current.register_package("ui", assets.sourcesJson);
-  current.register_plugin("ui", assets.plugin);
-  uiRegisteredOn = current;
-};
-
 /** What a command that changes the session answers while a phrase is paused. */
 class PhrasePaused extends Error {}
 
@@ -111,6 +74,7 @@ const CHANGES_SESSION: ReadonlySet<string> = new Set([
   "load_image",
   "enter_lost_let_bang",
   "save_source",
+  "save_program",
 ]);
 
 let wasmLoaded = false;
@@ -174,10 +138,8 @@ const ensureInit = async (
     if (activeBackend !== "vm") {
       compiler.set_engine(activeBackend);
     }
-    if (packages?.includes("ui")) {
-      await ensureUiRegistered(compiler);
-    }
     if (packages !== undefined) {
+      await registerBundled(compiler, packages);
       compiler.select_packages([...packages]);
     }
     void prepareBuiltins();
@@ -238,6 +200,7 @@ const stepCooperativeVm = async (session: ReplVmSession): Promise<VmOutcomeJson>
         kind: "stopped",
         report: stepped.report ?? "",
         location: stepped.location ?? null,
+        step: stepped.step ?? null,
         stdout: stepped.stdout ?? "",
       };
     }
@@ -345,6 +308,7 @@ const finishPhrase = (
       outcome: debuggerOutcome(vmOutcome.report ?? "", vmOutcome.stdout ?? ""),
       warnings: raw.diagnostics,
       debugLocation: vmOutcome.location ?? null,
+      machineStep: vmOutcome.step ?? null,
     };
   }
   paused = undefined;
@@ -487,6 +451,9 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
       return handleSaveSource(compiler, vm, req.text);
     }
+    case "save_program":
+      await ensureInit();
+      return JSON.parse(compiler!.save_program(req.module, req.text)) as SaveSourceResult;
     case "reload_source": {
       await ensureInit();
       if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
@@ -586,9 +553,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         activeBackend = req.backend;
         compiler!.set_engine(activeBackend);
       }
-      if (req.packages.includes("ui")) {
-        await ensureUiRegistered(compiler!);
-      }
+      await registerBundled(compiler!, req.packages);
       const selected = compiler!.select_packages([...req.packages]);
       vm!.reset();
       return {
@@ -697,10 +662,8 @@ onmessage = (event: MessageEvent<VmWorkerRequest>): void => {
   void dispatch(req).then(
     (result) => post({ id: req.id, ok: true, result }),
     (error: unknown) => {
-      const message = error instanceof PhrasePaused
-        ? error.message
-        : error instanceof Error ? (error.stack ?? error.message) : String(error);
-      post({ id: req.id, ok: false, error: message });
+      if (!(error instanceof PhrasePaused)) console.error(error);
+      post({ id: req.id, ok: false, error: error instanceof Error ? error.message : String(error) });
     },
   );
 };

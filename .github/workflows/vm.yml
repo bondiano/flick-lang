@@ -184,7 +184,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_vm_wasm == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # few changes run it, so it mostly starts without a cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install

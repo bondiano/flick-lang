@@ -159,7 +159,7 @@ fn a_copy_keeps_the_hint_of_the_function_it_copies() {
         "App",
         vec![doubling(Some(InlineHint::Always)), caller("of_app", "App")],
     );
-    super::specialize::specialize(&mut hinted, &|_, _| None, &known);
+    super::specialize::specialize(&mut hinted, &|_: &str, _: &str| None, &known);
     assert_eq!(hint_of_callee(&hinted, "of_app"), Some(InlineHint::Always));
 }
 

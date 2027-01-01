@@ -486,6 +486,42 @@ whose code has no debug names, as after loading an image. The stops read the
 values of the paused frame and run no code: decisions, commands and output stay
 the same.
 
+### Stopping a running program
+
+In `flick repl --attach` the same commands stop the attached program instead of
+a phrase:
+
+```text
+flick> :break machine Shop.Upload
+this REPL now controls the program: a stop pauses all of it, and it runs on by itself after 300 s without a command
+breakpoint 1 on steps of machine Shop.Upload
+flick> :continue
+stopped at breakpoint 1 before a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+flick[Shop.Upload.step:20]> :next
+```
+
+- The first of these commands takes control of the program. From then on a stop
+  pauses all of it: no fiber runs and a server answers no request. The clock
+  goes on, so a sleep or a timeout may be over when the program runs again.
+- `:continue` lets the program run and waits for the next stop. A stop you have
+  not seen yet is shown first, not left. `Ctrl-C` ends the wait, and so does the
+  limit of `:set timeout`; the program runs on. `:pause` stops it before the next
+  line that it runs, or where it waits.
+- A phrase at a stop runs beside the program and does not see the values of the
+  paused frame; `:locals` prints them. `:redef` and `:migrate` work as in a
+  running program, and a function that you replaced has no lines to show.
+- The program runs on without breakpoints when the REPL leaves, when a pause
+  gets no command and no phrase for five minutes, and when the program is asked
+  to end. Your next command says so, and the one after it takes control again.
+- On the default VM tier, Engine, a program under control runs without the
+  shortcuts that a debugger cannot stop in. It decides and prints the same, but
+  it is slower: fibers that compute for long may take turns in another order,
+  and a fuel limit may be reached sooner.
+- `:abort` ends only phrases. A program started from an image has no line
+  breakpoints.
+
 ## Projects, live reload, hot-swap, persistence, and profiling
 
 Running `flick repl` inside a project (or with `--project <path>`) automatically
@@ -579,7 +615,8 @@ backends:
   `--attach-token-file <path>`). The client compiles phrases locally against the
   interfaces reported by the process and sends verified bytecode over
   `Content-Length` framed `flick-attach/0.1` messages (`describe`,
-  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`). Evaluations run
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`, and
+  `debug/…` to [stop the program](#stopping-a-running-program)). Evaluations run
   as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
   cancels only the attach task, never the host process), `:t`, `:browse`, and
   value printing inspect live globals, `:redef` and `:migrate` hot-swap
@@ -955,10 +992,10 @@ clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:fix`/`:fix!`, `:handle`, `:provide`, `:watch`/`:watches`/`:unwatch` (see
 [below](#source-pane-and-watches)), and `:backend [vm|js]`. On the VM
 backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
-commands, except `:break file.fl:42`, as it loads no files, and
-`:break machine`, as its picker has no package `machine`. Its compiler keeps no
-types in the code it lowers, so the browser shows values without their types
-(`n = 3`) and checks a phrase at a stop with inferred types.
+commands, except `:break file.fl:42`, as it loads no files. `:break machine`
+needs the package `machine` from the picker. Its compiler keeps no types in the
+code it lowers, so the browser shows values without their types (`n = 3`) and
+checks a phrase at a stop with inferred types.
 
 #### Source pane and watches
 
