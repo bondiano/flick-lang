@@ -2,7 +2,8 @@
 //! (per-CGU `.bc`/`.o`, C99 runtime `.o`, and independently cached link steps, `#2556`).
 //!
 //! Each entry is keyed by the pinned tool identity (`id`, `version`, executable
-//! `sha256`), exact step arguments and environment, sorted cryptographic digests
+//! `sha256`), exact step arguments and environment, the settings the tool takes
+//! from the user's environment, sorted cryptographic digests
 //! of every declared input file, and declared output paths/kinds. The outputs
 //! are objects of the user's content store, which the record of the step names.
 //! Both are verified when read, so damaged, truncated, or removed ones degrade
@@ -22,6 +23,7 @@ use tracing::debug;
 
 use super::verified;
 use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit};
+use crate::backends::tools;
 use crate::package_cache::Objects;
 use crate::saved;
 
@@ -216,7 +218,19 @@ fn tag_kind(tag: u8) -> Option<ArtifactKind> {
 }
 
 /// Computes the deterministic SHA-256 content key for one hermetic `ToolchainStep`.
+/// Its tool runs with the settings that [`tools::inherited`] gives.
+///
+/// shortcut: headers and libraries of the system are not in the key, as no
+/// tool names them; add them once a step reports what it read.
 pub(crate) fn action_key(step: &ToolchainStep, inputs: &[(String, &[u8])]) -> String {
+    key_of(step, inputs, &tools::inherited(&step.toolchain.id))
+}
+
+fn key_of(
+    step: &ToolchainStep,
+    inputs: &[(String, &[u8])],
+    inherited: &[(&str, Vec<u8>)],
+) -> String {
     let mut hash = Sha256::new();
     let feed = |h: &mut Sha256, bytes: &[u8]| {
         h.update((bytes.len() as u64).to_le_bytes());
@@ -240,6 +254,11 @@ pub(crate) fn action_key(step: &ToolchainStep, inputs: &[(String, &[u8])]) -> St
     for (k, v) in env_pairs {
         feed(&mut hash, k.as_bytes());
         feed(&mut hash, v.as_bytes());
+    }
+    hash.update((inherited.len() as u64).to_le_bytes());
+    for (name, value) in inherited {
+        feed(&mut hash, name.as_bytes());
+        feed(&mut hash, value);
     }
     let mut input_digests: Vec<(&str, [u8; 32])> = inputs
         .iter()
@@ -354,10 +373,12 @@ pub(crate) fn store(dir: &Path, action: &str, outputs: &[Artifact]) {
 mod tests {
     use std::{env, process};
 
-    use flick_backend::StepOutput;
+    use flick_backend::{StepOutput, Toolchain, ToolchainStep};
     use flick_core::ir::identity::DirectoryHost;
 
-    use super::{ArtifactKind, KEPT, RAM_CACHE_MAX_BYTES, entry_path, fs, load, store, trim};
+    use super::{
+        ArtifactKind, KEPT, RAM_CACHE_MAX_BYTES, entry_path, fs, key_of, load, store, trim,
+    };
     use crate::artifact::Artifact;
 
     #[test]
@@ -393,5 +414,36 @@ mod tests {
         trim(&root);
         assert_eq!(fs::read_dir(shard).expect("the shard").count(), KEPT);
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn a_step_runs_again_when_its_tool_finds_other_settings() {
+        let step = ToolchainStep {
+            id: "compile".into(),
+            toolchain: Toolchain {
+                id: "clang".into(),
+                version: "20".into(),
+                sha256: "ab".repeat(32),
+            },
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        };
+        let key = |set: &[(&str, &str)]| {
+            let set: Vec<_> = (set.iter())
+                .map(|(name, value)| (*name, value.as_bytes().to_vec()))
+                .collect();
+            key_of(&step, &[], &set)
+        };
+        let keys = [
+            key(&[]),
+            key(&[("CPATH", "/one")]),
+            key(&[("CPATH", "/two")]),
+            key(&[("LIBRARY_PATH", "/one")]),
+        ];
+        for (at, one) in keys.iter().enumerate() {
+            assert!(!keys[..at].contains(one), "{at}");
+        }
+        assert_eq!(key(&[("CPATH", "/one")]), keys[1]);
     }
 }

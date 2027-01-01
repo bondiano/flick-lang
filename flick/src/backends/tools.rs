@@ -271,6 +271,32 @@ fn adapter_by_id(id: &str) -> Option<&'static Adapter> {
     all_adapters().find(|a| a.id == id)
 }
 
+/// What the steps of the tool `id` take from the user's environment besides
+/// where to find things: a step gives other outputs when it changes.
+pub(crate) fn inherited(id: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let names = adapter_by_id(id).map_or(&[][..], |adapter| adapter.inherit);
+    let set = |&name: &&'static str| Some((name, env::var_os(name)?.into_encoded_bytes()));
+    let mut inherited: Vec<_> = names.iter().filter_map(set).collect();
+    if id == "go"
+        && let Some(settings) = go_settings().and_then(|path| fs::read(path).ok())
+    {
+        inherited.push(("go env -w", settings));
+    }
+    inherited
+}
+
+/// The file where `go env -w` keeps its settings, as a step finds it.
+fn go_settings() -> Option<PathBuf> {
+    let dir = if cfg!(windows) {
+        PathBuf::from(env::var_os("APPDATA")?)
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from(env::var_os("HOME")?).join("Library/Application Support")
+    } else {
+        PathBuf::from(env::var_os("HOME")?).join(".config")
+    };
+    Some(dir.join("go").join("env"))
+}
+
 pub(crate) struct Tool {
     pub pin: Toolchain,
     path: PathBuf,

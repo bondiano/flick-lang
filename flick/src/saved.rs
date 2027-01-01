@@ -169,15 +169,27 @@ const RETIRED: [&str; 5] = [
     "toolchain-step-v2",
 ];
 
+/// Whether earlier versions gave files and shards names such as `name`.
+fn is_ours(name: &str) -> bool {
+    let digits = matches!(name.len(), 2 | 64) && name.bytes().all(|b| b.is_ascii_hexdigit());
+    digits || name.starts_with("modules-") || name.starts_with(STAGING)
+}
+
 /// Removes from `root` the directories of [`RETIRED`] that no version wrote to
-/// for a week.
+/// for a week, unless there is something else in them.
 pub fn retire(root: &Path) {
     for dir in RETIRED.map(|name| root.join(name)) {
+        let entries: Vec<_> = (fs::read_dir(&dir).into_iter().flatten().flatten()).collect();
+        if !(entries.iter()).all(|entry| entry.file_name().to_str().is_some_and(is_ours)) {
+            continue;
+        }
         // a shard is as old as the last file put there
-        let shards = fs::read_dir(&dir).into_iter().flatten().flatten();
-        let written = (shards.map(|shard| shard.path()).chain([dir.clone()]))
-            .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
-            .max();
+        let written = (entries
+            .iter()
+            .map(|shard| shard.path())
+            .chain([dir.clone()]))
+        .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
+        .max();
         let age = written.and_then(|at| at.elapsed().ok());
         if age.is_some_and(|age| age >= Duration::from_hours(7 * 24)) {
             let _ = fs::remove_dir_all(dir);
@@ -332,14 +344,18 @@ mod tests {
                 .and_then(|file| file.set_modified(written))
                 .expect("a time of writing");
         };
-        for dir in [
-            "modules",
-            "package-objects/ab",
-            "toolchain-step-v1/cd",
-            "graphs",
+        for path in [
+            "modules/modules-0.5.0.json",
+            "module-inputs/photos/one.png",
+            "package-objects/ab/entry",
+            "toolchain-step-v1/cd/entry",
+            "graphs/entry",
         ] {
-            write(&root.join(dir).join("entry"), b"").expect("written");
+            write(&root.join(path), b"").expect("written");
         }
+        // not what a version wrote
+        aged("module-inputs/photos", 8);
+        aged("module-inputs", 8);
         for dir in [
             "package-objects/ab",
             "package-objects",
@@ -351,12 +367,13 @@ mod tests {
         aged("modules", 6);
         retire(&root);
         // a shard of the steps is new
-        assert_eq!(names(&root), ["graphs", "modules", "toolchain-step-v1"]);
-        aged("modules/entry", 8);
+        let left = ["graphs", "module-inputs", "modules", "toolchain-step-v1"];
+        assert_eq!(names(&root), left);
+        aged("modules/modules-0.5.0.json", 8);
         aged("modules", 8);
         aged("toolchain-step-v1/cd", 8);
         retire(&root);
-        assert_eq!(names(&root), ["graphs"]);
+        assert_eq!(names(&root), ["graphs", "module-inputs"]);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -30,7 +30,7 @@ mod scaffold;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod stamps;
 #[cfg(feature = "wasm-backends")]
-mod tools;
+pub(crate) mod tools;
 #[cfg(feature = "wasm-backends")]
 pub(crate) use check_target::check_target_for_project;
 #[cfg(feature = "wasm-backends")]
