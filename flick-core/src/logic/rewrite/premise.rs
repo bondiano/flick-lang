@@ -5,9 +5,10 @@
 //! for which variable. Whether the term is so is found out here, in the scope of
 //! the step.
 
-use super::proof::{Application, Graph, Scope};
+use super::proof::{Application, Graph, Node, Scope};
+use super::written::is_written;
 use super::{binders, free, may_hold_function};
-use crate::logic::{Data, Lemma, Term};
+use crate::logic::{Data, Equation, Goal, Lemma, Term};
 
 /// A rule of the catalog, as the checker knows it.
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +30,40 @@ pub enum Premise {
     /// It is one definition, or the method of one instance, whatever else has
     /// its type.
     Exact(&'static str),
+}
+
+impl Theorem<'_> {
+    /// Whether the step `node` of `graph`, which applies `rule`, is this rule as
+    /// it is written, with terms that meet its premises.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with it.
+    pub(super) fn applies(
+        &self,
+        rule: &Application,
+        (graph, node): (&Graph, &Node),
+        data: &Data,
+    ) -> Result<(), String> {
+        let written = |stated: &Equation, step: &Equation| {
+            is_written(&stated.left, &rule.values, &step.left)
+                && is_written(&stated.right, &rule.values, &step.right)
+        };
+        let statement = &self.lemma.statement;
+        let facts = (self.lemma.order.iter().filter(|(_, premise)| *premise))
+            .map(|(name, _)| statement.premises.iter().find(|(fact, _)| fact == name));
+        let facts = facts.zip(&rule.premises).all(|(fact, step)| {
+            fact.is_some_and(|(_, fact)| written(fact, &graph.nodes[*step].equation))
+        });
+        let Goal::Equal(goal) = &statement.goal else {
+            return Err("the theorem is no equation".into());
+        };
+        if !facts || !written(goal, &node.equation) {
+            return Err(format!("the step is not written as `{}` is", rule.rule));
+        }
+        (self.premises.iter())
+            .try_for_each(|premise| premise.check(rule, (graph, node.scope), data))
+    }
 }
 
 impl Premise {

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use flick_ir::Lit;
 
 use super::premise::Theorem;
-use super::proof::{Graph, Node, Proof, Question, Rejected, Step};
+use super::proof::{Graph, Proof, Question, Rejected, Step};
 use super::registry::{Mode, Permit, Registry, Replay};
 use super::{Admission, LangTypes, Refusal, admit_definitions, typed};
 use crate::ir::identity::ActionKey;
@@ -110,19 +110,20 @@ impl<'a> Asked<'a> {
         }
     }
 
-    /// Whether each rule that `graph` applies may be applied to its terms.
-    fn premises(&self, graph: &Graph, data: &Data, span: Span) -> Result<(), Rejected> {
-        for (node, Node { scope, step, .. }) in graph.nodes.iter().enumerate() {
-            let Step::Apply(rule) = step else { continue };
-            // the replay refuses a rule without a theorem
-            let theorem = self.theorem(&rule.rule, rule.version);
-            for premise in theorem.iter().flat_map(|theorem| theorem.premises) {
-                let met = premise.check(rule, (graph, *scope), data);
-                met.map_err(|why| Rejected::Step {
-                    node,
-                    why: Box::new(Failure::Invalid { span, why }),
-                })?;
-            }
+    /// Whether each step of `graph` that applies a rule is what the rule says.
+    fn applications(&self, graph: &Graph, data: &Data, span: Span) -> Result<(), Rejected> {
+        for (at, node) in graph.nodes.iter().enumerate() {
+            let Step::Apply(rule) = &node.step else {
+                continue;
+            };
+            let found = match self.theorem(&rule.rule, rule.version) {
+                Some(theorem) => theorem.applies(rule, (graph, node), data),
+                None => Err(format!("`{}` has no theorem", rule.rule)),
+            };
+            found.map_err(|why| Rejected::Step {
+                node: at,
+                why: Box::new(Failure::Invalid { span, why }),
+            })?;
         }
         Ok(())
     }
@@ -154,7 +155,7 @@ impl Admission {
                 };
                 let rules = |name: &str, version| Some(asked.theorem(name, version)?.lemma);
                 (proof.replay(&question, names, &rules, PROOF_STEPS))
-                    .and_then(|()| asked.premises(proof.graph(), &data, self.span))
+                    .and_then(|()| asked.applications(proof.graph(), &data, self.span))
                     .map(|()| Verdict::Equal(Basis::Kernel))
                     .map_err(|why| match why {
                         Rejected::Exhausted => Undecided::Exhausted,

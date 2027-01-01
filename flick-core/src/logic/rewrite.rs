@@ -26,6 +26,7 @@ pub mod registry;
 #[cfg(test)]
 mod tests;
 mod typed;
+mod written;
 
 /// The runs a theorem speaks of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

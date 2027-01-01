@@ -292,6 +292,9 @@ fn what_may_not_end_is_not_dropped_whatever_the_rule_says() {
     let same = local(&at.taken, "light");
     let values = |a| [("a", a), ("b", var("light"))];
     assert_eq!(at.apply(&same, &values(call("back", var("light")))), Ok(()));
+    // the kernel finds no difference, and the region does not drop this
+    let why = wrong(at.apply(&same, &values(var("light"))));
+    assert!(why.contains("is not written as"), "{why}");
 
     // `spin light` in the candidate, and then in a step alone
     let looped = at.source.lights(("looped", &[0, 1])).expect("a region");

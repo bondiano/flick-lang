@@ -1,4 +1,5 @@
-//! What a term has to be, by the scope of the step that gives it to a rule.
+//! What a term has to be, by the scope of the step that gives it to a rule, and
+//! how the step has to be written.
 
 use std::rc::Rc;
 
@@ -8,6 +9,7 @@ use super::{app, data, def, pair, truth, var};
 use crate::ir::identity::ActionKey;
 use crate::logic::rewrite::Premise;
 use crate::logic::rewrite::proof::{Application, Graph, Scope};
+use crate::logic::rewrite::written::is_written;
 use crate::logic::term::tuple;
 use crate::logic::{Literal, Pat, TUPLES, Term, Ty};
 
@@ -114,4 +116,65 @@ fn a_definition_is_named_and_not_passed() {
     assert!(exact(def("same")));
     assert!(!exact(var("h")));
     assert!(!holds(Premise::Value("y"), truth(), 0));
+}
+
+fn lam(x: &str, body: Term) -> Term {
+    Term::Lam(x.into(), Rc::new(body))
+}
+
+fn bind(x: &str, value: Term, body: Term) -> Term {
+    Term::Let(x.into(), Rc::new(value), Rc::new(body))
+}
+
+/// `let x = v in f x` is `f v`.
+#[test]
+fn a_step_is_written_as_its_rule_is() {
+    let same = |t: Term| app(def("same"), t);
+    let values = |f: Term, v: Term| [("f".to_owned(), f), ("v".to_owned(), v)];
+    let call = app(var("f"), var("v"));
+    let bound = bind("x", var("v"), app(var("f"), var("x")));
+
+    let twice = values(lam("y", same(var("y"))), var("w"));
+    assert!(is_written(
+        &bound,
+        &twice,
+        &bind("z", var("w"), same(var("z")))
+    ));
+    assert!(is_written(&call, &twice, &same(var("w"))));
+    // these have the same value
+    assert!(!is_written(&call, &twice, &var("w")));
+    assert!(!is_written(&bound, &twice, &same(var("w"))));
+    assert!(!is_written(
+        &bound,
+        &twice,
+        &bind("z", var("w"), same(var("w")))
+    ));
+
+    // a call in what was given stays a call
+    let called = app(lam("y", var("y")), truth());
+    let applied = values(lam("g", app(var("g"), truth())), lam("y", var("y")));
+    assert!(is_written(&call, &applied, &called));
+    assert!(!is_written(&call, &applied, &truth()));
+    // a definition is called by its name
+    assert!(is_written(
+        &call,
+        &values(def("same"), var("w")),
+        &same(var("w"))
+    ));
+}
+
+/// `let x = (let y = a in g y) in h x` is `let y = a in let x = g y in h x`.
+#[test]
+fn a_name_of_the_place_is_not_caught_by_a_binder() {
+    let inner = app(var("g"), var("y"));
+    let after = bind("y", var("a"), bind("x", inner, app(var("h"), var("x"))));
+    // `h` reads a `y` of the place
+    let values = [
+        ("a".to_owned(), truth()),
+        ("g".to_owned(), lam("y", var("y"))),
+        ("h".to_owned(), lam("x", pair(var("x"), var("y")))),
+    ];
+    let step = |y: &str| bind(y, truth(), bind("x", var(y), pair(var("x"), var("y"))));
+    assert!(is_written(&after, &values, &step("z")));
+    assert!(!is_written(&after, &values, &step("y")));
 }

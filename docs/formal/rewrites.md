@@ -249,9 +249,14 @@ the rest in the scope of the step (`flick-core/src/logic/rewrite/premise.rs`):
 
 An application has no field for a claim that a premise holds. Recursion, foreign
 code and an open `match` are refused in each term of a proof, as they are in a
-region. Steps are compared by value, so in this domain the equation holds even
-without `Value` and `Total`. They are there so that a rule means the same as in
-the catalog, whose other profiles need them.
+region.
+
+The step also has to be **written** as the rule is, up to the names that it binds
+(`flick-core/src/logic/rewrite/written.rs`). Where a side of the theorem calls a
+variable that stands for `fun x -> e`, it is `e` with the argument for `x`, and no
+name of the place is caught by a binder. The kernel would ask for less. It
+compares values, so `let x = a in e` and `e` are equal to it for any total `a`, and
+the name of a rule would not say what was done.
 
 - **Different** comes with a witness: values that the place allows, and what the
   two sides gave for them. It comes only from a run here. When the kernel refuses
