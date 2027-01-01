@@ -2,7 +2,6 @@
 
 use super::certified::Claim;
 use crate::ir::identity::{ArtifactHash, CborValue, FactHash, encode_frame};
-use crate::logic::rewrite::Basis;
 
 const DOMAIN: &str = "flick:ir-chain:v1";
 
@@ -53,7 +52,7 @@ impl Chain {
     pub fn digest(&self) -> FactHash {
         let steps = self.steps.iter().map(|step| {
             let claims = step.claims.as_ref().map_or(CborValue::Null, |claims| {
-                CborValue::Array(claims.iter().map(claimed).collect())
+                CborValue::Array(claims.iter().map(Claim::write).collect())
             });
             CborValue::Array(vec![
                 step.plugin.as_str().into(),
@@ -69,23 +68,4 @@ impl Chain {
         let frame = encode_frame(DOMAIN, 1, &payload).expect("a domain and a version");
         FactHash::from_payload(&frame)
     }
-}
-
-fn claimed(claim: &Claim) -> CborValue {
-    let (basis, count) = match claim.basis {
-        Basis::Kernel => ("kernel", 0),
-        Basis::Cases(n) => ("cases", n),
-        Basis::Folds(n) => ("folds", n),
-        Basis::Linear => ("linear", 0),
-    };
-    CborValue::Array(vec![
-        claim.module.as_str().into(),
-        claim.function.as_str().into(),
-        CborValue::Array(claim.path.iter().map(|step| (*step).into()).collect()),
-        claim.profile.name.into(),
-        claim.profile.version.into(),
-        basis.into(),
-        CborValue::Unsigned(u64::try_from(count).unwrap_or(u64::MAX)),
-        CborValue::semantic_ref(claim.key),
-    ])
 }

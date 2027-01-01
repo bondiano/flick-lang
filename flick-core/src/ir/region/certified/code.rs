@@ -7,23 +7,27 @@
 //! evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
 //! ```
 
-use super::{Certified, Change, Offered};
-use crate::ir::identity::{CborValue, DecodeLimits, decode_frame, encode_frame};
+use super::{Certified, Change, Claim, Offered};
+use crate::ir::identity::{
+    ArtifactHash, CborValue, DecodeLimits, SemanticRef, decode_frame, encode_canonical,
+    encode_frame,
+};
 use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
+use crate::logic::rewrite::{Basis, NUMBERS, PURE_VALUE};
 
 const DOMAIN: &str = "flick:certified-ir:v1";
 
-const LIMITS: DecodeLimits = DecodeLimits {
+pub(in crate::ir::region) const LIMITS: DecodeLimits = DecodeLimits {
     max_bytes: 256 * 1024 * 1024,
     max_depth: 8,
     max_items: 262_144,
 };
 
 /// Why bytes are no result with evidence.
-type Unread = String;
+pub(in crate::ir::region) type Unread = String;
 
-fn rows<'a, const N: usize>(
+pub(in crate::ir::region) fn rows<'a, const N: usize>(
     value: &'a CborValue,
     what: &str,
 ) -> Result<&'a [CborValue; N], Unread> {
@@ -33,7 +37,7 @@ fn rows<'a, const N: usize>(
     (rows.as_slice().try_into()).map_err(|_| format!("{what} has another number of parts"))
 }
 
-fn each<T>(
+pub(in crate::ir::region) fn each<T>(
     value: &CborValue,
     what: &str,
     read: impl Fn(&CborValue) -> Result<T, Unread>,
@@ -44,19 +48,29 @@ fn each<T>(
     }
 }
 
-fn text(value: &CborValue) -> Result<String, Unread> {
+pub(in crate::ir::region) fn text(value: &CborValue) -> Result<String, Unread> {
     match value {
         CborValue::Text(text) => Ok(text.clone()),
         _ => Err("a name is no text".into()),
     }
 }
 
-fn step(value: &CborValue) -> Result<u32, Unread> {
+pub(in crate::ir::region) fn number(value: &CborValue) -> Result<u64, Unread> {
     match value {
-        CborValue::Unsigned(n) => u32::try_from(*n).ok(),
-        _ => None,
+        CborValue::Unsigned(n) => Ok(*n),
+        _ => Err("a number is none".into()),
     }
-    .ok_or_else(|| "a step of a way is no number".into())
+}
+
+pub(in crate::ir::region) fn small(value: &CborValue) -> Result<u32, Unread> {
+    u32::try_from(number(value)?).map_err(|_| "a number is too large".into())
+}
+
+pub(in crate::ir::region) fn address<T: TryFrom<SemanticRef>>(
+    value: &CborValue,
+) -> Result<T, Unread> {
+    let found = value.decode_semantic_ref().ok();
+    (found.and_then(|found| found.try_into().ok())).ok_or_else(|| "a digest is none".into())
 }
 
 fn evidence(value: &CborValue) -> Result<Offered, Unread> {
@@ -86,7 +100,7 @@ fn change(value: &CborValue) -> Result<Change, Unread> {
     Ok(Change {
         module: text(module)?,
         function: text(function)?,
-        path: each(path, "a way", step)?,
+        path: each(path, "a way", small)?,
         assumes: each(assumes, "the facts", text)?,
         evidence: evidence(offered)?,
     })
@@ -105,6 +119,70 @@ impl Offered {
             Self::Folds(folds) => vec!["folds".into(), CborValue::Bytes(folds.encode()?)],
             Self::Linear => vec!["linear".into()],
         }))
+    }
+}
+
+impl Offered {
+    /// The digest of the evidence, or `None` when it has no bytes.
+    pub(super) fn digest(&self) -> Option<ArtifactHash> {
+        let bytes = encode_canonical(&self.encode()?);
+        Some(ArtifactHash::from_payload(&bytes))
+    }
+}
+
+impl Claim {
+    pub(in crate::ir::region) fn write(&self) -> CborValue {
+        let (basis, count) = match self.basis {
+            Basis::Kernel => ("kernel", 0),
+            Basis::Cases(n) => ("cases", n),
+            Basis::Folds(n) => ("folds", n),
+            Basis::Linear => ("linear", 0),
+        };
+        CborValue::Array(vec![
+            self.module.as_str().into(),
+            self.function.as_str().into(),
+            CborValue::Array(self.path.iter().map(|step| (*step).into()).collect()),
+            self.profile.name.into(),
+            self.profile.version.into(),
+            basis.into(),
+            CborValue::Unsigned(u64::try_from(count).unwrap_or(u64::MAX)),
+            CborValue::semantic_ref(self.evidence),
+            CborValue::semantic_ref(self.key),
+        ])
+    }
+
+    pub(in crate::ir::region) fn read(value: &CborValue) -> Result<Self, Unread> {
+        let [
+            module,
+            function,
+            path,
+            profile,
+            version,
+            basis,
+            count,
+            evidence,
+            key,
+        ] = rows(value, "a claim")?;
+        let named = (text(profile)?, small(version)?);
+        let known = [&PURE_VALUE, &NUMBERS];
+        let count = usize::try_from(number(count)?).map_err(|_| "a count is too large")?;
+        Ok(Self {
+            module: text(module)?,
+            function: text(function)?,
+            path: each(path, "a way", small)?,
+            profile: (known.into_iter())
+                .find(|known| (known.name, known.version) == (named.0.as_str(), named.1))
+                .ok_or_else(|| format!("there is no profile `{}` {}", named.0, named.1))?,
+            basis: match (text(basis)?.as_str(), count) {
+                ("kernel", 0) => Basis::Kernel,
+                ("cases", n) => Basis::Cases(n),
+                ("folds", n) => Basis::Folds(n),
+                ("linear", 0) => Basis::Linear,
+                (kind, _) => return Err(format!("there is no evidence `{kind}` of this form")),
+            },
+            evidence: address(evidence)?,
+            key: address(key)?,
+        })
     }
 }
 

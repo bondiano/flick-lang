@@ -27,6 +27,7 @@ pub use replace::{Kept, Offer};
 pub mod certified;
 pub mod chain;
 mod replace;
+pub mod run;
 #[cfg(test)]
 #[path = "region_tests.rs"]
 mod tests;

@@ -5,7 +5,7 @@
 //! has no way to name a profile, a rule, a registry or a checker: those are the
 //! [`Terms`] of the host. The result is taken as a whole or not at all.
 
-mod code;
+pub(super) mod code;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -67,6 +67,16 @@ pub struct Terms<'a> {
     pub target: RewriteTarget,
 }
 
+/// A program of which this process has checked every change. Only
+/// [`Source::accept`] makes one, and it has neither a copy nor bytes: what another
+/// process found out is checked again.
+#[derive(Debug)]
+pub struct Accepted {
+    input: [u8; 32],
+    modules: Vec<Module>,
+    claims: Vec<Claim>,
+}
+
 /// That a part of the program was replaced by its equal, and how that is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
@@ -75,6 +85,8 @@ pub struct Claim {
     pub path: Vec<u32>,
     pub profile: &'static Profile,
     pub basis: Basis,
+    /// The digest of the evidence.
+    pub evidence: ArtifactHash,
     /// `RewriteClaim::key`: the two sides, the code they reach, the
     /// declarations of the program and the terms of the host.
     pub key: ActionKey,
@@ -105,6 +117,18 @@ pub enum Denied {
 /// The digest of a program as a plugin gets it.
 pub fn digest(program: &[u8]) -> [u8; 32] {
     Sha256::digest(program).into()
+}
+
+impl Accepted {
+    pub fn claims(&self) -> &[Claim] {
+        &self.claims
+    }
+
+    /// The modules, for a build that still has the program `input`, in the bytes
+    /// that a plugin gets.
+    pub fn modules(self, input: &[u8]) -> Option<Vec<Module>> {
+        (self.input == digest(input)).then_some(self.modules)
+    }
 }
 
 impl Offered {
@@ -191,7 +215,7 @@ impl Source<'_> {
         (given, input): (&[Module], &[u8]),
         (result, written): (&Certified, &[Module]),
         terms: &Terms,
-    ) -> Result<Vec<Claim>, Denied> {
+    ) -> Result<Accepted, Denied> {
         if result.input != digest(input) {
             return Err(Denied::Input);
         }
@@ -238,7 +262,11 @@ impl Source<'_> {
                 });
             }
         }
-        Ok(claims)
+        Ok(Accepted {
+            input: result.input,
+            modules: expected,
+            claims,
+        })
     }
 
     /// The evidence of one change, and what then stands at its place.
@@ -284,6 +312,8 @@ impl Source<'_> {
             path: change.path.clone(),
             profile,
             basis,
+            evidence: (change.evidence.digest())
+                .ok_or_else(|| evidence(Kept::Task("evidence that has no frame")))?,
             key: claim(&task, &checked).map_err(evidence)?,
         };
         Ok((claim, taken.typed(candidate)))

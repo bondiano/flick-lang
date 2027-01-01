@@ -13,6 +13,9 @@ use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::{Basis, NUMBERS, PURE_VALUE, Rules, Undecided};
 use crate::source::{FileId, Span};
 
+#[path = "region_run_tests.rs"]
+mod run;
+
 const PLACES: &str = "
 called : Light -> Light
 let called light = (fun it -> back (next it)) light
@@ -51,9 +54,15 @@ fn rules() -> Rules {
     Rules::new(Span::new(FileId::new(0), 0, 0))
 }
 
-fn body(function: &str) -> ExprKind {
-    let taken = BUILT.source().lights((function, &[0])).expect("a region");
+fn body_of(built: &Built, function: &str) -> ExprKind {
+    let taken = built.source().lights((function, &[0])).expect("a region");
     taken.region().body.kind.clone()
+}
+
+/// The certificate of the region, and the literal that it is.
+fn fold_of(at: (&str, &[u32])) -> (Folds, Lit) {
+    let taken = BUILT.source().lights(at).expect("a region");
+    Folds::of(taken.region().body).expect("literals")
 }
 
 impl Plugin {
@@ -77,8 +86,7 @@ impl Plugin {
 
     /// The literal that the part is, with the steps to it.
     fn fold(self, function: &str, path: &[u32]) -> Self {
-        let taken = BUILT.source().lights((function, path)).expect("a region");
-        let (folds, literal) = Folds::of(taken.region().body).expect("literals");
+        let (folds, literal) = fold_of((function, path));
         self.change(
             (function, path),
             ExprKind::Lit(literal),
@@ -87,7 +95,7 @@ impl Plugin {
     }
 
     fn linear(self, after: &str) -> Self {
-        let body = body(after);
+        let body = body_of(&BUILT, after);
         self.change(("one_more", &[0]), body, Offered::Linear)
     }
 
@@ -132,11 +140,11 @@ fn accept(given: &Program, result: &Certified, terms: &Terms) -> Result<Vec<Clai
     let result = result.expect("the form of one");
     let written = Program::from_cbor(&result.program).expect("a program");
     let source = BUILT.source();
-    source.accept(
-        (&given.modules, &given.to_cbor()),
-        (&result, &written.modules),
-        terms,
-    )
+    let input = given.to_cbor();
+    let accepted = source.accept((&given.modules, &input), (&result, &written.modules), terms)?;
+    let claims = accepted.claims().to_vec();
+    assert_eq!(accepted.modules(&input), Some(written.modules));
+    Ok(claims)
 }
 
 fn taken(plugin: Plugin) -> Result<Vec<Claim>, Denied> {
@@ -191,12 +199,7 @@ fn a_result_is_about_one_program_and_is_applied_once() {
 #[test]
 fn one_change_without_evidence_that_holds_refuses_all_of_them() {
     let wrong = ExprKind::Lit(Lit::Int(7));
-    let of_wraps = Folds::of(
-        (BUILT.source().lights(("wraps", &[0])).expect("a region"))
-            .region()
-            .body,
-    );
-    let steps = Offered::Folds(of_wraps.expect("literals").0);
+    let steps = Offered::Folds(fold_of(("wraps", &[0])).0);
     let forged = Plugin::new()
         .inline()
         .change(("wraps", &[0]), wrong, steps.clone());
@@ -208,7 +211,7 @@ fn one_change_without_evidence_that_holds_refuses_all_of_them() {
     // the proof of one pair of parts says nothing about another pair
     let inlined = Plugin::new().inline();
     let proof = inlined.changes[0].evidence.clone();
-    let next = body("one_more_after");
+    let next = body_of(&BUILT, "one_more_after");
     let moved = Plugin::new().change(("one_more", &[0]), next, proof);
     assert!(matches!(evidence(taken(moved)), Kept::Undecided(_)));
 

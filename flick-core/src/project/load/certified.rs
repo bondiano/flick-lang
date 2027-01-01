@@ -11,7 +11,7 @@ use crate::ir::identity::{
 };
 use crate::ir::lang_types;
 use crate::ir::region::Source;
-use crate::ir::region::certified::{Certified, Claim, Denied, Terms};
+use crate::ir::region::certified::{Accepted, Certified, Denied, Terms};
 use crate::source::SourceMap;
 
 impl Compilation {
@@ -30,7 +30,7 @@ impl Compilation {
         (given, input): (&Program, &[u8]),
         (result, written): (&Certified, &[Module]),
         terms: &Terms,
-    ) -> Result<Vec<Claim>, Denied> {
+    ) -> Result<Accepted, Denied> {
         let unnamed = |why: SidecarError| Denied::Addresses(why.to_string());
         // the names are for this build alone, and the code says which one it is
         let mut origins = PackageOrigins::new("build").unwrap_or_default();
