@@ -91,8 +91,6 @@ impl<'a> Query<Checking<'a>> for Module {
 fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
     let checking = reads.context;
     let loaded = checking.at(path);
-    #[cfg(test)]
-    checking.stop_at(loaded);
     reads.fingerprint::<Source>(path)?;
     if !checking.stores() {
         reads.fingerprint::<File>(path)?;
@@ -119,6 +117,9 @@ fn checked(reads: &Read<'_, '_>, path: &str) -> Result<Output, Stopped> {
         named: RefCell::default(),
         stopped: Cell::new(None),
     };
+    reads.run_to_end();
+    #[cfg(test)]
+    checking.stop_at(loaded);
     let output = checking.module(loaded, &look);
     if let Some(stopped) = look.stopped.take() {
         return Err(stopped);
