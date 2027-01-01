@@ -7,6 +7,7 @@ use flick_backend::Verb;
 use flick_core::build::Extras;
 use flick_core::codegen::Labels;
 use flick_core::diagnostics::Severity;
+use flick_core::parallel::drop_apart;
 use flick_core::project::config::{Kind, MAIN_ENTRY};
 use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
@@ -15,7 +16,6 @@ use super::check::select;
 use super::emit_ir;
 use super::out_dir::overlap;
 use super::summary::{self, Built};
-use crate::apart::drop_apart;
 use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::resolve_root;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
@@ -330,8 +330,8 @@ impl BuildCommand {
                 diagnostics,
             };
         }
-        // Start loading the component and IR index in the background while
-        // built-in interfaces prepare and modules compile.
+        // load the component and IR index while built-in interfaces
+        // prepare and modules compile
         #[cfg(feature = "wasm-backends")]
         if let Selected::Component(package) = &backend {
             package.prefetch(plan.stages_by_class);
@@ -339,6 +339,8 @@ impl BuildCommand {
         if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
             return outcome;
         }
+        #[cfg(feature = "vm")]
+        vm::prefetch(&backend);
         progress.stage("Compiling Flick modules");
         let mut kept = self.modules.as_ref().map(|modules| modules.borrow_mut());
         let mut target_override = target_override(

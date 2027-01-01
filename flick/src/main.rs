@@ -16,7 +16,6 @@ use crate::commands::{
     ScaffoldCommand, Verb, Watcher,
 };
 
-mod apart;
 mod args;
 mod artifact;
 mod backends;
