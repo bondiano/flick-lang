@@ -247,7 +247,7 @@ fn searched(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec, whole: bo
 }
 
 /// `max_depth` and `max_states`.
-fn limits(spec: &Spec) -> Result<(Option<usize>, usize), String> {
+pub fn limits(spec: &Spec) -> Result<(Option<usize>, usize), String> {
     let depth = spec.depth.map(usize::try_from).transpose();
     let depth = depth.map_err(|_| "`max_depth` is less than zero".to_owned())?;
     match spec.states.map(usize::try_from) {

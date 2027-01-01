@@ -336,7 +336,8 @@ spec Rules for Upload {
 }
 
 /// Two switches, each turned by its own action, in either order.
-const LAMP: &str = "module App.Lamp exposing (..)
+/// A lamp with two switches, and somebody who looks at it.
+pub const LAMP: &str = "module App.Lamp exposing (..)
 
 import App.Upload as Upload
 import Machine exposing (Decision(..), Refusal(..))
