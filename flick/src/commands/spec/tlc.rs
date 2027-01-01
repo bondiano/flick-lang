@@ -220,7 +220,8 @@ impl Tlc {
             let mut running = running();
             let child = running.as_mut().expect("the child started above");
             let ended = child.try_wait().map_err(|why| failed(&self.java, &why))?;
-            if ended.is_some() || start.elapsed() > self.limit {
+            let full = fs::metadata(log).is_ok_and(|log| log.len() > LARGEST);
+            if ended.is_some() || full || start.elapsed() > self.limit {
                 // also what a script around Java left behind
                 stop(child);
                 *running = None;
@@ -292,6 +293,10 @@ impl Tlc {
         let mut files = Vec::new();
         for entry in fs::read_dir(dir).map_err(|why| failed(dir, &why))? {
             let path = entry.map_err(|why| failed(dir, &why))?.path();
+            // as large as this it was not read either
+            if fs::metadata(&path).is_ok_and(|file| file.len() > LARGEST) {
+                continue;
+            }
             let name = path.file_name().and_then(|name| name.to_str());
             let contents = fs::read(&path).map_err(|why| failed(&path, &why))?;
             files.push(Artifact {

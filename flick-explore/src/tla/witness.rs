@@ -22,8 +22,8 @@ const LARGEST: usize = 64 << 20;
 /// What `-dumpTrace json` of TLC 1.8.0 has of a run.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Witness {
-    /// The digest of the system that the module was made from.
-    system: String,
+    /// What the names and numbers of the run mean.
+    map: Map,
     /// The inputs of the steps, as the map counts them, from 0 on.
     inputs: Vec<usize>,
     /// The variables of the module in each state: one more than steps.
@@ -62,7 +62,7 @@ impl Witness {
         let mut end = None;
         for action in all("action")? {
             let Some([before, taken, after]) = action.as_array().map(Vec::as_slice) else {
-                return Err(format!("{action} is no step"));
+                return Err("one of its actions has no two states".into());
             };
             let ((from, before), (to, after)) = (moment(before)?, moment(after)?);
             if states.get(&from) != Some(&before) || states.get(&to) != Some(&after) {
@@ -98,7 +98,7 @@ impl Witness {
             to - 1
         });
         Ok(Witness {
-            system: map.system.clone(),
+            map: map.clone(),
             inputs,
             seen,
             again,
@@ -117,8 +117,11 @@ impl Witness {
         property: &Property,
         exported: &Exported,
     ) -> Result<Finding, String> {
-        if self.system != exported.map.system {
+        if self.map.system != exported.map.system {
             return Err("it is of another system than the spec is checked on now".into());
+        }
+        if self.map != exported.map {
+            return Err("it is of another module than the spec has now".into());
         }
         let inputs = &exported.map.inputs;
         let given = self.inputs.iter().map(|&input| tried(&inputs[input]));
@@ -191,8 +194,9 @@ impl Witness {
         let (mut at, mut turn, mut last) = (0, 0, json!([]));
         for (n, seen) in self.seen.iter().enumerate() {
             let counted = [("at", json!(at + 1)), ("turn", json!(turn)), ("last", last)];
-            for (name, known) in counted {
-                if seen.get(name).is_some_and(|seen| *seen != known) {
+            let has = |name: &str| self.map.variables.iter().any(|one| one == name);
+            for (name, known) in counted.into_iter().filter(|(name, _)| has(name)) {
+                if seen.get(name) != Some(&known) {
                     return Err(format!("in state {}, `{name}` is not {known}", n + 1));
                 }
             }
@@ -218,7 +222,7 @@ fn moment(of: &Value) -> Result<(usize, &Value), String> {
     let number = of[0].as_u64().and_then(|n| usize::try_from(n).ok());
     match (number, of.get(1).filter(|seen| seen.is_object())) {
         (Some(n), Some(seen)) => Ok((n, seen)),
-        _ => Err(format!("{of} is no state")),
+        _ => Err("one of its states has no number and variables".into()),
     }
 }
 

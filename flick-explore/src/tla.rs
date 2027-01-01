@@ -101,7 +101,7 @@ fn write_module(
         _ => false,
     });
     let about = about(of, &found, &part.untried);
-    let head = head(
+    let (head, variables) = head(
         writer.reader,
         reached,
         (&name, &about),
@@ -124,6 +124,7 @@ fn write_module(
             steps: reached.steps.len(),
             graph: reached.digest.clone(),
             max_depth: (found.stop == Stop::Depth).then_some(reached.depth),
+            variables,
             sampled: (found.given.iter())
                 .filter(|given| !given.complete)
                 .map(|given| Sample {
@@ -209,7 +210,8 @@ fn actions(inputs: &[(Channel, Term)], names: &dyn Fn(&Term) -> String) -> Vec<A
 }
 
 /// The graph and what a run of it is. `last`, the step before, is kept only
-/// for a condition that asks of it, as it makes one state several.
+/// for a condition that asks of it, as it makes one state several. With the
+/// names of the variables.
 fn head(
     reader: &Reader<'_>,
     reached: &Reached,
@@ -217,7 +219,7 @@ fn head(
     actions: &[Action],
     fairness: &str,
     last: bool,
-) -> Result<String, String> {
+) -> Result<(String, Vec<String>), String> {
     let mut out = vec![Vec::new(); reached.states.len()];
     for step in &reached.steps {
         let commands = expression(reader, &Term::List(step.commands.clone()), "")?;
@@ -268,7 +270,10 @@ fn head(
     if next.is_empty() {
         next = format!(" FALSE /\\ UNCHANGED <<{}>>", names(&kept));
     }
-    Ok(format!(
+    // what the program does not show is no part of a message
+    let whole = values(&reached.whole)
+        .map_err(|_| "its state has a value that TLC cannot have".to_owned())?;
+    let module = format!(
         "---- MODULE {name} ----
 {about}EXTENDS Integers, Sequences
 
@@ -303,12 +308,14 @@ Spec == Init /\\ [][Next]_{}{fairness}
 ",
         names(&kept),
         out.collect::<Vec<_>>().join(",\n  "),
-        values(&reached.whole)?,
+        whole,
         values(&reached.states)?,
         lines(&|(name, first, _)| format!("{name} = {first}")),
         lines(&|(name, _, next)| format!("{name}' = {next}")),
         if last { "<<changes, last>>" } else { "changes" },
-    ))
+    );
+    let variables = kept.iter().map(|(name, ..)| (*name).to_owned());
+    Ok((module, variables.collect()))
 }
 
 #[cfg(test)]

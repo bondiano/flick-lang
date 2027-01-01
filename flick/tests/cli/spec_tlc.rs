@@ -131,6 +131,18 @@ fn an_answer_that_cannot_be_trusted_does_not_pass() {
     assert!(said.contains("TLC: it did not say its version"), "{said}");
 }
 
+/// Nobody waits until it fills the disk, and nobody reads it.
+#[test]
+fn a_log_without_an_end_is_stopped() {
+    let dir = example("verified-upload", "examples/verified-upload-loud-tlc");
+    java(&dir, "while :; do head -c 9000000 /dev/zero; done");
+    let out = ask(&dir, "UploadSafety", &["--out", "out", "--timeout", "600"]);
+    let said = said(&out);
+    assert!(said.contains(".log has more than 67108864 bytes"), "{said}");
+    let file = |name: &str| dir.join(format!("out/UploadSafety.{name}"));
+    assert!(file("tla").exists() && !file("Asked_1.log").exists());
+}
+
 /// Files that Flick did not write stay, and nobody runs what is no more.
 #[test]
 fn the_directory_of_the_user_keeps_their_files() {
