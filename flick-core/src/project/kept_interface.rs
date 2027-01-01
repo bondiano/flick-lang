@@ -8,6 +8,8 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use crate::iface::Interface;
+#[cfg(feature = "native-project")]
+use crate::project::deep_json;
 
 /// An interface, shared by all who hold it. Code that looks into it sees the
 /// [`Interface`] itself.
@@ -40,7 +42,7 @@ impl KeptInterface {
     pub fn shared(&self) -> &Arc<Interface> {
         #[cfg(feature = "native-project")]
         if let Some(saved) = &self.0.saved {
-            let read = || serde_json::from_slice(saved.json());
+            let read = || deep_json::read(saved.json());
             return (self.0.at_hand)
                 .get_or_init(|| read().expect("the interface this compiler kept"));
         }
@@ -131,7 +133,7 @@ impl KeptInterface {
         let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
         let (outline, json) = rest.split_at_checked(length)?;
         if outline.is_empty() {
-            let interface: Arc<Interface> = serde_json::from_slice(json).ok()?;
+            let interface: Arc<Interface> = deep_json::read(json).ok()?;
             return Some(interface.into());
         }
         let outline = serde_json::from_slice(outline).ok()?;

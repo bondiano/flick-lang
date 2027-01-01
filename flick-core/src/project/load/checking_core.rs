@@ -286,6 +286,9 @@ impl Checking<'_> {
             typing.proof_evidence = proof_evidence;
         }
         interface.proofs = typing.proofs.iter().map(|p| p.name.clone()).collect();
+        interface.lemmas = (typing.proofs.iter())
+            .filter_map(|p| Some((p.name.clone(), p.lemma()?)))
+            .collect();
         interface.certificates = certificates(&typing.proofs);
         let mut declarations = typing.declarations.clone();
         let mut ir = self.lower_if_clean(

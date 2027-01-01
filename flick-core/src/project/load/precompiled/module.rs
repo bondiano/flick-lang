@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::hash;
 use crate::project::load::Compiled;
 use crate::project::load::checking::exported_digest;
-use crate::project::{KeptInterface, ModuleIr, module_ir};
+use crate::project::{KeptInterface, ModuleIr, deep_json, module_ir};
 use crate::query::Fingerprint;
 use crate::source::FileId;
 
@@ -118,7 +118,7 @@ impl CachedModule {
         let (length, rest) = bytes.split_first_chunk()?;
         let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
         let (list, parts) = rest.split_at_checked(length)?;
-        let list: Vec<(Told, [usize; 3])> = serde_json::from_slice(list).ok()?;
+        let list: Vec<(Told, [usize; 3])> = deep_json::read(list).ok()?;
         let mut at = bytes.len() - parts.len();
         let modules = list.into_iter().map(|(told, lengths)| {
             let inside = |part| matches!(part, Component::Normal(_));

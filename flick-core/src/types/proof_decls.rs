@@ -14,9 +14,9 @@ use super::kinds::Kind;
 use super::lang::Lang;
 pub use super::proof_bundles::Bundle;
 use super::ty::Type;
-use super::typing::{Range, Ref, range};
+use super::typing::{Range, Ref};
 use crate::diagnostics::codes;
-use crate::logic::{self, LEMMAS, RULES};
+use crate::logic::{self, RULES};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -28,6 +28,8 @@ pub struct ProofInfo {
     pub at: Range,
     /// The type of each parameter, a premise's the type of its goal's sides.
     pub params: Vec<logic::Ty>,
+    /// Which of them are premises.
+    pub premise: Vec<bool>,
     pub goal: GoalType,
     pub data: logic::Data,
     /// For a law, the class whose law it is.
@@ -150,7 +152,7 @@ pub fn goal_syntax<'n>(goal: &'n Node, text: &str) -> GoalSyntax<'n> {
 }
 
 /// `Proof a`: a proof of an equation between values of type `a`.
-fn proof_type(of: Type) -> Type {
+pub(super) fn proof_type(of: Type) -> Type {
     Type::app(Type::con(RULES, "Proof"), of)
 }
 
@@ -267,12 +269,13 @@ impl Checker<'_> {
                 kind: Kind::Type,
             });
         }
-        let mut params = Vec::new();
+        let (mut params, mut premise) = (Vec::new(), Vec::new());
         for param in decl
             .nodes()
             .filter(|n| n.kind == K::Params)
             .flat_map(Node::nodes)
         {
+            premise.push(param.kind == K::Premise);
             if param.kind == K::Premise {
                 let goal = param
                     .nodes()
@@ -336,6 +339,7 @@ impl Checker<'_> {
             name,
             at: decl.range(),
             params,
+            premise,
             goal,
             data,
             class: law,
@@ -385,77 +389,24 @@ impl Checker<'_> {
         }
     }
 
-    /// `M.name` in a proof, of a proof of the imported module `M`: a function
-    /// of its parameters, which the logic checks once it replays the proof.
-    pub(super) fn imported_lemma(
-        &mut self,
-        qualifier: &str,
-        name: &str,
-        span: Span,
-    ) -> Option<Type> {
-        self.cx.proof?;
-        let (module, Some(interface)) = self.env.qualified_module(qualifier)? else {
-            return None;
-        };
-        if !interface.proofs.iter().any(|p| p == name) {
-            return None;
-        }
-        let lemma = format!("{module}.{name}");
-        self.typing.names.insert(
-            range(span),
-            Ref::Value {
-                module: LEMMAS.into(),
-                name: lemma,
-            },
-        );
-        Some(self.store.fresh())
-    }
-
     /// A rule of the proof being checked, instantiated: `None` for any
     /// other name.
     pub(super) fn proof_rule(&mut self, name: &str, at: Range) -> Option<Type> {
         let (a, b) = (self.store.fresh(), self.store.fresh());
         let p = proof_type;
         let fun = Type::pure_fun;
-        let (module, ty) = match name {
-            "refl" => (RULES, p(a)),
-            "symm" => (RULES, fun(p(a.clone()), p(a))),
-            "trans" => (
-                RULES,
-                fun(a.clone(), fun(p(a.clone()), fun(p(a.clone()), p(a)))),
-            ),
-            "cong" => (RULES, fun(fun(a.clone(), b.clone()), fun(p(a), p(b)))),
-            "funext" => (RULES, fun(fun(a.clone(), p(b.clone())), p(fun(a, b)))),
-            _ => {
-                // a proof before this one: a function of its parameters; the
-                // logic checks what its arguments and its instance are
-                if let Some(arity) = self
-                    .typing
-                    .proofs
-                    .iter()
-                    .find(|p| p.name == name)
-                    .map(|p| p.params.len())
-                {
-                    let ty = (0..arity).fold(p(a), |ty, _| fun(self.store.fresh(), ty));
-                    (LEMMAS, ty)
-                } else {
-                    let module = self.env.repl_lemma(name)?;
-                    let lemma = format!("{module}.{name}");
-                    self.typing.names.insert(
-                        at,
-                        Ref::Value {
-                            module: LEMMAS.into(),
-                            name: lemma,
-                        },
-                    );
-                    return Some(self.store.fresh());
-                }
-            }
+        let ty = match name {
+            "refl" => p(a),
+            "symm" => fun(p(a.clone()), p(a)),
+            "trans" => fun(a.clone(), fun(p(a.clone()), fun(p(a.clone()), p(a)))),
+            "cong" => fun(fun(a.clone(), b.clone()), fun(p(a), p(b))),
+            "funext" => fun(fun(a.clone(), p(b.clone())), p(fun(a, b))),
+            _ => return self.lemma(name, at),
         };
         self.typing.names.insert(
             at,
             Ref::Value {
-                module: module.into(),
+                module: RULES.into(),
                 name: name.into(),
             },
         );
