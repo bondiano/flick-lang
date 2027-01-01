@@ -1,7 +1,7 @@
 //! The functions of the host that the rest of the library is written over:
 //! how a computation fails, what a list has, and exact numbers of another type.
 
-use flick_ir::{Lit, Span};
+use flick_ir::{Lit, Num, Span};
 
 use super::Reader;
 use super::form::number;
@@ -59,6 +59,11 @@ impl Reader<'_> {
             let Term::If(test, yes, no) = taken[i].clone() else {
                 return taken.swap_remove(i);
             };
+            let test = Box::new(self.settled(*test));
+            if let Some(holds) = test.as_bool() {
+                taken[i] = *if holds { yes } else { no };
+                return self.host(host, taken, at);
+            }
             let [yes, no] = [yes, no].map(|value| {
                 let mut taken = taken.clone();
                 taken[i] = *value;
@@ -89,6 +94,29 @@ impl Reader<'_> {
                 let item = index.and_then(|i| items.get(i));
                 option(item.cloned(), at).after(list)
             }
+            (Host::Length, [list]) if self.longest.is_some() => {
+                let num = if self.unbounded {
+                    Num::BigInt
+                } else {
+                    Num::Int
+                };
+                list.clone().length(num)
+            }
+            (Host::At, [index, list]) if self.longest.is_some() && number(index).is_some() => {
+                let Some(Ok(i)) = number(index).map(usize::try_from) else {
+                    return option(None, at);
+                };
+                let test = self.settled(list.clone().has_most(i));
+                if self.stops(&test) {
+                    return test;
+                }
+                let item = option(Some(list.clone().item(i)), at);
+                Term::choose(test, option(None, at), item)
+            }
+            (Host::Initialize, [Term::Length(_, list), item]) if self.longest.is_some() => {
+                let (list, item) = (list.clone(), item.clone());
+                self.each_length(&list, &item, 0, at)
+            }
             (Host::Initialize, [count, item]) if number(count).is_some() => {
                 let count = number(count).map_or(0, |n| usize::try_from(n).unwrap_or(0));
                 self.within(count, at, |reader| {
@@ -116,6 +144,28 @@ impl Reader<'_> {
                 Term::unsupported("a number that is not known yet", at)
             }
             _ => Term::unsupported("a list that is not known yet", at),
+        }
+    }
+
+    /// The list that `item` gives for the numbers below the length of `list`,
+    /// which is `n` at least. The reading stops at the longest one.
+    fn each_length(&mut self, list: &Term, item: &Term, n: usize, at: Span) -> Term {
+        let test = self.settled(list.clone().has_most(n));
+        if self.stops(&test) {
+            return test;
+        }
+        let of = |reader: &mut Self| {
+            let n = reader.count(n, at);
+            reader.host(Host::Initialize, vec![n, item.clone()], at)
+        };
+        match test.as_bool() {
+            Some(true) => of(self),
+            Some(false) => self.each_length(list, item, n + 1, at),
+            None => {
+                let yes = self.branch(at, of);
+                let no = self.branch(at, |reader| reader.each_length(list, item, n + 1, at));
+                Term::choose(test, yes, no)
+            }
         }
     }
 
