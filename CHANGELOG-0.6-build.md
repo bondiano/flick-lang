@@ -36,8 +36,8 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 - The first `flick check` waits less: a module is checked as soon as those it
   imports are, not after every module of a level. The server of the Conduit
   example takes 0.54 s, not 0.83. After an edit, `flick check` for JS or Go no
-  longer reads the code of all modules to see what the environment lacks: in a
-  project of 22k lines it takes 80 ms, not 120.
+  longer reads the code of all modules to see what the environment lacks, and
+  takes a third less time in a project of 22k lines.
 - A second `flick migrate explicit-std` in a workspace no longer panics when only
   some of its members use `std`.
 - A project with a warning is cached like any other. Before, one warning made
