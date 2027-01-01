@@ -91,7 +91,10 @@ fn an_image_reads_the_programs_of_its_parts_as_one() {
     let bytes = encode_around(&image, interfaces, parts).expect("encode");
     let read = VmImage::decode(&bytes).expect("decode");
     let codes = |program: &Program| program.functions.len();
-    assert_eq!(codes(read.program()), codes(image.program()) + codes(&other));
+    assert_eq!(
+        codes(read.program()),
+        codes(image.program()) + codes(&other)
+    );
     let names: Vec<_> = (read.program().globals.iter())
         .map(|global| (global.name.module.as_str(), global.name.name.as_str()))
         .collect();

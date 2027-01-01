@@ -31,6 +31,7 @@ pub use intrinsics::{ArenaIntrinsic, CliIntrinsic, HostPrimitive, Intrinsic, Loc
 mod codes;
 pub use codes::{code_mut, each_operation_mut};
 mod debug_info;
+mod files;
 mod link;
 pub use link::{LOOP, LinkError, Numbers};
 mod value_rep;

@@ -52,10 +52,11 @@ struct Queue<T> {
     in_work: usize,
 }
 
-impl<T: Copy + Eq + Hash> Queue<T> {
+impl<T: Clone + Eq + Hash> Queue<T> {
     fn ask(&mut self, items: Vec<T>) {
         for item in items {
-            if self.seen.insert(item) {
+            if !self.seen.contains(&item) {
+                self.seen.insert(item.clone());
                 self.waiting.push(item);
             }
         }
@@ -64,9 +65,9 @@ impl<T: Copy + Eq + Hash> Queue<T> {
 
 /// `f` of each item of `first` and of the items it asks for, each once, spread
 /// over the available cores, in no particular order.
-fn follow<T, R>(first: Vec<T>, f: impl Fn(T) -> (R, Vec<T>) + Sync) -> Vec<(T, R)>
+pub(super) fn follow<T, R>(first: Vec<T>, f: impl Fn(&T) -> (R, Vec<T>) + Sync) -> Vec<(T, R)>
 where
-    T: Copy + Eq + Hash + Send,
+    T: Clone + Eq + Hash + Send,
     R: Send,
 {
     let mut queue = Queue {
@@ -94,7 +95,7 @@ where
                 lock().in_work -= 1;
                 change.notify_all();
             });
-            let (result, asked) = f(item);
+            let (result, asked) = f(&item);
             lock().ask(asked);
             done.push((item, result));
         }
@@ -168,7 +169,7 @@ mod tests {
 
     #[test]
     fn each_item_asked_for_is_worked_on_once() {
-        let halves = |n: u32| (n * 10, vec![n / 2, n / 3]);
+        let halves = |&n: &u32| (n * 10, vec![n / 2, n / 3]);
         let mut done = follow(vec![100, 7, 100], halves);
         done.sort_unstable();
         let expected = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 16, 25, 33, 50, 100];
@@ -177,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_panic_ends_the_work_of_all() {
-        let stops_at_3 = |n: u32| {
+        let stops_at_3 = |&n: &u32| {
             assert_ne!(n, 3);
             ((), (n < 9).then_some(n + 1).into_iter().collect())
         };

@@ -21,7 +21,7 @@ use super::edges::push_template_edges;
 
 /// Names of modules, each once: code names a few modules many times.
 #[derive(Default)]
-pub(super) struct Names(HashSet<String>);
+pub(super) struct Names(pub(super) HashSet<String>);
 
 impl Names {
     pub(super) fn push(&mut self, name: &str) {
@@ -316,7 +316,7 @@ fn reachable_builtins_parallel(
         .collect()
 }
 
-fn collect_interface_refs(iface: &Interface, out: &mut Names) {
+pub(super) fn collect_interface_refs(iface: &Interface, out: &mut Names) {
     for export in &iface.exports {
         out.push(&export.entity.module);
     }
@@ -388,7 +388,7 @@ fn collect_pat_refs(pat: &Pat, out: &mut Names) {
     }
 }
 
-fn collect_module_refs(module: &Module, out: &mut Names) {
+pub(super) fn collect_module_refs(module: &Module, out: &mut Names) {
     for reexport in &module.exports.reexports {
         out.push(&reexport.module);
     }

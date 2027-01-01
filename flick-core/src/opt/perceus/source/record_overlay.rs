@@ -9,22 +9,29 @@ use flick_ir::IrType;
 #[cfg(not(target_arch = "wasm32"))]
 struct OwnershipPlans<'a> {
     modules: HashMap<&'a str, (&'a Module, OnceLock<ModuleOwnershipPlan>)>,
+    /// Where the looks at other modules of the project are noted, when they are.
+    others: Option<&'a apart::Others<'a>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<'a> OwnershipPlans<'a> {
-    fn new(modules: &[&'a Module]) -> Self {
+    fn new(modules: &[&'a Module], others: Option<&'a apart::Others<'a>>) -> Self {
         let none_made = |&module: &&'a Module| (module.name.as_str(), (module, OnceLock::new()));
         Self {
             modules: modules.iter().map(none_made).collect(),
+            others,
         }
     }
 
     fn of(&self, module: &str) -> Option<&ModuleOwnershipPlan> {
         let (module, plan) = self.modules.get(module)?;
-        let imported = |module: &str, item: &str| {
-            let exported = &self.modules.get(module)?.0.exports.values;
-            (exported.iter().find(|value| value.name == item))?.ownership.clone()
+        let imported = |other: &str, item: &str| {
+            let of_project = self.others.and_then(|o| o.read(&module.name, other, item));
+            let exports = match of_project {
+                Some(exports) => exports,
+                None => &self.modules.get(other)?.0.exports,
+            };
+            (exports.values.iter().find(|value| value.name == item))?.ownership.clone()
         };
         Some(plan.get_or_init(|| ModuleOwnershipPlan::for_module(module, &imported)))
     }

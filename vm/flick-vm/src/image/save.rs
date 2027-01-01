@@ -253,13 +253,7 @@ pub fn static_image_of_lowered(
                 ..Interface::default()
             },
         };
-        interfaces.push(ModuleRecord {
-            name: name.clone(),
-            interface: iface,
-            import_fingerprints: BTreeMap::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            foreign_schemes: BTreeMap::new(),
-        });
+        interfaces.push(record(iface));
     }
 
     let globals = cold_globals(&program);
@@ -284,6 +278,22 @@ pub fn static_image_of_lowered(
         repl_meta: None,
         vm_plugins: Vec::new(),
     })
+}
+
+/// The record of a module of an image that nothing has run.
+fn record(interface: Interface) -> ModuleRecord {
+    ModuleRecord {
+        name: interface.module.clone(),
+        interface,
+        import_fingerprints: BTreeMap::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        foreign_schemes: BTreeMap::new(),
+    }
+}
+
+/// [`record`] of an interface as the compiler made it.
+pub(super) fn module_record(interface: Interface) -> Result<ModuleRecord, ImageError> {
+    sanitize_closed_interface(interface).map(record)
 }
 
 pub(crate) fn canonical_closed_interface(

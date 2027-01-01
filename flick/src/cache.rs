@@ -31,6 +31,8 @@ mod builds;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
+#[cfg(any(feature = "vm", feature = "wasm-backends"))]
+pub(crate) mod packs;
 mod said;
 mod signed;
 #[cfg(feature = "wasm-backends")]

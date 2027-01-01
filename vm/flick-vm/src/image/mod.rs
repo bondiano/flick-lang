@@ -11,6 +11,7 @@ pub(crate) mod format;
 pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
+mod parts;
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 mod plugins;
 mod prepared;
@@ -45,6 +46,7 @@ pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     execute_sandboxed_image_main_with_sink, load_image_into_session,
 };
+pub use parts::{ImageParts, interface_part, program_part};
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 pub use plugins::{
     execute_sandboxed_image_main_engine_with_plugins,

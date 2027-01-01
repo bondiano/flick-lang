@@ -16,8 +16,8 @@ pub use source::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use source::{
-    lower_roots_specialized, lower_roots_with_declarations_and_fusion_report, lower_specialized,
-    specialize_for_vm,
+    apart, lower_roots_specialized, lower_roots_with_declarations_and_fusion_report,
+    lower_specialized, specialize_for_vm,
 };
 
 use flick_backend_support::perceus as reuse;

@@ -108,10 +108,13 @@ fn cbor_sequence<T: DeserializeOwned + Send>(
 pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     // the sections that grow with the program, each on a thread of its own
     let mut large = parallel(&[0, 1], |section| match section {
-        0 => image.interfaces.iter().try_fold(Vec::new(), |mut all, record| {
-            all.append(&mut cbor_encode(record, "interfaces")?);
-            Ok(all)
-        }),
+        0 => image
+            .interfaces
+            .iter()
+            .try_fold(Vec::new(), |mut all, record| {
+                all.append(&mut cbor_encode(record, "interfaces")?);
+                Ok(all)
+            }),
         _ => cbor_encode(&image.program, "memory-ir"),
     });
     let program = large.remove(1)?;

@@ -1,12 +1,18 @@
 //! The build of a backend that emits in units: only what an edit changed
 //! runs again.
 
-use flick_backend::{Failure, Generated, Policy, UnitCounts, emits_units, generate_units};
+use std::path::Path;
+
+use flick_backend::{
+    BackendPin, Failure, Generated, Policy, TargetRequest, UnitCounts, emits_units, generate_units,
+};
+use flick_core::project::cache::Key;
+use flick_core::project::lock::LockedBackend;
 use tracing::debug;
 
 use super::super::request::Prepared;
 use super::Package;
-use super::packs::Packs;
+use crate::cache::packs::Packs;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::timings;
 
@@ -30,7 +36,7 @@ impl Package {
             (self.backend.for_build(output.options.backend_fuel)).map_err(Failure::Rejected)?;
         let replay = backend.for_build();
         let packs = timings::timed("backend units: read", || {
-            Packs::open(&self.root, &self.pin, &request.target)
+            kept(&self.root, &self.pin, &request.target)
         });
         let built = timings::timed("backend units: generate", || {
             generate_units(
@@ -50,6 +56,26 @@ impl Package {
         timings::timed("backend units: write", || packs.save());
         Ok(Some(generated))
     }
+}
+
+/// What the last build that `target` and `pin` also describe kept. The
+/// capabilities a program needs change with an edit and say nothing more.
+fn kept(root: &Path, pin: &BackendPin, target: &TargetRequest) -> Packs {
+    let target = TargetRequest {
+        required_capabilities: Vec::new(),
+        ..target.clone()
+    };
+    let mut inputs = Key::default();
+    inputs.add("target", format!("{target:?}"));
+    let backend = LockedBackend {
+        id: pin.identity.id.clone(),
+        version: pin.identity.version.clone(),
+        sha256: pin.sha256.clone(),
+        url: String::new(),
+    };
+    Packs::open(root, inputs, |key| {
+        key.backend_action_key("flick/emission-units/v1", &backend)
+    })
 }
 
 fn report(counts: UnitCounts) {
