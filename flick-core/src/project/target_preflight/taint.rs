@@ -10,7 +10,7 @@ use super::facades::{
     build_iface_map, item_facade_uses, leading_through, module_facade_uses, names_any,
 };
 use super::gated::GatedTable;
-use super::uses::{ItemUses, Use};
+use super::uses::{ItemUses, ModuleUses, Use};
 use crate::iface::{Export, Interface, Namespace};
 use crate::parallel::parallel;
 use crate::project::Compilation;
@@ -36,15 +36,24 @@ impl Taint {
         env: &ResolvedEnvironment,
     ) -> Self {
         let unavailable = unavailable_modules(compilation, env, by_class);
+        let mut taint = Self::of_builtins(unavailable, env, by_class);
+        taint.spread(compilation, sources, by_class, lacks_adapter(env));
+        taint
+    }
+
+    /// Of the built-in modules alone: no item of theirs reaches one of the
+    /// project.
+    fn of_builtins(
+        unavailable: HashSet<String>,
+        env: &ResolvedEnvironment,
+        by_class: bool,
+    ) -> Self {
         let mut taint = Self {
             unavailable,
             keys: HashSet::new(),
             items: HashSet::new(),
         };
-        let adapter_missing = lacks_adapter(env);
-        // no built-in item reaches one of the project
-        taint.spread_builtins(builtin_preflight_of(by_class), adapter_missing);
-        taint.spread(compilation, sources, by_class, adapter_missing);
+        taint.spread_builtins(builtin_preflight_of(by_class), lacks_adapter(env));
         taint
     }
 
@@ -162,6 +171,14 @@ impl Taint {
     }
 }
 
+fn unavailable_builtins(env: &ResolvedEnvironment, by_class: bool) -> HashSet<String> {
+    let missing = |when: &String| !env.matches(when);
+    (builtins_of(by_class).iter())
+        .filter(|builtin| builtin.when.as_ref().is_some_and(missing))
+        .map(|builtin| builtin.module.clone())
+        .collect()
+}
+
 /// The modules `env` does not satisfy the condition of, their own or that of
 /// their package.
 fn unavailable_modules(
@@ -169,14 +186,7 @@ fn unavailable_modules(
     env: &ResolvedEnvironment,
     by_class: bool,
 ) -> HashSet<String> {
-    let mut unavailable = HashSet::new();
-    for builtin in builtins_of(by_class) {
-        if let Some(cond) = &builtin.when
-            && !env.matches(cond)
-        {
-            unavailable.insert(builtin.module.clone());
-        }
-    }
+    let mut unavailable = unavailable_builtins(env, by_class);
     for compiled in &compilation.modules {
         let own_ok = compiled
             .interface
@@ -257,4 +267,57 @@ pub(super) fn is_quiet(
 /// JS runtime without it.
 pub(super) fn lacks_adapter(env: &ResolvedEnvironment) -> bool {
     env.tags.contains("js") && !env.tags.contains("effect") && !env.tags.contains("effect-adapter")
+}
+
+/// What of the built-in modules an environment lacks.
+#[cfg(feature = "native-project")]
+pub(crate) struct Missing {
+    environment: ResolvedEnvironment,
+    taint: Taint,
+    /// The built-in modules that lead through an unavailable facade.
+    facades: HashSet<&'static str>,
+}
+
+#[cfg(feature = "native-project")]
+impl Missing {
+    pub(crate) fn of(environment: &ResolvedEnvironment, by_class: bool) -> Self {
+        let unavailable = unavailable_builtins(environment, by_class);
+        let taint = Taint::of_builtins(unavailable, environment, by_class);
+        let interfaces = (builtins_of(by_class).iter())
+            .map(|builtin| (builtin.module.as_str(), builtin))
+            .collect();
+        Self {
+            environment: environment.clone(),
+            facades: leading_through(&interfaces, |name| taint.unavailable.contains(name)),
+            taint,
+        }
+    }
+
+    /// Whether to look also for the names of facades in the text of a module.
+    pub(crate) fn has_facades(&self) -> bool {
+        !self.facades.is_empty()
+    }
+
+    /// Whether a module may lead to something missing: what is known of it
+    /// without the other modules of its project. When none of them does, the
+    /// project does not, for what one leads to, another one or a built-in
+    /// module has.
+    pub(crate) fn concerns<'m>(
+        &self,
+        interface: &Interface,
+        uses: &ModuleUses,
+        text: &str,
+        mut imports: impl Iterator<Item = &'m str>,
+    ) -> bool {
+        let adapter_missing = lacks_adapter(&self.environment);
+        let unmet = |when: &String| !self.environment.matches(when);
+        interface.when.as_ref().is_some_and(unmet)
+            || (uses.items.iter())
+                .any(|item| adapter_missing && item.adapter || self.taint.any(&item.uses))
+            || (interface.exports.iter())
+                .any(|export| self.taint.leaves(export) || self.taint.has_export(export))
+            || self.has_facades()
+                && (imports.any(|name| self.facades.contains(name))
+                    || self.facades.iter().any(|name| text.contains(name)))
+    }
 }

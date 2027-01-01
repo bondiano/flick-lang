@@ -61,13 +61,13 @@ pub struct CachedModule {
     /// Every top-level entity with its type, for the reference model.
     declarations: Arc<Interface>,
     /// The IR with its spans in file 0; a run moves them to the module's file.
-    ir: ir::Module,
+    pub(super) ir: ir::Module,
     /// A hash of the text it was checked from, which its spans point into.
     source: u64,
     /// Checked source for portable template instantiation and source-map
     /// locations when the immutable package's original files are unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    source_text: Option<String>,
+    pub(super) source_text: Option<String>,
     /// Target-facing facts projected by plugins for this module.
     #[serde(default)]
     projections: Vec<ProjectionFact>,
@@ -78,13 +78,13 @@ pub struct CachedModule {
 pub(super) struct Precompiled {
     /// The key and source directory of each package that has one.
     #[cfg(feature = "native-project")]
-    packages: BTreeMap<String, (String, PathBuf)>,
+    pub(super) packages: BTreeMap<String, (String, PathBuf)>,
     /// The saved modules by name, with their package.
     #[cfg(feature = "native-project")]
-    saved: BTreeMap<String, (String, CachedModule)>,
+    pub(super) saved: BTreeMap<String, (String, CachedModule)>,
     /// The saved modules the run used, in the order it took them.
     #[cfg(feature = "native-project")]
-    used: Vec<String>,
+    pub(super) used: Vec<String>,
     /// The packages whose plugin blocks tell the blocks of other modules
     /// something, which a saved module would no longer do.
     #[cfg(feature = "native-project")]

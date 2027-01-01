@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::super::shared::Shared;
 #[cfg(test)]
 use super::Shown;
+#[cfg(feature = "native-project")]
+use super::clear;
 use super::facts::{
     CONFIG, File, Foreign, Item, Lemmas, MODE, Outside, Owned, PACKAGE, PLUGINS, SEP, Setting,
     Shape, Site, Source, Untold, WORLD, alike, exported_digest,
@@ -25,7 +27,7 @@ use crate::query::{Fingerprint, Providers, Query, Reads, Stopped};
 use crate::types::named::pruned;
 use crate::types::named::{Parts, Words};
 
-type Read<'r, 'a> = Reads<'r, Checking<'a>>;
+pub(super) type Read<'r, 'a> = Reads<'r, Checking<'a>>;
 
 /// The queries that say whether a run checked and lowered a module.
 pub(super) const CHECKED: &str = <Module as Query<Checking<'static>>>::NAME;
@@ -35,7 +37,16 @@ pub(super) const LOWERED: &str = <Lowering as Query<Checking<'static>>>::NAME;
 pub(super) fn by_path(query: &str) -> bool {
     matches!(
         query,
-        "source" | "file" | "shape" | "words" | "world" | "module" | "said" | "lowered"
+        "source"
+            | "file"
+            | "shape"
+            | "words"
+            | "world"
+            | "module"
+            | "said"
+            | "lowered"
+            | "uses"
+            | "clear"
     )
 }
 
@@ -58,6 +69,8 @@ pub(super) fn providers<'a>() -> Providers<Checking<'a>> {
     .with::<Exported>()
     .with::<Private>()
     .with::<Lowering>();
+    #[cfg(feature = "native-project")]
+    let all = clear::with_all(all);
     if BY_NAME {
         (all.with::<Names>().with::<Values>().with::<Named>()).with::<World>()
     } else {

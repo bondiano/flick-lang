@@ -55,6 +55,8 @@ use crate::types;
 
 include!("checking_file.rs");
 
+#[cfg(feature = "native-project")]
+mod clear;
 #[cfg(test)]
 mod declaration_reference_tests;
 #[cfg(feature = "native-project")]

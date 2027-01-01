@@ -400,7 +400,7 @@ fn run_in(
     );
     let fresh = loader.finish_packages(
         &mut compiled,
-        !check_only || environment_preflight,
+        !check_only || environment_preflight && !checked.clear,
         saved.is_some() && !failed,
     );
     finish_exports(&mut compiled, &loader.privates);

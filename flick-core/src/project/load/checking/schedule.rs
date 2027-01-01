@@ -4,8 +4,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::Checking;
+#[cfg(feature = "native-project")]
+use super::clear::Clear;
+use super::queries::{Lowering, Said};
 use super::run::Found;
+use super::{Checking, look};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::parallel::{parallel, parallel_after};
 use crate::project::load::Loader;
@@ -77,9 +80,20 @@ impl Loader<'_> {
     ) -> Option<Vec<Option<Found>>> {
         // most answers stand after an edit, and a look at them costs less than
         // the threads for it, except for values that a store holds
+        let paths: Vec<String> = self.modules.iter().map(look::path_key).collect();
+        engine.settle::<Said>(checking, paths.iter().map(String::as_str));
+        let alone = checking.asks_alone();
+        #[cfg(feature = "native-project")]
+        if alone {
+            engine.settle::<Clear>(checking, paths.iter().map(String::as_str));
+        }
+        if checking.lowering() && !alone {
+            engine.settle::<Lowering>(checking, paths.iter().map(String::as_str));
+        }
         let standing = |i| checking.standing(engine, i);
         let all: Vec<usize> = (0..self.modules.len()).collect();
-        let stores = checking.stores() && (self.lowered.is_some() || checking.wants_whole());
+        let whole = self.lowered.is_some() && !alone || checking.wants_whole();
+        let stores = checking.stores() && whole;
         let mut found: Vec<Option<Found>> = if stores {
             parallel(&all, standing)
         } else {

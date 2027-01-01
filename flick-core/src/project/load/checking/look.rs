@@ -10,6 +10,8 @@ use super::{
     BTreeMap, Checking, FileId, Interface, Loaded, Output, Root, companion_of, ir, private_view,
 };
 use crate::iface::Export;
+#[cfg(feature = "native-project")]
+use crate::project::target_preflight::Missing;
 use crate::project::{KeptInterface, ModuleIr};
 
 /// What a run has worked out so far. It fills up between the levels of the
@@ -34,6 +36,12 @@ pub(super) struct Known {
     pub(super) unloaded: HashSet<FileId>,
     /// An error was found, after which modules are no longer lowered.
     pub(super) failed: AtomicBool,
+    /// The run asks of each module alone whether it is clear, and has the
+    /// code of none that is.
+    #[cfg(feature = "native-project")]
+    pub(super) alone: AtomicBool,
+    #[cfg(feature = "native-project")]
+    pub(super) missing: OnceLock<Missing>,
 }
 
 impl Known {
@@ -66,6 +74,10 @@ impl Known {
             placed: (0..modules.len()).map(|_| OnceLock::new()).collect(),
             unloaded,
             failed: AtomicBool::new(false),
+            #[cfg(feature = "native-project")]
+            alone: AtomicBool::new(false),
+            #[cfg(feature = "native-project")]
+            missing: OnceLock::new(),
         }
     }
 
