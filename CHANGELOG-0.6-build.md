@@ -47,6 +47,11 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 - A project with a warning is cached like any other. Before, one warning made
   every `flick build` and `flick test` compile again and every `flick check`
   check that module again. The cached run says the same warnings.
+- Checked packages and the outputs of toolchain steps are kept in the one
+  store of the [user cache](docs/architecture/user-cache.md), which has a limit
+  of 2 GB. The steps of `go build` and of LLVM had none, and the same file was
+  kept once for each step. A package is read only as far as a check needs it. A
+  directory of the old form is removed a week after its last use.
 - The user cache no longer grows with every build: it keeps the last 256
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is

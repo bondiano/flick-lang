@@ -448,7 +448,7 @@ fn package_exported_provider_roles_avoid_warm_cache_duplicates_and_work_offline(
     use std::path::Path;
 
     use super::{Dependency, Source};
-    use crate::project::{CachedModule, PackageCache, compile_with};
+    use crate::project::{Fresh, PackageCache, compile_with};
     use crate::source::Span;
 
     let mut host = Memory(package_role_files());
@@ -485,16 +485,7 @@ fn package_exported_provider_roles_avoid_warm_cache_duplicates_and_work_offline(
         .collect();
     assert_unique_role_modules("fresh", &fresh_names, false);
 
-    let saved: BTreeMap<_, Vec<CachedModule>> = fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (
-                package.key,
-                serde_json::from_slice(&json).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(fresh);
 
     let cache = PackageCache {
         salt: "provider-roles",

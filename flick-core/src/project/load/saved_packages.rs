@@ -1,6 +1,8 @@
 //! What a host gives a run of the packages that earlier runs checked, and what
 //! it gets back.
 
+#[cfg(all(test, feature = "ide", feature = "native-project"))]
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::CachedModule;
@@ -26,4 +28,15 @@ pub struct PackageCache<'a> {
 pub struct Fresh {
     pub key: String,
     pub modules: Vec<CachedModule>,
+}
+
+#[cfg(all(test, feature = "ide", feature = "native-project"))]
+impl Fresh {
+    /// What another process finds of `fresh`, by key.
+    pub(super) fn kept(fresh: Vec<Self>) -> BTreeMap<String, Vec<CachedModule>> {
+        let kept = |modules: &[_]| CachedModule::decode(CachedModule::encode(modules)?);
+        (fresh.into_iter())
+            .map(|package| (package.key, kept(&package.modules).expect("as encoded")))
+            .collect()
+    }
 }

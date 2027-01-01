@@ -1,7 +1,7 @@
 //! A build has its modules in one order and of one package, whether it
 //! checked its packages or took them from an earlier run.
 
-use super::super::{CachedModule, Output, PackageCache};
+use super::super::{CachedModule, Fresh, Output, PackageCache};
 use super::*;
 use crate::source::Span;
 
@@ -39,13 +39,6 @@ fn build(files: &[(&str, &str)], saved: &dyn Fn(&str) -> Option<Vec<CachedModule
     )
 }
 
-/// The packages of a build, as a host saves them.
-fn save(output: Output) -> BTreeMap<String, Vec<u8>> {
-    (output.fresh.into_iter())
-        .map(|p| (p.key, serde_json::to_vec(&p.modules).expect("a package")))
-        .collect()
-}
-
 #[test]
 fn a_template_of_a_package_is_of_that_package() {
     let files = [
@@ -76,10 +69,8 @@ fn a_template_of_a_package_is_of_that_package() {
     };
     let cold = build(&files, &|_| None);
     owned(&cold);
-    let packages = save(cold);
-    owned(&build(&files, &|key| {
-        serde_json::from_slice(packages.get(key)?).ok()
-    }));
+    let packages = Fresh::kept(cold.fresh);
+    owned(&build(&files, &|key| packages.get(key).cloned()));
 }
 
 #[test]
@@ -118,10 +109,8 @@ fn modules_have_one_order_with_and_without_saved_packages() {
     let cold = build(&files, &|_| None);
     assert!(cold.diagnostics.is_empty(), "{:?}", cold.diagnostics);
     let order = names(&cold);
-    let packages = save(cold);
-    let warm = build(&files, &|key| {
-        serde_json::from_slice(packages.get(key)?).ok()
-    });
+    let packages = Fresh::kept(cold.fresh);
+    let warm = build(&files, &|key| packages.get(key).cloned());
     assert!(warm.fresh.is_empty(), "the package was checked again");
     assert_eq!(names(&warm), order);
     let expected = [
