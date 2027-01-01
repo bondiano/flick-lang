@@ -53,7 +53,7 @@ and [Contributed commands](../commands/)).
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
 | `doctor [--target <name>]` | checks the compiler, package store, git, plugins, and the selected target backend's environment and package checks |
-| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
+| `inspect <M> --emit ast\|typed-ir\|defects\|output\|iface\|machine\|deps\|system\|variance\|mapping\|vm-profile [--target <name>] [--profile debug\|release] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code, in debug unless `--profile release` asks for the release output; `--emit iface` inspects the typed interface without loading any backend; `--emit machine` prints [the rules of a state machine](../machine/#reading-the-rules) as JSON, and `--emit system` what [each `spec` of the module is checked on](../machine-spec/#checking-a-spec-with-tlc); `--emit deps` prints [what the last check of the module read](#dependencies-of-a-module) and what reads it, as JSON, and checks nothing; `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`); `--emit vm-profile` decodes a CBOR `flick.vm-profile` v1 file given as `<M>` and prints its canonical SHA-256 digest and structured JSON without compiling |
 | `agent context <target> [--symbol <name>] [--depth <n>] [--limit <n>]` | the signatures, types, effects and direct dependencies of a module or of one declaration, for [coding agents](../agents/) |
 | `agent init [--claude] [--dry-run]` | creates or refreshes the Flick section in the `AGENTS.md` of the workspace or the project, and changes nothing else in it; `--claude` also adds the MCP server and a hook that [fixes each edited file](../agents/#in-claude-code) to the project's settings of Claude Code; `--dry-run` prints the diffs and writes nothing (see [the section](../agents/#the-section-in-agentsmd)) |
 | `agent fix <file> [--preview]`, `agent fix --hook` | applies the [safe fixes](../agents/#safe-fixes-after-an-edit) of one file, all or none, and checks it again; `--preview` prints the diff and writes nothing; `--hook` reads the file from the JSON of a Claude Code hook on stdin and answers in its form |
@@ -554,6 +554,93 @@ twenty; with `--diagnostics json` the event has `module-cache`, each entry a
 `module` and its `reason`, ordered by module. A reason names an input, never
 its value. `cache-misses` explains why a whole build was not taken from the
 build cache; these reasons explain the checking of each module.
+
+#### What a check did
+
+A check is a set of questions: the text of a module, its check, what it
+exports, what another module sees of it. Each answer is kept with what it was
+made from, and a later run asks again only what changed. The human report sums
+this up:
+
+```text
+Inputs: 1 new or changed of 744
+Queries: 5 ran, 2 of them gave the answer of before; 531 confirmed, 0 returned to an earlier answer; 62 values loaded
+  interface of App.Base: +added ~changed -removed
+```
+
+With `--diagnostics json` the event has `checks`, one for each check of a
+project in the run, with three lists in the order of names:
+
+- `queries`: for each kind of question its name `query`, whether it is an
+  `input` (it reads a file or a setting, so every run asks it), and the counts
+  `ran`, `same` (it ran and gave the answer of before, so nothing ran because
+  of it), `confirmed` (what it was made from is the same, so it did not run),
+  `returned` (an earlier answer came back, as after an undone edit) and
+  `loaded` (values read from the store).
+- `renewed`: each question whose answer of before did not stand: `query`, `of`
+  (a module or a setting), `by` when the answer is for one module alone,
+  `because` (the first thing it read that changed, absent for an input) and
+  `gave`: `changed`, `same` or `returned`.
+- `interfaces`: each `module` that others see otherwise, with the names of the
+  values `added`, `changed` and `removed`, and `types` when a type, a class or
+  an instance changed.
+
+`counters` tells what the checks read from the store of the user cache and
+wrote to it: `store: objects read`, `store: bytes read`, `store: objects
+written`, `store: bytes written`. Bytes are those of the values, without the
+frame of a file. An object that is there already is not written again. The step
+cache of a toolchain and the remote store have counters and messages of their
+own.
+
+`status` is `completed`, `failed` (the command found an error; the report has
+what it did until then) or `canceled` (a signal ended it). A zero was counted.
+What was not counted is not there: `checks` is empty when the build cache
+answered the whole build, or when modules import each other in a circle. The
+report has no path of the machine, no text and no value of a setting. It
+changes neither what the command makes nor its exit code.
+
+`schema-version` stays the same while fields are only added, so skip those you
+do not know. It grows when one is removed or means something else.
+
+#### Dependencies of a module
+
+`flick inspect App.Base --emit deps` prints what the last check of the project
+recorded about a module. It reads the user cache, checks nothing and writes
+nothing. If the text changed since, run `flick check` first.
+
+```json
+{
+  "schema-version": 1,
+  "module": "App.Base",
+  "reads": [
+    {
+      "id": "module App.Base",
+      "of": "App.Base",
+      "query": "module",
+      "edges": ["source App.Base", "setting config", "…"]
+    }
+  ],
+  "read-by": [
+    { "id": "module App.Base", "of": "App.Base", "query": "module",
+      "edges": ["exported App.Base", "said App.Base"] },
+    { "id": "exported App.Base", "of": "App.Base", "query": "exported",
+      "edges": ["values App.Base"] },
+    { "id": "values App.Base", "of": "App.Base", "query": "values",
+      "edges": ["named App.Base by App.Main"] }
+  ],
+  "truncated": false
+}
+```
+
+`reads` goes from the module to what its check stands on, `read-by` to
+everything that stands on the module; the nearest come first, and a question
+that several others lead to is there once. `edges` names the next questions by
+their `id`: in `reads` in the order they were read, in `read-by` by name. The
+`query` at the end of an edge says what was read: `source` is the text,
+`exported` the whole interface, `named … by …` the values that one module names
+in another. `absent` marks a look for a module that is not there: one of that
+name would change the answer. Each list ends after 2000 questions, and
+`truncated` says so.
 
 Every saved build, module and file of the built-in modules carries a
 checksum over its kind, its key and its bytes, and so does every kept

@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -34,11 +35,18 @@ pub type Load = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
 
 pub type Save = dyn Fn(&str, &[u8]) + Send + Sync;
 
+/// The start of the names of all graphs of the project at `root`.
+pub fn graphs_of(root: &Path) -> String {
+    format!("{}-", Fingerprint::of(root.as_os_str().as_encoded_bytes()))
+}
+
 impl Checking<'_> {
     /// Names the graph of the commands that share answers: of one project,
     /// compiler and kind of check. `None` for modules without a project.
     pub(super) fn graph_name(&self, store: &ModuleStore) -> Option<String> {
-        Some(self.kind_of_check(store, &self.project?.root.to_string_lossy()))
+        let root = &self.project?.root;
+        let kind = self.kind_of_check(store, &root.to_string_lossy());
+        Some(graphs_of(root) + &kind)
     }
 
     /// Names what `store` keeps `of` something for one compiler and kind of
