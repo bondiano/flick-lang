@@ -109,6 +109,14 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_test_internal.h",
         include_str!("../runtime/include/flick_test_internal.h"),
     ),
+    (
+        "runtime/include/flick_storage.h",
+        include_str!("../runtime/include/flick_storage.h"),
+    ),
+    (
+        "runtime/include/flick_wasm_alloc.h",
+        include_str!("../runtime/include/flick_wasm_alloc.h"),
+    ),
 ];
 
 pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
@@ -355,8 +363,12 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
         include_str!("../runtime/src/par_atomic.c"),
     ),
     (
-        "runtime/src/par_arena.c",
-        include_str!("../runtime/src/par_arena.c"),
+        "runtime/src/storage_slots.c",
+        include_str!("../runtime/src/storage_slots.c"),
+    ),
+    (
+        "runtime/src/storage_arena.c",
+        include_str!("../runtime/src/storage_arena.c"),
     ),
     (
         "runtime/src/par_random.c",
@@ -511,8 +523,12 @@ pub(super) const PAR_STREAM_FILES: &[(&str, &str)] = &[
         include_str!("../runtime/src/par_atomic.c"),
     ),
     (
-        "runtime/src/par_arena.c",
-        include_str!("../runtime/src/par_arena.c"),
+        "runtime/src/storage_slots.c",
+        include_str!("../runtime/src/storage_slots.c"),
+    ),
+    (
+        "runtime/src/storage_arena.c",
+        include_str!("../runtime/src/storage_arena.c"),
     ),
     (
         "runtime/src/par_random.c",
@@ -667,5 +683,17 @@ pub(super) const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/seq_cur.c",
         include_str!("../runtime/src/seq_cur.c"),
+    ),
+    (
+        "runtime/src/storage_slots.c",
+        include_str!("../runtime/src/storage_slots.c"),
+    ),
+    (
+        "runtime/src/storage_arena.c",
+        include_str!("../runtime/src/storage_arena.c"),
+    ),
+    (
+        "runtime/src/wasm_scope.c",
+        include_str!("../runtime/src/wasm_scope.c"),
     ),
 ];

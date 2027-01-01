@@ -122,7 +122,7 @@ Every backend component advertises its verified mutable-storage capabilities in 
 | Backend / profile | Verified native capabilities | Pure parallel combinators | Declined (`FLICK-P012`) |
 | - | - | - | - |
 | `flick/native` (`linux-x86_64`, `linux-aarch64`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `storage.atomic`, `storage.publication`, `storage.publication.rc`, `memory.no-alloc` | Work-stealing native thread pool (and `Sequential` / `Workers 1` fallback) | Undeclared capabilities or unsupported private storage |
-| `flick/native` (`wasm32*`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `memory.no-alloc` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.publication`, `storage.publication.rc` |
+| `flick/native` (`wasm32*`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `memory.no-alloc`, `memory.linear` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.publication`, `storage.publication.rc` |
 | `flick/wasm` | `storage.local`, `memory.no-alloc` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.transfer`, `storage.publication` |
 | `flick/js`, `flick/go` | Target runtime representations (`storage.local` where supported by runtime); `flick/js` also `storage.reuse` | Permitted sequential fallback matching oracle | Undeclared/unsupported low-level storage capabilities |
 | External Lua (`bondiano/flick-lua`) & third-party components | Negotiated strictly from each component's pinned `describe` / `check-target` capabilities (prospective external profiles) | Permitted sequential fallback when pure | Any reached storage capability missing from `describe` / `check-target` |

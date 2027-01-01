@@ -197,7 +197,6 @@ impl FnLower<'_> {
     ) -> Result<Option<LlvmVal>, CodegenError> {
         match (op, args) {
             (StorageOp::SlotLength, [slot_expr]) => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let (slot, rel) = self.borrow_expr(slot_expr, live_after)?;
                 let out = self.fw.fresh_reg("slen");
@@ -211,7 +210,6 @@ impl FnLower<'_> {
                 Ok(Some(LlvmVal::new(LlvmType::I32, out)))
             }
             (StorageOp::SlotLoad { .. }, [slot_expr, idx_expr]) => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let mut slot_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut slot_live);
@@ -243,7 +241,6 @@ impl FnLower<'_> {
                 Ok(Some(self.coerce(out, target_ty)))
             }
             (StorageOp::SlotStore { .. }, [slot_expr, idx_expr, val_expr]) => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let mut slot_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut slot_live);
@@ -271,7 +268,6 @@ impl FnLower<'_> {
                 Ok(Some(LlvmVal::unit()))
             }
             (StorageOp::SlotToList { .. }, [slot_expr]) => {
-                self.ensure_posix_par(whole.span)?;
                 self.require_arena_pool_decls();
                 let (slot, rel) = self.borrow_expr(slot_expr, live_after)?;
                 let out = self.fw.fresh_reg("stolist");
