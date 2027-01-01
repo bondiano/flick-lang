@@ -247,6 +247,12 @@ entries there.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
+- A `scope` waits for a foreign call that starts while the last one settles. It
+  ran the finalizers under such a call, on JS and Go.
+- On JS a `FiberSet` or an event listener made in a finalizer is closed at once,
+  as on the other targets. Its children ran on, and nobody stopped them.
+- The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
+  added (`hook`) and that starts (`hooked`).
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.

@@ -20,7 +20,7 @@ type Owner struct {
 	hadChild   bool // true once FiberSpawn has registered a child/watcher on this owner
 	watchers   sync.WaitGroup
 	pending    []<-chan struct{} // foreign calls still running after an interruption
-	hooks      []func(fb *Fiber)
+	hooks      []closingHook
 	finalizers []finalizer
 	defects    *defects // where failures of supervisors go; the root's when nil
 	trace      int64    // its id in the trace; 0 when it is not traced (trace.go)
@@ -100,6 +100,13 @@ func (o *Owner) settle() {
 			}
 		}
 	}
+}
+
+// A hook the owner runs when it closes, and its id in the trace: 0 when it is
+// not traced.
+type closingHook struct {
+	run   func(fb *Fiber)
+	trace int64
 }
 
 // A finalizer runs in the closing fiber, with the services of the fiber
@@ -211,7 +218,12 @@ func (o *Owner) onClose(fb *Fiber, hook func(fb *Fiber)) {
 	armSignals()
 	o.mu.Lock()
 	if !o.finalizing {
-		o.hooks = append(o.hooks, hook)
+		added := closingHook{run: hook}
+		if tracing && o.trace != 0 {
+			added.trace = traceID()
+			traceEvent("hook", "o", o.trace, "h", added.trace)
+		}
+		o.hooks = append(o.hooks, added)
 		o.mu.Unlock()
 		return
 	}
@@ -220,17 +232,22 @@ func (o *Owner) onClose(fb *Fiber, hook func(fb *Fiber)) {
 }
 
 // runHooks runs the hooks added so far, and those they add, uninterruptibly.
+// It returns with `o.mu` held and no hook left, so what the caller does before
+// it unlocks comes before any other hook.
 func (o *Owner) runHooks(fb *Fiber) (cause *Cause) {
 	for {
 		o.mu.Lock()
 		hooks := o.hooks
 		o.hooks = nil
-		o.mu.Unlock()
 		if len(hooks) == 0 {
 			return cause
 		}
+		o.mu.Unlock()
 		for _, hook := range hooks {
-			_, c := catch(func() Value { return masked(fb, fb.state.mask+1, func() Value { hook(fb); return Unit }) })
+			if hook.trace != 0 {
+				traceEvent("hooked", "o", o.trace, "h", hook.trace)
+			}
+			_, c := catch(func() Value { return masked(fb, fb.state.mask+1, func() Value { hook.run(fb); return Unit }) })
 			cause = Sequential(cause, c)
 		}
 	}
@@ -254,7 +271,6 @@ func (o *Owner) closeFinalizers(fb *Fiber, exit *Cause) (cause *Cause) {
 	o.mu.Unlock()
 	o.tracePhase("C1")
 	cause = Sequential(cause, o.runHooks(fb))
-	o.mu.Lock()
 	children := make([]*child, 0, len(o.children))
 	for c := range o.children {
 		children = append(children, c)
@@ -274,17 +290,16 @@ func (o *Owner) closeFinalizers(fb *Fiber, exit *Cause) (cause *Cause) {
 	suspended(fb.state)
 	o.watchers.Wait()
 	o.tracePhase("C3")
-	// a supervisor may have made a fiber group while the children ended
-	cause = Sequential(cause, o.runHooks(fb))
-	// a settling foreign call may add a hook, and a hook may leave one: repeat until neither (`docs/formal/runtime.md#a-hook-added-during-c4-does-not-run`)
+	// a supervisor may have made a fiber group while the children ended, a
+	// settling foreign call may add a hook, and a hook may leave a call: repeat
+	// until neither (`docs/formal/runtime.md#a-hook-added-during-c4-does-not-run`)
 	for {
-		o.settle()
-		o.mu.Lock()
-		if len(o.hooks) == 0 {
+		cause = Sequential(cause, o.runHooks(fb))
+		if len(o.pending) == 0 {
 			break // still locked: a hook added from now on runs at once
 		}
 		o.mu.Unlock()
-		cause = Sequential(cause, o.runHooks(fb))
+		o.settle()
 	}
 	o.tracePhase("C4")
 	o.finalizing, o.exit = true, exit

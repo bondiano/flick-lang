@@ -84,7 +84,7 @@ export const eventsListen = <A>(
     },
     { [STATE]: state },
   );
-  owner.closing.add(() => { state.closed = true; });
+  state.closed = !owner.onClose(() => { state.closed = true; });
   return listener;
 };
 
@@ -98,9 +98,10 @@ export function* eventsAttach<A>(
   const owner = ctx.owner;
   if (owner === undefined) throw new Error("an event listener needs an owner: run it inside `main` or a scope");
   yield add(listener);
-  owner.closing.add(() => {
+  const detach = (): unknown => {
     listener[STATE].closed = true;
     return new Under(ctx, () => remove(listener));
-  });
+  };
+  if (!owner.onClose(detach)) yield detach();
   return undefined;
 }

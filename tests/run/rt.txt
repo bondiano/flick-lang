@@ -197,7 +197,9 @@ runtime/defer_lifecycle
 runtime/cleanup_control
 runtime/error_map
 runtime/exits
+runtime/close_in_order
 runtime/group_in_closing
+runtime/group_in_finalizer
 runtime/handoff
 runtime/hung_io
 runtime/interrupt_after_close

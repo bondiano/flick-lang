@@ -122,10 +122,10 @@ export const eventsListen = <A, R, R2>(
       },
       { [STATE]: state },
     );
-    owner.closing.add(() => {
+    yield* Effect.orDie(owner.onClose(() => {
       state.closed = true;
       return Effect.void;
-    });
+    }));
     return listener;
   });
 
@@ -140,13 +140,13 @@ export const eventsAttach = <A, E, R, E2, R2>(
     // `remove` runs when the owner closes, with the services of where it was attached
     const context = yield* Effect.context<R2>();
     yield* add(listener);
-    owner.closing.add(() => {
+    yield* Effect.orDie(owner.onClose(() => {
       listener[STATE].closed = true;
       return Effect.provideContext(
         Effect.suspend(() => remove(listener)),
         context,
       );
-    });
+    }));
   });
 
 /** The last argument of a Promise façade call. */

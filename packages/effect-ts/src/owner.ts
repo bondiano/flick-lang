@@ -54,6 +54,7 @@ export class Owner {
     return Effect.suspend(() => {
       if (this.finalizing) return Effect.asVoid(hook());
       this.closing.add(hook);
+      if (tracing && this.trace !== 0) traceEvent({ e: "hook", o: this.trace, h: this.closing.size });
       return Effect.void;
     });
   }
@@ -98,6 +99,7 @@ export const closeOwn = <A, E>(owner: Owner, exit: Exit.Exit<A, E>): Effect.Effe
       for (const hook of owner.closing) {
         if (ran.has(hook)) continue;
         ran.add(hook);
+        if (tracing && owner.trace !== 0) traceEvent({ e: "hooked", o: owner.trace, h: ran.size });
         const closed = yield* Effect.exit(Effect.suspend(hook));
         if (Exit.isFailure(closed)) cause = Cause.combine(cause, closed.cause);
       }
@@ -117,13 +119,14 @@ export const closeOwn = <A, E>(owner: Owner, exit: Exit.Exit<A, E>): Effect.Effe
       yield* Fiber.await(next);
     }
     owner.phase("C3");
-    // a supervisor may have made a fiber group while the children ended
-    yield* hooks;
-    // a settling foreign call may add a hook, and a hook may start one: repeat until neither (`docs/formal/runtime.md#a-hook-added-during-c4-does-not-run`)
+    // a supervisor may have made a fiber group while the children ended, a
+    // settling foreign call may add a hook, and a hook may start a call: repeat
+    // until neither (`docs/formal/runtime.md#a-hook-added-during-c4-does-not-run`)
     for (;;) {
-      if (owner.pending.size > 0) yield* Effect.promise(() => settle(owner));
-      if ([...owner.closing].every((hook) => ran.has(hook))) break;
       yield* hooks;
+      // nothing comes between this look at both and the finalizers
+      if (owner.pending.size === 0 && ran.size === owner.closing.size) break;
+      yield* Effect.promise(() => settle(owner));
     }
     owner.phase("C4");
     owner.finalizing = true;

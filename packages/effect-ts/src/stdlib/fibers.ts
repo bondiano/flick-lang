@@ -20,16 +20,15 @@ export const owned = <T extends object>(
   clear: (collection: T) => Effect.Effect<void>,
 ): Effect.Effect<T, never, Scope.Scope> =>
   Effect.flatMap(Effect.service(CurrentOwner), (owner) =>
-    Effect.map(make, (value) => {
-      if (owner !== undefined) {
-        const group = { owner, open: true };
-        owners.set(value, group);
-        owner.closing.add(() => Effect.suspend(() => {
-          group.open = false;
-          return clear(value);
-        }));
-      }
-      return value;
+    Effect.flatMap(make, (value) => {
+      if (owner === undefined) return Effect.succeed(value);
+      const group = { owner, open: true };
+      owners.set(value, group);
+      const close = () => Effect.suspend(() => {
+        group.open = false;
+        return clear(value);
+      });
+      return Effect.as(Effect.orDie(owner.onClose(close)), value);
     }),
   );
 

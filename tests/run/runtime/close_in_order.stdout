@@ -1,0 +1,9 @@
+body
+hook before the children
+child stopped
+hook after the children
+call written
+second finalizer
+late finalizer
+first finalizer
+closed

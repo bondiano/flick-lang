@@ -4,8 +4,9 @@
 //! far its close got, how its children ended, and its finalizers: added to
 //! the stack or run at once, and the order they ran in. Fiber ids, the
 //! global order of steps and foreign calls (Go tracks a call only once it
-//! is interrupted) are left out, and so are the interruptions of C2, which
-//! reach a child only if it has not ended yet. A finalizer is named by the
+//! is interrupted) are left out, and so are closing hooks, which each standard
+//! library adds as it needs, and the interruptions of C2, which reach a child
+//! only if it has not ended yet. A finalizer is named by the
 //! binding that added it and the file name and line of its site.
 //!
 //! shortcut: an owner opened by a fiber outside the tree of main (p = 0) is a root of its own, named by the order roots opened; name it by its spawner when such a case appears

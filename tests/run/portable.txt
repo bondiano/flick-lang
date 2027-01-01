@@ -370,7 +370,9 @@ runtime/closing_child_fails
 runtime/supervisor_defect
 runtime/settling_calls
 runtime/closing_causes
+runtime/close_in_order
 runtime/group_in_closing
+runtime/group_in_finalizer
 runtime/interrupt_in_finalizer
 runtime/interrupt_after_close
 runtime/ref_linearizable

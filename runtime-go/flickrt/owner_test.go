@@ -2,6 +2,7 @@ package flickrt
 
 import (
 	"runtime"
+	"sync/atomic"
 	"testing"
 )
 
@@ -54,6 +55,50 @@ func TestAHookAddedWhileCallsSettleRuns(t *testing.T) {
 	}))
 	if len(order) != 2 || order[0] != "hook" || order[1] != "finalizer" {
 		t.Errorf("the hook runs, before the finalizers: %v", order)
+	}
+}
+
+// A call that starts after the last one settled, while the close looks at what
+// is left, is waited for like any other (docs/formal/runtime.md §3.3, C4).
+func TestACallThatStartsAsTheLastOneSettlesIsAwaited(t *testing.T) {
+	for n := range 2000 {
+		var running atomic.Int64 // the calls that the owner tracked and that have not settled
+		var early bool
+		Run(rootFiber(), Eff(func(fb *Fiber) Value {
+			return Scope(fb, func(fb *Fiber, owner, _ Value) Value {
+				o := owner.(*Owner)
+				o.add(fb, func(*Fiber, *Cause) Value { early = running.Load() > 0; return Unit })
+				awake := make(chan struct{}, 4)
+				for range cap(awake) {
+					go func() {
+						for call := 0; ; call++ {
+							done := make(chan struct{})
+							o.mu.Lock()
+							if o.finalizing {
+								o.mu.Unlock()
+								return
+							}
+							running.Add(1)
+							o.pending = append(o.pending, done)
+							o.mu.Unlock()
+							if call == 0 {
+								awake <- struct{}{}
+							}
+							running.Add(-1)
+							close(done)
+							for range (n + call) % 300 {
+								_ = running.Load()
+							}
+						}
+					}()
+				}
+				<-awake
+				return Unit
+			})
+		}))
+		if early {
+			t.Fatalf("close %d: a finalizer ran before a call that the owner tracked had settled", n)
+		}
 	}
 }
 
