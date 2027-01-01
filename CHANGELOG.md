@@ -295,13 +295,6 @@ entries there.
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
-- A plugin that rewrites the IR may
-  [send evidence](docs/src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
-  that the parts it changed give the same values. Flick checks it, takes the
-  program only if all of it holds, and otherwise builds the program it had.
-  `flick build --freeze` keeps such a result in
-  [a file of the project](docs/src/content/docs/reference/plugins.md#a-result-in-a-file),
-  and later builds check it there and do not run the plugin.
 - An unknown name in a type is one error: the captures of its values, which
   nothing can know then, are no second one (`FLICK-G001`).
 
