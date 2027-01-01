@@ -1,6 +1,7 @@
 //! A Go module per program, with the runtime beside it, and the host step
 //! that builds its executable.
 
+use flick_backend_support::reach::Key;
 use flick_backend_support::specialize::templates::ARTIFACT_PREFIX;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,17 +19,37 @@ use crate::codegen::packages;
 use crate::codegen::{
     GO_SUM, Output, PACKAGES, Package, RuntimeUse, Unsupported, go_mod_with_deps, merge_go_sum,
 };
+use crate::specialize::entry_roots;
 
 /// The name of the program that runs a project's tests.
 const TEST: &str = "test";
 /// The Go module directory name for source-only builds without a `main` entry.
 const LIB: &str = "lib";
 
+/// What the programs of a build start with, or `None` when it emits all of its
+/// modules or asks for one of them.
+fn roots(request: &BuildRequest, data: &Data) -> Option<Vec<Key>> {
+    if data.command == Command::Test {
+        let suites: Vec<_> = (request.test_roots.iter().map(|s| s.module.clone())).collect();
+        return Some(entry_roots("", &suites, true));
+    }
+    if data.command == Command::Inspect || request.entries.is_empty() {
+        return None;
+    }
+    let entries = request.entries.iter();
+    Some(
+        entries
+            .flat_map(|e| entry_roots(&e.symbol.module, &[], false))
+            .collect(),
+    )
+}
+
 pub(super) fn generate(
     request: &BuildRequest,
     mut data: Data,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
-    let (is_own, inline_stats) = prepare_modules_in_place(request, &mut data);
+    let roots = roots(request, &data);
+    let (is_own, inline_stats) = prepare_modules_in_place(request, &mut data, roots.as_deref());
     // a built-in module has no source of the build to name
     let paths: BTreeMap<String, String> = (data.program.modules.iter())
         .zip(&is_own)
