@@ -1,0 +1,71 @@
+// Every kind of step of a close in one scope, each held back until the one
+// before it is done (docs/formal/runtime.md §3.3): a hook of C1, two children
+// that are stopped, a hook that a supervisor adds, a foreign call that only this
+// hook lets go, two finalizers, and one that the last of them adds.
+// `examples/closing-scope` holds the trace of this run against its machine.
+module App.Main exposing (main)
+
+import Host
+import Deferred
+import Effect
+import FiberSet
+
+held_write : String ->{Async} Unit
+foreign held_write from "./calls.mjs" "heldWrite"
+
+release_write : String ->{IO} Unit
+foreign release_write from "./calls.mjs" "releaseWrite"
+
+under_way : String ->{Async} Unit
+foreign under_way from "./calls.mjs" "underWay"
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+until_stopped : Deferred.Deferred none Unit -> (Eff {State, Async} none Unit)^{}
+let until_stopped started = task {
+  let _ = Deferred.succeed () started
+  Effect.never ()
+}
+
+/// A group with one child, which does this when the group is stopped.
+group : (Eff {IO} none Unit)^{} ->{IO, Scope s, Async} Unit
+let group stopped =
+  let set : FiberSet.FiberSet s none Unit = FiberSet.make ()
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let _ =
+    FiberSet.run
+      { propagateInterruption = false; startImmediately = true }
+      (task { Effect.ensuring stopped (until_stopped started) })
+      set
+  Deferred.await_ started
+
+heard : Failure none ->{IO, Scope s, Async} Unit
+let heard _ =
+  say "child stopped"
+  group
+    (task {
+      say "hook after the children"
+      release_write "call"
+    })
+
+main : Unit ->{IO, Async; AppError} Unit
+let main () =
+  scope owner {
+    Scope.add_finalizer (task { say "first finalizer" })
+    Scope.add_finalizer
+      (task {
+        say "second finalizer"
+        Scope.add_finalizer (task { say "late finalizer" })
+      })
+    group (task { say "hook before the children" })
+    let started : Deferred.Deferred none Unit = Deferred.make ()
+    let _waits = Fiber.spawn owner heard (until_stopped started)
+    Deferred.await_ started
+    let _calls = Fiber.spawn owner (fun _ -> ()) (task { held_write "call" })
+    under_way "call"
+    say "body"
+  }
+  say "closed"

@@ -1,0 +1,156 @@
+/// The owner of a `scope` when it closes, by the steps C0 to C6 of
+/// `docs/formal/runtime.md`. An event is a line that the trace of a runtime has
+/// on one owner, so a real close can be held against these rules.
+///
+/// At most two children and two foreign calls are there at a time. What they do
+/// and how their failures join is left out.
+module Scope.Owner exposing (
+  Before(..),
+  Child(..),
+  Children,
+  Ended(..),
+  Event(..),
+  Phase(..),
+  Slot(..),
+  State,
+  View,
+  initial,
+  model,
+  observe,
+  step,
+)
+
+import Machine exposing (plugin machine)
+
+/// Which of the two.
+type Slot = First | Second
+  deriving Show
+
+type Ended =
+  | Done
+  /// It failed or was interrupted, and its supervisor has to hear of it.
+  | Failed
+  deriving Show
+
+type Child =
+  | Running
+  /// It has ended, and its watcher has not.
+  | Over Ended
+  | Supervised
+  /// Its watcher has ended as well, or there was none.
+  | Gone
+  deriving Show
+
+type alias Children = { first : Child; second : Child }
+
+/// The foreign calls that the owner waits for.
+type alias Calls = { first : Bool; second : Bool }
+
+child : Slot -> Children -> Child
+let child slot children =
+  match slot with
+  | First -> children.first
+  | Second -> children.second
+
+with_child : Slot -> Child -> Children -> Children
+let with_child slot next children =
+  match slot with
+  | First -> { ...children; first = next }
+  | Second -> { ...children; second = next }
+
+pending : Slot -> Calls -> Bool
+let pending slot calls =
+  match slot with
+  | First -> calls.first
+  | Second -> calls.second
+
+with_call : Slot -> Bool -> Calls -> Calls
+let with_call slot next calls =
+  match slot with
+  | First -> { ...calls; first = next }
+  | Second -> { ...calls; second = next }
+
+nobody : Children -> Bool
+let nobody children = children.first == Gone && children.second == Gone
+
+machine Owner {
+  data {
+    children : Children
+    calls : Calls
+    /// The closing hooks that have not run.
+    hooks : Int
+    /// The finalizers on the stack, and those that came too late for it.
+    stack : Int
+    late : Int
+  }
+  initial Before {
+    children = { first = Gone; second = Gone }
+    calls = { first = false; second = false }
+    hooks = 0
+    stack = 0
+    late = 0
+  }
+
+  event
+    | Spawn Slot
+    | End Slot Ended
+    | Supervise Slot
+    | Watch Slot
+    | Track Slot
+    | Settle Slot
+    | AddHook
+    | RunHook
+    | AddFinalizer
+    | RunFinalizer Int
+    | AddLate
+    | RunLate
+    | Close
+    | Stop
+    | Stopped
+    | Finalize
+    | Finish
+
+  /// The finalizers have not begun, so all that comes is still waited for.
+  state Before {
+    initial Open
+    /// C1, C2 with C3, and C4
+    state Open | Hooks | Stopping | Settling
+
+    on End slot ended when child slot data.children == Running
+      -> stay { children = with_child slot (Over ended) data.children }
+    on Supervise slot when child slot data.children == Over Failed
+      -> stay { children = with_child slot Supervised data.children }
+    on Watch slot
+      when child slot data.children == Over Done || child slot data.children == Supervised
+      -> stay { children = with_child slot Gone data.children }
+    on Track slot when not (pending slot data.calls)
+      -> stay { calls = with_call slot true data.calls }
+    on Settle slot when pending slot data.calls
+      -> stay { calls = with_call slot false data.calls }
+    on AddHook -> stay { hooks = data.hooks + 1 }
+    on AddFinalizer -> stay { stack = data.stack + 1 }
+  }
+  /// C5 and C6
+  state Finalizing | Closed
+
+  on Open + Spawn slot when child slot data.children == Gone
+    -> stay { children = with_child slot Running data.children }
+  on Open + Close -> Hooks
+  on Hooks + RunHook when data.hooks > 0 -> stay { hooks = data.hooks - 1 }
+  on Hooks + Stop when data.hooks == 0 -> Stopping
+  on Stopping + Stopped when nobody data.children -> Settling
+  on Settling + RunHook when data.hooks > 0 -> stay { hooks = data.hooks - 1 }
+  on Settling + Finalize
+    when data.hooks == 0 && not data.calls.first && not data.calls.second && nobody data.children
+    -> Finalizing
+
+  // the last one that was added is the next one to run
+  on Finalizing + RunFinalizer place when place == data.stack && place > 0
+    -> stay { stack = data.stack - 1 }
+  on Finalizing + Finish when data.stack == 0 -> Closed
+  on Finalizing + AddLate -> stay { late = data.late + 1 }
+  on Finalizing + RunLate when data.late > 0 -> stay { late = data.late - 1 }
+  on Closed + AddLate -> stay { late = data.late + 1 }
+  on Closed + RunLate when data.late > 0 -> stay { late = data.late - 1 }
+  otherwise reject
+}

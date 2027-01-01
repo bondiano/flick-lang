@@ -414,8 +414,17 @@ fn remap_program_globals_rewrites_globals_and_nested_branch_references() {
         ..Program::default()
     };
 
+    let entry = DebugFunction {
+        name: from.clone(),
+        kind: DebugFunctionKind::Entry,
+        span: None,
+        result: None,
+    };
+    program.debug.functions.insert(0, entry);
+
     remap_program_globals(&mut program, &BTreeMap::from([(from, to.clone())]));
     assert_eq!(program.globals[0].name, to);
+    assert_eq!(program.debug.functions[&0].name, to);
     let Exit::Branch { then_, else_, .. } = &program.functions[&0].body.exit else {
         panic!("expected branch");
     };

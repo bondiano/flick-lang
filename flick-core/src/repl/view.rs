@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use super::analysis::inspect_task;
 use super::deps::{each_reference, item_names};
 use super::let_bang::{has_top_let_bang, is_internal_binding};
-use super::render::{Layout, Space, is_expression_phrase, starts_declaration};
+use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Namespace;
@@ -69,7 +69,7 @@ impl Session {
                 "`let!` bindings cannot be inspected as standalone code views".to_owned(),
             )]);
         }
-        let expression = is_expression_phrase(&parsed, input, file);
+        let expression = self.scope.is_expression_phrase(&parsed, input, file);
         let PhraseOwn { imports, own, .. } = self.phrase_own(&parsed.tree, input, file, expression);
         let mut cache = ModuleCache::default();
         let (_, extras, _, compilation) = self.check_phrase_inner(

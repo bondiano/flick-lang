@@ -321,8 +321,8 @@ impl Host for Checkout {
     }
 }
 
-/// A run nobody waits for ends at the next module, and the one after it
-/// checks only what that one did not.
+/// A run nobody waits for ends with the modules whose check has begun, and the
+/// one after it checks only what that one did not.
 #[test]
 fn a_run_that_stops_leaves_what_it_checked() {
     let host = project(base("", ""));
@@ -341,17 +341,23 @@ fn a_run_that_stops_leaves_what_it_checked() {
     assert!(cache.cached_paths().0.is_empty());
 
     stop.store(false, Ordering::Relaxed);
-    cache.stops_at = Some("/p/src/A/Far.fl".into());
+    cache.stops_at = Some("/p/src/A/Mid.fl".into());
     assert!(
         found(Some(&mut cache)).1.is_empty(),
-        "stopped at the last one"
+        "stopped at one of them"
     );
     assert!(stop.load(Ordering::Relaxed));
 
     cache.stop_by(None);
     cache.stops_at = None;
     assert_eq!(found(Some(&mut cache)), clean);
-    assert_eq!(checked(&cache), ["A.Far"], "{:?}", cache.reasons());
+    let reasons = cache.reasons();
+    let known = |module: &str| {
+        let (_, reason) = (reasons.iter().find(|(name, _)| name == module)).expect("a module");
+        reason != "no earlier entry"
+    };
+    let of_three = ["A.Base", "A.Mid", "A.Far"].map(known);
+    assert_eq!(of_three, [true, true, false], "{reasons:?}");
 }
 
 /// Checks the project in `dir` once as it is and once with each module shown

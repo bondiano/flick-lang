@@ -4,9 +4,7 @@ use crate::source::{FileId, Span};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 
-pub(super) use super::scope::{
-    Name, Scope, Space, imported, is_expression_phrase, name_of, starts_declaration,
-};
+pub(super) use super::scope::{Name, Scope, Space, imported, name_of, starts_declaration};
 
 fn mentions_it(input: &str) -> bool {
     let (tokens, _) = lex(input, FileId::new(0));

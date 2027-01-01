@@ -23,10 +23,11 @@ pub struct Event {
     pub kind: String,
     /// A phase of a close, C0…C6 (`c`).
     pub phase: String,
-    /// A child (`f`), a finalizer's place (`i`), a layer (`l`), a foreign
-    /// call (`t`) and how a fiber ended (`x`).
+    /// A child (`f`), a finalizer's place (`i`), a closing hook (`h`), a
+    /// layer (`l`), a foreign call (`t`) and how a fiber ended (`x`).
     pub fiber: i64,
     pub place: i64,
+    pub hook: i64,
     pub layer: i64,
     pub call: i64,
     pub exit: String,
@@ -69,6 +70,7 @@ pub fn parse(trace: &str) -> Result<Vec<Event>, String> {
             phase: string("c"),
             fiber: int("f"),
             place: int("i"),
+            hook: int("h"),
             layer: int("l"),
             call: int("t"),
             exit: string("x"),

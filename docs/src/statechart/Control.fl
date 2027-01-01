@@ -1,0 +1,311 @@
+/// A program that the reader controls: it stops before each step of its
+/// machine is decided and after, and everything in it waits meanwhile. The
+/// page starts the program or connects to one.
+module Control exposing (
+  Control,
+  Decision,
+  Goal(..),
+  Held,
+  Phase(..),
+  Reply,
+  Span,
+  Step,
+  Taken,
+  at,
+  began,
+  failed,
+  first,
+  going,
+  left,
+  log_length,
+  meets,
+  pausing,
+  place_at,
+  reach,
+  read,
+  shown,
+  told,
+)
+
+import Bytes
+import Codec
+import Graph exposing (Place)
+import Json
+import List
+import Result
+import Schema
+import String
+
+/// A state as the program has it: `Active Writing`, whose name in a chart is
+/// `Active.Writing`.
+type alias Held = { phase : String; path : String; data : Option String }
+  deriving Schema
+
+/// `accepted`, `refused`, or `unreadable` where the debugger cannot tell.
+type alias Decision = {
+  is : String
+  state : Option Held
+  commands : List String
+  raised : List String
+  reason : Option String
+} deriving Schema
+
+/// Offsets in the bytes of the source.
+type alias Span = { start : Int; end : Int }
+  deriving Schema
+
+/// A step that the program stopped at, without a decision before it has one.
+type alias Step = {
+  /// `event`, `completion` or `internal`.
+  channel : String
+  input : String
+  state : Option Held
+  decision : Option Decision
+  rule : Option Span
+} deriving Schema
+
+type alias Reply = {
+  /// `stopped`, `ended`, or `lost` when the program goes on by itself.
+  at : String
+  step : Option Step
+  /// Why it ended, or what a stop is at that is at no step.
+  why : String
+  /// What the program has printed since the last answer.
+  output : String
+  /// The program was compiled from the text that the view shows.
+  same : Bool
+  /// The machine is in the file of that text, and not in one that it imports.
+  in_file : Bool
+} deriving Schema
+
+type Phase =
+  | Idle
+  | Going
+  | Stopped
+  | Ended
+  /// The program goes on, and nobody controls it any more.
+  | Lost
+  deriving Eq, Show
+
+/// Where the program is to stop next.
+type Goal =
+  /// Before the next decision or after it.
+  | Next
+  /// Before an input that comes from outside: the events that the machine
+  /// raised are done.
+  | Turn
+  | Refusal
+  /// A decision by the rule with this id.
+  | Rule String
+  /// Nowhere: at the end of the program.
+  | End
+  deriving Eq
+
+/// A step that was decided, and the id of its rule.
+type alias Taken = { step : Step; decision : Decision; rule : Option String }
+
+type alias Control = {
+  /// The panel is there.
+  on : Bool
+  /// The page runs the program itself, else it connects to one.
+  here : Bool
+  address : String
+  key : String
+  phase : Phase
+  goal : Goal
+  /// The number of the last question.
+  asked : Int
+  /// The machine that the program stops at, and the text it was asked with.
+  machine : String
+  text : String
+  same : Bool
+  in_file : Bool
+  step : Option Step
+  why : String
+  output : String
+  /// The steps that were decided, the last first, and how many there were.
+  taken : List Taken
+  count : Int
+}
+
+first : Bool -> Control
+let first here = {
+  on = false
+  here
+  address = ""
+  key = ""
+  phase = Idle
+  goal = Next
+  asked = 0
+  machine = ""
+  text = ""
+  same = true
+  in_file = true
+  step = None
+  why = ""
+  output = ""
+  taken = []
+  count = 0
+}
+
+/// Shows the panel or puts it away. The program stays where it is.
+shown : Bool -> Control -> Control
+let shown on c = { ...c; on }
+
+at : String -> Control -> Control
+let at address c = { ...c; address }
+
+reach : String -> Control -> Control
+let reach key c = { ...c; key }
+
+/// A program is started, or connected to, for this machine of this text.
+began : String -> String -> Control -> Control
+let began machine text c =
+  going Next {
+    ...first c.here
+    on = c.on
+    address = c.address
+    key = c.key
+    asked = c.asked
+    machine
+    text
+  }
+
+/// The program goes on.
+going : Goal -> Control -> Control
+let going goal c = { ...c; phase = Going; goal; asked = c.asked + 1; step = None; why = "" }
+
+/// The program is to stop wherever it is, and no stop on the way is passed.
+pausing : Control -> Control
+let pausing c = { ...c; goal = Next }
+
+/// The reader gave the control back. An answer that is on its way is late.
+left : Control -> Control
+let left c = {
+  ...c
+  phase = if c.here then Ended else Lost
+  asked = c.asked + 1
+  step = None
+  why = ""
+}
+
+/// How many decided steps are listed. A program may take steps for ever.
+log_length : Int
+let log_length = 100
+
+/// Takes in where the program is now. `rule` is the id of the rule that the
+/// step is at.
+told : Reply -> Option String -> Control -> Control
+let told reply rule c =
+  let phase =
+    match reply.at with
+    | "stopped" -> Stopped
+    | "ended" -> Ended
+    | _ -> Lost
+  let now = {
+    ...c
+    phase
+    step = reply.step
+    why = reply.why
+    output = "\{c.output}\{reply.output}"
+    same = reply.same
+    in_file = reply.in_file
+  }
+  match reply.step |> Option.bind (fun step -> Option.map (step, _) step.decision) with
+  | Some (step, decision) ->
+    let taken = List.take log_length (List.append [{ step; decision; rule }] c.taken)
+    { ...now; taken; count = c.count + 1 }
+  | None -> now
+
+/// No answer came, and why.
+failed : String -> Control -> Control
+let failed why c = { ...c; phase = Lost; step = None; why }
+
+/// Whether the program stays at this stop, whose decision is by `rule`.
+meets : Reply -> Option String -> Goal -> Bool
+let meets reply rule goal =
+  match (reply.step, goal) with
+  | (None, _) | (_, Next) -> true
+  | (Some step, Turn) -> Option.is_none step.decision && step.channel != "internal"
+  | (Some step, Refusal) -> Option.exists (_.is == "refused") step.decision
+  | (Some step, Rule id) -> Option.is_some step.decision && rule == Some id
+  | (Some _, End) -> false
+
+empty : Unit -> List a
+let empty () = []
+
+nothing : Unit -> String
+let nothing () = ""
+
+yes : Unit -> Bool
+let yes () = true
+
+held_json : PureCodec Json Held
+let held_json = codec Held.schema {
+  phase = field "phase" String.json
+  path = field "path" String.json
+  data = optional_field "data" String.json
+}
+
+decision_json : PureCodec Json Decision
+let decision_json =
+  codec Decision.schema {
+    is = field "is" String.json
+    state = optional_field "state" held_json
+    commands = field "commands" (Codec.list String.json) |> on_missing empty
+    raised = field "raised" (Codec.list String.json) |> on_missing empty
+    reason = optional_field "reason" String.json
+  }
+  |> ignore_extra_fields
+
+span_json : PureCodec Json Span
+let span_json =
+  codec Span.schema {
+    start = field "start" Int.json
+    end = field "end" Int.json
+  }
+  |> ignore_extra_fields
+
+step_json : PureCodec Json Step
+let step_json =
+  codec Step.schema {
+    channel = field "kind" String.json
+    input = field "input" String.json
+    state = optional_field "state" held_json
+    decision = optional_field "decision" decision_json
+    rule = optional_field "rule" span_json
+  }
+  |> ignore_extra_fields
+
+reply_json : PureCodec Json Reply
+let reply_json =
+  codec Reply.schema {
+    at = field "at" String.json
+    step = optional_field "step" step_json
+    why = field "why" String.json |> on_missing nothing
+    output = field "output" String.json |> on_missing nothing
+    same = field "same" Codec.bool |> on_missing yes
+    in_file = field "in_file" Codec.bool |> on_missing yes
+  }
+  |> ignore_extra_fields
+
+/// The place of a byte of the text: a program names its source in bytes, and
+/// an editor in lines and UTF-16 units.
+place_at : String -> Int -> Place
+let place_at text offset =
+  let before =
+    Bytes.slice 0 offset (Bytes.encode_utf8 text)
+    |> Option.bind Bytes.decode_utf8
+    |> Option.with_default ""
+  let lines = String.split "\n" before
+  {
+    line = List.length lines - 1
+    character = List.last lines |> Option.map String.length |> Option.with_default 0
+  }
+
+/// Reads what the page tells of the program.
+read : String -> Result String Reply
+let read text =
+  Json.parse text
+  |> Result.bind (Codec.decode_result reply_json)
+  |> Result.map_err Graph.first_issue
