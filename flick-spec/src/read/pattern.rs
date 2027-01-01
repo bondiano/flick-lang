@@ -18,6 +18,14 @@ impl<'a> Reader<'a> {
                 Ok(test) => test,
                 // the pattern asks about a value that a condition chooses
                 Err(condition) => {
+                    let test = self.settled(condition.clone());
+                    if self.stops(&test) {
+                        return test;
+                    }
+                    if let Some(holds) = test.as_bool() {
+                        let value = value.clone().branch(&condition, holds);
+                        return self.arms(&value, &arms[i..], env, at);
+                    }
                     let [yes, no] = [true, false].map(|holds| {
                         let value = value.clone().branch(&condition, holds);
                         self.branch(at, |reader| reader.arms(&value, &arms[i..], env, at))
@@ -35,6 +43,10 @@ impl<'a> Reader<'a> {
                 None if rest.is_empty() => Term::bool(true),
                 guard => self.guarded(test, guard.as_ref(), &env_of_arm, at),
             };
+            let test = self.settled(test);
+            if self.stops(&test) {
+                return test;
+            }
             match test.as_bool() {
                 Some(true) => return self.expr(&arm.body, &env_of_arm),
                 Some(false) => {}
@@ -120,28 +132,7 @@ impl<'a> Reader<'a> {
                     bound,
                 )
             }
-            Pat::List(items, rest) => match value {
-                Term::List(values)
-                    if values.len() == items.len()
-                        || (rest.is_some() && values.len() > items.len()) =>
-                {
-                    let (first, others) = values.split_at(items.len());
-                    let test = self.each(holds, items.iter().zip(first.iter().cloned()), bound)?;
-                    match rest {
-                        Some(rest) => {
-                            let others = Term::List(others.to_vec());
-                            Ok(Term::and(test, self.pattern(rest, &others, bound)?))
-                        }
-                        None => Ok(test),
-                    }
-                }
-                Term::List(_) => Ok(Term::bool(false)),
-                unknown @ Term::Unsupported(_) => Ok(unknown.clone()),
-                _ => Ok(Term::Unsupported(Unsupported {
-                    what: "a list of unknown length taken apart".into(),
-                    at: Place::default(),
-                })),
-            },
+            Pat::List(items, rest) => self.list((items, rest.as_deref()), value, bound),
             Pat::Or(pats) => {
                 let mut any = Term::bool(false);
                 for pat in pats {
@@ -167,6 +158,46 @@ impl<'a> Reader<'a> {
                     any = Term::binary(BinOp::Or, any, test);
                 }
                 Ok(any)
+            }
+        }
+    }
+
+    /// The same of the pattern of a list, with one for the items after these.
+    fn list(
+        &self,
+        (items, rest): (&[Pat], Option<&Pat>),
+        value: &Term,
+        bound: &mut Bound,
+    ) -> Result<Term, Term> {
+        let count = items.len();
+        match value {
+            Term::List(values)
+                if values.len() == count || (rest.is_some() && values.len() > count) =>
+            {
+                let others = Term::List(values[count..].to_vec());
+                let items = items.iter().zip(values.iter().cloned());
+                let others = rest.map(|rest| (rest, others));
+                self.each(Term::bool(true), items.chain(others), bound)
+            }
+            Term::List(_) => Ok(Term::bool(false)),
+            unknown @ Term::Unsupported(_) => Ok(unknown.clone()),
+            _ if self.longest.is_none() => Ok(Term::Unsupported(Unsupported {
+                what: "a list of unknown length taken apart".into(),
+                at: Place::default(),
+            })),
+            list => {
+                let long = match count {
+                    0 => Term::bool(true),
+                    _ => list.clone().has_most(count - 1).negated(),
+                };
+                let test = match rest {
+                    Some(_) => long,
+                    None => Term::and(long, list.clone().has_most(count)),
+                };
+                let items = items.iter().enumerate();
+                let items = items.map(|(i, pat)| (pat, list.clone().item(i)));
+                let others = rest.map(|rest| (rest, list.clone().rest(count)));
+                self.each(test, items.chain(others), bound)
             }
         }
     }
