@@ -16,6 +16,7 @@ mod options;
 mod pack;
 mod packages;
 mod session;
+mod spans;
 mod templates;
 mod units;
 mod value_abi;
@@ -26,6 +27,8 @@ use flick_backend::{
     OptionDescriptor, OptionValue, Packages, Parameter, Profile, ProjectFile, Severity, TagAxis,
     TargetSupport, TypeFormAttribute, ValueKind, Verb, VersionRange, command,
 };
+
+use spans::Work;
 
 /// The same implementation serves the component and development parity tests.
 #[derive(Default)]
@@ -398,8 +401,14 @@ impl Backend for Javascript {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        let data = data::Data::read(request, inputs)?;
-        data.check(request)?;
+        let spans = spans::begin(inputs);
+        let read = || {
+            let data = data::Data::read(request, inputs)?;
+            data.check(request)?;
+            Ok::<_, Vec<Diagnostic>>(data)
+        };
+        let mut data = spans::timed(spans, Work::Read, read)?;
+        data.spans = spans;
         emit::generate(request, &data)
     }
 }

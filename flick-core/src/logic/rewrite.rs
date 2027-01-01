@@ -1,0 +1,321 @@
+//! Which replacements of a part of a program the kernel is asked about, and
+//! what its answer then says: `docs/formal/rewrites.md`. Whether two terms are
+//! equal is the kernel's work ([`super::prove`]). This is what stands before
+//! it: what the part is, what its place gives it, and which theorems speak of
+//! every run. Nothing the proposer says is taken for a fact.
+
+use std::fmt;
+use std::rc::Rc;
+
+use flick_ir::Expr;
+
+use super::term::{Pat, Refused, Term, term};
+use super::{
+    Data, Equation, Goal, Lemma, Program, Statement, TUPLES, Ty, admit as admit_definitions,
+};
+use crate::source::Span;
+
+pub mod registry;
+#[cfg(test)]
+mod tests;
+
+/// The runs a theorem speaks of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    /// Both sides give the same value in every run, and have no other end.
+    Every,
+    /// What a run of one side may give, a run of the other may give too. A run
+    /// of one may still fail or go on where no run of the other does.
+    May,
+}
+
+/// What an accepted replacement keeps, by a name and a version. A change of
+/// what it keeps is a new version: evidence for one is none for another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Profile {
+    pub name: &'static str,
+    pub version: u32,
+    /// The runs a theorem has to speak of to be used.
+    pub runs: Runs,
+}
+
+/// The value of a pure, total region of the domain `PureTotalV1`, the same in
+/// every run.
+pub const PURE_VALUE: Profile = Profile {
+    name: "pure-value",
+    version: 1,
+    runs: Runs::Every,
+};
+
+const PROFILES: [&Profile; 1] = [&PURE_VALUE];
+
+impl Profile {
+    pub fn find(name: &str, version: u32) -> Option<&'static Self> {
+        PROFILES
+            .into_iter()
+            .find(|p| p.name == name && p.version == version)
+    }
+}
+
+/// A part of checked IR with what the source around it gives: read from the
+/// program, and never from a plan.
+#[derive(Debug, Clone)]
+pub struct Region<'a> {
+    pub body: &'a Expr,
+    pub ty: Ty,
+    /// The locals bound around it.
+    pub locals: Vec<(Rc<str>, Ty)>,
+    /// What the branches around it have found out, each under a name.
+    pub facts: Vec<(Rc<str>, Equation)>,
+}
+
+/// A theorem a plan uses.
+#[derive(Debug, Clone)]
+pub struct Law {
+    pub lemma: Lemma,
+    pub runs: Runs,
+}
+
+/// What a proposer asks for.
+#[derive(Debug, Clone, Copy)]
+pub struct Plan<'a> {
+    /// The name and the version of the profile.
+    pub profile: (&'a str, u32),
+    pub laws: &'a [Law],
+    /// The names of the facts it relies on.
+    pub assumes: &'a [&'a str],
+}
+
+/// Why nothing may be replaced here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// There is no such profile.
+    Profile { name: String, version: u32 },
+    /// The theorem speaks of fewer runs than the profile keeps.
+    Runs { law: String },
+    /// The region or what it calls is outside the domain.
+    Outside(Refused),
+    /// The place does not bind this local.
+    Unbound { local: String },
+    /// The local may hold a function of the program, which may not end.
+    Unknown { local: String },
+    /// The place does not establish this fact.
+    Assumption { name: String },
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Profile { name, version } => {
+                write!(f, "there is no profile `{name}` of version {version}")
+            }
+            Self::Runs { law } => write!(
+                f,
+                "`{law}` says what a run may give, and the profile keeps what every run does"
+            ),
+            Self::Outside(refused) => write!(f, "{}", refused.why),
+            Self::Unbound { local } => write!(f, "`{local}` is not bound around this region"),
+            Self::Unknown { local } => write!(
+                f,
+                "`{local}` may hold a function, and nothing shows that it ends"
+            ),
+            Self::Assumption { name } => {
+                write!(f, "nothing around this region establishes `{name}`")
+            }
+        }
+    }
+}
+
+/// A region the kernel may be asked about. Only [`admit`] makes one.
+#[derive(Debug, Clone)]
+pub struct Admission {
+    profile: &'static Profile,
+    span: Span,
+    ty: Ty,
+    region: Term,
+    locals: Vec<(Rc<str>, Ty)>,
+    facts: Vec<(Rc<str>, Equation)>,
+    lemmas: Vec<Lemma>,
+    data: Data,
+}
+
+/// Whether `plan` may be tried on `region`. Everything about the region is
+/// found out here, whatever the plan names.
+pub fn admit(
+    plan: Plan,
+    region: &Region,
+    data: &Data,
+    program: &dyn Program,
+) -> Result<Admission, Refusal> {
+    let (name, version) = plan.profile;
+    let profile = Profile::find(name, version).ok_or_else(|| Refusal::Profile {
+        name: name.to_owned(),
+        version,
+    })?;
+    if let Some(law) = plan
+        .laws
+        .iter()
+        .find(|law| profile.runs == Runs::Every && law.runs != Runs::Every)
+    {
+        return Err(Refusal::Runs {
+            law: law.lemma.statement.name.clone(),
+        });
+    }
+    let facts = plan
+        .assumes
+        .iter()
+        .map(|name| {
+            let fact = region.facts.iter().find(|(n, _)| &**n == *name);
+            fact.cloned().ok_or_else(|| Refusal::Assumption {
+                name: (*name).to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let admission = Admission {
+        profile,
+        span: region.body.span,
+        ty: region.ty.clone(),
+        region: term(region.body).map_err(Refusal::Outside)?,
+        locals: region.locals.clone(),
+        facts,
+        lemmas: plan.laws.iter().map(|law| law.lemma.clone()).collect(),
+        data: data.clone(),
+    };
+    admission.total(&admission.region, program)?;
+    for (_, fact) in &admission.facts {
+        admission.total(&fact.left, program)?;
+        admission.total(&fact.right, program)?;
+    }
+    Ok(admission)
+}
+
+impl Admission {
+    pub fn profile(&self) -> &'static Profile {
+        self.profile
+    }
+
+    /// The theorems the certificate may use.
+    pub fn lemmas(&self) -> &[Lemma] {
+        &self.lemmas
+    }
+
+    /// What a certificate has to prove for `candidate` to stand for the region.
+    pub fn statement(&self, candidate: Term, program: &dyn Program) -> Result<Statement, Refusal> {
+        self.total(&candidate, program)?;
+        let mut used = Vec::new();
+        for side in [&self.region, &candidate]
+            .into_iter()
+            .chain(self.facts.iter().flat_map(|(_, f)| [&f.left, &f.right]))
+        {
+            free(side, &mut Vec::new(), &mut used);
+        }
+        Ok(Statement {
+            name: format!("{}-v{}", self.profile.name, self.profile.version),
+            span: self.span,
+            params: (self.locals.iter())
+                .filter(|(local, _)| used.contains(local))
+                .cloned()
+                .collect(),
+            premises: self.facts.clone(),
+            goal: Goal::Equal(Equation {
+                ty: self.ty.clone(),
+                left: self.region.clone(),
+                right: candidate,
+            }),
+        })
+    }
+
+    /// Whether `t` ends with a value in every run: its definitions are of the
+    /// domain, and its locals are bound here and hold nothing that may not end.
+    fn total(&self, t: &Term, program: &dyn Program) -> Result<(), Refusal> {
+        admit_definitions(&[t], program, self.span).map_err(Refusal::Outside)?;
+        let mut used = Vec::new();
+        free(t, &mut Vec::new(), &mut used);
+        for local in used {
+            // the innermost binding of a name is the one in force
+            let Some((_, ty)) = self.locals.iter().rfind(|(name, _)| *name == local) else {
+                return Err(Refusal::Unbound {
+                    local: local.to_string(),
+                });
+            };
+            if may_hold_function(ty, &self.data) {
+                return Err(Refusal::Unknown {
+                    local: local.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a value of `ty` may hold a function. The domain gives every function
+/// it names an end. A function that the program passes around has no such proof.
+fn may_hold_function(ty: &Ty, data: &Data) -> bool {
+    match ty {
+        Ty::Fun(..) | Ty::Refused(_) => true,
+        // its value is only passed on: nothing of the domain calls it
+        Ty::Rigid(_) | Ty::Bool | Ty::Int => false,
+        Ty::Data { module, name, args } => {
+            if args.iter().any(|arg| may_hold_function(arg, data)) {
+                return true;
+            }
+            if module == TUPLES {
+                return false;
+            }
+            let Some(decl) = data.get(&(module.clone(), name.clone())) else {
+                return true;
+            };
+            // the fields of a recursive type do not end either
+            decl.recursive
+                || (decl.constructors.iter().flat_map(|(_, fields)| fields))
+                    .any(|field| may_hold_function(field, data))
+        }
+    }
+}
+
+/// The locals `t` reads that `bound` and its own binders do not give.
+fn free(t: &Term, bound: &mut Vec<Rc<str>>, out: &mut Vec<Rc<str>>) {
+    match t {
+        Term::Var(x) => {
+            if !bound.contains(x) && !out.contains(x) {
+                out.push(x.clone());
+            }
+        }
+        Term::Lit(_) | Term::Con(_) | Term::Def(_) => {}
+        Term::Lam(x, body) => under([x.clone()], body, bound, out),
+        Term::App(f, a) => {
+            free(f, bound, out);
+            free(a, bound, out);
+        }
+        Term::Let(x, value, body) => {
+            free(value, bound, out);
+            under([x.clone()], body, bound, out);
+        }
+        Term::Match(scrutinee, arms) => {
+            free(scrutinee, bound, out);
+            for arm in arms.iter() {
+                under(binders(&arm.pat), &arm.body, bound, out);
+            }
+        }
+    }
+}
+
+fn binders(p: &Pat) -> Vec<Rc<str>> {
+    match p {
+        Pat::Wild | Pat::Lit(_) => Vec::new(),
+        Pat::Bind(x) => vec![x.clone()],
+        Pat::Con(_, fields) => fields.iter().flat_map(binders).collect(),
+    }
+}
+
+fn under(
+    names: impl IntoIterator<Item = Rc<str>>,
+    body: &Term,
+    bound: &mut Vec<Rc<str>>,
+    out: &mut Vec<Rc<str>>,
+) {
+    let depth = bound.len();
+    bound.extend(names);
+    free(body, bound, out);
+    bound.truncate(depth);
+}

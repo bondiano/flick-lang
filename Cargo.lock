@@ -1240,6 +1240,7 @@ dependencies = [
  "flick-test-backend",
  "flick-wasmtime-host",
  "insta",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "serde_json",

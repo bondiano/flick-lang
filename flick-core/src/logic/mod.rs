@@ -14,6 +14,8 @@ mod eval;
 pub(crate) mod lean;
 pub mod omega;
 #[cfg(not(slim))]
+pub mod rewrite;
+#[cfg(not(slim))]
 mod search;
 mod show;
 mod term;

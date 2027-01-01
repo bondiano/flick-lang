@@ -30,6 +30,12 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
+- `flick build --timings` shows where a
+  [generation of the backend](docs/src/content/docs/reference/cli.md#timings)
+  spends its time and memory: each phase of the release optimizer, printing and
+  source maps, how many calls were inlined, and why the optimizer stopped. A
+  backend of your own can
+  [name its phases](docs/backends/contract.md#optional-spans) too.
 - A second `flick migrate explicit-std` in a workspace no longer panics when only
   some of its members use `std`.
 - A project with a warning is cached like any other. Before, one warning made

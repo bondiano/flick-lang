@@ -3,6 +3,7 @@
 use super::{
     data::{BuildKind, Data},
     failure, launch, library, optimize, selected,
+    spans::{self, Work},
 };
 use crate::codegen::{self, Known, Options, ReachedBuiltins, RuntimeLayout};
 use flick_backend::{
@@ -155,7 +156,9 @@ fn emit_own_modules(
         let optimized =
             primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let emitted = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in codegen::js_parts(emitted, options, layout) {
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
+            codegen::js_parts(emitted, options, layout)
+        }) {
             pending.extend(output.imports.iter().cloned());
             let facts = data.facts[&module.name]
                 .files
@@ -338,7 +341,7 @@ fn emit_builtins(
         if let Some(reached) = reached {
             missing.extend(reached.missing(emitted));
         }
-        let output = codegen::js(emitted, options);
+        let output = spans::timed(data.spans, Work::Print, || codegen::js(emitted, options));
         pending.extend(output.imports.iter().cloned());
         let artifact = artifact(options.path(&name), ArtifactKind::Source, output.code);
         artifacts.push((mod_idx, artifact.clone()));
@@ -465,7 +468,9 @@ pub(super) fn mapped_with_path(
             text[start..span.start as usize].encode_utf16().count(),
         )
     };
-    let map = sourcemap::source_map(base, &output.mappings, &source_path, &position);
+    let map = spans::timed(data.spans, Work::Map, || {
+        sourcemap::source_map(base, &output.mappings, &source_path, &position)
+    });
     artifacts.push(artifact(
         file.to_owned(),
         ArtifactKind::Source,

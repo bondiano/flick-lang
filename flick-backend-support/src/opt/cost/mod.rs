@@ -39,7 +39,7 @@ use flick_ir::{OptimizeMode, TypeRef};
 
 use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, PrimitiveEval};
 use super::walk::size;
-use super::{Arity, Generics};
+use super::{Arity, Generics, Spans};
 use candidates::CallLookup;
 pub(super) use pass::ItemMode;
 use pass::{PassEnv, WalkMode, run_walk};
@@ -295,6 +295,8 @@ pub struct OptimizeContext<'a> {
     /// Instance definitions and cross-module dictionary value visibility used
     /// for bounded quantified dictionary normalization and specialization.
     pub instances: &'a dyn InstanceLookup,
+    /// Told what the optimizer works on at each moment.
+    pub spans: Spans<'a>,
 }
 
 impl<'a> OptimizeContext<'a> {
@@ -319,6 +321,7 @@ impl<'a> OptimizeContext<'a> {
             primitives: &NoPrimitives,
             inline_cost: &NoInlineCost,
             instances: &NoInstanceLookup,
+            spans: &|_| {},
         }
     }
 }

@@ -173,6 +173,7 @@ fn run_with(
         primitives: &NoPrimitives,
         inline_cost: cost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_with_cost(module, &ctx).inline
 }

@@ -11,6 +11,7 @@ use wasmtime::{Engine, Store};
 use super::super::runtime::on_call_stack;
 use super::super::session as host_session;
 use super::super::units::{self as host_units, bindings::UnitEmissionPre};
+use super::cpu::thread_time;
 use super::{Budget, State, bindings, convert};
 use crate::{BackendPin, CallTimings, Descriptor};
 
@@ -46,8 +47,10 @@ impl Image {
             Component::new(engine, bytes).map_err(|e| format!("not a backend component: {e}"))?;
         let inputs_abi = format!("flick:backend/inputs@{}", crate::VERSION);
         let types_abi = format!("flick:backend/types@{}", crate::VERSION);
+        let spans_abi = format!("flick:backend/spans@{}", crate::VERSION);
+        let known = [inputs_abi, types_abi, spans_abi];
         for (name, _) in component.component_type().imports(engine) {
-            if name.starts_with("flick:backend/") && name != inputs_abi && name != types_abi {
+            if name.starts_with("flick:backend/") && known.iter().all(|abi| name != abi) {
                 return Err(format!("incompatible backend import `{name}`"));
             }
         }
@@ -132,14 +135,21 @@ impl Image {
         on_call_stack(|| {
             let started = Instant::now();
             let mut store = Store::new(self.component.engine(), state);
-            store.limiter(|state| &mut state.limits);
+            store.limiter(|state| state);
             prepare(&mut store, budget.fuel, budget.output).map_err(|e| trap(&e))?;
             let _active = cancellation.enter(&mut store)?;
             let instance = self.pre.instantiate(&mut store).map_err(|e| trap(&e))?;
             timed.instantiate = started.elapsed();
+            let ran = thread_time();
             let called = Instant::now();
+            if let Some(listener) = &mut store.data_mut().listener {
+                listener.start(called);
+            }
             let result = call(&instance, &mut store);
             timed.guest = called.elapsed();
+            timed.cpu = ran.and_then(|ran| thread_time()?.checked_sub(ran));
+            let listener = store.data_mut().listener.take();
+            timed.spans = listener.map(|listener| listener.end(timed.guest));
             let result =
                 result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| trap(&e)))?;
             if let Some(violation) = store.data().violation.as_ref() {

@@ -380,6 +380,7 @@ interface inputs {
 
 world backend {
     import inputs;
+    import spans;
     use types.{descriptor, target-request, target-support, build-request, build-result, diagnostic, project-file, packages, option-value};
     use flick:command/types@0.1.0.{dependency};
     export describe: func() -> descriptor;
