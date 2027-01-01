@@ -7,6 +7,8 @@ use crate::common;
 mod foreign;
 #[path = "emission_units/go.rs"]
 mod go;
+#[path = "emission_units/stored.rs"]
+mod stored;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -66,9 +68,9 @@ fn app(name: &str) -> PathBuf {
     )
 }
 
-/// What `--timings` counted of the emission, by the end of its label, and how
-/// often the build read the whole built-in library and generated the whole
-/// program.
+/// What `--timings` counted of the emission, by the end of its label, how many
+/// modules the build took from the store, and how often it read the whole
+/// built-in library and generated the whole program.
 type Counts = BTreeMap<String, u64>;
 
 type Files = BTreeMap<PathBuf, Vec<u8>>;
@@ -121,6 +123,9 @@ fn build_with(root: &Path, cache: &str, args: &[&str]) -> (Files, Counts) {
     };
     let reads = phases("built-in modules read from indexed cache");
     counts.insert("library reads".into(), reads);
+    let modules = timings["module-cache"].as_array().into_iter().flatten();
+    let stored = modules.filter(|m| m["reason"] == "taken from the store");
+    counts.insert("modules stored".into(), stored.count() as u64);
     counts.insert("generations".into(), phases("backend generate #1 ("));
     (written(root), counts)
 }
@@ -196,7 +201,7 @@ fn an_edit_emits_the_modules_it_reaches_and_the_files_of_a_clean_build() {
 #[test]
 fn a_damaged_pack_is_made_again() {
     let root = app("emission-units-damaged");
-    let (_, cold) = build(&root, "cache");
+    let (_, mut cold) = build(&root, "cache");
     let mut objects = vec![root.join("cache/flick/pkg/cas/v1")];
     let mut damaged = 0;
     while let Some(dir) = objects.pop() {
@@ -213,7 +218,10 @@ fn a_damaged_pack_is_made_again() {
     assert!(damaged > 0);
     let base = root.join("app/src/App/Base.fl");
     fs::write(&base, BASE.replace("n * 2.0", "n * 3.0")).expect("write");
-    let (files, again) = build(&root, "cache");
+    let (files, mut again) = build(&root, "cache");
+    // the modules are in a store of their own
+    let stored = [&mut cold, &mut again].map(|counts| counts.remove("modules stored"));
+    assert_eq!(stored, [Some(0), Some(2)]);
     assert_eq!(again, cold);
     assert_eq!(differing(&files, &clean(&root, &[])), Vec::<PathBuf>::new());
 }
