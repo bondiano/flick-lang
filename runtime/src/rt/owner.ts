@@ -85,7 +85,17 @@ export class Owner {
     this.defects = defects;
   }
 
-  get closing(): Set<() => unknown> { return (this._k ??= new Set()); }
+  get closing(): ReadonlySet<() => unknown> { return (this._k ??= new Set()); }
+  /**
+   * Adds a hook that runs when the owner closes, before its children are asked
+   * to stop. False once C5 has started: nobody would run it, so the caller does.
+   */
+  onClose(hook: () => unknown): boolean {
+    if (this.finalizing) return false;
+    const hooks = (this._k ??= new Set()).add(hook);
+    if (this.trace !== 0) traceEvent({ e: "hook", o: this.trace, h: hooks.size });
+    return true;
+  }
   get finalizers(): Array<Finalizer> { return (this._f ??= []); }
   get pending(): Set<Promise<unknown>> { return (this._p ??= new Set()); }
 
@@ -127,14 +137,13 @@ function* runFinalizer(finalizer: Finalizer, owner: Owner, exit: Exit): Run {
   return yield uninterruptible(() => new Under(finalizer.c, () => finalizer.r(exit)));
 }
 
-function* runClosingHooks(
-  hooks: Set<() => unknown>,
-  ran: Set<() => unknown>,
-  cause: Cause,
-): Generator<unknown, Cause, unknown> {
-  for (const hook of hooks) {
+/** Runs the hooks that have not run, those added meanwhile as well. */
+function* runClosingHooks(owner: Owner, ran: Set<() => unknown>, cause: Cause): Generator<unknown, Cause, unknown> {
+  if (!owner._k) return cause;
+  for (const hook of owner._k) {
     if (ran.has(hook)) continue;
     ran.add(hook);
+    if (owner.trace !== 0) traceEvent({ e: "hooked", o: owner.trace, h: ran.size });
     const closed = asExit(yield exitOf(hook));
     if (closed.cause !== undefined) cause = combine(cause, closed.cause);
   }
@@ -164,7 +173,7 @@ function* closeSteps(owner: Owner, exit: Exit, wrap: boolean): Run {
   let cause: Cause = empty;
   const ran = new Set<() => unknown>();
   owner.phase("C1");
-  if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
+  cause = yield* runClosingHooks(owner, ran, cause);
   owner.phase("C2");
   if (owner._c?.size) {
     const children = [...owner._c];
@@ -181,9 +190,10 @@ function* closeSteps(owner: Owner, exit: Exit, wrap: boolean): Run {
   if (owner._w) for (const next of owner._w) yield awaitFiber(next);
   owner.phase("C3");
   for (;;) {
-    if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
-    if (owner._p?.size) yield new Suspend((resolve, reject) => { settle(owner).then(resolve, reject); });
-    if (!owner._k || [...owner._k].every((h) => ran.has(h))) break;
+    cause = yield* runClosingHooks(owner, ran, cause);
+    // nothing comes between the last hook and this look at the calls
+    if (!owner._p?.size) break;
+    yield new Suspend((resolve, reject) => { settle(owner).then(resolve, reject); });
   }
   owner.phase("C4");
   owner.finalizing = true;

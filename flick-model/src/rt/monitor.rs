@@ -8,6 +8,8 @@
 //!   once (Fin-Now).
 //! - I3: a child is registered with its watcher once, then ends, its
 //!   supervisor is called on a failure, and its watcher is done, once each.
+//! - C1: each closing hook runs once, in C1 or after C3, and none is left
+//!   when the children are asked to stop and when C5 begins.
 //! - R1: each finalizer starts exactly once, and those of the stack before
 //!   the owner's close ends.
 //! - R2: the stack runs in C5, last added first, after every child and
@@ -21,7 +23,8 @@
 //!
 //! Not checked here: I4 (who acquires into an owner: the trace does not
 //! name the fiber of a step), I5 (the typed head, R5: `cause_laws.fl`),
-//! R7 (`Ref` is not traced), and the hooks of C1, which are not traced.
+//! R7 (`Ref` is not traced), and a hook that is added after C5 began, which
+//! runs at once and is not traced.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -79,6 +82,8 @@ struct Owner {
     /// The place of the last finalizer of the stack that ran in C5.
     last_run: Option<i64>,
     calls: BTreeMap<i64, bool>,
+    /// The closing hooks, and whether each has run.
+    hooks: BTreeMap<i64, bool>,
 }
 
 #[derive(Default)]
@@ -205,6 +210,11 @@ fn phase(state: &mut State, e: &Event) -> Step {
         );
     }
     o.phase = n + 1;
+    if matches!(e.phase.as_str(), "C2" | "C4" | "C5")
+        && let Some((h, _)) = o.hooks.iter().find(|(_, ran)| !**ran)
+    {
+        return fail("C1", format!("{} while hook {h} has not run", e.phase));
+    }
     match e.phase.as_str() {
         "C3" | "C4" | "C5" => {
             if let Some((f, _)) = o.children.iter().find(|(_, c)| !c.watched) {
@@ -303,6 +313,7 @@ fn owner_step(state: &mut State, e: &Event) -> Step {
             Ok(())
         }
         "run" => run(o, e),
+        "hook" | "hooked" => hook(o, e),
         "track" => {
             if o.calls.insert(e.call, false).is_some() {
                 return fail("R2", format!("foreign call {} tracked twice", e.call));
@@ -360,6 +371,35 @@ fn child_step(o: &mut Owner, e: &Event) -> Step {
             c.watched = true;
             Ok(())
         }
+    }
+}
+
+/// A closing hook is added, or starts to run: in C1, or after C3 when it came
+/// later, and after those that were added before it.
+fn hook(o: &mut Owner, e: &Event) -> Step {
+    if e.name == "hook" {
+        if o.phase >= 6 {
+            return fail("I2", format!("hook {} joins after C5 began", e.hook));
+        }
+        if o.hooks.insert(e.hook, false).is_some() {
+            return fail("C1", format!("hook {} added twice", e.hook));
+        }
+        return Ok(());
+    }
+    let first = o.hooks.iter().find(|(_, ran)| !**ran).map(|(h, _)| *h);
+    match o.hooks.get_mut(&e.hook) {
+        Some(false) if first < Some(e.hook) => {
+            fail("C1", format!("hook {} runs before an earlier one", e.hook))
+        }
+        Some(ran) if !*ran && matches!(o.phase, 2 | 4) => {
+            *ran = true;
+            Ok(())
+        }
+        Some(false) => fail("C1", format!("hook {} runs outside C1 and C4", e.hook)),
+        _ => fail(
+            "C1",
+            format!("hook {} runs, but it was never added or ran", e.hook),
+        ),
     }
 }
 
@@ -458,6 +498,45 @@ mod tests {
         ];
         trace.extend(&CLOSE[..4]);
         assert_eq!(checked(&trace).map_err(|v| v.rule), Err("R2"));
+    }
+
+    #[test]
+    fn every_hook_runs_before_the_finalizers() {
+        let open = r#"{"e":"open","o":1,"p":0,"k":"scope"}"#;
+        let (hook, ran) = (
+            r#"{"e":"hook","o":1,"h":4}"#,
+            r#"{"e":"hooked","o":1,"h":4}"#,
+        );
+        // the phases up to the n-th, the lines, and the rest of the close
+        let with = |before: usize, n: usize, lines: &[&str]| {
+            let mut trace = vec![open];
+            trace.extend(if before == 0 { vec![hook] } else { vec![] });
+            trace.extend(&CLOSE[..n]);
+            trace.extend(lines);
+            trace.extend(&CLOSE[n..]);
+            checked(&trace).map_err(|v| (v.rule, v.line))
+        };
+        assert_eq!(with(0, 2, &[ran]), Ok(()));
+        assert_eq!(with(1, 4, &[hook, ran]), Ok(()), "one that came after C1");
+        assert_eq!(with(0, 2, &[]), Err(("C1", 5)), "C2 waits for it");
+        assert_eq!(with(1, 4, &[hook]), Err(("C1", 7)), "and so does C4");
+        assert_eq!(with(0, 2, &[ran, ran]), Err(("C1", 6)), "it runs once");
+        assert_eq!(with(0, 1, &[ran]), Err(("C1", 4)), "and not before C1");
+        let (next, next_ran) = (
+            r#"{"e":"hook","o":1,"h":5}"#,
+            r#"{"e":"hooked","o":1,"h":5}"#,
+        );
+        assert_eq!(with(0, 2, &[next, ran, next_ran]), Ok(()));
+        assert_eq!(
+            with(0, 2, &[next, next_ran, ran]),
+            Err(("C1", 6)),
+            "in order"
+        );
+        assert_eq!(
+            with(1, 6, &[hook]),
+            Err(("I2", 8)),
+            "a late one runs at once"
+        );
     }
 
     #[test]

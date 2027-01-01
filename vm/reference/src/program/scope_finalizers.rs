@@ -376,6 +376,10 @@ impl ResourceHost for Machine<'_, '_> {
         self.skip_interrupted_handler()
     }
 
+    fn rs_check_active_interrupt(&mut self) -> Result<bool, Error> {
+        self.check_active_interrupt()
+    }
+
     fn rs_raise_defect(&mut self, spec: DefectSpec) -> Result<(), Error> {
         self.raise_defect(spec)
     }
@@ -391,7 +395,7 @@ impl ResourceHost for Machine<'_, '_> {
         self.scratch.extend([acquire, Value::Unit]);
         self.await_task_fresh(Destination::RestoreMask {
             saved_mask,
-            check_on_exit: true,
+            check_on_exit: false,
             next: Box::new(Destination::AcquireRegister {
                 owner,
                 release,
@@ -411,7 +415,7 @@ impl ResourceHost for Machine<'_, '_> {
         self.scratch.extend([acquire, Value::Unit]);
         self.await_task_fresh(Destination::RestoreMask {
             saved_mask,
-            check_on_exit: true,
+            check_on_exit: false,
             next: Box::new(Destination::BracketUse {
                 use_fn,
                 release_fn,
