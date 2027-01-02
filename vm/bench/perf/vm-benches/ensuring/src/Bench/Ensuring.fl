@@ -1,0 +1,28 @@
+// Finalizer benchmark: 200,000 calls, each in an `Effect.ensuring` whose
+// finalizer counts it. An argument is another count, and 0 leaves the start-up
+// alone.
+module Bench.Ensuring exposing (main)
+
+import Effect
+import Host
+import Int
+import Platform
+import Ref
+
+guarded : Ref Int -> Int ->{State, Async} Int
+let guarded closed n =
+  Effect.ensuring (task { Ref.update closed (+ 1) }) (task { (n * 173 + 13849) % 65521 })
+
+calls : Int -> Int -> Ref Int ->{State, Async} Int
+let calls left sum closed =
+  if left == 0 then sum else calls (left - 1) ((sum * 31 + guarded closed left) % 1000003) closed
+
+main : Unit ->{Host.Console, Host.Arguments, State, Alloc, Async} Unit
+let main () =
+  let count =
+    match Platform.args () with
+    | [text] -> Option.with_default 0 (Int.parse text)
+    | _ -> 200000
+  let closed = Ref.make 0
+  let sum = calls count 0 closed
+  Platform.stdout_line (show sum ++ " " ++ show (Ref.get closed))

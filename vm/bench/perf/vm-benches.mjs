@@ -1,8 +1,9 @@
 // Ported VM benchmark workloads (`numeric`, `validation`, `mtl`, `rows`,
-// `stream`): builds and runs each workload on VM (default tier via standalone
-// `flick-vm run`), JS release, Go, and the non-budgeted TypeScript + Effect comparison scripts,
-// verifying every target's stdout against an independent checksum and
-// collecting deterministic VM counters via `flick-vm run --stats-json -`.
+// `stream`, `queue`, `queue_ready`, `ensuring`): builds and runs each workload on
+// VM (default tier via standalone `flick-vm run`), JS release, Go, and the
+// non-budgeted TypeScript + Effect comparison scripts, verifying every target's
+// stdout against an independent checksum and collecting deterministic VM counters
+// via `flick-vm run --stats-json -`.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -110,6 +111,20 @@ export const expectedStreamChecksum = (answers = 200, length = 500) => {
   return String(sum);
 };
 
+/** Independent reference for `Bench.Queue` and `Bench.QueueReady`: the numbers leave in the order they came. */
+export const expectedQueueChecksum = (items = 200_000) => {
+  let sum = 0;
+  for (let n = 0; n < items; n++) sum = (sum * 31 + n) % 1000003;
+  return String(sum);
+};
+
+/** Independent reference for `Bench.Ensuring` (`sum finalizers`). */
+export const expectedEnsuringChecksum = (calls = 200_000) => {
+  let sum = 0;
+  for (let n = calls; n > 0; n--) sum = (sum * 31 + ((n * 173 + 13849) % 65521)) % 1000003;
+  return `${sum} ${calls}`;
+};
+
 /** Throws immediately if `actualStdout.trim()` does not match `expected`. */
 export const assertChecksum = (benchmark, target, actualStdout, expected) => {
   const got = actualStdout.trim();
@@ -195,6 +210,9 @@ export const measureCommand = (benchmark, target, command, args, expected, { cwd
   return Math.round(median(Array.from({ length: runs }, once)) * 10) / 10;
 };
 
+/** The time of one operation in ns, without the start-up that `idleMs` is. */
+export const nsPerOperation = (ms, idleMs, operations) => Math.round(((ms - idleMs) * 1e6) / operations);
+
 /** Executes one instrumented `flick-vm run --stats-json -` pass, asserting checksum and stats. */
 export const collectVmStats = (benchmark, vmRuntime, imagePath, expected, { cwd } = {}) => {
   const result = spawnSync(vmRuntime, ["run", "--stats-json", "-", imagePath], {
@@ -259,6 +277,31 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       jsRuntime: "rt",
       tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/stream.mts"),
     },
+    // `operations` is the count a program runs by default; run with 0, it prints `idle`
+    {
+      name: "queue",
+      projectDir: path.join(root, "vm/bench/perf/vm-benches/queue"),
+      expected: expectedQueueChecksum(),
+      operations: 200_000,
+      idle: expectedQueueChecksum(0),
+      tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/queue.mts"),
+    },
+    {
+      name: "queue_ready",
+      projectDir: path.join(root, "vm/bench/perf/vm-benches/queue_ready"),
+      expected: expectedQueueChecksum(),
+      operations: 200_000,
+      idle: expectedQueueChecksum(0),
+      tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/queue_ready.mts"),
+    },
+    {
+      name: "ensuring",
+      projectDir: path.join(root, "vm/bench/perf/vm-benches/ensuring"),
+      expected: expectedEnsuringChecksum(),
+      operations: 200_000,
+      idle: expectedEnsuringChecksum(0),
+      tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/ensuring.mts"),
+    },
   ];
 
   const values = {};
@@ -309,6 +352,17 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       runs: compareRuns,
     });
 
+    // the same programs with nothing to do: what is left of the times is the operations
+    const idle = (target, command, args) =>
+      measureCommand(w.name, `${target}, idle`, command, args, w.idle, { cwd: root, runs: compareRuns });
+    const perOperation = w.operations && {
+      operations: w.operations,
+      vm: nsPerOperation(vmMs, idle("vm", vmRuntime, ["run", fvmPath, "--", "0"]), w.operations),
+      js: nsPerOperation(jsMs, idle("js", process.execPath, [jsPath, "0"]), w.operations),
+      go: nsPerOperation(goMs, idle("go", goPath, ["0"]), w.operations),
+      tsEffect: nsPerOperation(tsEffectMs, idle("ts+effect", process.execPath, [w.tsEffect, "0"]), w.operations),
+    };
+
     values[`vm.bench.${w.name}`] = vmMs;
     Object.assign(values, benchCounterValues(w.name, stats));
     comparisons.push({
@@ -319,6 +373,7 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       goMs,
       tsEffectMs,
       stats,
+      perOperation,
     });
   }
 
@@ -336,6 +391,20 @@ export const formatVmComparisonTable = (comparisons, loadJson = null) => {
     lines.push(
       `| ${row.name} | ${row.vmMs} | ${row.jsMs} | ${row.goMs} | ${row.tsEffectMs} | ${s.instructions_dispatched} | ${s.allocations} | ${s.frames} | ${s.native_calls + s.region_calls} |`,
     );
+  }
+  const counted = comparisons.filter((row) => row.perOperation);
+  if (counted.length) {
+    lines.push(
+      "",
+      "| one operation, start-up not counted | VM (ns) | JS release (ns) | Go (ns) | TS + Effect (ns) | VM / Go | dispatches | allocs | frames |",
+      "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    );
+    for (const { name, stats: s, perOperation: p } of counted) {
+      const each = (count) => (count / p.operations).toFixed(1);
+      lines.push(
+        `| ${name} | ${p.vm} | ${p.js} | ${p.go} | ${p.tsEffect} | ${(p.vm / p.go).toFixed(1)} | ${each(s.instructions_dispatched)} | ${each(s.allocations)} | ${each(s.frames)} |`,
+      );
+    }
   }
   if (loadJson) {
     lines.push(

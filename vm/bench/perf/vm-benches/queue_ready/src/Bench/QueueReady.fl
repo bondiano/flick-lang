@@ -1,0 +1,42 @@
+// The queue benchmark without a wait: one task puts 16 numbers into a queue with
+// room for them and takes them out, 200,000 numbers in all.
+module Bench.QueueReady exposing (main)
+
+import Host
+import Int
+import Platform
+import Queue
+
+fill : Int -> Int -> Queue.Queue none Int ->{State, Async} Unit
+let fill at stop queue =
+  if at == stop then
+    ()
+  else
+    ignore (Queue.offer at queue)
+    fill (at + 1) stop queue
+
+empty : Int -> Int -> Queue.Queue none Int ->{State, Async} Int
+let empty left sum queue =
+  if left == 0 then
+    sum
+  else
+    match Queue.take queue with
+    | Some n -> empty (left - 1) ((sum * 31 + n) % 1000003) queue
+    | None -> sum
+
+rounds : Int -> Int -> Int -> Queue.Queue none Int ->{State, Async} Int
+let rounds at count sum queue =
+  if at == count then
+    sum
+  else
+    fill at (at + 16) queue
+    rounds (at + 16) count (empty 16 sum queue) queue
+
+main : Unit ->{Host.Console, Host.Arguments, State, Alloc, Async} Unit
+let main () =
+  let count =
+    match Platform.args () with
+    | [text] -> Option.with_default 0 (Int.parse text)
+    | _ -> 200000
+  let queue : Queue.Queue none Int = Queue.bounded 16
+  Platform.stdout_line (show (rounds 0 count 0 queue))
