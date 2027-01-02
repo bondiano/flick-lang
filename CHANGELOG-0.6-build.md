@@ -65,6 +65,10 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
+- The editor asks the disk about each file and directory once after an edit, not
+  up to seven times, and hashes only the text that changed. In a project of 22k
+  lines diagnostics come 37 ms after an edit in a function body, not 44; 15 ms of
+  both wait for the next key.
 - `flick build --timings` shows where a
   [generation of the backend](docs/src/content/docs/reference/cli.md#timings)
   spends its time and memory: each phase of the release optimizer, printing and

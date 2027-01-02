@@ -5,10 +5,12 @@
 //! parsed again, so ids are paths too.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-use super::builtin_sources::CORE;
-use super::implicit::official_package_of;
-use crate::implicit_packages::STD;
+use super::builtin_sources::{CORE, official_modules};
+use super::builtins::STD_PRELUDE;
+use crate::implicit_packages::{MOVED, STD};
 use flick_backend_support::suites::OWN;
 
 /// Ends the qualifier by which generated code reaches an official module
@@ -18,8 +20,15 @@ const OFFICIAL: &str = "__official";
 /// The package whose module the id `path` is: an official one of this
 /// compiler's release, `std` for the language's modules too.
 pub fn owner_of(path: &str) -> Option<&'static str> {
-    let core = || CORE.iter().any(|(m, _)| *m == path);
-    official_package_of(path).or_else(|| core().then_some(STD))
+    // a check asks for each import of each module; the last entry counts
+    static OWNERS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+        (CORE.iter().map(|(module, _)| (*module, STD)))
+            .chain(MOVED.iter().copied())
+            .chain(official_modules())
+            .chain([(STD_PRELUDE, STD)])
+            .collect()
+    });
+    OWNERS.get(path).copied()
 }
 
 /// The id of the module `path` of a package that is not its [`owner_of`].

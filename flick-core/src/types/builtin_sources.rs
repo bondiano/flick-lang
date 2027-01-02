@@ -80,6 +80,20 @@ include!(concat!(env!("OUT_DIR"), "/implicit_sources.rs"));
 #[cfg(not(feature = "embedded-std"))]
 include!(concat!(env!("OUT_DIR"), "/official_modules.rs"));
 
+/// The modules that the official packages of this compiler's release build
+/// in, each with its package.
+#[cfg(not(feature = "embedded-std"))]
+pub(super) fn official_modules() -> impl Iterator<Item = (&'static str, &'static str)> {
+    OFFICIAL_MODULES.iter().copied()
+}
+
+/// The same: the binary holds them all.
+#[cfg(feature = "embedded-std")]
+pub(super) fn official_modules() -> impl Iterator<Item = (&'static str, &'static str)> {
+    (IMPLICIT.iter())
+        .flat_map(|(package, modules, _, _)| modules.iter().map(move |(m, _)| (*m, *package)))
+}
+
 /// The official package of this compiler's release that builds in `module`.
 #[cfg(not(feature = "embedded-std"))]
 pub(super) fn official_owner(module: &str) -> Option<&'static str> {

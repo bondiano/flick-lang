@@ -48,10 +48,11 @@ impl Loader<'_> {
 
     /// The parse of a module, from an earlier run while its text and head catalog stay the same.
     pub(super) fn parsed(&mut self, path: &Path, file: FileId) -> (Arc<Tree>, Arc<ModuleSyntax>) {
-        let text = &self.sources.get(file).text;
+        let source = self.sources.get(file);
+        let text = &source.text;
         let root = self.project.map(|project| project.root.as_path());
         if let Some(found) = (self.cache.as_mut())
-            .and_then(|cache| cache.parsed(path, file, text, &self.head_catalog, root))
+            .and_then(|cache| cache.parsed(path, file, source, &self.head_catalog, root))
         {
             return found;
         }
@@ -59,7 +60,7 @@ impl Loader<'_> {
         let module = Arc::new(resolve::module_syntax(&tree.tree, text, file));
         if let Some(cache) = &mut self.cache {
             let parsed = (tree.clone(), module.clone());
-            cache.keep_parsed(path, file, text, Arc::clone(&self.head_catalog), parsed);
+            cache.keep_parsed(path, file, source, Arc::clone(&self.head_catalog), parsed);
         }
         (tree, module)
     }
@@ -157,7 +158,7 @@ impl Loader<'_> {
         }
         let mut syntax = companion_syntax(syntax, &name, file);
         if name != STD_PRELUDE && self.imports_std_prelude(&root) {
-            syntax = with_std_prelude(&syntax, file);
+            syntax = with_std_prelude(syntax, file);
         }
         self.modules.push(Loaded {
             path: path.to_path_buf(),
@@ -354,10 +355,9 @@ impl Loader<'_> {
 
 /// The syntax of a module with `import Std.Prelude exposing (..)` among the
 /// imports it does not write.
-pub(super) fn with_std_prelude(syntax: &ModuleSyntax, file: FileId) -> Arc<ModuleSyntax> {
-    let mut syntax = syntax.clone();
-    syntax.import_implicitly(STD_PRELUDE, file);
-    Arc::new(syntax)
+pub(super) fn with_std_prelude(mut syntax: Arc<ModuleSyntax>, file: FileId) -> Arc<ModuleSyntax> {
+    Arc::make_mut(&mut syntax).import_implicitly(STD_PRELUDE, file);
+    syntax
 }
 
 /// The syntax of a module named `name`, its own; of a test companion, with
