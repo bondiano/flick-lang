@@ -41,7 +41,7 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   slower.
 - A release build for Go emits again only the modules that an edit reaches, and
   those that copy or specialize a function it changed: after the same edit it
-  takes 1.2 s, not 3.2. An instance of a generic function is now in the module
+  takes 1.0 s, not 2.4. An instance of a generic function is now in the module
   whose code needs it, so two modules that sort a `List Int` have one each, and
   the executable is 0.3 to 1.6 % larger. Go builds no longer share instances of
   a fetched library between projects; native builds still do.
