@@ -64,6 +64,7 @@ codegen/counted_patterns
 codegen/composition
 codegen/accessor_fields
 codegen/accessors
+codegen/discarded_values
 codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
@@ -210,6 +211,7 @@ codegen/private_recursion
 codegen/library_loops
 machine/channel
 machine/clock
+machine/fused_chart
 machine/journal
 machine/mapped
 machine/nested_upload

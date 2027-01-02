@@ -10,7 +10,7 @@ use flick_ir::{Dict, ExprKind, Foreign, IrType, LangItem, Module, Program, TypeI
 use crate::fast_hash::FastMap;
 use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
-use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
+use super::index::{ItemEntry, ProgramIndex};
 use super::ir::{ExprCounts, SpecExpr, count_expr};
 use super::priority::{ProfilePriority, WorkQueue};
 use super::templates::Templates;
@@ -30,7 +30,6 @@ use super::{
 /// Stateful specialization engine for one [`Program`].
 pub(crate) struct Specializer<'p> {
     pub index: ProgramIndex<'p>,
-    pub classification: Classification,
     pub layout_engine: Option<LayoutEngine<'p>>,
     pub interner: TypeInterner,
     pub config: SpecializeConfig,
@@ -40,7 +39,7 @@ pub(crate) struct Specializer<'p> {
     seen_runtime_instances: FastMap<DefKey, SymbolId>,
     seen_foreigns: FastMap<(DefKey, bool), SymbolId>,
     concrete_cache: FastMap<usize, (TypeRef, bool)>,
-    pending: WorkQueue,
+    pub pending: WorkQueue,
     profile_priority: Option<ProfilePriority<'p>>,
 
     pub definitions: BTreeMap<SymbolId, SpecializedDef>,
@@ -141,39 +140,12 @@ pub(crate) fn run_with<'p>(
     templates: Option<&'p Templates>,
     vm_profile: Option<&'p ValidatedVmProfile>,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    let classification = classify_program(&index);
-    let profile_priority =
-        vm_profile.and_then(|profile| ProfilePriority::new(profile, &index, &classification));
+    let profile_priority = vm_profile.and_then(|profile| ProfilePriority::new(profile, &index));
 
-    let mut spec = Specializer {
-        index,
-        classification,
-        layout_engine,
-        interner: TypeInterner::new(),
-        config: config.clone(),
-        templates,
-        seen_keys: FastMap::default(),
-        seen_runtime_instances: FastMap::default(),
-        seen_foreigns: FastMap::default(),
-        concrete_cache: FastMap::default(),
-        pending: WorkQueue::default(),
-        profile_priority,
-        definitions: BTreeMap::new(),
-        constructors: BTreeMap::new(),
-        instances: BTreeMap::new(),
-        foreigns: BTreeMap::new(),
-        layouts: BTreeMap::new(),
-        stream_index: StreamSymbolIndex::default(),
-        diagnostics: Vec::new(),
-        reported_fallbacks: BTreeSet::new(),
-        direct_dict_calls: 0,
-        total_counts: ExprCounts::default(),
-        dropped_fallbacks: 0,
-        streamed_specialized: 0,
-        total_specialized: 0,
-        instances_per_def: BTreeMap::new(),
-        estimated_bytes: 0,
-    };
+    let mut spec = Specializer::new(index, config);
+    spec.layout_engine = layout_engine;
+    spec.templates = templates;
+    spec.profile_priority = profile_priority;
 
     let mut sorted_roots: Vec<DefKey> = roots.to_vec();
     sorted_roots.sort();
@@ -188,7 +160,7 @@ pub(crate) fn run_with<'p>(
             ItemEntry::Value {
                 type_params, dicts, ..
             } => {
-                if let Some(reason) = spec.fallback_reason(root) {
+                if let Some(reason) = spec.index.fallback_reason(root) {
                     spec.enqueue_fallback(root, reason)
                 } else if !type_params.is_empty() {
                     spec.enqueue_fallback(root, FallbackReason::OpenRowPolymorphic)
@@ -198,7 +170,7 @@ pub(crate) fn run_with<'p>(
                 }
             }
             ItemEntry::Foreign { foreign } => {
-                let poly = spec.fallback_reason(root).is_some();
+                let poly = spec.index.fallback_reason(root).is_some();
                 spec.enqueue_foreign(root, foreign, poly)
             }
             ItemEntry::Instance { .. } => spec.enqueue_runtime_instance(&root.0, &root.1),
@@ -241,13 +213,46 @@ pub(crate) fn run_with<'p>(
     })
 }
 
+impl<'p> Specializer<'p> {
+    pub(super) fn new(index: ProgramIndex<'p>, config: &SpecializeConfig) -> Self {
+        Self {
+            index,
+            layout_engine: None,
+            interner: TypeInterner::new(),
+            config: config.clone(),
+            templates: None,
+            seen_keys: FastMap::default(),
+            seen_runtime_instances: FastMap::default(),
+            seen_foreigns: FastMap::default(),
+            concrete_cache: FastMap::default(),
+            pending: WorkQueue::default(),
+            profile_priority: None,
+            definitions: BTreeMap::new(),
+            constructors: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            foreigns: BTreeMap::new(),
+            layouts: BTreeMap::new(),
+            stream_index: StreamSymbolIndex::default(),
+            diagnostics: Vec::new(),
+            reported_fallbacks: BTreeSet::new(),
+            direct_dict_calls: 0,
+            total_counts: ExprCounts::default(),
+            dropped_fallbacks: 0,
+            streamed_specialized: 0,
+            total_specialized: 0,
+            instances_per_def: BTreeMap::new(),
+            estimated_bytes: 0,
+        }
+    }
+}
+
 impl Specializer<'_> {
     pub(crate) fn is_concrete(&mut self, ty: &TypeRef) -> bool {
         let key = ptr::from_ref::<IrType>(&**ty) as usize;
         if let Some(&(_, ok)) = self.concrete_cache.get(&key) {
             return ok;
         }
-        let ok = is_concrete_layout_type(ty, &self.index);
+        let ok = is_concrete_layout_type(ty);
         self.concrete_cache.insert(key, (ty.clone(), ok));
         ok
     }

@@ -1,6 +1,8 @@
 //! Checked compiler IR to closure-converted, explicitly owned ANF.
 
 mod aggregates;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod apart;
 mod app_fail;
 #[cfg(not(target_arch = "wasm32"))]
 mod c_abi;
@@ -28,6 +30,8 @@ mod direct;
 mod eff_combinators;
 mod entry_points;
 use entry_points::lower_in;
+#[cfg(not(target_arch = "wasm32"))]
+use entry_points::vm_specialize_config;
 pub use entry_points::{
     lower_roots_for_attach_client, lower_roots_typed,
     lower_roots_with_declarations_without_list_fuse, lower_roots_with_declarations_without_reuse,
@@ -342,17 +346,14 @@ pub fn lower_roots_with_aggregates<'a>(
     )
 }
 
-/// Maps every global of `modules` to its item, rejecting duplicates and the
-/// private storage a reached item needs but the VM does not support.
-fn global_sources<'a>(
-    module_vec: &[&'a Module],
-    reached: &[Vec<bool>],
+/// Rejects what the `items` marked of `module` need but the VM does not have.
+fn storage_supported(
+    module: &Module,
+    items: &[bool],
     confirms_no_alloc: bool,
-) -> Result<HashMap<Name, &'a Item>, LowerError> {
-    let mut sources = HashMap::new();
-    for (&module, items) in module_vec.iter().zip(reached) {
-        let mut missing = None;
-        module.each_storage_requirement_in(items, |name, span| {
+) -> Result<(), LowerError> {
+    let mut missing = None;
+    module.each_storage_requirement_in(items, |name, span| {
             if name == flick_ir::NO_ALLOC_CAPABILITY {
                 if !confirms_no_alloc {
                     let why = "only the Engine of the VM checks what a function allocates";
@@ -365,12 +366,22 @@ fn global_sources<'a>(
                 missing.get_or_insert(LowerError::Capability { name, span });
             }
         });
-        module.each_unsupported_private_storage_in(items, |name, span| {
-            missing.get_or_insert_with(|| unsupported(name, span));
-        });
-        if let Some(error) = missing {
-            return Err(error);
-        }
+    module.each_unsupported_private_storage_in(items, |name, span| {
+        missing.get_or_insert_with(|| unsupported(name, span));
+    });
+    missing.map_or(Ok(()), Err)
+}
+
+/// Maps every global of `modules` to its item, rejecting duplicates and the
+/// private storage a reached item needs but the VM does not support.
+fn global_sources<'a>(
+    module_vec: &[&'a Module],
+    reached: &[Vec<bool>],
+    confirms_no_alloc: bool,
+) -> Result<HashMap<Name, &'a Item>, LowerError> {
+    let mut sources = HashMap::new();
+    for (&module, items) in module_vec.iter().zip(reached) {
+        storage_supported(module, items, confirms_no_alloc)?;
         for item in &module.items {
             let names = match &item.kind {
                 ItemKind::Value { name, .. } => vec![name.as_str()],

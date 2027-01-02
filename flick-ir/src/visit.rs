@@ -1,7 +1,7 @@
 //! Traversal of direct children and source spans in evaluation order.
 use std::mem;
 
-use crate::{Dict, Expr, ExprKind, ItemKind, Lit, Module, Span, Stage, Stmt};
+use crate::{Dict, Expr, ExprKind, Item, ItemKind, Lit, Module, Span, Stage, Stmt};
 
 impl Expr {
     /// Calls `f` on `self` and every subexpression in pre-order (evaluation
@@ -361,29 +361,36 @@ impl Module {
             f(&mut demand.span);
         }
         for item in &mut self.items {
-            f(&mut item.span);
-            match &mut item.kind {
-                ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
+            item.each_span_mut(f);
+        }
+    }
+}
+
+impl Item {
+    /// Calls `f` on the span of the item and of every expression inside.
+    pub fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
+        f(&mut self.span);
+        match &mut self.kind {
+            ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
+                body.each_span_mut(f);
+            }
+            ItemKind::Instance { methods, .. } => {
+                for (_, body) in methods {
                     body.each_span_mut(f);
                 }
-                ItemKind::Instance { methods, .. } => {
-                    for (_, body) in methods {
-                        body.each_span_mut(f);
-                    }
-                }
-                ItemKind::Foreign(foreign) => {
-                    if let crate::Binding::Inline(inline) = &mut foreign.binding {
-                        f(&mut inline.span);
-                    }
-                    for word in &mut foreign.adapter.words {
-                        f(&mut word.span);
-                    }
-                    if let Some(catch) = &mut foreign.catch {
-                        catch.each_span_mut(f);
-                    }
-                }
-                ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
             }
+            ItemKind::Foreign(foreign) => {
+                if let crate::Binding::Inline(inline) = &mut foreign.binding {
+                    f(&mut inline.span);
+                }
+                for word in &mut foreign.adapter.words {
+                    f(&mut word.span);
+                }
+                if let Some(catch) = &mut foreign.catch {
+                    catch.each_span_mut(f);
+                }
+            }
+            ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
         }
     }
 }

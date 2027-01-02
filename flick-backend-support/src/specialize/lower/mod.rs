@@ -15,6 +15,8 @@ use flick_ir::{Arm, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stmt, TypeRe
 
 use crate::fast_hash::FastMap;
 
+pub(super) use methods::forwarded;
+
 use super::SpecializeError;
 use super::engine::Specializer;
 use super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecParam, SpecStmt};

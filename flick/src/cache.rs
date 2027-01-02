@@ -6,6 +6,7 @@
 
 use crate::{fetch, package_cache};
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -31,6 +32,8 @@ mod builds;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod native_templates;
+#[cfg(any(feature = "vm", feature = "wasm-backends"))]
+pub(crate) mod packs;
 mod said;
 mod signed;
 #[cfg(feature = "wasm-backends")]
@@ -46,10 +49,20 @@ pub fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut entries: Vec<(OsString, bool)> = (entries.flatten())
+        .map(|entry| {
+            // only a link has to be followed to know
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                _ => entry.path().is_dir(),
+            };
+            (entry.file_name(), is_dir)
+        })
+        .collect();
     entries.sort();
-    for entry in entries {
-        if entry.is_dir() {
+    for (name, is_dir) in entries {
+        let entry = dir.join(name);
+        if is_dir {
             files_under(&entry, out);
         } else {
             out.push(entry);
@@ -83,13 +96,11 @@ pub fn key_from(
     settings: &str,
     target_override: Option<&str>,
     backend_options: &ResolvedOptions,
-    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+    read: impl Fn(&Path) -> io::Result<Vec<u8>> + Sync,
 ) -> Signed {
     let mut key = Key::default();
     key.add("settings", settings);
-    let mut selected: Vec<PathBuf> = roots.iter().map(|p| project::normalize(p)).collect();
-    selected.sort();
-    selected.dedup();
+    let selected = selected(roots);
     for path in &selected {
         key.add("selected-root", path.to_string_lossy().as_bytes());
     }
@@ -114,10 +125,12 @@ pub fn key_from(
     }
     let inputs = input_files_for(project, &selected, target_override, Some(backend_options));
     let lock = project::normalize(&project.root.join(LOCK_FILE));
-    for path in inputs.files {
-        match read(&path) {
+    let all: Vec<usize> = (0..inputs.files.len()).collect();
+    let texts = parallel(&all, |i| read(&inputs.files[i]));
+    for (path, text) in inputs.files.iter().zip(texts) {
+        match text {
             Ok(bytes) => {
-                if path == lock
+                if *path == lock
                     && !inputs.raw_lock
                     && let Some(projection) = selected_lock(&bytes, project, target_override)
                 {
@@ -132,7 +145,34 @@ pub fn key_from(
             ),
         }
     }
-    key.into()
+    Signed::new(key, settings, inputs.files)
+}
+
+/// Whether a build with `settings` would still read the files that `key` is of.
+/// Their bytes are not looked at.
+pub fn same_files(
+    key: &Signed,
+    project: &Project,
+    roots: &[PathBuf],
+    (settings, target_override): (&str, Option<&str>),
+    backend_options: &ResolvedOptions,
+) -> bool {
+    let files = || {
+        input_files_for(
+            project,
+            &selected(roots),
+            target_override,
+            Some(backend_options),
+        )
+    };
+    key.is_of(settings, || files().files)
+}
+
+fn selected(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut selected: Vec<PathBuf> = roots.iter().map(|p| project::normalize(p)).collect();
+    selected.sort();
+    selected.dedup();
+    selected
 }
 
 /// Keep package, plugin and template entries in their original lookup order.

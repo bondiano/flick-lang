@@ -6,7 +6,7 @@ use crate::dict_norm::{NormLimits, normalize_dict};
 use flick_ir::{Constructor, Dict, Expr, ExprKind, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
-use super::super::classify::ItemEntry;
+use super::super::index::ItemEntry;
 use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
@@ -95,7 +95,7 @@ impl LowerCtx<'_, '_> {
         let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
         if let Some(ItemEntry::Foreign { foreign }) = self.spec.index.item(&def) {
-            let polymorphic = self.spec.fallback_reason(&def).is_some()
+            let polymorphic = self.spec.index.fallback_reason(&def).is_some()
                 || type_args.iter().any(|a| !self.spec.is_concrete(a));
             let sym = self.spec.enqueue_foreign(&def, foreign, polymorphic);
             let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
@@ -118,13 +118,13 @@ impl LowerCtx<'_, '_> {
             });
         }
 
-        let static_fallback = self.spec.fallback_reason(&def);
+        let static_fallback = self.spec.index.fallback_reason(&def);
         let non_concrete_arg = type_args.iter().find_map(|a| {
             if self.spec.is_concrete(a) {
                 None
             } else if contains_open_record(a) || has_free_type_vars(a) {
                 Some(FallbackReason::OpenRowPolymorphic)
-            } else if contains_exists_or_module(a, &self.spec.index) {
+            } else if contains_exists_or_module(a) {
                 Some(FallbackReason::PackedOrExistential)
             } else if contains_quantified_forall(a) {
                 Some(FallbackReason::HigherRankCallback)

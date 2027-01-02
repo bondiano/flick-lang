@@ -13,6 +13,8 @@ import FormalCert.Gen.Contract
 import FormalCert.Gen.Machine
 import FormalCert.Gen.Revision
 import FormalCert.Gen.Induction
+import FormalCert.Gen.Gate
 import FormalCert.Induction
 import FormalCert.Machine
 import FormalCert.Revision
+import FormalCert.Gate

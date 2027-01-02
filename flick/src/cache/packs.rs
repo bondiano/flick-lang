@@ -1,5 +1,5 @@
-//! The answers of a backend that emits in units, kept from one build of a
-//! project to the next.
+//! What a build makes in units, kept for the next build of the project: the
+//! answers of a backend, or the definitions of a VM image.
 //!
 //! They lie in the content store in a few packs, so that a build reads some
 //! large objects rather than thousands of small ones and an edit writes only
@@ -7,20 +7,19 @@
 //! project's last build; what an answer depends on is in its own key.
 
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, mem, thread};
 
-use flick_backend::{BackendPin, Shared, TargetRequest, UnitStore};
+use flick_backend::Shared;
+#[cfg(feature = "wasm-backends")]
+use flick_backend::UnitStore;
 use flick_core::ir::identity::{
     ActionKey, ArtifactHash, ContentId, ContentStore, DirectoryHost, VerifiedObject,
 };
 use flick_core::project::cache::Key;
-use flick_core::project::lock::LockedBackend;
 use flick_core::project::store::store_dir;
 
-const PROVIDER: &str = "flick/emission-units/v1";
 const PACKS: usize = 16;
 /// The digits of a key.
 const KEY: usize = 64;
@@ -38,7 +37,7 @@ struct Pack {
     kept: Mutex<BTreeMap<String, Shared>>,
 }
 
-pub(super) struct Packs {
+pub struct Packs {
     store: Option<ContentStore<DirectoryHost>>,
     actions: Vec<ActionKey>,
     /// The project, in every pack: no other project has the same object, so
@@ -58,13 +57,9 @@ impl AsRef<[u8]> for Object {
 }
 
 impl Packs {
-    /// What the last build of `target` in `root` with the limit `fuel` kept.
-    pub(super) fn open(
-        root: &Path,
-        pin: &BackendPin,
-        target: &TargetRequest,
-        fuel: Option<NonZeroU64>,
-    ) -> Self {
+    /// What the last build in `root` kept with the same `action`, which adds
+    /// what else the packs depend on to the key of each.
+    pub fn open(root: &Path, action: impl Fn(Key) -> ActionKey) -> Self {
         let root = root.to_string_lossy().as_bytes().to_vec();
         let store = store_dir().map(|dir| {
             let host = DirectoryHost::new(&dir);
@@ -72,7 +67,14 @@ impl Packs {
             let _ = host.create();
             ContentStore::new(host.leased())
         });
-        let actions = actions(&root, pin, target, fuel);
+        let actions: Vec<_> = (0..PACKS)
+            .map(|at| {
+                let mut key = Key::default();
+                key.add("project", root.clone());
+                key.add("pack", at.to_string());
+                action(key)
+            })
+            .collect();
         let answers = match &store {
             Some(store) => thread::scope(|scope| {
                 let read = |action| Pack::read(store, action, &root);
@@ -98,7 +100,7 @@ impl Packs {
 
     /// Keeps the answers of this build for the next. A failure costs the next
     /// build the work of this one.
-    pub(super) fn save(self) {
+    pub fn save(self) {
         let Some(store) = self.store else {
             return;
         };
@@ -107,6 +109,25 @@ impl Packs {
             replaced.extend(pack.save(&store, action, &self.root));
         }
         remove(store, &replaced);
+    }
+
+    /// The answer for `key` that an earlier build kept.
+    #[cfg(feature = "vm")]
+    pub fn loaded(&self, module: &str, key: &str) -> Option<&[u8]> {
+        (self.answers[pack(module)].loaded.get(key)).map(|answer| &**answer)
+    }
+
+    /// Keeps an answer for the next build: a new one, or that which
+    /// [`Self::loaded`] gives.
+    #[cfg(feature = "vm")]
+    pub fn keep_for(&self, module: &str, key: &str, answer: Option<Vec<u8>>) {
+        let pack = &self.answers[pack(module)];
+        let answer = answer.map(Shared::from);
+        if let Some(answer) = answer.or_else(|| pack.loaded.get(key).cloned()) {
+            (pack.kept.lock())
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key.to_owned(), answer);
+        }
     }
 }
 
@@ -141,7 +162,8 @@ impl Pack {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         let same = |(key, answer): (&String, &Shared)| {
-            self.loaded.get(key).is_some_and(|loaded| loaded.is(answer))
+            (self.loaded.get(key))
+                .is_some_and(|loaded| loaded.is(answer) || loaded[..] == answer[..])
         };
         if kept.len() == self.loaded.len() && kept.iter().all(same) {
             return Vec::new();
@@ -183,6 +205,7 @@ fn remove(store: ContentStore<DirectoryHost>, objects: &[ContentId]) {
     }
 }
 
+#[cfg(feature = "wasm-backends")]
 impl UnitStore for Packs {
     fn load(&self, module: &str, key: &str) -> Option<Shared> {
         self.answers[pack(module)].loaded.get(key).cloned()
@@ -193,36 +216,6 @@ impl UnitStore for Packs {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key.to_owned(), answer);
     }
-}
-
-/// The packs of the builds that keep their answers together: their targets
-/// agree, and the fuel, since one with less may have to fail. The capabilities
-/// a program needs change with an edit and say nothing more.
-fn actions(
-    root: &[u8],
-    pin: &BackendPin,
-    target: &TargetRequest,
-    fuel: Option<NonZeroU64>,
-) -> Vec<ActionKey> {
-    let target = TargetRequest {
-        required_capabilities: Vec::new(),
-        ..target.clone()
-    };
-    let backend = LockedBackend {
-        id: pin.identity.id.clone(),
-        version: pin.identity.version.clone(),
-        sha256: pin.sha256.clone(),
-        url: String::new(),
-    };
-    let action = |at: usize| {
-        let mut key = Key::default();
-        key.add("project", root);
-        key.add("target", format!("{target:?}"));
-        key.add("fuel", format!("{fuel:?}"));
-        key.add("pack", at.to_string());
-        key.backend_action_key(PROVIDER, &backend)
-    };
-    (0..PACKS).map(action).collect()
 }
 
 /// The pack of a module.

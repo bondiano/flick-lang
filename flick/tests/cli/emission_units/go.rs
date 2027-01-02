@@ -25,7 +25,7 @@ target = \"go\"
     crate::std_without_prelude!()
 );
 
-const SHAPE: &str = "module App.Shape exposing (Shape(..), Name(..), Size, area, unit)
+pub const SHAPE: &str = "module App.Shape exposing (Shape(..), Name(..), Size, area, unit)
 
 unboxed type Name = Name String
   deriving Eq, Show, Schema
@@ -47,7 +47,7 @@ let area shape =
   | Box size -> size.width * size.height
 ";
 
-const TEXT: &str = "module App.Text exposing (label)
+pub const TEXT: &str = "module App.Text exposing (label)
 
 import Codec
 import Json
@@ -60,7 +60,7 @@ let label shape =
   | Err _ -> \"no wire form\"
 ";
 
-const MAIN: &str = "module App.Main exposing (main)
+pub const MAIN: &str = "module App.Main exposing (main)
 
 import App.Shape exposing (Name(..), Shape(..), area, unit)
 import App.Text exposing (label)

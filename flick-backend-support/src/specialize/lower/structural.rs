@@ -8,12 +8,12 @@ use flick_ir::{
     Stage, Stmt, TypeInterner, TypeRef,
 };
 
-use super::super::classify::ProgramIndex;
+use super::super::index::ProgramIndex;
 use super::super::types::CanonicalDict;
 use super::LowerCtx;
 
-/// A chain of aliases longer than this is a cycle, which has no meaning.
-const MAX_ALIASES: usize = 256;
+/// More than any chain of aliases has.
+const MOST_ALIASES: usize = 1 << 10;
 
 /// An operand taken apart: a local with the instance of its type, or the
 /// parts of a record or tuple, with the labels of a record.
@@ -58,24 +58,25 @@ fn field_dicts<'a>(dict: &'a Dict, class: &str) -> Option<Cow<'a, [Dict]>> {
 }
 
 /// Names the parts of one operand.
-struct Operand<'a> {
+struct Operand<'a, 'p> {
     class: &'a str,
     side: &'static str,
     binders: Vec<(String, TypeRef)>,
-    index: &'a ProgramIndex<'a>,
+    index: &'a ProgramIndex<'p>,
     types: &'a mut TypeInterner,
 }
 
-impl Operand<'_> {
+impl Operand<'_, '_> {
     /// What `ty` stands for when it is an opaque alias. Its own module uses
     /// the instance of the record or tuple, but the type keeps the name.
     fn unaliased(&mut self, ty: &TypeRef) -> TypeRef {
         let mut ty = ty.clone();
-        for _ in 0..MAX_ALIASES {
+        // a cycle of aliases has no meaning, and ends here too
+        for _ in 0..MOST_ALIASES {
             let IrType::Named { module, name, args } = &*ty else {
                 break;
             };
-            let decl = self.index.type_decl(&(module.clone(), name.clone()));
+            let decl = self.index.type_decl(module, name);
             let Some((decl, body)) = decl.and_then(|decl| Some((decl, decl.alias.as_ref()?)))
             else {
                 break;
@@ -122,7 +123,7 @@ impl Operand<'_> {
     }
 }
 
-impl Operand<'_> {
+impl Operand<'_, '_> {
     /// The parameter that takes the operand apart; none when it has no parts.
     fn param(mut self, dict: &Dict, ty: &TypeRef) -> Option<(Param, Shape)> {
         let (pat, shape) = self.bind(dict, ty);

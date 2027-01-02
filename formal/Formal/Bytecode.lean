@@ -3,6 +3,7 @@ import Formal.Bytecode.Step
 import Formal.Bytecode.Translate
 import Formal.Bytecode.Run
 import Formal.Bytecode.Sim.Correct
+import Formal.Bytecode.Contract
 import Formal.Bytecode.Opt.Sim
 import Formal.Bytecode.Opt.SafePcs
 import Formal.Bytecode.Opt.ClosedDict
@@ -32,4 +33,5 @@ The Lean model of `flick-vm`'s tier 1 bytecode on the memory machine of
 (`Syntax`), its step relation (`Step`), the base translation from memory IR
 programs (`Translate`), runs with their host-call traces (`Run`), and the proof
 that the translation is correct (`Sim`, ending in `translate_correct`).
+`Contract` joins it with the contracts of source functions.
 -/

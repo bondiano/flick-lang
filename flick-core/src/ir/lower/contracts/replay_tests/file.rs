@@ -61,29 +61,35 @@ pub(super) fn replay(projects: &[Project], forgeries: &[Forgery], broken: &[Brok
     let mut out = whole_project(&names, shop);
     out.push_str(&refused(&names, shop, forgeries));
     out.push_str(&circle(&names, shop));
-    let old: Vec<(&str, PathCert)> = (projects[1].functions.iter())
-        .map(|f| (f.spec.name.as_str(), shop.cert(&f.spec.name)))
-        .collect();
     out.push_str(
         "\n/-! ## Changed projects\n\n\
          Each is checked with the certificates of the unchanged one. Where the prover finds other\n\
          ones for the change, it is checked with those too. -/\n",
     );
     for (edit, changed) in EDITS.iter().zip(&projects[1..]) {
+        let old: Vec<(&str, PathCert)> = (changed.functions.iter())
+            .map(|f| (f.spec.name.as_str(), shop.cert(&f.spec.name)))
+            .collect();
         out.push_str(&changed_project(&names, shop, changed, edit, &old));
     }
     out.push_str("\n/-! ## Contracts that are false\n\nThe arguments are ones the contract allows, and one of its `ensure` clauses is false of the\nresult. So no certificate is ever accepted. -/\n");
     for b in broken {
-        let shop = &projects[b.edit];
-        let f = shop.function(b.function);
-        let (program, name) = match b.edit.checked_sub(1) {
-            None => ("shop".to_owned(), b.function.to_owned()),
-            Some(i) => (
-                EDITS[i].name.to_owned(),
-                format!("{}.{}", EDITS[i].name, b.function),
-            ),
+        let changed = &projects[b.edit];
+        let f = changed.function(b.function);
+        let (program, name, theorem) = match b.edit.checked_sub(1) {
+            None => ("shop", b.function.to_owned(), b.function.to_owned()),
+            Some(i) => {
+                let edit = EDITS[i].name;
+                let was = shop.function(b.function);
+                let own = names.function(&f.spec, &f.body) != names.function(&was.spec, &was.body);
+                let name = if own {
+                    format!("{edit}.{}", b.function)
+                } else {
+                    b.function.to_owned()
+                };
+                (edit, name, format!("{edit}_{}", b.function))
+            }
         };
-        let theorem = name.replace('.', "_");
         let _ = write!(
             out,
             "\ntheorem {theorem}_false : ¬ Meets {program} {name} :=\n  \
@@ -91,7 +97,7 @@ pub(super) fn replay(projects: &[Project], forgeries: &[Forgery], broken: &[Brok
              theorem {theorem}_never (certs : List (Name × Cert)) (c : Coverage) :\n    \
              ({}, .ok c) ∉ session {program} maxIndex fuel [] certs :=\n  \
              session_never {theorem}_false rfl\n",
-            list(&b.args, |v| names.value(shop, v)),
+            list(&b.args, |v| names.value(changed, v)),
             names.function_id(&f.spec)
         );
     }

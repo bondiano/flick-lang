@@ -4,7 +4,7 @@
 use flick_ir::{Dict, Expr, ExprKind, Pat, Span, TypeRef};
 
 use super::super::SpecializeError;
-use super::super::classify::ItemEntry;
+use super::super::index::ItemEntry;
 use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::match_method_subst;
 use super::super::types::{CanonicalDict, DefKey, DictSpec, DirectMethodReq};
@@ -12,7 +12,7 @@ use super::LowerCtx;
 
 /// The global that `method` only passes its parameters on to, as the methods of
 /// the primitive types do.
-fn forwarded(method: &Expr) -> Option<(&Expr, DefKey)> {
+pub(in crate::specialize) fn forwarded(method: &Expr) -> Option<(&Expr, DefKey)> {
     let ExprKind::Lambda { params, body } = &method.kind else {
         return None;
     };
@@ -62,13 +62,14 @@ impl LowerCtx<'_, '_> {
         {
             if self.spec.config.uniform_cells
                 && type_subst.is_empty()
-                && let Some(ItemEntry::Instance { methods, .. }) =
-                    self.spec.index.item(&inst_key)
+                && let Some(ItemEntry::Instance { methods, .. }) = self.spec.index.item(&inst_key)
                 && let Some((_, method)) = methods.iter().find(|(name, _)| name == method_name)
                 && let Some((function, key)) = forwarded(method)
                 // the value of another global may be the result of a computation
                 && let Some(ItemEntry::Foreign { .. }) = self.spec.index.item(&key)
             {
+                // the call is where the method has it
+                self.spec.index.item_with_code(&inst_key);
                 return self.lower_expr(function);
             }
             let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());

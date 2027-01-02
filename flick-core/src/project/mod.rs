@@ -10,7 +10,7 @@ pub mod cache;
 pub mod comparison;
 pub mod config;
 #[cfg(feature = "native-project")]
-mod deep_json;
+pub(crate) mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
@@ -32,6 +32,8 @@ pub mod machine_induction;
 mod machine_review;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_run;
+#[cfg(feature = "machines")]
+mod machine_sim;
 #[cfg(feature = "machines")]
 mod machine_source;
 #[cfg(feature = "machines")]
@@ -106,6 +108,8 @@ pub use machine_review::{Named, Opened, Review, Standing};
 #[cfg(all(feature = "machines", feature = "ide"))]
 pub use machine_run::{Led, Replayed, replayed};
 #[cfg(feature = "machines")]
+pub use machine_sim::{MachineSim, NotSimulated};
+#[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
 #[cfg(feature = "machines")]
 pub use machine_system::{Described, Domain, Input, Kind, Model, Source, SystemDescription};
@@ -115,6 +119,8 @@ pub use machines::{
     published as published_machine,
 };
 pub use module_ir::ModuleIr;
+#[cfg(feature = "native-project")]
+pub(crate) use module_ir::{decode_all, encode_all};
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

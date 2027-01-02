@@ -7,7 +7,7 @@ use flick_ir::{
     Constructor, Dict, Expr, ExprKind, IrType, Span, TypeInterner, TypeRef, default_method,
 };
 
-use super::classify::{ItemEntry, ProgramIndex};
+use super::index::{ItemEntry, ProgramIndex};
 use super::types::DefKey;
 use crate::dict_norm::subst_dict_hygienic;
 
@@ -91,15 +91,20 @@ pub(crate) fn contains_quantified_forall(ty: &IrType) -> bool {
     }
 }
 
+/// Whether `ty` is `Prelude.Module <sig>` (a packed module).
+pub(crate) fn is_packed_module_type(ty: &IrType) -> bool {
+    ty.is_named("Prelude", "Module")
+}
+
 /// Whether `ty` contains `IrType::Exists` or `Prelude.Module`.
-pub(crate) fn contains_exists_or_module(ty: &IrType, index: &ProgramIndex<'_>) -> bool {
+pub(crate) fn contains_exists_or_module(ty: &IrType) -> bool {
     match ty {
         IrType::Exists { .. } => true,
-        IrType::Named { .. } if index.is_packed_module_type(ty) => true,
+        IrType::Named { .. } if is_packed_module_type(ty) => true,
         _ => {
             let mut found = false;
             ty.each_child(&mut |c| {
-                if !found && contains_exists_or_module(c, index) {
+                if !found && contains_exists_or_module(c) {
                     found = true;
                 }
             });
@@ -220,23 +225,19 @@ fn mentions_inner(ty: &IrType, wanted: &BTreeSet<&str>, bound: &[&str]) -> bool 
 
 /// Whether `ty` is completely monomorphic and suitable for `LayoutEngine`
 /// (no free type variables, no open record tails, no `Exists`, no `Module`).
-pub(crate) fn is_concrete_layout_type(ty: &IrType, index: &ProgramIndex<'_>) -> bool {
-    is_concrete_inner(ty, index, &[])
+pub(crate) fn is_concrete_layout_type(ty: &IrType) -> bool {
+    is_concrete_inner(ty, &[])
 }
 
-fn is_concrete_inner(ty: &IrType, index: &ProgramIndex<'_>, bound: &[&str]) -> bool {
+fn is_concrete_inner(ty: &IrType, bound: &[&str]) -> bool {
     match ty {
         IrType::Var(v) => bound.contains(&v.as_str()),
         IrType::Exists { .. } => false,
         IrType::Named { args, .. } => {
-            !index.is_packed_module_type(ty)
-                && args.iter().all(|a| is_concrete_inner(a, index, bound))
+            !is_packed_module_type(ty) && args.iter().all(|a| is_concrete_inner(a, bound))
         }
         IrType::Record { fields, tail } => {
-            tail.is_none()
-                && fields
-                    .iter()
-                    .all(|(_, f)| is_concrete_inner(f, index, bound))
+            tail.is_none() && fields.iter().all(|(_, f)| is_concrete_inner(f, bound))
         }
         IrType::Forall {
             vars,
@@ -246,21 +247,21 @@ fn is_concrete_inner(ty: &IrType, index: &ProgramIndex<'_>, bound: &[&str]) -> b
             if vars.is_empty() {
                 return constraints
                     .iter()
-                    .all(|c| c.args.iter().all(|a| is_concrete_inner(a, index, bound)))
-                    && is_concrete_inner(body, index, bound);
+                    .all(|c| c.args.iter().all(|a| is_concrete_inner(a, bound)))
+                    && is_concrete_inner(body, bound);
             }
             let mut inner: Vec<&str> = Vec::with_capacity(bound.len() + vars.len());
             inner.extend_from_slice(bound);
             inner.extend(vars.iter().map(String::as_str));
             constraints
                 .iter()
-                .all(|c| c.args.iter().all(|a| is_concrete_inner(a, index, &inner)))
-                && is_concrete_inner(body, index, &inner)
+                .all(|c| c.args.iter().all(|a| is_concrete_inner(a, &inner)))
+                && is_concrete_inner(body, &inner)
         }
         _ => {
             let mut ok = true;
             ty.each_child(&mut |c| {
-                if ok && !is_concrete_inner(c, index, bound) {
+                if ok && !is_concrete_inner(c, bound) {
                     ok = false;
                 }
             });
@@ -426,7 +427,7 @@ pub(crate) fn subst_constructor(
     out
 }
 
-fn is_method_fn(code: &Expr) -> bool {
+pub(crate) fn is_method_fn(code: &Expr) -> bool {
     match &code.kind {
         ExprKind::Lambda { .. } => true,
         ExprKind::Abstract(_, inner) => matches!(inner.kind, ExprKind::Lambda { .. }),
@@ -468,26 +469,26 @@ pub(crate) fn match_method_subst(
 
     let Some(tmpl) = template_ty else {
         return call_ty
-            .is_none_or(|t| is_concrete_layout_type(t, index) && !has_higher_rank_param(t))
+            .is_none_or(|t| is_concrete_layout_type(t) && !has_higher_rank_param(t))
             .then_some(Vec::new());
     };
-    if is_concrete_layout_type(tmpl, index) && !has_higher_rank_param(tmpl) {
+    if is_concrete_layout_type(tmpl) && !has_higher_rank_param(tmpl) {
         return Some(Vec::new());
     }
     let concrete = call_ty?;
-    if !is_concrete_layout_type(concrete, index) || has_higher_rank_param(concrete) {
+    if !is_concrete_layout_type(concrete) || has_higher_rank_param(concrete) {
         return None;
     }
     let mut subst = BTreeMap::new();
     match_type_map(tmpl, concrete, &mut subst);
     if !subst
         .values()
-        .all(|t| is_concrete_layout_type(t, index) && !has_higher_rank_param(t))
+        .all(|t| is_concrete_layout_type(t) && !has_higher_rank_param(t))
     {
         return None;
     }
     let inst_ty = subst_type(tmpl, &subst, interner);
-    if !is_concrete_layout_type(&inst_ty, index) || has_higher_rank_param(&inst_ty) {
+    if !is_concrete_layout_type(&inst_ty) || has_higher_rank_param(&inst_ty) {
         return None;
     }
     Some(subst.into_iter().collect())

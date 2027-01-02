@@ -59,7 +59,7 @@ pub use fuse_list::{
     FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
     PipelineProducerKind,
 };
-pub use inline::exits;
+pub use inline::{exits, is_sensitive_foreign};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use modules::{Body, Given, Modules};

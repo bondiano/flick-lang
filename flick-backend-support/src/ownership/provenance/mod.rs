@@ -4,8 +4,12 @@
 mod bodies;
 mod calls;
 mod eval;
+mod single;
+
+pub use single::ModuleOwnership;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use flick_ir::{
     Expr, ExprKind, ItemKind, Module, OWNERSHIP_EVIDENCE_VERSION, OwnershipEvidence, OwnershipFact,
@@ -14,7 +18,7 @@ use flick_ir::{
 
 use super::{
     ModuleOwnershipPlan, expr_key, foreign_retentions, is_primitive_scalar, record_update_parts,
-    type_is_non_duplicable,
+    source_of, type_is_non_duplicable,
 };
 use calls::collect_free_vars;
 
@@ -194,10 +198,12 @@ impl Env {
 }
 
 pub(super) struct Analyzer<'a> {
-    pub(super) module: &'a Module,
+    pub(super) module: &'a str,
     pub(super) item_name: &'a str,
     pub(super) imported: &'a dyn Fn(&str, &str) -> Option<OwnershipSummary>,
-    pub(super) foreigns: BTreeMap<(&'a str, &'a str), Option<Retention>>,
+    pub(super) foreigns: &'a BTreeMap<(&'a str, &'a str), Option<Retention>>,
+    /// Of the values of its own module.
+    pub(super) summaries: &'a BTreeMap<String, OwnershipSummary>,
     pub(super) next_alloc: u32,
     pub(super) plan: &'a mut ModuleOwnershipPlan,
 }
@@ -225,22 +231,25 @@ pub(crate) fn analyze_module_bodies(
     plan: &mut ModuleOwnershipPlan,
 ) {
     let foreigns = foreign_retentions(module);
+    let summaries = mem::take(&mut plan.summaries);
     for item in &module.items {
         let ItemKind::Value { name, body, .. } = &item.kind else {
             continue;
         };
         let mask = non_duplicable_params.get(name.as_str());
         let mut analyzer = Analyzer {
-            module,
+            module: &module.name,
             item_name: name.as_str(),
             imported,
-            foreigns: foreigns.clone(),
+            foreigns: &foreigns,
+            summaries: &summaries,
             next_alloc: 1,
             plan,
         };
         let mut env = Env::default();
         analyzer.analyze_item(body, mask, &mut env);
     }
+    plan.summaries = summaries;
 }
 
 impl Analyzer<'_> {
@@ -251,14 +260,20 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn summary_for(&self, module: &str, name: &str) -> Option<OwnershipSummary> {
-        if module == self.module.name {
-            self.plan.summaries.get(name).cloned()
+        if module == self.module {
+            // a copy keeps no more of its arguments than its source
+            self.summaries.get(source_of(name)).cloned()
         } else {
             (self.imported)(module, name)
         }
     }
 
-    fn analyze_item(&mut self, mut expr: &Expr, mask: Option<&Vec<bool>>, env: &mut Env) {
+    pub(super) fn analyze_item(
+        &mut self,
+        mut expr: &Expr,
+        mask: Option<&Vec<bool>>,
+        env: &mut Env,
+    ) {
         let mut param_idx = 0usize;
         while let ExprKind::Abstract(_, inner) = &expr.kind {
             expr = inner;

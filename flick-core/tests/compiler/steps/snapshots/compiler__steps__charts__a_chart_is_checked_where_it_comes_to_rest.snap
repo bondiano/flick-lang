@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/steps/charts.rs
+expression: "said.join(\"\\n\")"
+---
+outer_first: the evidence for `App.Upload.closed` does not hold: with force = true, state = State$Make (Open Dirty) the part gives Accepted (State$Make Closed) [Stop], and the new one Accepted (State$Make (Open Dirty)) [Saved, Notified]
+no_exit: the evidence for `App.Upload.refreshed` does not hold: with state = State$Make (Open Dirty) the part gives Accepted (State$Make (Open Dirty)) [Stop, Flush, Start], and the new one Accepted (State$Make (Open Dirty)) [Flush, Start]
+last_first: the evidence for `App.Upload.closed` does not hold: with force = false, state = State$Make (Open Dirty) the part gives Accepted (State$Make (Open Dirty)) [Saved, Notified], and the new one Accepted (State$Make (Open Dirty)) [Notified, Saved]
+early: the evidence for `App.Upload.closed` does not hold: with force = false, state = State$Make (Open Dirty) the part gives Accepted (State$Make (Open Dirty)) [Saved, Notified], and the new one Accepted (State$Make (Open Dirty)) [Saved]
+no_refusal: the evidence for `App.Upload.refreshed` does not hold: with state = State$Make Closed the part gives Rejected Terminal, and the new one Accepted (State$Make Closed) []

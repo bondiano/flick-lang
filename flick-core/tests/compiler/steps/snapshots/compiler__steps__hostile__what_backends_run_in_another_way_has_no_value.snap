@@ -1,0 +1,11 @@
+---
+source: flick-core/tests/compiler/steps/hostile.rs
+expression: "said.join(\"\\n\")"
+---
+unknown: an operator whose result the backends may give differently
+unknown: a handler with two answers to one call
+unknown: `App.Upload.Asks.ask`, whose arm takes other arguments
+unknown: `App.Upload.Asks.ask`, whose arm takes other arguments
+unknown: a pattern of what is no number
+unknown: `App.Upload.spins`, a function that calls itself
+unknown: `App.Upload.spins`, a function that calls itself

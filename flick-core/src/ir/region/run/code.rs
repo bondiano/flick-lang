@@ -3,8 +3,9 @@
 //! ```text
 //! [request, outcome, report]
 //! request = [plugin, component, input]
-//! outcome = ["program", result, [claim, ...]] | ["nothing", why, []]
+//! outcome = ["program", result, [claim, ...]] | ["machines", two, []] | ["nothing", why, []]
 //! result = the bytes of a result with evidence
+//! two = two machines and the pairs of their states, as JSON
 //! report = [[[metric, before, after], ...],
 //!           [[metric, environment, [run, ...], [run, ...]], ...],
 //!           [policy, version, met] | null,
@@ -73,6 +74,11 @@ impl Outcome {
                 CborValue::Bytes(result.encode()?),
                 list(claims, Claim::write),
             ],
+            Self::Machines(claim) => {
+                let none = CborValue::Array(Vec::new());
+                let bytes = serde_json::to_vec(claim).ok()?;
+                vec!["machines".into(), CborValue::Bytes(bytes), none]
+            }
             Self::Nothing(why) => {
                 let none = CborValue::Array(Vec::new());
                 vec!["nothing".into(), why.as_str().into(), none]
@@ -88,6 +94,12 @@ impl Outcome {
                 result: Certified::read(bytes).ok_or("the result has no evidence")??,
                 claims,
             }),
+            ("machines", CborValue::Bytes(bytes)) if claims.is_empty() => {
+                let claim = serde_json::from_slice(bytes);
+                Ok(Self::Machines(
+                    claim.map_err(|why| format!("the machines: {why}"))?,
+                ))
+            }
             ("nothing", why) if claims.is_empty() => Ok(Self::Nothing(text(why)?)),
             (kind, _) => Err(format!("there is no outcome `{kind}` of this form")),
         }

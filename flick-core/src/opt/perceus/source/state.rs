@@ -57,11 +57,14 @@ struct Lower<'a> {
     pending_globals: VecDeque<(Name, Option<Span>)>,
     program: Program,
     next: CodeId,
-    loop_counter: usize,
+    loop_counter: u32,
     iterable_loops: HashMap<String, String>,
     active_for_loop: Option<String>,
     in_for_each_body: HashSet<String>,
     debug_owner: Option<Name>,
+    /// The ownership plan of a definition lowered on its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan: Option<ModuleOwnershipPlan>,
     optimize: Option<flick_ir::OptimizeMode>,
     debug_types: HashMap<String, TypeRef>,
     debug_entry: bool,
@@ -96,6 +99,8 @@ impl<'a> Lower<'a> {
             in_for_each_body: HashSet::new(),
             optimize: None,
             debug_owner: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan: None,
             debug_types: HashMap::new(),
             debug_entry: false,
             typed: (cx.collect_typed).then(debug_names::TypedCollector::default),

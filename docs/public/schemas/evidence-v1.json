@@ -34,7 +34,12 @@
         }
       }
     },
-    "records": { "type": "array", "items": { "$ref": "#/$defs/record" } }
+    "records": { "type": "array", "items": { "$ref": "#/$defs/record" } },
+    "theorems": {
+      "description": "What provers outside Flick accepted about a function. Flick checks none of it, so a file with a theorem does not pass `flick spec replay`.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/theorem" }
+    }
   },
   "$defs": {
     "count": { "type": "integer", "minimum": 0 },
@@ -46,6 +51,52 @@
       "type": "object",
       "required": ["name", "version"],
       "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "theorem": {
+      "type": "object",
+      "required": ["name", "prover", "proof", "subject", "observes", "artifacts", "assumptions", "replay"],
+      "properties": {
+        "name": { "description": "The full name that the prover knows it by.", "type": "string" },
+        "prover": { "$ref": "#/$defs/tool" },
+        "proof": { "description": "The digest of the file that states and proves it.", "type": "string" },
+        "subject": {
+          "description": "The function in one build. `code` is the address of its code with all that it reaches, `body` of its body alone, and `interfaces` of what the modules declare. These are addresses of the compiler, not SHA-256.",
+          "type": "object",
+          "required": ["module", "name", "code", "body", "interfaces", "profile"],
+          "properties": {
+            "module": { "type": "string" },
+            "name": { "type": "string" },
+            "code": { "type": "string" },
+            "body": { "type": "string" },
+            "interfaces": { "type": "string" },
+            "profile": { "type": "string" }
+          }
+        },
+        "observes": { "description": "What of a run the theorem speaks of.", "type": "string" },
+        "artifacts": {
+          "description": "What the function was turned into, from the source down. Those with `covered` come first, and the theorem is about them alone.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "digest", "covered"],
+            "properties": {
+              "name": { "type": "string" },
+              "digest": { "type": "string" },
+              "covered": { "type": "boolean" }
+            }
+          }
+        },
+        "assumptions": {
+          "description": "What has to be true besides, for the theorem to say something of a run.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "replay": {
+          "description": "The commands that make the artifacts again and check the theorem.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
     },
     "record": {
       "type": "object",

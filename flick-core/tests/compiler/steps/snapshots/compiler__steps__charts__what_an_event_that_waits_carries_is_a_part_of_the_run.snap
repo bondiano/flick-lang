@@ -1,0 +1,5 @@
+---
+source: flick-core/tests/compiler/steps/charts.rs
+expression: "keeper.stands(\"kept\", \"exchanged\")"
+---
+the evidence for `App.Upload.kept` does not hold: with state = State$Make (Run Down) { last = false }, value = false the part gives Accepted (State$Make (Run Down) { last = true }) [Told true], and the new one Accepted (State$Make (Run Down) { last = false }) [Told true]

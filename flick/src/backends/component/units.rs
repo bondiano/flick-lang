@@ -1,18 +1,22 @@
 //! The build of a backend that emits in units: only what an edit changed
 //! runs again.
 
+use std::num::NonZeroU64;
+use std::path::Path;
 use std::time::Instant;
 
 use flick_backend::spans::SpanReport;
 use flick_backend::{
-    Failure, Generated, OperationCalls, Policy, UnitCounts, emits_units, generate_units,
+    BackendPin, Failure, Generated, OperationCalls, Policy, TargetRequest, UnitCounts, emits_units,
+    generate_units,
 };
+use flick_core::project::lock::LockedBackend;
 use tracing::debug;
 
 use super::super::request::Prepared;
 use super::Package;
-use super::packs::Packs;
 use super::support::record_generation;
+use crate::cache::packs::Packs;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::timings;
 
@@ -42,7 +46,7 @@ impl Package {
             backend
         };
         let packs = timings::timed("backend units: read", || {
-            Packs::open(&self.root, &self.pin, &request.target, fuel)
+            kept(&self.root, &self.pin, &request.target, fuel)
         });
         let started = Instant::now();
         let built = timings::timed("backend units: generate", || {
@@ -67,6 +71,27 @@ impl Package {
         }
         Ok(Some((generated, packs)))
     }
+}
+
+/// What the last build that `target`, `pin` and `fuel` also describe kept: one
+/// with less fuel may have to fail. The capabilities a program needs change
+/// with an edit and say nothing more.
+fn kept(root: &Path, pin: &BackendPin, target: &TargetRequest, fuel: Option<NonZeroU64>) -> Packs {
+    let target = TargetRequest {
+        required_capabilities: Vec::new(),
+        ..target.clone()
+    };
+    let backend = LockedBackend {
+        id: pin.identity.id.clone(),
+        version: pin.identity.version.clone(),
+        sha256: pin.sha256.clone(),
+        url: String::new(),
+    };
+    Packs::open(root, |mut key| {
+        key.add("target", format!("{target:?}"));
+        key.add("fuel", format!("{fuel:?}"));
+        key.backend_action_key("flick/emission-units/v1", &backend)
+    })
 }
 
 /// All `calls` as those of one operation, if there are any.

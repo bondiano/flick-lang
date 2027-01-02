@@ -18,12 +18,24 @@ pub struct Signed {
     key: String,
     /// The digest of each labeled input, sorted.
     parts: Vec<(String, String)>,
+    settings: String,
+    files: Vec<PathBuf>,
 }
 
-impl From<Key> for Signed {
-    fn from(key: Key) -> Self {
+impl Signed {
+    /// `key` of a build with `settings` that reads `files`.
+    pub fn new(key: Key, settings: &str, files: Vec<PathBuf>) -> Self {
         let (key, parts) = key.signed();
-        Self { key, parts }
+        Self {
+            key,
+            parts,
+            settings: settings.to_owned(),
+            files,
+        }
+    }
+
+    pub(super) fn is_of(&self, settings: &str, files: impl FnOnce() -> Vec<PathBuf>) -> bool {
+        self.settings == settings && self.files == files()
     }
 }
 
