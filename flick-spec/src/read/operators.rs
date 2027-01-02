@@ -37,7 +37,22 @@ impl<'a> Reader<'a> {
             (op, tagged(left), tagged(right))
         {
             let (left, right) = (self.expr(left, env), self.expr(right, env));
-            return Term::binary(op, left, right);
+            let same = match (&left, &right) {
+                (Term::Con(left, _), Term::Con(right, _))
+                    if self.has_tag(left) && self.has_tag(right) =>
+                {
+                    Term::bool(left == right)
+                }
+                (Term::Con(..), Term::Con(..)) => {
+                    Term::unsupported("a tag of a value without one", at)
+                }
+                _ => Term::binary(BinOp::Same, left, right),
+            };
+            return if op == BinOp::Same {
+                same
+            } else {
+                same.negated()
+            };
         }
         let left = self.expr(left, env);
         // the right side counts only where the left one asks for it
@@ -46,6 +61,14 @@ impl<'a> Reader<'a> {
             (BinOp::And | BinOp::Or, None) => self.branch(at, |reader| reader.expr(right, env)),
             _ => self.expr(right, env),
         };
+        if matches!(op, BinOp::Same | BinOp::NotSame) {
+            if !(self.is_atom(&left) && self.is_atom(&right)) {
+                return Term::unsupported("`===` of values that have parts", at);
+            }
+            if literal::is_nan(&left) || literal::is_nan(&right) {
+                return Term::unsupported("`===` of what is no number", at);
+            }
+        }
         let op = if self.unbounded {
             literal::unbounded_op(op)
         } else {

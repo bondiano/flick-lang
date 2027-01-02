@@ -63,7 +63,9 @@ impl<'a> Frozen<'a> {
                 Ok(Made::checked(run.request.component, evidence))
             }
             (Outcome::Nothing(why), _) => Err(vec![self.nothing(&why)]),
-            (Outcome::Program { .. }, None) => unreachable!("a program was checked"),
+            (Outcome::Program { .. }, None) | (Outcome::Machines(_), _) => {
+                unreachable!("a replay gives the program that it checked")
+            }
         }
     }
 

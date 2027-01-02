@@ -2,7 +2,9 @@
 
 use flick_ir::{Arm, BinOp, Expr, Lit, Pat, Span};
 
+use super::form::FORM;
 use super::{Bound, Env, Reader, with};
+use crate::literal;
 use crate::term::{Con, Place, Term, Unsupported};
 
 impl<'a> Reader<'a> {
@@ -39,8 +41,9 @@ impl<'a> Reader<'a> {
             let env_of_arm = with(env, bound);
             let rest = &arms[i + 1..];
             let test = match &arm.guard {
-                // the arms of a `match` cover its values
-                None if rest.is_empty() => Term::bool(true),
+                // the arms of a `match` cover its values, and a known value shows
+                // itself whether this one does
+                None if rest.is_empty() && !value.is_value() => Term::bool(true),
                 guard => self.guarded(test, guard.as_ref(), &env_of_arm, at),
             };
             let test = self.settled(test);
@@ -88,7 +91,10 @@ impl<'a> Reader<'a> {
         }
         let holds = Term::bool(true);
         match pat {
-            Pat::Wild | Pat::Lit(Lit::Unit) => Ok(holds),
+            Pat::Wild => Ok(holds),
+            Pat::Lit(Lit::Unit) if matches!(value, Term::Lit(Lit::Unit)) || !value.is_value() => {
+                Ok(holds)
+            }
             Pat::Bind(name) => {
                 bound.push((name.clone(), value.clone()));
                 Ok(holds)
@@ -97,7 +103,16 @@ impl<'a> Reader<'a> {
                 bound.push((name.clone(), value.clone()));
                 self.pattern(inner, value, bound)
             }
-            Pat::Lit(lit) => Ok(Term::binary(BinOp::Eq, value.clone(), self.literal(lit))),
+            Pat::Lit(lit) => {
+                let lit = self.literal(lit);
+                if literal::is_nan(&lit) {
+                    return Ok(Term::Unsupported(Unsupported {
+                        what: "a pattern of what is no number".into(),
+                        at: Place::default(),
+                    }));
+                }
+                Ok(Term::binary(BinOp::Eq, value.clone(), lit))
+            }
             Pat::Tuple(items) => {
                 let items = items.iter().enumerate();
                 self.each(holds, items.map(|(i, p)| (p, value.clone().item(i))), bound)
@@ -110,6 +125,10 @@ impl<'a> Reader<'a> {
                     bound,
                 )
             }
+            Pat::Con(con, _) if !self.is_declared(con) => Err(Term::Unsupported(Unsupported {
+                what: FORM.into(),
+                at: Place::default(),
+            })),
             Pat::Con(con, fields) => {
                 let of = Con {
                     module: con.module.clone(),

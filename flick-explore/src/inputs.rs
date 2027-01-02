@@ -239,7 +239,7 @@ pub fn fits(known: &Types, ty: &TypeRef, term: &Term) -> bool {
 }
 
 /// The type of what cannot come.
-fn is_never(ty: &TypeRef) -> bool {
+pub(crate) fn is_never(ty: &TypeRef) -> bool {
     matches!(&**ty, IrType::Named { module, name, .. } if module == "Prelude" && name == "Never")
 }
 
@@ -261,6 +261,11 @@ const fn literal(lit: &Lit) -> &'static str {
         Lit::Bool(_) => "Bool",
         Lit::Unit => "Unit",
     }
+}
+
+/// Every value of a type, when it has no more than [`MOST`].
+pub fn values(known: &Types, ty: &TypeRef) -> Option<Vec<Term>> {
+    all(known, ty, &mut Vec::new())
 }
 
 /// Every value of a type, or none where they have no end or are too many.

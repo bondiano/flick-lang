@@ -312,6 +312,7 @@ impl Names {
 
     pub(super) fn value(&self, shop: &Project, value: &Value) -> String {
         match value {
+            Value::Bool(b) => format!("(.bool {b})"),
             Value::Int(n) => format!("(.int {})", int((*n).into())),
             Value::Con(name, args) => {
                 let data = shop.data();

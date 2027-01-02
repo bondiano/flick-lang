@@ -619,7 +619,8 @@ has a type on each expression that agrees with those around it. Some forms are n
 taken in a new part at all, such as a loop, a variable or a handler of operations.
 
 The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
-computation with numbers, or asks Flick to try every case. The bytes are described in
+computation with numbers, the states of a [machine](../machine/) whose step it
+replaced, or asks Flick to try every case. The bytes are described in
 [rewrites.md](https://github.com/bondiano/flick-lang/blob/main/docs/formal/rewrites.md#9-what-a-plugin-gives-back).
 
 ### A result in a file

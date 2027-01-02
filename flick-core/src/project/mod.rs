@@ -33,6 +33,8 @@ mod machine_review;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_run;
 #[cfg(feature = "machines")]
+mod machine_sim;
+#[cfg(feature = "machines")]
 mod machine_source;
 #[cfg(feature = "machines")]
 mod machine_system;
@@ -105,6 +107,8 @@ pub use machine_drawing::{Drawing, Drawings, drawings};
 pub use machine_review::{Named, Opened, Review, Standing};
 #[cfg(all(feature = "machines", feature = "ide"))]
 pub use machine_run::{Led, Replayed, replayed};
+#[cfg(feature = "machines")]
+pub use machine_sim::{MachineSim, NotSimulated};
 #[cfg(feature = "machines")]
 pub use machine_source::{MachineSource, Position, Range, RuleRange};
 #[cfg(feature = "machines")]
