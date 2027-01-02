@@ -1,0 +1,70 @@
+// The failure of an operation of `provide S impl` arrives at its call, and the
+// failure of an arm written in a `try` at its handler.
+module CrossEngine.RecordFailure exposing (main)
+
+import Host
+import Int
+
+type error Bounced = Bounced Int
+
+service Mail =
+  send : Int ->{; Bounced} Int
+  limit : Unit -> Int
+
+effect Ask =
+  ask : Int -> Int
+
+/// A double that refuses what is above `limit`.
+upto : Int -> Mail.Impl
+let upto limit = {
+  send = fun n -> if n > limit then Fail.fail (Bounced n) else n
+  limit = fun () -> limit
+}
+
+client : Int ->{Mail} Int
+let client n =
+  try Mail.send n with
+  | Bounced m -> 0 - m
+
+/// The body goes on after a failure: -5 * 100 + 1 * 10 + the limit.
+provided : Int -> Int
+let provided n = provide Mail (upto 1) { client n * 100 + client 1 * 10 + Mail.limit () }
+
+/// The double inside calls the one around it and fails with half of what that
+/// one refused.
+nested : Int -> Int
+let nested n = provide Mail (upto 1) {
+  let asked = provide Mail
+    ({
+      send = fun m ->
+        try Mail.send m with
+        | Bounced it -> Fail.fail (Bounced (it / 2))
+      limit = Mail.limit
+    }) { client n }
+  asked * 100 + client n
+}
+
+/// Nobody inside takes it: the `try` around the `provide` does.
+outside : Int -> Int
+let outside n =
+  try provide Mail (upto 1) { Mail.send n + 1 } with
+  | Bounced m -> m * 10
+
+/// The failure of a written arm stays the handler's.
+written : Int -> Int
+let written n =
+  try
+    try
+      try Ask.ask n with
+      | Bounced _ -> 1
+    with
+    | Ask.ask m -> Fail.fail (Bounced (m + 1))
+  with
+  | Bounced m -> m * 100
+
+main : Unit ->{IO} Unit
+let main () =
+  let _ = Host.raw_stdout_line (Int.to_string (provided 5))
+  let _ = Host.raw_stdout_line (Int.to_string (nested 8))
+  let _ = Host.raw_stdout_line (Int.to_string (outside 3))
+  Host.raw_stdout_line (Int.to_string (written 1))

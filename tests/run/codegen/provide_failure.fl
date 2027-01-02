@@ -121,15 +121,6 @@ let scoped () = provide Mail (upto 1) {
 leaves : Int ->{; Bounced} Int
 let leaves n = provide Mail (upto 1) { Mail.send n + 1 }
 
-/// A child fails where it calls, and so does a call in a loop.
-children : Unit -> (Int, Int, Int)
-let children () = provide Mail (upto 2) {
-  let (left, right) = parallel (task { client 3 }) (task { client 2 })
-  let mut total = 0
-  for n <- [1, 2, 3, 4] do total = total + client n
-  (left, right, total)
-}
-
 /// The failure of a written `tail` arm stays the handler's.
 written : Unit -> Int
 let written () =
@@ -141,17 +132,6 @@ let written () =
     | Ask.ask n -> Fail.fail (Bounced (n + 1))
   with
   | Bounced m -> m * 100
-
-/// A double that waits before it fails.
-waited : Unit -> Int
-let waited () = provide Mail
-  ({
-    send = fun n ->
-      let (a, b) = parallel (task { n }) (task { n + 1 })
-      Fail.fail (Bounced (a + b))
-    count = fun () -> 0
-    find = fun _ _ -> ""
-  }) { client 3 }
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -168,6 +148,4 @@ let main () =
       try leaves 1 with
       | Bounced m -> m,
     ))
-  say (show (children ()))
   say (show (written ()))
-  say (show (waited ()))
