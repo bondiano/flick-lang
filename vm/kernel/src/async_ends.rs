@@ -9,6 +9,7 @@ use crate::async_types::{CachedCellState, CachedEntry};
 use crate::kernel_heap::{KernelHeap, KernelReason};
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::{BracketOutcome, ClosingScopeState, ScopeOutcome};
+use crate::signals::SignalHeap;
 use crate::unwind::{Discard, peek_discard_exit_cause};
 use crate::value::{KernelCause, KernelValue};
 
@@ -449,7 +450,7 @@ pub fn discard_on_exit_decide<H: AsyncEndHost>(
     host.a_apply_on_exit_discard_run_fin(decide, exit_val, saved_mask, !interruptible, paused)
 }
 
-pub fn is_closing_scope_cutoff<H: KernelHeap, V, B, D, Id>(
+pub fn is_closing_scope_cutoff<H: SignalHeap, V, B, D, Id>(
     heap: &H,
     state: &ClosingScopeState<V, B, D, H::Cause, Id>,
 ) -> Result<bool, Error> {
@@ -459,7 +460,7 @@ pub fn is_closing_scope_cutoff<H: KernelHeap, V, B, D, Id>(
         | ScopeOutcome::ChildClose {
             inherited_exit: Some(c),
             ..
-        } => has_interrupt_reason(heap, c),
+        } => is_cut_off(heap, c),
         ScopeOutcome::Normal { .. }
         | ScopeOutcome::ChildClose {
             inherited_exit: None,
@@ -468,6 +469,8 @@ pub fn is_closing_scope_cutoff<H: KernelHeap, V, B, D, Id>(
     }
 }
 
-pub fn has_interrupt_reason<H: KernelHeap>(heap: &H, cause: &H::Cause) -> Result<bool, Error> {
-    heap.k_cause_has_interrupt(cause)
+/// Whether what ended with `cause` was stopped from outside: interrupted, or left for a
+/// handler.
+pub fn is_cut_off<H: SignalHeap>(heap: &H, cause: &H::Cause) -> Result<bool, Error> {
+    Ok(heap.k_cause_has_interrupt(cause)? || heap.k_cause_unwinds(cause)?)
 }

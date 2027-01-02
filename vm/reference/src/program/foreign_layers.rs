@@ -53,7 +53,8 @@ impl Machine<'_, '_> {
     /// JS `buildCallCtx` reflects active Rust `provide` and host `Layer` scopes.
     fn collect_active_services_wire(&mut self) -> Result<Vec<Json>, Error> {
         let mut reps = Vec::new();
-        for s in self.inherited_services.iter().rev() {
+        let inherited = self.inherited_services.iter();
+        for s in inherited.skip(self.inherited_from.services).rev() {
             reps.push(s.representation());
         }
         for frame in &self.frames {

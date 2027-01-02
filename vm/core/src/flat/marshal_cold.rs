@@ -190,6 +190,11 @@ fn import_full(
             let sr = import_stored_reason(cold, flat, r, state)?;
             flat.alloc_cold(OBJ_COLD, 0, ColdObject::CauseReason(sr))
         }
+        Data::HandlerSignal { handler, cause } => {
+            let cause = import_value(cold, flat, &cause.representation(), state)?;
+            let handler = *handler;
+            flat.alloc_cold(OBJ_COLD, 0, ColdObject::HandlerSignal { handler, cause })
+        }
         Data::ServiceTag { key } => flat.alloc_service_tag(key.clone()),
         Data::Context(map) => {
             let mut out = crate::StringMap::new();

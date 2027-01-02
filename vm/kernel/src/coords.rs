@@ -16,6 +16,7 @@ use crate::evidence::OwnerEvidence;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::race::{exec_timeout, start_race_tasks};
+use crate::signals::outcome_unwinds;
 use crate::value::{KernelCause, KernelValue};
 
 /// Host interface connecting Reference and Engine `Machine`s to structured
@@ -51,12 +52,7 @@ pub trait CoordHost {
     fn c_check_active_interrupt(&mut self) -> Result<bool, Error>;
     fn c_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
     fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
-    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Self::Val>, Error>;
-    fn c_fiber_refs_for_spawn(
-        &mut self,
-        fid: usize,
-    ) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
-    fn c_fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence>;
+    fn c_switch_to_fiber(&mut self, fid: usize);
     fn c_spawn_raw_fiber(
         &mut self,
         owner: usize,
@@ -259,7 +255,9 @@ pub fn exec_fiber_all<H: CoordHost>(
                 });
             }
             pending += 1;
-        } else if matches!(mode, AllMode::AwaitAll) {
+        } else if matches!(mode, AllMode::AwaitAll)
+            && !outcome_unwinds(host.c_heap(), &host.c_fiber_table()[&fid].outcome)?
+        {
             results[idx] = Some(host.c_fiber_outcome_to_exit(fid)?);
         } else {
             enum OutcomeCopy<V, Id> {

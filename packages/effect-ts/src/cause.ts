@@ -166,18 +166,21 @@ export class FlickExit<A> {
   }
 }
 
+/** `exit` as a value, unless it unwinds to a handler, which goes on. */
+export const observed = <A, E>(exit: Exit.Exit<A, E>): Effect.Effect<FlickExit<A>> => {
+  if (Exit.isFailure(exit)) {
+    if (hasRealDie(exit.cause)) {
+      const cleaned = hasSignal(exit.cause) ? stripSignals(exit.cause) : exit.cause;
+      return Effect.succeed(new FlickExit(Exit.failCause(cleaned)));
+    }
+    if (unwinds(exit.cause)) return passOn(exit.cause);
+  }
+  return Effect.succeed(new FlickExit(exit));
+};
+
 /** The exit of `effect`, which itself never fails but where it unwinds to a handler. */
 export const exitOf = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<FlickExit<A>, never, R> =>
-  Effect.flatMap(Effect.exit(effect), (exit) => {
-    if (Exit.isFailure(exit)) {
-      if (hasRealDie(exit.cause)) {
-        const cleaned = hasSignal(exit.cause) ? stripSignals(exit.cause) : exit.cause;
-        return Effect.succeed(new FlickExit(Exit.failCause(cleaned)));
-      }
-      if (unwinds(exit.cause)) return passOn(exit.cause);
-    }
-    return Effect.succeed(new FlickExit(exit));
-  });
+  Effect.flatMap(Effect.exit(effect), observed);
 export const exitValue = <A>(exit: FlickExit<A>): Option.Option<A> => FlickExit.value(exit);
 export const exitFailure = <A>(exit: FlickExit<A>): Option.Option<Failure> => FlickExit.failure(exit);
 

@@ -50,7 +50,9 @@ impl LayerHost for Machine<'_, '_> {
     fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_, Heap> {
         ServiceLookupCtx {
             heap: self.heap,
-            inherited: &self.inherited_services,
+            inherited: (self.inherited_services)
+                .get(self.inherited_from.services..)
+                .unwrap_or_default(),
             providers: &self.providers,
             root: self.root,
             fuel: &mut self.fuel,

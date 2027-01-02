@@ -248,6 +248,11 @@ pub(crate) fn export_cold(
             capacity: *capacity,
             layout: layout.clone(),
         }),
+        ColdObject::HandlerSignal { handler, cause } => {
+            let cause = export_value(flat, cold, *cause, state)?;
+            let handler = *handler;
+            cold.allocate(Data::HandlerSignal { handler, cause })
+        }
         ColdObject::ServiceTag { key } => {
             let out = cold.allocate(Data::ServiceTag { key: key.clone() });
             if let Some(id) = out.object_id() {

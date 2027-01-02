@@ -1,0 +1,119 @@
+// What looks at the failures of a body does not see one of a `tail` arm whose
+// handler is in the parent of the fiber: it is the handler's, and goes past the
+// combinators and the joins. A defect of the arm arrives at the call.
+module App.Main exposing (main)
+
+import Cause
+import Effect
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+effect Ask =
+  ask : Int -> Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+reason : Cause.Reason e -> String
+let reason r =
+  if Cause.is_fail_reason r then "fail" else if Cause.is_die_reason r then "die" else "interrupt"
+
+outcome : Exit e Int -> String
+let outcome =
+  Exit.match_
+    (fun n -> "ok " ++ show n)
+    (fun cause -> show (List.map reason (Cause.reasons cause)))
+    _
+
+seen : Exit e Int ->{Host.Console} Int
+let seen exit =
+  say ("seen " ++ outcome exit)
+  7
+
+/// Runs `body` in a child; the arm fails for 1 and dies for 2.
+asking :
+  Send c => (Eff {Ask, State, Host.Console, Async} none Int)^c ->{State, Host.Console, Async} String
+let asking body =
+  try
+    try
+      let (a, _) = parallel body (task { 0 })
+      "value " ++ show a
+    with
+    | Ask.ask n -> if n == 1 then Fail.fail (Bounced n) else if n == 2 then Effect.die "arm" else n
+  with
+  | Bounced m -> "the handler's " ++ show m
+
+passed : Unit ->{State, Host.Console, Async} Unit
+let passed () =
+  let ask = task { Ask.ask 1 }
+  say ("or_die: " ++ asking (task { Effect.or_die ask }))
+  say
+    ("ignore_: "
+      ++ asking
+        (task {
+          Effect.ignore_ None ask
+          7
+        }))
+  say
+    ("ignore_cause: "
+      ++ asking
+        (task {
+          Effect.ignore_cause None ask
+          7
+        }))
+  say ("catch_defect: " ++ asking (task { Effect.catch_defect (fun _ -> 5) ask }))
+  say ("tap_cause: " ++ asking (task { Effect.tap_cause (fun _ -> say "ran") ask }))
+  say ("exit: " ++ asking (task { seen (Effect.exit ask) }))
+
+joined : Unit ->{State, Host.Console, Async} Unit
+let joined () =
+  say
+    ("exits: "
+      ++ asking
+        (task {
+          let exits = parallel_exits [task { Ask.ask 1 }, task { 3 }]
+          say (show (List.map outcome exits))
+          7
+        }))
+  say
+    ("results: "
+      ++ asking (task { List.length (parallel_results [task { Ask.ask 1 }, task { 3 }]) }))
+  say ("race: " ++ asking (task { Effect.race_all [task { Ask.ask 1 }, task { Ask.ask 1 }] }))
+  say
+    ("first: " ++ asking (task { Effect.race_all_first [task { Ask.ask 1 }, task { Ask.ask 1 }] }))
+  say
+    ("await: "
+      ++ asking
+        (task {
+          scope s {
+            let fiber = Fiber.spawn s (fun _ -> ()) (task { Ask.ask 1 })
+            seen (Fiber.await_ fiber)
+          }
+        }))
+
+/// The defect of a finalizer takes the place of the failure.
+defects : Unit ->{State, Host.Console, Async} Unit
+let defects () =
+  say ("defect: " ++ asking (task { Effect.catch_defect (fun _ -> 5) (task { Ask.ask 2 }) }))
+  say ("defect exit: " ++ asking (task { seen (Effect.exit (task { Ask.ask 2 })) }))
+  say
+    ("defect of a finalizer: "
+      ++ asking
+        (task {
+          Effect.catch_defect
+            (fun _ -> 8)
+            (task {
+              scope {
+                Scope.add_finalizer (task { Effect.die "finalizer" })
+                Ask.ask 1
+              }
+            })
+        }))
+
+main : Unit ->{State, Host.Console, Async} Unit
+let main () =
+  passed ()
+  joined ()
+  defects ()

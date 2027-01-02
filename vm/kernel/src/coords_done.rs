@@ -14,6 +14,7 @@ use crate::coords::CoordHost;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::race::{finish_coord_timeout, on_coord_race_done};
+use crate::signals::outcome_unwinds;
 use crate::value::{KernelCause, KernelExitData, KernelValue};
 
 /// Dispatches completion when child fiber `child_id` finishes under `coord_id`.
@@ -181,6 +182,13 @@ fn step_all_results_child<H: CoordHost>(
     Ok(())
 }
 
+fn spawn_queued<H: CoordHost>(host: &mut H, owner: usize, task: H::Val) -> Result<usize, Error> {
+    let services = host.c_snapshot_active_services()?;
+    let refs = host.c_snapshot_fiber_refs()?;
+    let evidence = host.c_current_evidence();
+    host.c_spawn_raw_fiber(owner, evidence, task, services, refs, 0)
+}
+
 fn step_coord_all_mut<H: CoordHost>(
     host: &mut H,
     coord_id: usize,
@@ -204,7 +212,9 @@ fn step_coord_all_mut<H: CoordHost>(
     };
     *pending = pending.saturating_sub(1);
     match mode {
-        AllMode::Exits | AllMode::AwaitAll => {
+        AllMode::Exits | AllMode::AwaitAll
+            if !outcome_unwinds(host.c_heap(), &host.c_fiber_table()[&child_id].outcome)? =>
+        {
             let exit = host.c_fiber_outcome_to_exit(child_id)?;
             results[index] = Some(exit);
         }
@@ -248,10 +258,12 @@ fn step_coord_all_mut<H: CoordHost>(
         }
     }
     if !*stopping && let Some((next_idx, next_task)) = queued.pop_front() {
-        let services = host.c_fiber_services_for_spawn(parent)?;
-        let refs = host.c_fiber_refs_for_spawn(parent)?;
-        let ev = host.c_fiber_evidence(parent);
-        let next_child = host.c_spawn_raw_fiber(*owner, ev, next_task, services, refs, 0)?;
+        // it starts with what is in effect at the call, not in the child that ended
+        let ended = host.c_active_fiber();
+        host.c_switch_to_fiber(parent);
+        let spawned = spawn_queued(host, *owner, next_task);
+        host.c_switch_to_fiber(ended);
+        let next_child = spawned?;
         if let Some(rec) = host.c_fiber_table_mut().get_mut(&next_child) {
             rec.coord_parent = Some((coord_id, next_idx));
         }

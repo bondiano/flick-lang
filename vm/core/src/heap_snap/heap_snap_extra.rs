@@ -366,6 +366,7 @@ pub(super) fn unserializable_data_kind(data: &Data) -> &'static str {
         Data::Continuation { .. } => "live continuation",
         Data::MaskRestore { .. } => "live mask restore token",
         Data::CachedRunTask { .. } | Data::CachedInvalidateTask { .. } => "live cached cell handle",
+        Data::HandlerSignal { .. } => "failure on its way to a handler",
         Data::RecoveryResult { .. } => "transient recovery result",
         Data::ReuseToken { .. } => "frame-limited reuse token",
         Data::Var { .. } => "frame-local variable",

@@ -37,6 +37,7 @@ pub mod impl_flat_heap_rt;
 pub mod impl_ref_heap;
 pub mod impl_ref_heap_cells;
 pub mod impl_ref_heap_layers;
+pub mod inherited;
 pub mod kernel_heap;
 pub mod kernel_heap_rt;
 pub mod layer_build;
@@ -58,6 +59,7 @@ pub mod scheduler_fibers;
 pub mod scope_close;
 pub mod scope_finalizers;
 pub mod scopes;
+pub mod signals;
 pub mod unwind;
 pub mod value;
 
@@ -71,6 +73,7 @@ pub use async_types::{
 };
 pub use evidence::OwnerEvidence;
 pub use flick_vm_core::keyed_slab::{IdMap, KeyedSlab, StringMap};
+pub use inherited::{HandlerPlace, InheritedFrom};
 pub use kernel_heap::{KernelHeap, KernelReason};
 pub use kernel_heap_rt::KernelRuntimeHeap;
 pub use observer::{KernelObserver, NoopObserver};

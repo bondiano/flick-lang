@@ -4,6 +4,16 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- An operation that a child fiber calls runs where its handler is, as on the other
+  targets. Its arm reaches the services around the handler, not those around the
+  start of the child, so an operation of `provide S impl` that calls `S` goes to the
+  handler outside and no longer calls itself without end.
+- An error of a `tail` arm of a `try` belongs to that `try` also when a child fiber
+  called the operation. Before, a `try` inside the child took it. A defect of such
+  an arm [arrives at the call](docs/src/content/docs/reference/effects.md#effects-and-handlers),
+  where `Effect.catch_defect` and `Effect.exit` see it. Before, it went past them to
+  the handler. `Fiber.await_` and `Fiber.await_all` no longer give such an error as
+  an exit, on JavaScript too.
 - When the fuel of a sandbox ends where an operation returns to its call, or where
   its error starts to spread, the scopes around the call close. Before, their
   finalizers did not run.

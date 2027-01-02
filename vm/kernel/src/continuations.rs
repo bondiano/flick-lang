@@ -12,8 +12,10 @@ use crate::handlers::{
     ActivationMap, CapturedContinuation, CapturedSlot, Invocation, InvocationEnd, Segment,
     activation_roots,
 };
+use crate::inherited::InheritedFrom;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::signals::{SignalHeap, fails_typed};
 use crate::value::{KernelCause, KernelValue};
 
 /// Arguments bundled cleanly for [`apply_continuation`].
@@ -67,6 +69,10 @@ pub trait ContinuationHost {
     fn c_take_pending_handler(&mut self) -> Option<Self::Val>;
     fn c_set_pending_handler(&mut self, val: Option<Self::Val>);
     fn c_take_failure_clear_elected(&mut self) -> Option<Self::Cause>;
+    fn c_take_failure(&mut self) -> Option<Self::Cause>;
+    fn c_set_failure(&mut self, cause: Self::Cause);
+    fn c_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
+    fn c_set_inherited_from(&mut self, from: InheritedFrom);
 
     fn c_activations_mut(
         &mut self,
@@ -131,6 +137,7 @@ fn restore_segment<H: ContinuationHost>(
     let charged = host.c_transfer_fuel(count);
     let segment = host.c_segments_mut().remove(&id).expect("parked tail body");
     host.c_set_current_owner(segment.owner);
+    host.c_set_inherited_from(segment.inherited_from);
     let restore_epoch =
         host.c_frames_len() == segment.frame_base && host.c_handler_epoch() == segment.arm_epoch;
     host.c_restore_frames(segment.frames);
@@ -310,6 +317,25 @@ pub fn handler_returned<H: ContinuationHost>(
     }
 }
 
+/// Puts the failure that an arm run in a child sent to the handler `id` in place of the
+/// one that brought it here.
+fn take_signalled<H: ContinuationHost>(host: &mut H, id: usize) -> Result<bool, Error> {
+    let Some(cause) = host.c_take_failure() else {
+        return Ok(false);
+    };
+    match host.c_heap_mut().k_signalled_cause(&cause, id) {
+        Ok(Some(sent)) => {
+            host.c_set_failure(sent);
+            host.c_heap_mut().k_drop_cause(cause)?;
+            Ok(true)
+        }
+        other => {
+            host.c_set_failure(cause);
+            other.map(|_| false)
+        }
+    }
+}
+
 /// Dispatches an active error failure inside `handle` to its optional `errors` recovery arm.
 pub fn handler_failed<H: ContinuationHost>(
     host: &mut H,
@@ -327,8 +353,10 @@ pub fn handler_failed<H: ContinuationHost>(
     let mut roots = Vec::new();
     activation_roots(activation, &mut roots);
     host.c_heap_mut().k_drop_values(roots)?;
+    let arrived = take_signalled(host, id)?;
     if has_errors {
-        if host.c_should_skip_interrupted_handler()? {
+        // what an arm of this handler failed with is not its body's
+        if arrived || host.c_should_skip_interrupted_handler()? {
             if let Some(sel) = host.c_take_pending_handler() {
                 host.c_drop_val(sel)?;
             }
@@ -370,6 +398,35 @@ pub fn unwind_discontinue<H: ContinuationHost>(host: &mut H, cont_id: usize) {
     }
 }
 
+/// What a failure of the `tail` arm that runs for the call in segment `id` does: a typed
+/// one is the handler's, and the frames between are discarded; a defect or an
+/// interruption goes on from the call.
+fn tail_arm_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result<(), Error> {
+    let cause = host.c_take_failure_clear_elected().expect("arm failure");
+    let typed = {
+        let (heap, fuel) = host.c_heap_and_fuel_mut();
+        fails_typed(heap, &cause, fuel)
+    };
+    let inherited = host.c_segments_mut()[&id].inherited_handler;
+    match (typed, inherited) {
+        (Ok(true), None) => {
+            let segment = host.c_segments_mut().remove(&id).expect("failed segment");
+            host.c_set_resume_failure_discard(segment.frames, Some(cause));
+            Ok(())
+        }
+        (Ok(true), Some(handler)) => {
+            let signal = host.c_heap_mut().k_signal_cause(handler, cause);
+            host.c_set_failure(signal);
+            restore_segment(host, id).map(drop)
+        }
+        (other, _) => {
+            host.c_set_failure(cause);
+            restore_segment(host, id)?;
+            other.map(drop)
+        }
+    }
+}
+
 /// Unwinds an [`Invocation`] frame whose handler arm failed mid-application.
 pub fn invocation_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result<(), Error> {
     let inv = host
@@ -389,14 +446,7 @@ pub fn invocation_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result
         InvocationEnd::Tail(seg_id) if host.c_segments_mut()[&seg_id].record => {
             restore_segment(host, seg_id)?;
         }
-        InvocationEnd::Tail(seg_id) => {
-            let segment = host
-                .c_segments_mut()
-                .remove(&seg_id)
-                .expect("failed tail segment");
-            let cause = host.c_take_failure_clear_elected();
-            host.c_set_resume_failure_discard(segment.frames, cause);
-        }
+        InvocationEnd::Tail(seg_id) => tail_arm_failed(host, seg_id)?,
         InvocationEnd::Control { cont_id, .. } => unwind_discontinue(host, cont_id),
         InvocationEnd::Abort(_) | InvocationEnd::Caller(_) => {}
     }

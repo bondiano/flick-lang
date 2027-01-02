@@ -1,0 +1,15 @@
+or_die: the handler's 1
+ignore_: the handler's 1
+ignore_cause: the handler's 1
+catch_defect: the handler's 1
+tap_cause: the handler's 1
+exit: the handler's 1
+exits: the handler's 1
+results: the handler's 1
+race: the handler's 1
+first: the handler's 1
+await: the handler's 1
+defect: value 5
+seen ["die"]
+defect exit: value 7
+defect of a finalizer: value 8

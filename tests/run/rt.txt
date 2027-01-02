@@ -160,6 +160,8 @@ codegen/service_dictionary
 codegen/service_place
 codegen/provide_failure
 codegen/provide_failure_fibers
+codegen/child_operations
+codegen/tail_arm_defects
 codegen/provider_lists
 codegen/private_recursion
 codegen/service_reprovide

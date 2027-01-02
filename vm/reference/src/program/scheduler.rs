@@ -78,6 +78,10 @@ impl SchedulerHost for Machine<'_, '_> {
         &self.fiber_refs
     }
 
+    fn s_heap(&self) -> &Heap {
+        self.heap
+    }
+
     fn s_heap_mut(&mut self) -> &mut Heap {
         self.heap
     }

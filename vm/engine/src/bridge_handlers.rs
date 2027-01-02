@@ -11,10 +11,11 @@ use flick_vm_core::flat::{
 };
 use flick_vm_core::{Error, Heap};
 use flick_vm_kernel::handlers::{
-    self as kernel_handlers, CachedHandlerHit, FallbackLookupCtx, HandlerHost,
+    self as kernel_handlers, CachedHandlerHit, HandlerHost,
     InstalledOperation as KInstalledOperation, PerformLookup as KPerformLookup, PerformSpec,
     PreparedArm,
 };
+use flick_vm_kernel::inherited::{FallbackLookupCtx, InheritedFrom};
 use flick_vm_kernel::value::KernelValue;
 use flick_vm_stdlib::{self as stdlib, HostContext, HostMode};
 
@@ -222,6 +223,7 @@ impl HandlerHost for Machine<'_, '_> {
             heap: self.heap,
             inherited_services: &self.inherited_services,
             inherited_tail_ops: &self.inherited_tail_ops,
+            inherited_from: self.inherited_from,
             fuel: &mut self.fuel,
         }
     }
@@ -230,8 +232,8 @@ impl HandlerHost for Machine<'_, '_> {
         Some(*key) == op_id
     }
 
-    fn h_invoke_inherited_tail_op(&mut self, func: FlatVal, dst: usize) -> Result<(), Error> {
-        self.queue_service_invocation(func, dst)
+    fn h_inherited_from_mut(&mut self) -> &mut InheritedFrom {
+        &mut self.inherited_from
     }
 
     fn h_root_with(&mut self, effect: &str) -> Result<Option<usize>, Error> {
@@ -390,6 +392,7 @@ impl Machine<'_, '_> {
                     function,
                     scalar_arm,
                     unit_memo,
+                    place: None,
                 }
             })
             .collect();

@@ -11,9 +11,11 @@ use crate::async_types::{
     ParkReason, PendingProvideResult, SupervisorHook, TimerAction,
 };
 use crate::evidence::OwnerEvidence;
+use crate::inherited::InheritedFrom;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::OwnerState;
+use crate::signals::ended_wait;
 use crate::value::{KernelCause, KernelValue};
 
 /// Suspended or staged execution state of a cooperative fiber.
@@ -33,6 +35,7 @@ pub struct FiberContext<V, Frame, Discard, Op, Extra, C = CauseToken> {
     pub arguments: VecDeque<V>,
     pub inherited_services: Vec<V>,
     pub inherited_tail_ops: Vec<Op>,
+    pub inherited_from: InheritedFrom,
     pub fiber_refs: flick_vm_core::StringMap<V>,
     pub mask_depth: usize,
     pub interrupt_requested: Option<u64>,
@@ -61,6 +64,7 @@ impl<V, Frame, Discard, Op, Extra: Default, C> FiberContext<V, Frame, Discard, O
             arguments: VecDeque::new(),
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
+            inherited_from: InheritedFrom::default(),
             fiber_refs: flick_vm_core::StringMap::new(),
             mask_depth: 0,
             interrupt_requested: None,
@@ -255,7 +259,8 @@ pub fn exec_fiber_wait<H: FiberOpsHost>(
         .get(&target)
         .is_some_and(|r| !matches!(r.outcome, FiberOutcome::Running));
     if done {
-        return match kind {
+        let outcome = &host.f_fiber_table()[&target].outcome;
+        return match ended_wait(host.f_heap(), outcome, kind)? {
             FiberWaitKind::Interrupt(b) => host.f_store_unit(b),
             FiberWaitKind::Join(b) => {
                 let out = match &host.f_fiber_table()[&target].outcome {

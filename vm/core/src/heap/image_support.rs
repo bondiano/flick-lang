@@ -239,6 +239,7 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
         | Data::Exit(ExitData::Success(v) | ExitData::Failure(v))
         | Data::ExitTask(ExitData::Success(v) | ExitData::Failure(v))
         | Data::ContextRef { default_fn: v, .. }
+        | Data::HandlerSignal { cause: v, .. }
         | Data::MaskedTask { task: v, .. } => out.push(v),
         Data::BoxedAggregate { value, .. } => out.push(value),
         Data::Record(fields) => out.extend(fields.iter().map(|(_, v)| v)),

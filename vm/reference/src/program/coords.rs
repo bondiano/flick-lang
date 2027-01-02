@@ -77,16 +77,8 @@ impl CoordHost for Machine<'_, '_> {
         self.snapshot_fiber_refs()
     }
 
-    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Value>, Error> {
-        self.fiber_services_for_spawn(fid)
-    }
-
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<flick_vm_core::StringMap<Value>, Error> {
-        self.fiber_refs_for_spawn(fid)
-    }
-
-    fn c_fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence> {
-        self.fiber_evidence(fid)
+    fn c_switch_to_fiber(&mut self, fid: usize) {
+        self.switch_to_fiber(fid);
     }
 
     fn c_spawn_raw_fiber(

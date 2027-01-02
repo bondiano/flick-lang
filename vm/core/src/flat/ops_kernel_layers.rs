@@ -224,10 +224,14 @@ impl FlatHeap {
         cause: &FlatCause,
         fuel: &mut u64,
     ) -> Result<FlatCause, Error> {
+        let unwinds = self.cause_unwinds(cause)?;
         let src: Vec<FlatStoredReason> = self.cause_reasons(cause)?.to_vec();
         let mut reasons = Vec::with_capacity(src.len());
         for sr in &src {
+            let signal = self.is_signal(sr);
             reasons.push(match sr {
+                FlatStoredReason::Fail(_) if signal && !unwinds => continue,
+                FlatStoredReason::Fail(v) if signal => FlatReason::Fail(*v),
                 FlatStoredReason::Fail(v) | FlatStoredReason::Die(v) => FlatReason::Die(*v),
                 FlatStoredReason::Interrupt { fiber_id } => FlatReason::Interrupt {
                     fiber_id: *fiber_id,

@@ -6,7 +6,7 @@ use std::mem;
 use flick_vm_core::Error;
 use flick_vm_core::flat::FlatVal;
 use flick_vm_kernel::async_ends::{
-    discard_close_scope, discard_on_exit_decide, has_interrupt_reason, is_closing_scope_cutoff,
+    discard_close_scope, discard_on_exit_decide, is_closing_scope_cutoff, is_cut_off,
 };
 use flick_vm_kernel::layers::LayerBuildFinishArgs;
 use flick_vm_kernel::value::KernelValue;
@@ -393,7 +393,7 @@ impl Machine<'_, '_> {
                 | ColdEnd::BracketFinish {
                     outcome: BracketOutcome::Failure(c),
                     ..
-                } => has_interrupt_reason(self.heap, c),
+                } => is_cut_off(self.heap, c),
                 _ => Ok(false),
             },
             _ => Ok(false),

@@ -61,6 +61,7 @@ fn show_object_data(heap: &Heap, data: &Data) -> Result<String, Error> {
         Data::BoxedAggregate { value, .. } => show_value(heap, value),
         Data::RecoveryResult { .. }
         | Data::Cause(_)
+        | Data::HandlerSignal { .. }
         | Data::CauseReason(_)
         | Data::Defect(_)
         | Data::ServiceTag { .. }

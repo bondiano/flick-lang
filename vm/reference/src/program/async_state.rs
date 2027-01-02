@@ -439,6 +439,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             pending_layer_build: None,
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
+            inherited_from: InheritedFrom::default(),
             lazy_waiters: flick_vm_core::KeyedSlab::new(),
             fiber_refs: flick_vm_core::StringMap::new(),
             mask_depth: 0,

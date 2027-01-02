@@ -84,6 +84,7 @@ use flick_vm_kernel::lazy::{self as kernel_lazy, LazyHost};
 use flick_vm_kernel::resources::{self as kernel_resources, ResourceHost};
 use flick_vm_kernel::scheduler::{self as kernel_scheduler, SchedulerHost};
 use flick_vm_kernel::scope_close::{self, ScopeCloseHost};
+use flick_vm_kernel::signals::ended_wait;
 use flick_vm_kernel::unwind::{
     self as kernel_unwind, Discard as KDiscard, TransferNext as KTransferNext,
     classify_option_value,
@@ -96,11 +97,11 @@ use flick_vm_kernel::{
     FiberGroupState as KFiberGroupState, FiberOutcome as KFiberOutcome,
     FiberRecord as KFiberRecord, FiberWaitKind as KFiberWaitKind, FiberWaiter as KFiberWaiter,
     Finalizer as KFinalizer, FirstTurn, GeneratorRun as KGeneratorRun,
-    GeneratorSlot as KGeneratorSlot, LayerBuildTarget as KLayerBuildTarget,
-    MemoMapState as KMemoMapState, MemoRestore, OwnerEvidence, OwnerState as KOwnerState,
-    ParkReason as KParkReason, PendingHostTask as KPendingHostTask,
-    PendingProvide as KPendingProvide, PendingProvideResult, Provider,
-    RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
+    GeneratorSlot as KGeneratorSlot, HandlerPlace, InheritedFrom,
+    LayerBuildTarget as KLayerBuildTarget, MemoMapState as KMemoMapState, MemoRestore,
+    OwnerEvidence, OwnerState as KOwnerState, ParkReason as KParkReason,
+    PendingHostTask as KPendingHostTask, PendingProvide as KPendingProvide, PendingProvideResult,
+    Provider, RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
     SupervisorHook as KSupervisorHook, TestClockAdvance as KTestClockAdvance,
     TimerAction as KTimerAction, TimerEntry as KTimerEntry,
 };
@@ -273,6 +274,7 @@ struct Machine<'p, 'h> {
     pending_layer_build: Option<(Value, usize, usize)>,
     inherited_services: Vec<Value>,
     inherited_tail_ops: Vec<InstalledOperation>,
+    inherited_from: InheritedFrom,
     lazy_waiters: flick_vm_core::KeyedSlab<ObjectId, Vec<(usize, Local)>>,
     fiber_refs: flick_vm_core::StringMap<Value>,
     mask_depth: usize,

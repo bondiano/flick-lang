@@ -728,7 +728,11 @@ it the body's value is the handler's. An effect leaves the row of the body
 when arms without a guard take every argument of each of its operations;
 other calls of it go on to the handler around. The arms run where the
 handler is: what they need is the enclosing stage's, and a failure of a
-`tail` arm is the handler's, which no `try` in the body sees.
+`tail` arm is the handler's, which no `try` in the body sees. It is the same
+when a fiber of the body made the call: the scopes between the call and the
+handler close, and neither a join nor `Effect.exit` sees the failure. A defect of
+a `tail` arm, and its interruption, arrive at the call: `Effect.catch_defect` and
+`Effect.exit` around the call see them, and the body can go on.
 
 An effect may take type arguments, as `Ask a` below. A handler answers one
 instance, the one its arms are typed at: `Ask String` in `with_name`. It

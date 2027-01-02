@@ -1,0 +1,142 @@
+// An operation called in a child fiber runs where its handler is: with the
+// services of that place, and what a `tail` arm of a `try` fails with is the
+// handler's, also when the handler is in the parent.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+type error Torn = Torn String
+
+effect Ask =
+  ask : Int -> Int
+
+service Prefix =
+  prefix : Unit -> String
+
+service Greeter =
+  greet : String -> String
+
+service Mail =
+  send : Int -> Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+prefix : String -> Prefix.Impl
+let prefix text = { prefix = fun () -> text }
+
+/// The record reads the prefix around its `provide`, and the child the one
+/// around its start.
+placed : Unit -> (String, String)
+let placed () =
+  let greeter = { greet = fun who -> Prefix.prefix () ++ " " ++ who }
+  provide Prefix (prefix "outer"), Greeter greeter, Prefix (prefix "inner") {
+    parallel (task { Greeter.greet "ada" }) (task { Prefix.prefix () })
+  }
+
+/// An operation that calls its own service reaches the one around it, as deep
+/// as they nest and from a child of a child.
+nested : Unit -> (Int, (Int, Int))
+let nested () =
+  let plain = { send = (+ 100) }
+  let half = { send = fun n -> Mail.send (n / 2) }
+  provide Mail plain, Mail half, Mail half {
+    parallel
+      (task { Mail.send 8 })
+      (task { parallel (task { Mail.send 16 }) (task { provide Mail half { Mail.send 16 } }) })
+  }
+
+/// The arm runs in the child, and the failure is the handler's.
+bounced : Unit -> (Int, Int)
+let bounced () =
+  try
+    try
+      parallel
+        (task {
+          try Ask.ask 1 with
+          | Bounced m -> m
+        })
+        (task { 7 })
+    with
+    | Ask.ask n -> Fail.fail (Bounced (n + 1))
+  with
+  | Bounced m -> (m * 100, 0)
+
+/// No `try` on the way takes it: not in the child, and not around the children.
+passing : Unit -> String
+let passing () =
+  try
+    try
+      let (a, (b, _)) = parallel (task { 1 }) (task { parallel (task { untaken () }) (task { 2 }) })
+      show (a + b)
+    with
+    | Ask.ask n -> if n > 4 then Fail.fail (Torn "arm") else n
+  with
+  | Torn why -> "torn by the " ++ why
+
+untaken : Unit ->{Ask} Int
+let untaken () =
+  try
+    try Ask.ask 5 with
+    | Torn _ -> 0
+  with
+  | Bounced m -> m
+
+/// Nor does waiting for the exit of a fiber show it.
+awaited : Unit ->{Async} String
+let awaited () =
+  try
+    try
+      scope s {
+        let fiber = Fiber.spawn s (fun _ -> ()) (task { Ask.ask 1 })
+        Exit.match_ show (fun _ -> "failure seen") (Fiber.await_ fiber)
+      }
+    with
+    | Ask.ask n -> Fail.fail (Bounced n)
+  with
+  | Bounced m -> "the handler's " ++ show m
+
+/// The scopes between the call and the handler close, the inner one first.
+closed : Unit ->{Host.Console} Int
+let closed () =
+  try
+    try
+      scope {
+        Scope.add_finalizer (task { say "parent closed" })
+        let (a, b) =
+          parallel
+            (task {
+              scope {
+                Scope.add_finalizer (task { say "child closed" })
+                Ask.ask 1
+              }
+            })
+            (task { 1 })
+        a + b
+      }
+    with
+    | Ask.ask n -> Fail.fail (Bounced n)
+  with
+  | Bounced m -> m
+
+/// The arm performs for itself: the operation goes to the handler around its own.
+through : Unit -> (Int, Int)
+let through () =
+  try
+    try parallel (task { Ask.ask 1 }) (task { Ask.ask 2 }) with
+    | Ask.ask n -> Ask.ask (n * 10) + 1
+  with
+  | Ask.ask n -> n * 10
+
+main : Unit ->{Host.Console, Async} Unit
+let main () =
+  say (show (placed ()))
+  say (show (nested ()))
+  say (show (bounced ()))
+  say (passing ())
+  say (awaited ())
+  say (show (closed ()))
+  say (show (through ()))

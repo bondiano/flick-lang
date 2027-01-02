@@ -45,6 +45,7 @@ pub trait SchedulerHost {
     fn s_root_defects_mut(&mut self) -> &mut Vec<Self::Cause>;
     fn s_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance<Self::Binding>>;
     fn s_fiber_refs(&self) -> &flick_vm_core::StringMap<Self::Val>;
+    fn s_heap(&self) -> &Self::Heap;
     fn s_heap_mut(&mut self) -> &mut Self::Heap;
     fn s_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
 

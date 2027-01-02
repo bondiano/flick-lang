@@ -7,6 +7,7 @@ use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::continuations::{
     self as kernel_continuations, ApplyContinuationSpec, ContinuationHost,
 };
+use flick_vm_kernel::inherited::InheritedFrom;
 
 use super::machine::{
     Activation, CapturedContinuation, CapturedFrames, CapturedSlot, Discard, End, Invocation,
@@ -117,6 +118,22 @@ impl ContinuationHost for Machine<'_, '_> {
 
     fn c_set_pending_handler(&mut self, val: Option<FlatVal>) {
         self.pending_handler = val;
+    }
+
+    fn c_take_failure(&mut self) -> Option<FlatCause> {
+        self.attn.take_failure()
+    }
+
+    fn c_set_failure(&mut self, cause: FlatCause) {
+        self.attn.set_failure(cause);
+    }
+
+    fn c_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn c_set_inherited_from(&mut self, from: InheritedFrom) {
+        self.inherited_from = from;
     }
 
     fn c_take_failure_clear_elected(&mut self) -> Option<FlatCause> {

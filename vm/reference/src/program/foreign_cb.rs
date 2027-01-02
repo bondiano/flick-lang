@@ -447,7 +447,7 @@ impl Machine<'_, '_> {
         services: Vec<Value>,
         fiber_refs: flick_vm_core::StringMap<Value>,
     ) -> Result<usize, Error> {
-        let tail_ops = match self.snapshot_active_tail_ops() {
+        let tail_ops = match self.snapshot_active_tail_ops(services.len()) {
             Ok(ops) => ops,
             Err(err) => {
                 let _ = self.heap.drop_values(vec![func, first_arg]);

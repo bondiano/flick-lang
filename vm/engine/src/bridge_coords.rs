@@ -14,14 +14,13 @@ use flick_vm_kernel::deferred::{
     DeferredHost, exec_deferred_intrinsic, exec_random_with_seed, exec_test_clock_adjust,
     exec_test_clock_set_time,
 };
-use flick_vm_kernel::fibers::{duplicate_service_reps, snapshot_fiber_refs};
 use flick_vm_kernel::fibers_wake::wake_fiber_run_task;
 use flick_vm_kernel::race::{interrupt_coord_parent, on_timeout_timer};
 use flick_vm_stdlib::primitives;
 
 use super::machine::{
     AllMode, ColdEnd, CoordState, DeferredState, End, FiberRecord, Finalizer, LayerBuildTarget,
-    Machine, OwnerEvidence, ParkReason, Provider, TestClockAdvance, TimerAction,
+    Machine, OwnerEvidence, ParkReason, TestClockAdvance, TimerAction,
 };
 
 impl CoordHost for Machine<'_, '_> {
@@ -101,19 +100,8 @@ impl CoordHost for Machine<'_, '_> {
         self.snapshot_fiber_refs()
     }
 
-    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<FlatVal>, Error> {
-        self.fiber_services_for_spawn(fid)
-    }
-
-    fn c_fiber_refs_for_spawn(
-        &mut self,
-        fid: usize,
-    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
-        self.fiber_refs_for_spawn(fid)
-    }
-
-    fn c_fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence> {
-        self.fiber_evidence(fid)
+    fn c_switch_to_fiber(&mut self, fid: usize) {
+        self.switch_to_fiber(fid);
     }
 
     fn c_spawn_raw_fiber(
@@ -423,74 +411,6 @@ impl Machine<'_, '_> {
         let task = self.scratch.pop().expect("with_seed task");
         let seed_val = self.scratch.pop().expect("with_seed seed");
         exec_random_with_seed(self, seed_val, task, dst)
-    }
-
-    pub(super) fn fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<FlatVal>, Error> {
-        if fid == self.active_fiber {
-            return self.snapshot_active_services();
-        }
-        let Some(ctx) = self.parked_fibers.get(&fid) else {
-            return Ok(Vec::new());
-        };
-        let mut reps = Vec::new();
-        for frame in ctx.frames.iter().rev() {
-            Self::collect_end_services_rep(&frame.end, &self.providers, &mut reps);
-        }
-        reps.extend(ctx.inherited_services.iter().copied());
-        duplicate_service_reps(self.heap, reps)
-    }
-
-    fn collect_end_services_rep(
-        end: &End,
-        providers: &flick_vm_core::IdMap<Provider>,
-        reps: &mut Vec<FlatVal>,
-    ) {
-        match end {
-            End::LayerRun { provider, .. } => {
-                if let Some(p) = providers.get(provider) {
-                    reps.push(p.layer);
-                }
-            }
-            End::CachedComplete { next, .. } => {
-                Self::collect_end_services_rep(next, providers, reps);
-            }
-            End::Cold(cold) => match cold.as_ref() {
-                ColdEnd::ProvideContext { context, .. } => {
-                    reps.push(*context);
-                }
-                ColdEnd::WithServices { services, next } => {
-                    reps.extend(services.iter().copied());
-                    Self::collect_end_services_rep(next, providers, reps);
-                }
-                ColdEnd::RestoreMask { next, .. } => {
-                    Self::collect_end_services_rep(next, providers, reps);
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-
-    pub(super) fn fiber_refs_for_spawn(
-        &mut self,
-        fid: usize,
-    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
-        if fid == self.active_fiber {
-            return self.snapshot_fiber_refs();
-        }
-        let Some(ctx) = self.parked_fibers.get(&fid) else {
-            return Ok(flick_vm_core::StringMap::new());
-        };
-        snapshot_fiber_refs(self.heap, &ctx.fiber_refs)
-    }
-
-    pub(super) fn fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence> {
-        if fid == self.active_fiber {
-            return self.current_evidence;
-        }
-        self.parked_fibers
-            .get(&fid)
-            .and_then(|c| c.current_evidence)
     }
 
     pub(super) fn cleanup_coords_and_groups(&mut self, roots: &mut Vec<FlatVal>) {

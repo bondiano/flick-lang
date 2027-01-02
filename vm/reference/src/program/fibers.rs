@@ -16,6 +16,7 @@ impl Machine<'_, '_> {
         mem::swap(&mut self.arguments, &mut ctx.arguments);
         mem::swap(&mut self.inherited_services, &mut ctx.inherited_services);
         mem::swap(&mut self.inherited_tail_ops, &mut ctx.inherited_tail_ops);
+        mem::swap(&mut self.inherited_from, &mut ctx.inherited_from);
         mem::swap(&mut self.fiber_refs, &mut ctx.fiber_refs);
         mem::swap(&mut self.mask_depth, &mut ctx.mask_depth);
         mem::swap(&mut self.interrupt_requested, &mut ctx.interrupt_requested);
@@ -52,7 +53,8 @@ impl Machine<'_, '_> {
         for frame in self.frames.iter().rev() {
             Self::collect_dest_services(&frame.destination, &self.providers, &mut reps);
         }
-        for s in &self.inherited_services {
+        let inherited = self.inherited_services.iter();
+        for s in inherited.skip(self.inherited_from.services) {
             reps.push(s.representation());
         }
         fibers::duplicate_service_reps(self.heap, reps)
@@ -93,57 +95,66 @@ impl Machine<'_, '_> {
         fibers::alloc_fiber_id(&mut self.next_fiber)
     }
 
-    fn snapshot_active_tail_ops(&mut self) -> Result<Vec<InstalledOperation>, Error> {
-        let mut specs: Vec<(String, String, usize, usize, bool, Value)> = Vec::new();
+    /// The operations of the handlers around the call, the nearest first, each with its
+    /// place among them and the services of the child: those of
+    /// [`Self::snapshot_active_services`], after the ones a host put before them.
+    fn snapshot_active_tail_ops(&mut self, services_of_child: usize) -> Result<Vec<InstalledOperation>, Error> {
+        let copy = |op: &InstalledOperation, place| InstalledOperation {
+            key: op.key.clone(),
+            class: OpClass::Tail,
+            dicts: op.dicts,
+            arity: op.arity,
+            record: op.record,
+            function: op.function.representation(),
+            scalar_arm: None,
+            unit_memo: None,
+            place: Some(place),
+        };
+        let mut ops: Vec<InstalledOperation> = Vec::new();
+        let mut services = Vec::new();
         for frame in self.frames.iter().rev() {
             if let Destination::Handle { activation, .. } = frame.destination
-                && let Some(act) = self.activations.get(&activation)
+                && let Some(handler) = self.activations.get(&activation)
             {
-                for op in &act.operations {
-                    if op.class == OpClass::Tail {
-                        specs.push((
-                            op.key.effect.clone(),
-                            op.key.name.clone(),
-                            op.dicts,
-                            op.arity,
-                            op.record,
-                            op.function.representation(),
-                        ));
-                    }
-                }
+                let tail = || (handler.operations.iter()).filter(|op| op.class == OpClass::Tail);
+                let place = HandlerPlace {
+                    activation,
+                    owner: handler.owner,
+                    around: InheritedFrom {
+                        services: services.len(),
+                        operations: ops.len() + tail().count(),
+                    },
+                };
+                ops.extend(tail().map(|op| copy(op, place)));
             }
+            Self::collect_dest_services(&frame.destination, &self.providers, &mut services);
         }
-        for op in &self.inherited_tail_ops {
-            specs.push((
-                op.key.effect.clone(),
-                op.key.name.clone(),
-                op.dicts,
-                op.arity,
-                op.record,
-                op.function.representation(),
-            ));
+        let nearer = InheritedFrom {
+            services: services.len(),
+            operations: ops.len(),
+        };
+        let inherited = self.inherited_tail_ops.iter();
+        for op in inherited.skip(self.inherited_from.operations) {
+            let place = op.place.expect("place of an inherited operation");
+            ops.push(copy(op, place.in_child(self.inherited_from, nearer)));
         }
-        let mut owned: Vec<InstalledOperation> = Vec::with_capacity(specs.len());
-        for (effect, name, dicts, arity, record, rep) in specs {
-            match self.heap.dup(&rep) {
-                Ok(function) => owned.push(InstalledOperation {
-                    key: RefOpKey { effect, name },
-                    class: OpClass::Tail,
-                    dicts,
-                    arity,
-                    record,
-                    function,
-                    scalar_arm: None,
-                    unit_memo: None,
-                }),
+        let farther = (self.inherited_services.len()).saturating_sub(self.inherited_from.services);
+        let added = services_of_child.saturating_sub(nearer.services + farther);
+        for place in ops.iter_mut().filter_map(|op| op.place.as_mut()) {
+            place.around.services += added;
+        }
+        for at in 0..ops.len() {
+            match self.heap.dup(&ops[at].function) {
+                Ok(function) => ops[at].function = function,
                 Err(err) => {
+                    ops.truncate(at);
                     self.heap
-                        .drop_values(owned.into_iter().map(|o| o.function).collect())?;
+                        .drop_values(ops.into_iter().map(|o| o.function).collect())?;
                     return Err(err);
                 }
             }
         }
-        Ok(owned)
+        Ok(ops)
     }
 
     fn spawn_raw_fiber(
@@ -155,7 +166,7 @@ impl Machine<'_, '_> {
         fiber_refs: flick_vm_core::StringMap<Value>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
-        let tail_ops = match self.snapshot_active_tail_ops() {
+        let tail_ops = match self.snapshot_active_tail_ops(services.len()) {
             Ok(ops) => ops,
             Err(err) => {
                 self.heap.drop_value(task)?;

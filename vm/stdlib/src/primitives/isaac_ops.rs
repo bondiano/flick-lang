@@ -236,6 +236,7 @@ pub fn without_interrupts_cause(
 }
 
 /// Turns every `Fail(v)` reason in `cause` into `Die(v)` (`Layer.or_die` / `Effect.or_die`).
+/// The failure of an arm goes on to its handler, unless there is a defect.
 pub fn fails_to_dies_cause(
     heap: &mut Heap,
     cause: &CauseToken,
@@ -243,9 +244,15 @@ pub fn fails_to_dies_cause(
 ) -> Result<CauseToken, Error> {
     let reasons = heap.cause_data(cause)?;
     charge(fuel, reasons.len().saturating_mul(2).saturating_add(1))?;
+    let unwinds = heap.cause_unwinds(cause)?;
     let mut converted = Vec::with_capacity(reasons.len());
     for r in reasons {
         match r {
+            StoredReason::Fail(v) if heap.is_signal(r) => {
+                if unwinds {
+                    converted.push(StoredReason::Fail(v.representation()));
+                }
+            }
             StoredReason::Fail(v) | StoredReason::Die(v) => {
                 converted.push(StoredReason::Die(v.representation()));
             }

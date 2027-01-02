@@ -9,6 +9,7 @@ use flick_vm_core::{CauseToken, Error, IdMap, charge_fuel_u64 as charge};
 use crate::evidence::OwnerEvidence;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::signals::SignalHeap;
 use crate::value::{KernelCause, KernelValue};
 
 /// Whole-cause ownership state saved while running a typed-error recovery
@@ -250,15 +251,16 @@ pub fn prepare_failure<H: RecoveryHost>(host: &mut H) -> Result<(), Error> {
 
 /// Checks if an unmasked interrupt/abort should bypass an error handler or `Catch*`
 /// destination, rewriting the pending failure into an interrupt cause when bypassed.
+/// A failure on its way to a handler passes as it is.
 pub fn skip_interrupted_handler<H: RecoveryHost>(host: &mut H) -> Result<bool, Error> {
     if host.r_has_sandbox_abort() {
         return Ok(true);
     }
     let Some(by) = host.r_interrupt_requested() else {
-        return Ok(false);
+        return failure_unwinds(host);
     };
     if host.r_mask_depth() > 0 {
-        return Ok(false);
+        return failure_unwinds(host);
     }
     let prev = host.r_take_opt_failure();
     let fid = usize::try_from(by).ok();
@@ -271,6 +273,11 @@ pub fn skip_interrupted_handler<H: RecoveryHost>(host: &mut H) -> Result<bool, E
     }
     host.r_set_failure_elected(res?);
     Ok(true)
+}
+
+fn failure_unwinds<H: RecoveryHost>(host: &H) -> Result<bool, Error> {
+    host.r_failure_ref()
+        .map_or(Ok(false), |cause| host.r_heap().k_cause_unwinds(cause))
 }
 
 /// Starts typed-error recovery selection using `pending_handler`.
