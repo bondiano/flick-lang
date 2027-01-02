@@ -6,7 +6,7 @@
 //! `TypeRef` serializes as its `u32` index in that table. Outside a `Program`,
 //! `TypeRef` serializes inline as [`IrType`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::mem;
@@ -236,10 +236,19 @@ fn intern_wire(ty: &TypeRef, table: &mut Vec<WireIrType>, ids: &mut WireIds) -> 
     id
 }
 
+/// The most parts of one type. Types share their parts in the table, so a few
+/// entries can make one that nobody can read to its end.
+const MAX_PARTS: u32 = 1 << 17;
+
+/// How deep the parts of a type may be: whoever reads it calls itself for each.
+const MAX_DEPTH: u32 = 1 << 10;
+
 /// Decodes a bottom-up `WireIrType` table into interned [`TypeRef`]s, rejecting
-/// any out-of-bounds or forward (cyclic) child reference.
+/// any out-of-bounds or forward (cyclic) child reference and a type that is too
+/// large.
 pub(crate) fn decode_table<E: de::Error>(wire_types: Vec<WireIrType>) -> Result<Vec<TypeRef>, E> {
     let mut out: Vec<TypeRef> = Vec::with_capacity(wire_types.len());
+    let mut sizes: Vec<(u32, u32)> = Vec::with_capacity(wire_types.len());
     let get = |out: &[TypeRef], id: u32, current: usize| -> Result<TypeRef, E> {
         let idx = id as usize;
         if idx >= current {
@@ -250,6 +259,13 @@ pub(crate) fn decode_table<E: de::Error>(wire_types: Vec<WireIrType>) -> Result<
         Ok(out[idx].clone())
     };
     for (i, entry) in wire_types.into_iter().enumerate() {
+        let size = Cell::new((1_u32, 1_u32));
+        let get = |out: &[TypeRef], id: u32, current: usize| {
+            let ty = get(out, id, current)?;
+            let ((parts, depth), (more, below)) = (size.get(), sizes[id as usize]);
+            size.set((parts.saturating_add(more), depth.max(below + 1)));
+            Ok(ty)
+        };
         let ir = match entry {
             WireIrType::Named { module, name, args } => IrType::Named {
                 module,
@@ -311,6 +327,13 @@ pub(crate) fn decode_table<E: de::Error>(wire_types: Vec<WireIrType>) -> Result<
                 body: get(&out, body, i)?,
             },
         };
+        let (parts, depth) = size.get();
+        if parts > MAX_PARTS || depth > MAX_DEPTH {
+            return Err(E::custom(format!(
+                "IR type {i} has more than {MAX_PARTS} parts, or is more than {MAX_DEPTH} deep"
+            )));
+        }
+        sizes.push((parts, depth));
         out.push(TypeRef::new(ir));
     }
     Ok(out)
