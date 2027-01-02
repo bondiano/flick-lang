@@ -42,6 +42,12 @@ pub(super) fn validate(effects: &[HandlerEffect]) -> Result<(), Error> {
                     op: op.name.clone(),
                 });
             }
+            if effect.record && op.class != OpClass::Tail {
+                return Err(Error::RecordOperationClass {
+                    effect: effect.effect.clone(),
+                    op: op.name.clone(),
+                });
+            }
             op.dicts
                 .checked_add(op.arity)
                 .and_then(|arity| arity.checked_add(usize::from(op.class == OpClass::Control)))

@@ -6,6 +6,7 @@ use flick_ir::{
 
 use super::{assert_cbor_round_trip, base_origins, mk_expr, mk_lit_int, mk_value};
 use crate::ir::identity::{ValueId, canonical_body};
+use crate::ir::print;
 
 #[test]
 fn field_slot_and_within_owner_evidence_preserve_scope_and_specialization() {
@@ -384,4 +385,37 @@ fn memory_obligations_and_preferences_change_the_body_identity() {
     assert_ne!(make(32, true), make(32, false));
     assert_ne!(make(32, true), make(16, true));
     assert_eq!(make(32, true), make(32, true));
+}
+
+#[test]
+fn whether_a_handler_is_a_record_changes_the_body_identity_and_the_print() {
+    let origins = base_origins("Synthetic");
+    let handler = |record| {
+        mk_expr(ExprKind::Handle(Box::new(Handler {
+            effects: vec![Handled {
+                record,
+                effect: "Synthetic.Svc".to_owned(),
+                operations: vec![OpArm {
+                    name: "op".to_owned(),
+                    class: OpClass::Tail,
+                    dicts: 0,
+                    arity: 1,
+                    covers: true,
+                    function: mk_lit_int(1),
+                }],
+            }],
+            body: mk_lit_int(0),
+            ret: None,
+            errors: Vec::new(),
+        })))
+    };
+    let hash = |record| {
+        canonical_body(&mk_value("given", vec![], None, handler(record)), &origins)
+            .expect("canonical handler")
+            .hash()
+    };
+    assert_ne!(hash(true), hash(false));
+    assert!(handler(true) != handler(false));
+    assert!(print::expr(&handler(true)).contains("record Synthetic.Svc.op"));
+    assert!(!print::expr(&handler(false)).contains("record"));
 }

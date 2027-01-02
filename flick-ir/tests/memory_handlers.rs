@@ -92,6 +92,23 @@ fn handler_metadata_is_checked_even_in_unreferenced_code() {
         })
     );
 
+    let mut effect = handled(1);
+    effect.record = true;
+    effect.operations[0].class = OpClass::Abort;
+    let record = Operation::Handle {
+        body: 0,
+        effects: vec![effect],
+        ret: None,
+        errors: None,
+    };
+    assert_eq!(
+        memory::validate(&function(record, vec![0, 1])),
+        Err(Error::RecordOperationClass {
+            effect: "App.Pair".into(),
+            op: "right".into(),
+        })
+    );
+
     for (class, dicts, arity) in [
         (OpClass::Tail, usize::MAX, 1),
         (OpClass::Control, usize::MAX, 0),

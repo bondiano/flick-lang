@@ -1,7 +1,8 @@
 // The failures of `provide_failure` with fibers: a child fails at its own call,
-// and an operation may wait before it fails.
+// and an operation may wait before it fails. A defect arrives at the call too.
 module App.Main exposing (main)
 
+import Effect
 import Host
 import Platform
 
@@ -9,6 +10,9 @@ type error Bounced = Bounced Int
 
 service Mail =
   send : Int ->{; Bounced} Int
+
+service Clock =
+  tick : Int -> Int
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -39,7 +43,17 @@ let waited () = provide Mail
       Fail.fail (Bounced (a + b))
   }) { client 3 }
 
+/// What recovers around the call sees the defect, and the body goes on.
+broken : Unit -> (Int, Int)
+let broken () =
+  let torn = { tick = fun n -> if n > 1 then Effect.die "torn" else n }
+  provide Clock torn {
+    let met = (task { Clock.tick 5 }) |> Effect.catch_defect (fun _ -> -1)
+    (met, Clock.tick 1)
+  }
+
 main : Unit ->{Host.Console} Unit
 let main () =
   say (show (children ()))
   say (show (waited ()))
+  say (show (broken ()))

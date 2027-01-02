@@ -121,13 +121,14 @@ pub trait ContinuationHost {
 }
 
 /// Puts the frames back that performed a `tail` operation, and gives where its result
-/// goes and where it is remembered.
+/// goes and where it is remembered. They are back also when the fuel ends here: the
+/// limit unwinds them, and the scopes in them close.
 fn restore_segment<H: ContinuationHost>(
     host: &mut H,
     id: usize,
 ) -> Result<(H::Binding, Option<(usize, usize)>), Error> {
     let count = H::c_frames_count(&host.c_segments_mut()[&id].frames);
-    host.c_transfer_fuel(count)?;
+    let charged = host.c_transfer_fuel(count);
     let segment = host.c_segments_mut().remove(&id).expect("parked tail body");
     host.c_set_current_owner(segment.owner);
     let restore_epoch =
@@ -139,7 +140,7 @@ fn restore_segment<H: ContinuationHost>(
         host.c_bump_handler_epoch();
     }
     host.c_restore_evidence();
-    Ok((segment.binding, segment.memo_slot))
+    charged.map(|()| (segment.binding, segment.memo_slot))
 }
 
 /// Steps one curried argument application or completion transition for `Invocation` `id`.

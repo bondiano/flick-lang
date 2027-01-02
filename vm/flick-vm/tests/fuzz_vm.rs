@@ -111,6 +111,13 @@ fn let_op(binding: u32, value: Operation) -> Instruction {
     Instruction::Let { binding, value }
 }
 
+fn closure(code: u32) -> Operation {
+    Operation::Closure {
+        code,
+        captures: vec![],
+    }
+}
+
 fn effect_seed_program() -> (Program, Name) {
     let mut f2 = BTreeMap::new();
     f2.insert(
@@ -119,20 +126,8 @@ fn effect_seed_program() -> (Program, Name) {
             params: vec![],
             body: Block {
                 instructions: vec![
-                    let_op(
-                        0,
-                        Operation::Closure {
-                            code: 1,
-                            captures: vec![],
-                        },
-                    ),
-                    let_op(
-                        1,
-                        Operation::Closure {
-                            code: 2,
-                            captures: vec![],
-                        },
-                    ),
+                    let_op(0, closure(1)),
+                    let_op(1, closure(2)),
                     let_op(
                         2,
                         Operation::Handle {
