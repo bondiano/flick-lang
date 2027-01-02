@@ -11,12 +11,26 @@ const MANIFEST: &str = concat!(
 
 /// Runs `commands` on a program that prints `probe 7`.
 fn answers(name: &str, declarations: &str, commands: &[&[&str]]) -> Vec<(bool, String, String)> {
+    answers_with(name, declarations, "module Lib exposing ()\n", commands)
+}
+
+/// The same with the module `Lib` beside it.
+fn answers_with(
+    name: &str,
+    declarations: &str,
+    lib: &str,
+    commands: &[&[&str]],
+) -> Vec<(bool, String, String)> {
     let source = format!(
         "module Entry exposing (main)\nimport Host\nimport Platform\nimport List\nimport Option\n\n{declarations}\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line (show (probe 7))\n",
     );
     let root = project(
         &format!("vm_no_alloc_{name}"),
-        &[("flick.toml", MANIFEST), ("src/Entry.fl", &source)],
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Entry.fl", &source),
+            ("src/Lib.fl", lib),
+        ],
     );
     (commands.iter())
         .map(|command| {
@@ -76,5 +90,48 @@ fn the_engine_runs_a_confirmed_function_and_the_reference_tier_refuses_the_call(
     for refused in [reference, reference_image] {
         assert!(!refused.0 && refused.1.is_empty(), "{}", refused.1);
         assert!(refused.2.contains("`@no_alloc`"), "{}", refused.2);
+    }
+}
+
+/// A release build calls a copy of a generic function for each instance, and
+/// then nothing calls the function itself. A copy is in the calling module.
+#[test]
+fn each_copy_of_a_generic_function_keeps_the_promise() {
+    let first = "@no_alloc when vm\nfirst : forall a. Ord a => a -> a -> List a\nlet first a b = if compare a b == LT then [a] else [b]\n";
+    let scaled = "import Numeric exposing (Numeric)\n\n@no_alloc when vm\nscaled : forall a. Numeric a => a -> a -> a\nlet scaled a b = a * b + b\n";
+    let commands: &[&[&str]] = &[
+        &["run", "--profile", "debug"],
+        &["run", "--profile", "release"],
+    ];
+    let lib = |function: &str| format!("module Lib exposing (..)\n\n{function}");
+    let probe = |body: &str| format!("probe : Int -> Int\nlet probe x = {body}\n");
+
+    let own = format!("{first}\n{}", probe("List.length (first x 2)"));
+    let other = format!("import Lib\n\n{}", probe("List.length (Lib.first x 2)"));
+    for answers in [
+        answers("copy_own", &own, commands),
+        answers_with("copy_other", &other, &lib(first), commands),
+    ] {
+        // a debug build makes no copy, and the function calls `compare` of any type
+        let why = [
+            "applies a function value, whose code may allocate",
+            "allocates memory",
+        ];
+        for ((passed, stdout, stderr), why) in answers.iter().zip(why) {
+            assert!(!passed && stdout.is_empty(), "{stdout}");
+            let expected =
+                format!("error[FLICK-T145]: `first` is marked `@no_alloc`, but `first` {why}");
+            assert!(stderr.contains(&expected), "{expected}: {stderr}");
+        }
+    }
+
+    let own = format!("{scaled}\n{}", probe("scaled x (x - 1)"));
+    let other = format!("import Lib\n\n{}", probe("Lib.scaled x (x - 1)"));
+    for answers in [
+        answers("copy_kept_own", &own, &commands[1..]),
+        answers_with("copy_kept_other", &other, &lib(scaled), &commands[1..]),
+    ] {
+        let (passed, stdout, stderr) = &answers[0];
+        assert!(*passed && stdout == "48\n", "{stdout}{stderr}");
     }
 }

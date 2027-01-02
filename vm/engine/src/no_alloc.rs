@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use flick_backend_support::names::source_name;
 use flick_core::ir::memory::{DebugFunction, MemorySpan, NoAllocCode, Program};
 
 use super::flat_tables::sole_tags;
@@ -218,14 +219,9 @@ fn stack_need(
     need
 }
 
-/// The name in the source: a method is named after its instance, and a copy
-/// for known instances after its function and a `$`.
+/// The name in the source: a method is named after its instance.
 fn written(name: &str) -> &str {
-    let name = name.rsplit('.').next().unwrap_or(name);
-    match name.split_once('$') {
-        Some((source, _)) if !source.is_empty() => source,
-        _ => name,
-    }
+    source_name(name.rsplit('.').next().unwrap_or(name))
 }
 
 /// The Flick functions on the way from the marked one to `last`.

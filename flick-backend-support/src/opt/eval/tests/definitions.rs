@@ -29,6 +29,7 @@ fn kept(owner: &str, name: &str) -> Option<Generic> {
         cases: Vec::new(),
         inline: None,
         optimize: None,
+        no_alloc: None,
     })
 }
 
