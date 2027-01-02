@@ -1,6 +1,6 @@
 # Proofs: statements over the pure, total domain
 
-Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. §12 is about function contracts: what Lean proves of their arithmetic. Each rule says where it is checked.
+Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. §12 is about function contracts: what Lean proves of their arithmetic. Each rule says where it is checked. The checker of optimizer rewrites uses the same kernel: [`rewrites.md`](rewrites.md).
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 
@@ -122,7 +122,7 @@ The body elaborates to a finite certificate (`logic/cert.rs`). The checker decid
 | `trans m p q` | `l = r` | `p` proves `l = m` and `q` proves `m = r` |
 | `cong (fun x -> e) p` | `l = r` | `p` proves `a = b`, stated by a premise or a `let`, and `e[a/x]`, `e[b/x]` have the normal forms of `l`, `r` |
 | `funext (fun x -> p)` | `f = g` at `A -> B` | `p` proves `f x = g x` for a fresh `x : A` |
-| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; in each arm `v` is `C xs` for fresh `xs`. A list has the constructors `[]` and `[x, ...rest]` |
+| `match v with \| C xs -> p …` | the goal | `v` is a variable of the statement of a data type, a tuple or `Bool` and not split yet; each constructor has one arm, or a final `_` arm covers the rest; a base type, such as `String`, has no cases, so its split needs the `_` arm; in each arm `v` is `C xs` for fresh `xs`. A list has the constructors `[]` and `[x, ...rest]` |
 | `h` | `l = r` | `h` is a premise, or a proof a `let` named, of the same normal forms |
 | `let h = p` then `q` | the goal | `p`'s equation is written by its rules (a premise, a lemma, `symm`, `trans`), and `q` proves the goal with `h` |
 | `name args` | the lemma's goal of `args` | `name` is a proof of this module before this one, which checked; `args` give a value of its type for each parameter and a proof of each premise, in its order, and the lemma's type variables stand for one type each in every use (`types/proof_lemmas.rs`); its instance is the goal with definitions folded (exact subject) |
@@ -330,3 +330,29 @@ Lean's checker gives each certificate the answer the Rust checker gave. The repl
 - **Refusals before the certificate.** A function with effects, dictionaries, recursion or a foreign part is refused before any certificate is read (`FLICK-T082`). The model has no such functions, and nothing here says that one is accepted.
 - **Types applied through a class parameter** have no form in the model. No contract admits one.
 - **The search.** Nothing here says that a true contract gets a certificate.
+
+## 13. The conditions of a machine
+
+`flick spec verify --backend proof` proves the invariants of a [`spec`](../src/content/docs/reference/machine-spec.md#proving-it-for-every-run) by induction over the steps of its machine. It adds no rule and no checker: it asks two questions of section 12 (`flick-core/src/project/machine_induction/`).
+
+| Function | Takes | `require` | `ensure` |
+| - | - | - | - |
+| `first` | nothing of the machine | | each condition on a state, of the first state |
+| `step` | any state and any input | each condition on a state, of the state before | of a decision to accept: each condition on a state, of the state after, and each condition on a step |
+
+A rejected input leaves the state, so its decision has nothing to show. `formal/Formal/Contract/Machine.lean` has both functions (`firstFn`, `stepFn`) for a machine and a list of conditions, and says what follows from their contracts:
+
+- **`reached_holds`:** each condition on a state is true of every state that the machine comes to (`Reached`), after any number of steps with any inputs.
+- **`step_holds`:** each condition on a step is true of every input that the machine accepts in such a state.
+
+Both are for any rules of arithmetic under which the contracts are met. What the prover does not look into, as whether two texts are equal, is a parameter of both functions. `Reached` allows any value for it at each step, so it has every run of the program and maybe more.
+
+**The replay** is `FormalCert/Gen/Machine.lean` (`machine_induction/tests/replay.rs`): an upload with a budget and a last phase, read from source as one of a user is.
+
+- `asked`: the two questions that Rust asked are the ones that Lean makes of the machine and its conditions. So another way to put them in Rust fails there.
+- `accepted`: Lean's checker accepts both certificates. With `reached_holds`, `FormalCert/Machine.lean` reads the result as a law of numbers: in every state of every run `used <= 1000`.
+- Four changes leave no proof: another first state, a guard that lets too much in, a step out of the last phase, and a spec without the condition that the others need. The old certificates are refused. Arguments at which a condition is false show that no other certificate helps.
+
+**What stays trusted**, besides what section 12 names: that the description of a machine (`flick-spec`) says what its `step` does, and that the two functions say what the description does. Tests compare each pair on many values (`flick-core/tests/compiler/`).
+
+**Limits.** A true condition may have no proof, as it may hold only of states that runs come to. Nothing is proved of a system around a machine, and nothing of what has to happen in the end.

@@ -29,6 +29,7 @@ use typed_arena::Arena;
 use super::Javascript;
 use super::data::{BuildKind, Data, supported_storage};
 use super::emit::{artifact, mapped};
+use super::spans::{self, Work};
 use super::{failure, optimize};
 use crate::codegen::{self, Known, Options, RuntimeLayout};
 use library::Report;
@@ -87,7 +88,7 @@ impl BackendUnits for Javascript {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<ModuleOutline, Vec<Diagnostic>> {
-        let data = Data::read(request, inputs)?;
+        let data = spans::read(inputs, |inputs| Data::read(request, inputs))?;
         supported(request, &data)?;
         let (module, _) = only(request, &data)?;
         check_unit_storage(request, &data.program, &supported_storage())?;
@@ -117,7 +118,7 @@ impl BackendUnits for Javascript {
         facts: &[u8],
         inputs: &mut dyn Inputs,
     ) -> Result<EmittedUnit, Vec<Diagnostic>> {
-        let mut data = Data::read(request, inputs)?;
+        let mut data = spans::read(inputs, |inputs| Data::read(request, inputs))?;
         supported(request, &data)?;
         let facts: Facts = decode(facts)?;
         data.bridge = facts.bridge();
@@ -201,13 +202,15 @@ fn emit(
     let mut artifacts = Vec::new();
     let mut needs = Vec::new();
     if builtin {
-        let output = codegen::js(code, &options);
+        let output = spans::timed(data.spans, Work::Print, || codegen::js(code, &options));
         let path = options.path(&name);
         artifacts.push(artifact(path, ArtifactKind::Source, output.code));
         needs.extend(output.imports);
     } else {
         let layout = RuntimeLayout::from_rows(&places.layout);
-        for (physical, output) in codegen::js_parts(code, &options, &layout) {
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
+            codegen::js_parts(code, &options, &layout)
+        }) {
             let file = (own_facts.files.iter())
                 .find(|f| f.module == physical)
                 .ok_or_else(|| failure("missing physical JavaScript file projection"))?;

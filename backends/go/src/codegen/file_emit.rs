@@ -22,11 +22,11 @@ use crate::inline::{imported_packages, uses_package_ident};
 /// How top-level module initialization functions are emitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InitMode {
-    /// Emit per-item `init_M_<i>()` functions for non-empty item initializers.
+    /// Emit per-item `Init_M_<i>()` functions for non-empty item initializers.
     PerItem,
-    /// Emit `init_M()` only when the module has at least one init statement.
+    /// Emit `Init_M()` only when the module has at least one init statement.
     ModuleWhenNonEmpty,
-    /// Always emit `init_M()`, even when empty (used by REPL session modules).
+    /// Always emit `Init_M()`, even when empty (used by REPL session modules).
     ModuleAlways,
 }
 

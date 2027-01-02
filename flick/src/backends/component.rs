@@ -21,15 +21,15 @@ use flick_backend::{
     Limits, OptionValue, Policy, RuntimeDependency,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::parallel::drop_apart;
 use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::world::{current_world, enter_world};
 
-use super::request::{Prepared, record_sizes};
+use super::request::Prepared;
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
-use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::builtins;
 use crate::commands::build::Purpose;
@@ -38,7 +38,7 @@ use crate::component;
 use crate::sources::FsHost;
 use crate::static_areas::StaticAreas;
 use crate::timings;
-use support::{host_preflight, record_stage_timings, reserved_outputs, standalone_files};
+use support::{host_preflight, record_whole, reserved_outputs, standalone_files};
 
 pub(crate) struct Package {
     pin: BackendPin,
@@ -298,11 +298,8 @@ impl Package {
                     output.cacheable,
                 ) {
                     Ok((generated, stages)) => {
-                        attributed = attributed.saturating_add(record_stage_timings(&stages));
-                        record_sizes(
-                            u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),
-                            &prepared.request.inputs,
-                        );
+                        let recorded = record_whole(&prepared.request, &stages);
+                        attributed = attributed.saturating_add(recorded);
                         Ok(generated)
                     }
                     Err(err) => Err(err),

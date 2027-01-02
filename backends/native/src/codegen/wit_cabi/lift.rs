@@ -77,16 +77,18 @@ pub(super) fn emit_lift_body(
         }
         WitKind::Bytes => {
             rt.require_bytes(mw);
+            mw.declare_extern(
+                "flick_cabi_lift_bytes",
+                "declare ptr @flick_cabi_lift_bytes(i32, i32) nounwind",
+            );
             let data_i = fw.fresh_reg("bu.i");
-            let data_p = fw.fresh_reg("bu.p");
             let len_p = emit_byte_gep(fw, src, 4);
             let len = fw.fresh_reg("bl");
             let out = fw.fresh_reg("bytes");
             fw.emit(&format!("{data_i} = load i32, ptr {src}"));
-            fw.emit(&format!("{data_p} = inttoptr i32 {data_i} to ptr"));
             fw.emit(&format!("{len} = load i32, ptr {len_p}"));
             fw.emit(&format!(
-                "{out} = call ptr @flick_bytes_new(ptr {data_p}, i32 {len})"
+                "{out} = call ptr @flick_cabi_lift_bytes(i32 {data_i}, i32 {len})"
             ));
             LlvmVal::new(LlvmType::Ptr, out)
         }
@@ -259,6 +261,14 @@ fn emit_lift_list(
     fw.emit(&format!("{base_i} = load i32, ptr {src}"));
     fw.emit(&format!("{base_p} = inttoptr i32 {base_i} to ptr"));
     fw.emit(&format!("{len} = load i32, ptr {len_p}"));
+    mw.declare_extern(
+        "flick_cabi_check_list",
+        "declare void @flick_cabi_check_list(i32, i32, i32) nounwind",
+    );
+    fw.emit(&format!(
+        "call void @flick_cabi_check_list(i32 {base_i}, i32 {len}, i32 {})",
+        elem.size
+    ));
     let arr = super::super::collections_agg::emit_array_new_layout(
         catalog, mw, rt, fw, &len, &len, storage_ty, elem_size, elem_kind, TAG_LIST, "ll.arr",
     );

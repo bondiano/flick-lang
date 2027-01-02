@@ -167,6 +167,7 @@ pub(super) fn module_among(
         primitives: settings.primitives,
         inline_cost: settings.inline_cost,
         instances: modules,
+        spans: &|_| {},
     };
     let report = opt::optimize_with_cost(&mut result, &ctx);
     (result, report.inline)

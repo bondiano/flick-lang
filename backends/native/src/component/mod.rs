@@ -295,6 +295,10 @@ impl Backend for Native {
                 || emitted.wit_component_pack.is_some())
         {
             emitted.runtime_usage.mark_wasm_cabi();
+            if emitted.wit_component_pack.is_none() {
+                // for the host, which may have `Bytes` the program only passes on
+                emitted.runtime_usage.mark_bytes();
+            }
         }
         let prebuilt_runtime = prebuilt_runtime_archive_id(request, &profile, &build_policy);
         drop(typed_memory);

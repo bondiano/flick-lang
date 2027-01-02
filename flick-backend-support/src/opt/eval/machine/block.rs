@@ -35,6 +35,7 @@ pub(crate) fn bind_poly_fun<'a>(
         body: value,
         rec_group: &[],
         copying,
+        named: None,
     }));
     Ok(env.with(rc_str(name), closure))
 }

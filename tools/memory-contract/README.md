@@ -67,15 +67,17 @@ allocates freely and refuses to run the program.
 | Host | `just memory-contract smoke` in CI | Full run |
 | --- | --- | --- |
 | Direct Wasm core on Node and WIT component on Wasmtime | debug | debug, release |
+| The same two of `native/wasm32`, with `opt`, `llc`, `clang` and `wasm-ld` | — | debug, release |
 | Compiled Go, JS RT, JS Effect | debug | debug, release |
 | VM Reference and Engine with native disabled | debug | debug, release |
 | VM Engine with native enabled | — | debug, release |
 
 Direct Wasm has no arena allocator, so `Owners.fl` runs on every host but
-those two. There the suite checks that the build is refused. The native LLVM
-backend refuses it with the same `FLICK-P013` at the same place and writes no
-file; the suite does not run that backend. `NoAlloc.fl` runs on direct Wasm core
-and on the Engine.
+those two. There the suite checks that the build is refused. On
+`native/wasm32` its pools and arenas build, but it also waits for a `Deferred`,
+which that target refuses with `FLICK-P012`. They have tests of their own in
+[storage.rs](../../flick/tests/backends/llvm_wasm_migration/storage.rs).
+`NoAlloc.fl` runs on Wasm core of both backends and on the Engine.
 
 The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
@@ -322,8 +324,12 @@ Node, останавливает первый, пока область держ�
 процесс; на остальных хостах у каждого запуска свой процесс или экземпляр.
 
 В прямом Wasm нет аллокатора арен, поэтому там проверяется отказ сборки, а
-на остальных хостах программа выполняется. Нативный бэкенд LLVM отказывает с тем
-же `FLICK-P013` на том же месте и не пишет файлов, но в этот набор он не входит.
+на остальных хостах программа выполняется. На `native/wasm32` пулы и арены
+этой программы собираются, но она ещё ждёт `Deferred`, а его там нет:
+`FLICK-P012`. Пулы и арены проверяет отдельный набор
+[storage.rs](../../flick/tests/backends/llvm_wasm_migration/storage.rs).
+Полный прогон собирает остальные программы и для `native/wasm32`, ядром и
+компонентом; ему нужны `opt`, `llc`, `clang` и `wasm-ld`.
 
 [NoAlloc.fl](NoAlloc.fl) считает те же префиксы и пишет в буфер из четырёх
 ячеек в функциях с пометкой `@no_alloc`. Прямой Wasm и Engine это

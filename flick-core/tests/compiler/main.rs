@@ -28,6 +28,8 @@ pub mod exported;
 pub mod handled;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;
+#[cfg(all(feature = "native-project", feature = "contracts"))]
+pub mod inductive;
 #[cfg(feature = "native-project")]
 pub mod journals;
 #[cfg(all(feature = "native-project", feature = "ide"))]

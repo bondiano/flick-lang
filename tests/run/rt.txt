@@ -537,6 +537,7 @@ machine/inspect_fault
 machine/inspect_flat
 machine/journal
 machine/live
+machine/mapped
 machine/nested_upload
 machine/order
 machine/service

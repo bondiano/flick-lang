@@ -482,6 +482,7 @@ function activate(context) {
   });
   const searchProofCommand = vscode.commands.registerCommand("flick.searchProof", proofSearch.run);
   const showStatechartCommand = vscode.commands.registerCommand("flick.showStatechart", statechartView.show);
+  const openResultCommand = vscode.commands.registerCommand("flick.openResult", statechartView.open);
   const replStartCommand = vscode.commands.registerCommand("flick.repl.start", () => replClient?.start());
   const replSendPhraseCommand = vscode.commands.registerCommand("flick.repl.sendPhrase", () => replClient?.sendPhrase());
   const replSendSelectionCommand = vscode.commands.registerCommand("flick.repl.sendSelection", () => replClient?.sendSelection());
@@ -507,6 +508,7 @@ function activate(context) {
     showOutputCommand,
     searchProofCommand,
     showStatechartCommand,
+    openResultCommand,
     replStartCommand,
     replSendPhraseCommand,
     replSendSelectionCommand,
@@ -523,6 +525,7 @@ function activate(context) {
       showOutputCommand,
       searchProofCommand,
       showStatechartCommand,
+      openResultCommand,
       replStartCommand,
       replSendPhraseCommand,
       replSendSelectionCommand,

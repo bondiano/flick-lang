@@ -8,7 +8,11 @@ module Shop.Upload exposing (
   Reason(..),
   State,
   View,
+  complete,
+  initial,
   model,
+  observe,
+  step,
 )
 
 import Machine exposing (plugin machine)

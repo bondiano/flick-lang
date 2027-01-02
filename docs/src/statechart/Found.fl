@@ -131,6 +131,14 @@ let overview handle m =
       choices handle m review,
       Option.with_default Ui.empty about,
       line (claimed ru facts),
+      match review.place with
+      | Some { file; line = at } ->
+        Ui.tag
+          "p"
+          []
+          (coded
+            (tr ru "The condition: `\{file}`, line \{at}." "Условие: `\{file}`, строка \{at}."))
+      | None -> Ui.empty,
       Option.map (fun seen -> line (counted ru seen)) facts.seen |> Option.with_default Ui.empty,
       Ui.tag
         "p"

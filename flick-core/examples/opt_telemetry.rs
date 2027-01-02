@@ -4,8 +4,13 @@
 //! Usage:
 //! ```text
 //! FLICK_STD_PATH=packages/std cargo run --release -p flick-core --example opt_telemetry -- <file.fl> [js|go]
+//! cargo run --release -p flick-core --example opt_telemetry -- compare <reference.json> <candidate.json>
 //! ```
+//!
+//! The second form says for each module whether two compilers made the same
+//! search, from what the first form printed with each.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io;
@@ -23,6 +28,7 @@ use flick_core::codegen::go::GoInlineCost;
 use flick_core::diagnostics::Severity;
 use flick_core::ir::{ItemKind, Module, lang_items};
 use flick_core::opt;
+use flick_core::opt::replay::{Replay, ReplayPolicy, ReplayProgram, ReplayVerdict};
 use flick_core::project::{self, Compilation, Compiled, Host};
 use flick_core::source::SourceMap;
 use flick_core::types;
@@ -59,8 +65,18 @@ fn builtin_arity(owner: &str, name: &str) -> Option<usize> {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("usage: opt_telemetry <file.fl> [js|go]");
+        eprintln!(
+            "usage: opt_telemetry <file.fl> [js|go] | compare <reference.json> <candidate.json>"
+        );
         process::exit(2);
+    }
+    if let [command, reference, candidate] = &args[..]
+        && command == "compare"
+    {
+        process::exit(i32::from(!compare(
+            Path::new(reference),
+            Path::new(candidate),
+        )));
     }
     let file = PathBuf::from(&args[0]);
     let target = args.get(1).map_or("go", String::as_str);
@@ -94,6 +110,34 @@ fn main() {
     println!("{}", serde_json::to_string_pretty(&out).expect("json"));
 }
 
+/// Prints what the run of `candidate` shows against `reference`, by module, and
+/// says whether every search was the same.
+fn compare(reference: &Path, candidate: &Path) -> bool {
+    let replays = |path: &Path| -> BTreeMap<String, Replay> {
+        let text = fs::read_to_string(path).expect("a readable file");
+        let mut run: Value = serde_json::from_str(&text).expect("what this tool printed");
+        let Value::Object(modules) = run["modules"].take() else {
+            panic!("{}: no modules", path.display());
+        };
+        let replay = |mut module: Value| serde_json::from_value(module["replay"].take());
+        (modules.into_iter())
+            .map(|(name, module)| (name, replay(module).expect("a replay")))
+            .collect()
+    };
+    let (reference, candidate) = (replays(reference), replays(candidate));
+    let names: BTreeSet<_> = reference.keys().chain(candidate.keys()).collect();
+    let mut equal = true;
+    for name in names {
+        let verdict = match (reference.get(name), candidate.get(name)) {
+            (Some(reference), Some(candidate)) => candidate.against(reference),
+            _ => ReplayVerdict::OtherRequest,
+        };
+        equal &= verdict == ReplayVerdict::Equal;
+        println!("{name}: {verdict}");
+    }
+    equal
+}
+
 fn collect_modules(compilation: &Compilation, use_go: bool) -> Map<String, Value> {
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let table = lang_items();
@@ -107,7 +151,7 @@ fn collect_modules(compilation: &Compilation, use_go: bool) -> Map<String, Value
     let all_modules: Vec<Module> = own_raw
         .iter()
         .copied()
-        .chain(builtins.iter().copied())
+        .chain((builtins.iter().copied()).filter(|ir| !own_names.contains(&ir.name.as_str())))
         .cloned()
         .collect();
     let is_builtin = |owner: &str| !own_names.contains(&owner);
@@ -134,9 +178,23 @@ fn collect_modules(compilation: &Compilation, use_go: bool) -> Map<String, Value
         )
     };
 
+    let program = ReplayProgram::new(&all_modules);
+    let policy = ReplayPolicy {
+        name: if use_go {
+            "go-release-v1"
+        } else {
+            "js-release-v1"
+        },
+        eval: EvalConfig::default(),
+        primitives: &primitives,
+        cost: cost_ref,
+    };
     let mut modules_json = Map::new();
     for compiled in &compilation.modules {
-        let entry = collect_one_module(compilation, compiled, &own_names, &primitives, cost_ref);
+        let mut entry =
+            collect_one_module(compilation, compiled, &own_names, &primitives, cost_ref);
+        let (_, replay) = program.optimize(&compiled.name, &policy);
+        entry["replay"] = json!(replay);
         modules_json.insert(compiled.name.clone(), entry);
     }
     modules_json

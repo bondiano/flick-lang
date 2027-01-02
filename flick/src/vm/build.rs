@@ -3,14 +3,17 @@
 //! to self-contained Quickbin executables (`--exe`).
 
 use std::collections::HashMap;
-use std::{env, slice};
+use std::{env, slice, thread};
 
 use flick_backend::ArtifactKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::parallel::drop_apart;
 use flick_core::project::{self, Compilation, Project};
-use flick_vm::image::{PreparedImage, VmImage, build_static_image};
+use flick_core::repl::memory_lower::warm_reachable_builtins;
+use flick_core::world::{current_world, enter_world};
+use flick_vm::image::{PreparedImage, VmImage, static_image_of_lowered};
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
 use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
@@ -18,8 +21,8 @@ use flick_vm::sandbox::SandboxConfig;
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
 use super::file_numbers::number_files;
 use super::{RuntimeBinary, extensions, lower};
-use crate::apart::drop_apart;
 use crate::artifact::Artifact;
+use crate::backends::Selected;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
 use crate::static_areas;
@@ -27,6 +30,22 @@ use crate::timings;
 
 fn executable_name(entry_name: &str) -> String {
     format!("flick-{entry_name}{}", env::consts::EXE_SUFFIX)
+}
+
+/// Starts reading the built-in modules on another thread for a VM build,
+/// which compiles the modules of its project first. Their interfaces are ready.
+pub(crate) fn prefetch(backend: &Selected) {
+    if !matches!(backend, Selected::Vm) {
+        return;
+    }
+    let world = current_world();
+    // a thread that cannot start leaves the work to the first user
+    let _ = thread::Builder::new()
+        .name("built-in modules".into())
+        .spawn(move || {
+            enter_world(world);
+            warm_reachable_builtins();
+        });
 }
 
 /// Emits standalone `.fvm` VM image or `--exe` Quickbin artifacts for `compilation`.
@@ -231,7 +250,7 @@ fn encode_image(
         let interfaces = (compilation.modules.iter())
             .map(|m| m.interface.as_ref().clone())
             .collect();
-        let image = build_static_image(lowered.program, interfaces, entry, lowered.root)
+        let image = static_image_of_lowered(lowered.program, interfaces, entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
             .map(|img| {
                 img.with_vm_plugins(bundled_plugins)

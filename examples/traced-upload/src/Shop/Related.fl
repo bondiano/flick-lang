@@ -1,0 +1,207 @@
+/// The steps of `Shop.Model` beside those of the machine `Shop.Upload`. Each
+/// step of the uploader is one of the machine with the same commands, or nobody
+/// sees it. The first one that is neither stays in the state as `why`.
+module Shop.Related exposing (
+  Action(..),
+  View,
+  Why(..),
+  any_answer,
+  early_answer,
+  hasty_command,
+  late_command,
+  late_rename,
+  project,
+  right,
+  silent_retry,
+  two_ends,
+  wrong_name,
+)
+
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+import Shop.Model as Model exposing (
+  Action(..),
+  Code(..),
+  Deed(..),
+  Disk(..),
+  Size(..),
+  Stage(..),
+  Try(..),
+)
+import Shop.Upload as Upload exposing (Command, Completion(..), Phase(..))
+
+/// What the machine does not know of its surroundings: how often it asked,
+/// whether the disk did it, and whether the program is over.
+type alias Ideal = { upload : Upload.State; asked : Int; stored : Bool; over : Bool }
+
+/// What is wrong with the first step that has no match.
+type Why =
+  /// Every step so far has one.
+  | Matched
+  /// The machine decides otherwise, or asks for other commands.
+  | OtherDecision
+  /// An answer is used for another rename than it is to.
+  | OtherAttempt
+  /// The disk did a rename that nobody waits for.
+  | LateStore
+  /// What is said of the disk is not so.
+  | OtherOutcome
+  | SecondEnd
+  /// The stage of the uploader is not the phase of the machine.
+  | OtherState
+
+type World = World { model : Model.World; ideal : Ideal; quiet : Int; why : Why }
+
+type alias View = {
+  phase : Phase
+  bytes : Int
+  stored : Bool
+  removed : Int
+  /// How many steps in a row nobody saw. It counts to six.
+  quiet : Int
+  why : Why
+}
+
+/// The uploader as the machine sees it.
+project : Model.World -> Upload.View
+let project world =
+  let phase =
+    match world.stage with
+    | Open -> Writing
+    | Closed -> Sealed
+    | Waiting _ -> Publishing
+    | Lost _ -> Uncertain
+    | Done -> Published
+  { phase; bytes = world.written }
+
+number : Try -> Int
+let number attempt =
+  match attempt with
+  | First -> 1
+  | Second -> 2
+
+/// The machine with this outcome of the rename it waits for.
+outcome : Try -> Completion -> Ideal -> Result Why Ideal
+let outcome attempt completion ideal =
+  if number attempt != ideal.asked then
+    Err OtherAttempt
+  else
+    match Upload.complete ideal.upload completion with
+    | Accepted upload [] -> Ok { ...ideal; upload }
+    | _ -> Err OtherDecision
+
+event : Action -> Option Upload.Event
+let event action =
+  match action with
+  | Add Two -> Some (Upload.Append { count = 2 })
+  | Add Three -> Some (Upload.Append { count = 3 })
+  | Close -> Some Upload.Seal
+  | Publish -> Some Upload.Publish
+  | _ -> None
+
+/// The machine is asked the same, and has to decide the same.
+decided : Action -> Bool -> List Command -> Ideal -> Result Why Ideal
+let decided action taken commands ideal =
+  match Option.map (Upload.step ideal.upload) (event action) with
+  | Some (Accepted upload wanted) when taken && commands == wanted ->
+    Ok { ...ideal; upload; asked = ideal.asked + (if action == Publish then 1 else 0) }
+  | Some (Rejected _) when not taken && commands == [] -> Ok ideal
+  | _ -> Err OtherDecision
+
+/// The disk may do the rename that the machine waits for, and only once.
+stored : Try -> Ideal -> Result Why Ideal
+let stored attempt ideal =
+  match (Upload.observe ideal.upload).phase with
+  | Publishing | Uncertain when number attempt == ideal.asked && not ideal.stored ->
+    Ok { ...ideal; stored = true }
+  | _ -> Err LateStore
+
+/// The uploader says what became of a rename, and the disk knows.
+heard : Try -> Bool -> Completion -> Ideal -> Result Why Ideal
+let heard attempt renamed completion ideal =
+  if renamed != ideal.stored then Err OtherOutcome else outcome attempt completion ideal
+
+removed : Ideal -> Result Why Ideal
+let removed ideal = if ideal.over then Err SecondEnd else Ok { ...ideal; over = true }
+
+/// What the machine and its surroundings do in this step. Commands come only
+/// with what the program asks.
+follow : Model.Did -> Ideal -> Result Why Ideal
+let follow did ideal =
+  match did.deed with
+  | Asked action taken -> decided action taken did.commands ideal
+  | _ when did.commands != [] -> Err OtherDecision
+  | Hidden -> Ok ideal
+  | Heard { origin; named; renamed } ->
+    let completion = if renamed then Confirmed else Failed
+    if origin == named then heard named renamed completion ideal else Err OtherAttempt
+  | GaveUp attempt -> outcome attempt Unknown ideal
+  | Found attempt there -> heard attempt there (if there then FoundPublished else FoundAbsent) ideal
+  | Stored attempt -> stored attempt ideal
+  | Removed -> removed ideal
+
+initial : World
+let initial =
+  World {
+    model = Model.initial
+    ideal = { upload = Upload.initial; asked = 0; stored = false; over = false }
+    quiet = 0
+    why = Matched
+  }
+
+observe : World -> View
+let observe (World { model; quiet; why }) =
+  let { phase; bytes } = project model
+  { phase; bytes; stored = model.stored; removed = model.removed; quiet; why }
+
+/// One step of the uploader and the one it is matched with. After the first
+/// one without a match there is nothing to compare.
+step : Code -> Disk -> World -> Action -> Decision World Unit Unit
+let step code disk (World { model; ideal; quiet; why }) action =
+  match Model.act code disk model action with
+  | Some did when why == Matched ->
+    let quiet = if did.deed != Hidden then 0 else if quiet < 6 then quiet + 1 else 6
+    let (ideal, why) =
+      match follow did ideal with
+      | Ok next when Upload.observe next.upload == project did.world -> (next, Matched)
+      | Ok next -> (next, OtherState)
+      | Err why -> (ideal, why)
+    Accepted (World { model = did.world; ideal; quiet; why }) []
+  | _ -> Rejected Unhandled
+
+/// Nothing has to happen any more.
+done : World -> Bool
+let done (World { model; why }) = why != Matched || model.removed > 0
+
+system : Code -> Disk -> System World Action Unit Unit View
+let system code disk = System.make { initial; step = step code disk; observe; done }
+
+/// The uploader, on a disk that never does what was looked for and not found.
+right : System World Action Unit Unit View
+let right = system Right Fencing
+
+/// The uploader on a disk that may still do it.
+late_rename : System World Action Unit Unit View
+let late_rename = system Right Plain
+
+/// The uploader on a disk that answers before it is done.
+early_answer : System World Action Unit Unit View
+let early_answer = system Right Eager
+
+any_answer : System World Action Unit Unit View
+let any_answer = system AnyAnswer Fencing
+
+wrong_name : System World Action Unit Unit View
+let wrong_name = system WrongName Fencing
+
+hasty_command : System World Action Unit Unit View
+let hasty_command = system HastyCommand Fencing
+
+late_command : System World Action Unit Unit View
+let late_command = system LateCommand Fencing
+
+two_ends : System World Action Unit Unit View
+let two_ends = system TwoEnds Fencing
+
+silent_retry : System World Action Unit Unit View
+let silent_retry = system SilentRetry Fencing

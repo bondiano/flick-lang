@@ -25,12 +25,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "machines")]
 use flick_ir::{Item, ItemKind};
 
+use crate::canonical::{address, cbor};
+
 #[cfg(feature = "native-project")]
 mod action;
-mod address;
 #[cfg(feature = "machines")]
 mod body;
-mod cbor;
 #[cfg(feature = "machines")]
 mod closed;
 #[cfg(feature = "machines")]
@@ -47,6 +47,8 @@ mod package;
 mod program;
 #[cfg(feature = "machines")]
 mod provenance;
+#[cfg(feature = "native-project")]
+mod rewrite;
 #[cfg(feature = "machines")]
 mod sidecar;
 mod store;
@@ -58,21 +60,21 @@ mod store_directory;
 mod store_layered;
 #[cfg(feature = "machines")]
 mod types;
-#[cfg(feature = "native-project")]
-pub use action::{
-    ACTION_RECORD_DOMAIN, ACTION_RECORD_SCHEMA, ACTION_RESULT_DOMAIN, ACTION_RESULT_SCHEMA,
-    ActionError, ActionHit, ActionHost, ActionPart, ActionResult,
-};
-pub use address::{
+pub use crate::canonical::address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
     SourceHash, SpecializationKey, TypeHash,
 };
-pub use cbor::{
+pub use crate::canonical::cbor::{
     CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS, CanonicalBigInt, CanonicalKey, CborError,
     CborValue, DecodeLimits, DecodedFrame, FrameError, LimitKind, Sign, TAG_BIGINT, TAG_FLOAT32,
     TAG_FLOAT64, decode_canonical, decode_frame, encode_canonical, encode_canonical_into,
     encode_frame,
+};
+#[cfg(feature = "native-project")]
+pub use action::{
+    ACTION_RECORD_DOMAIN, ACTION_RECORD_SCHEMA, ACTION_RESULT_DOMAIN, ACTION_RESULT_SCHEMA,
+    ActionError, ActionHit, ActionHost, ActionPart, ActionResult,
 };
 #[cfg(feature = "machines")]
 pub use closed::{
@@ -123,6 +125,12 @@ pub use program::{
 pub use provenance::{
     ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
     interface_def_ids, interface_type_ids,
+};
+#[cfg(feature = "native-project")]
+pub use rewrite::{
+    Obligation, REWRITE_CLAIM_DOMAIN, REWRITE_INTERFACES_DOMAIN, REWRITE_LIMITS, REWRITE_SCHEMA,
+    REWRITE_TASK_DOMAIN, RewriteClaim, RewriteMode, RewritePlace, RewritePolicy, RewriteScope,
+    RewriteTarget, RewriteTask, RewriteTerm, interfaces_hash,
 };
 #[cfg(feature = "machines")]
 pub use sidecar::{
@@ -215,7 +223,7 @@ mod body_tests;
 mod cbor_tests;
 
 #[cfg(all(test, feature = "native-project"))]
-mod closed_tests;
+pub(in crate::ir) mod closed_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod evidence_tests;
@@ -258,3 +266,6 @@ mod action_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod program_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod rewrite_tests;

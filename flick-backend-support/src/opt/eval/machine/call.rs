@@ -75,10 +75,10 @@ fn def_env_for_method<'a>(_body: &Expr, _expected: Option<&TypeRef>) -> Env<'a> 
 impl<'a> Machine<'a, '_> {
     pub(super) fn step_global(
         &mut self,
+        site: &'a Expr,
         module: &'a str,
         name: &'a str,
         type_args: &'a [TypeRef],
-        site_ty: Option<&TypeRef>,
         caller_env: &Env<'a>,
     ) -> Result<Control<'a>, StopReason> {
         if self.lang.is(Lang::FloatInfinity, module, name) {
@@ -90,7 +90,21 @@ impl<'a> Machine<'a, '_> {
         if let Some((type_params, dicts, body, copying)) = self.defs.value(module, name)
             && dicts.is_empty()
         {
+            let site_ty = site.ty.as_ref();
             let env = def_env_for_global(caller_env, type_params, type_args, body, site_ty);
+            if let (ExprKind::Lambda { params, body }, []) = (&body.kind, type_params) {
+                self.budget.charge_bytes(CLOSURE_BYTES)?;
+                let function = Callable::Closure {
+                    env,
+                    dict_params: &[],
+                    params,
+                    body,
+                    rec_group: &[],
+                    copying,
+                    named: Some(site),
+                };
+                return Ok(Control::Return(Value::Callable(Rc::new(function))));
+            }
             return self.enter_global(body, env, copying);
         }
         if let Some(arity) = self.primitives.arity(module, name, self.lang) {

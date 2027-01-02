@@ -27,6 +27,7 @@ use super::{
     evaluate, evaluate_with_telemetry,
 };
 use crate::Known;
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::opt::walk::Arity;
 use crate::opt::{Generics, bodies, cost, devirt};
 use analysis::analyze_module;
@@ -77,6 +78,7 @@ pub fn run_module_pass(
         lookup,
         generics,
         generics,
+        &NoInstanceLookup,
         &inliner,
         &|_, _| None,
         lang,
@@ -103,6 +105,7 @@ pub(crate) fn run_module_pass_with_opt(
     lookup: &devirt::Lookup<'_>,
     definitions: Generics<'_>,
     export_generics: Generics<'_>,
+    names: &dyn InstanceLookup,
     inliner: &cost::CostRound<'_>,
     arities: Arity<'_>,
     lang: &Known<'_>,
@@ -143,6 +146,7 @@ pub(crate) fn run_module_pass_with_opt(
         config,
         mat_ctx: &mat_ctx,
         export_generics,
+        names,
         visible_external_globals: &analysis.visible_external_globals,
         inliner,
         arities,
@@ -188,6 +192,7 @@ pub(super) struct PassCtx<'a, 'b> {
     pub(super) config: &'b EvalConfig,
     pub(super) mat_ctx: &'a MaterializeContext<'a>,
     pub(super) export_generics: Generics<'a>,
+    pub(super) names: &'a dyn InstanceLookup,
     pub(super) visible_external_globals: &'a HashSet<String>,
     pub(super) inliner: &'a cost::CostRound<'a>,
     pub(super) arities: Arity<'a>,
@@ -215,8 +220,7 @@ impl<'a> PassCtx<'a, '_> {
         let val = self.eval_for_env(rhs, env)?;
         let mut budget = self.new_trial_budget()?;
         let matched = match_pat(pat, val, &mut budget);
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        let PatMatch::Matched(mut binds) = matched.ok()? else {
+        let PatMatch::Matched(mut binds) = self.learned(&budget, matched)? else {
             return None;
         };
         let mut next = env.clone();
@@ -240,15 +244,29 @@ impl<'a> PassCtx<'a, '_> {
             self.primitives,
             &mut budget,
         );
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        match outcome {
-            EvalOutcome::Known(v) => Some(v),
-            EvalOutcome::Stopped(_) => None,
-        }
+        let value = match outcome {
+            EvalOutcome::Known(v) => Ok(v),
+            EvalOutcome::Stopped(reason) => Err(reason),
+        };
+        self.learned(&budget, value)
     }
 
-    pub(super) fn new_trial_budget(&self) -> Option<EvalBudget> {
+    /// Charges an evaluation that no decision records. A refusal means only that
+    /// the value is not known, but the end of the module's steps ends the search.
+    fn learned<T>(&mut self, budget: &EvalBudget, value: Result<T, StopReason>) -> Option<T> {
+        *self.module_steps_remaining = budget.module_steps_remaining;
+        value
+            .inspect_err(|&reason| {
+                if reason == StopReason::ModuleBudget {
+                    self.counters.record_stop(reason);
+                }
+            })
+            .ok()
+    }
+
+    pub(super) fn new_trial_budget(&mut self) -> Option<EvalBudget> {
         if *self.module_steps_remaining == 0 {
+            self.counters.record_stop(StopReason::ModuleBudget);
             return None;
         }
         Some(EvalBudget::new(self.config, *self.module_steps_remaining))

@@ -10,12 +10,15 @@ use wasmtime::Store;
 use super::super::runtime::on_call_stack;
 use super::super::units::bindings::UnitEmission;
 use super::super::units::bindings::exports::flick::backend::units as wire;
+use super::spans::{Listener, measured};
 use super::{State, WasmBackend, bindings, convert};
 use crate::units::{
     BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, ModuleSummary, Offer,
     PlannedUnit, Remainder, UNITS_CAPABILITY, UnitReport,
 };
-use crate::{Artifact, BuildRequest, Descriptor, Diagnostic, Inputs, VERSION};
+use crate::{
+    Artifact, BuildRequest, CallTimings, Descriptor, Diagnostic, Inputs, OperationCalls, VERSION,
+};
 
 type Answer<T> = Result<T, Vec<bindings::flick::backend::types::Diagnostic>>;
 
@@ -44,7 +47,37 @@ impl WasmBackend {
             cancellation: self.cancellation.clone(),
             last_call: Mutex::new(None),
             idle: Idle::default(),
+            unit_calls: Mutex::default(),
+            listens: false,
         }
+    }
+
+    /// Hears the phases of the calls for units that follow.
+    #[must_use]
+    pub fn listening(mut self) -> Self {
+        self.listens = true;
+        self
+    }
+
+    /// The calls for units since the last time this was asked, by operation.
+    pub fn take_unit_calls(&self) -> Vec<OperationCalls> {
+        mem::take(&mut *self.heard())
+    }
+
+    fn heard(&self) -> MutexGuard<'_, Vec<OperationCalls>> {
+        self.unit_calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hear(&self, operation: &'static str, call: CallTimings) {
+        let mut heard = self.heard();
+        let at =
+            (heard.iter().position(|calls| calls.operation == operation)).unwrap_or_else(|| {
+                heard.push(OperationCalls::new(operation));
+                heard.len() - 1
+            });
+        heard[at].add(call);
     }
 
     /// Share the verified image without changing the backend cached by pin.
@@ -63,6 +96,7 @@ impl WasmBackend {
 
     fn unit_call<T: Send>(
         &self,
+        operation: &'static str,
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
         call: impl FnOnce(&UnitEmission, &mut Store<State>) -> wasmtime::Result<Answer<T>> + Send,
@@ -70,7 +104,8 @@ impl WasmBackend {
         let Some(units) = &self.image.units else {
             return Err(self.failure("unit", "the component exports no units"));
         };
-        let state = self.prepare_generation(request, inputs)?.state;
+        let mut state = self.prepare_generation(request, inputs)?.state;
+        state.listener = self.listens.then(Listener::new);
         let trap = |e: &wasmtime::Error| describe_trap(e);
         let answer = on_call_stack(|| {
             let waiting = self.idle().pop();
@@ -79,7 +114,7 @@ impl WasmBackend {
                 (store, Some(instance))
             } else {
                 let mut store = Store::new(self.image.component.engine(), state);
-                store.limiter(|state| &mut state.limits);
+                store.limiter(|state| state);
                 (store, None)
             };
             let output = self.budget.output;
@@ -89,7 +124,9 @@ impl WasmBackend {
                 Some(instance) => instance,
                 None => units.instantiate(&mut store).map_err(|e| trap(&e))?,
             };
-            let answer = call(&instance, &mut store);
+            let mut timed = CallTimings::default();
+            let answer = measured(&mut store, &mut timed, |store| call(&instance, store));
+            self.hear(operation, timed);
             drop(active);
             let violation = store.data().violation.clone();
             let answer = answer.map_err(|e| violation.clone().unwrap_or_else(|| trap(&e)))?;
@@ -115,7 +152,7 @@ impl BackendUnits for WasmBackend {
         inputs: &mut dyn Inputs,
     ) -> Result<ModuleOutline, Vec<Diagnostic>> {
         let wire = convert::request(request);
-        let outline = self.unit_call(request, inputs, |i, store| {
+        let outline = self.unit_call("summarize", request, inputs, |i, store| {
             i.flick_backend_units().call_summarize(store, &wire)
         })?;
         Ok(ModuleOutline {
@@ -137,7 +174,7 @@ impl BackendUnits for WasmBackend {
                 summary: s.summary.clone(),
             })
             .collect();
-        self.unit_call(request, inputs, |i, store| {
+        self.unit_call("plan", request, inputs, |i, store| {
             i.flick_backend_units().call_plan(store, &wire, &summaries)
         })
         .map(plan)
@@ -150,7 +187,7 @@ impl BackendUnits for WasmBackend {
         inputs: &mut dyn Inputs,
     ) -> Result<EmittedUnit, Vec<Diagnostic>> {
         let wire = convert::request(request);
-        let unit = self.unit_call(request, inputs, |i, store| {
+        let unit = self.unit_call("emit", request, inputs, |i, store| {
             i.flick_backend_units().call_emit(store, &wire, facts)
         })?;
         let artifacts: Vec<Artifact> = convert::artifacts(unit.artifacts);
@@ -176,7 +213,7 @@ impl BackendUnits for WasmBackend {
                 report: r.report.clone(),
             })
             .collect();
-        let concluded = self.unit_call(request, inputs, |i, store| {
+        let concluded = self.unit_call("conclude", request, inputs, |i, store| {
             i.flick_backend_units()
                 .call_conclude(store, &wire, facts, &reports)
         })?;

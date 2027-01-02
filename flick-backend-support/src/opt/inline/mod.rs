@@ -260,7 +260,8 @@ pub(super) fn prepare_lambda(
     (params, body)
 }
 
-/// `let pat = value`; a `()` or `_` parameter only evaluates its argument.
+/// `let pat = value`, which takes the argument apart as the parameter does; a
+/// `()` or `_` parameter only evaluates it.
 pub(super) fn bind(param: &Param, value: Expr) -> Stmt {
     match &param.pat {
         Pat::Bind(name) => {
@@ -271,6 +272,7 @@ pub(super) fn bind(param: &Param, value: Expr) -> Stmt {
                 .map_or_default(|t| vec![(name.clone(), t)]);
             Stmt::let_typed(param.pat.clone(), bt, value)
         }
-        _ => Stmt::Expr(value),
+        pat if simple(pat) => Stmt::Expr(value),
+        pat => Stmt::let_typed(pat.clone(), param.binder_types.clone(), value),
     }
 }

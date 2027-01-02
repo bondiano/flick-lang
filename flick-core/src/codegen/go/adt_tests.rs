@@ -341,6 +341,8 @@ let id_poly x = x
 make_shape : Float -> Shape
 let make_shape r = if r > 0.0 then Circle r else Dot
 
+// a call of it would leave no shape
+@inline never
 area : Shape -> Float
 let area s =
   match s with

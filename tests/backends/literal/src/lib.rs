@@ -12,6 +12,7 @@ mod layout_specialize;
 mod options;
 mod packages;
 pub mod session;
+mod spans;
 mod steps;
 mod tests;
 mod typed_ir;
@@ -386,6 +387,7 @@ impl Backend for Literal {
             "clock" => {
                 hint::black_box(SystemTime::now());
             }
+            case if case.starts_with("spans") => spans::report(inputs, case),
             _ => {}
         }
         for source in &request.sources {

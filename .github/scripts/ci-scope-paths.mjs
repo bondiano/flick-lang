@@ -85,6 +85,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   "CHANGELOG-0.5.md",
   "CHANGELOG-0.6-build.md",
   "CHANGELOG-0.6-machine.md",
+  "CHANGELOG-0.6-memory.md",
   "CHANGELOG-0.6-vm.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
@@ -282,6 +283,8 @@ function classifyNonCrateFile(file, state) {
       flags.run_docs_examples = true;
       reasons.add(`docs prose (${file})`);
     }
+    // a unit test of flick-core reads the tables of this page
+    if (file === "docs/formal/rewrite-catalog.md") flags.run_unit_core = true;
     return;
   }
 

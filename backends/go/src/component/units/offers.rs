@@ -54,6 +54,8 @@ struct Head {
     /// Whether its code names only what another module may.
     copied: bool,
     projection: Option<Projection>,
+    /// Which parameters it takes apart, see [`Generic::cases`].
+    cases: Vec<bool>,
 }
 
 type Heads = HashMap<String, Head>;
@@ -169,6 +171,7 @@ fn bodies(
                 let head = Head {
                     copied: found.copied,
                     projection: found.generic.projection,
+                    cases: found.generic.cases,
                 };
                 heads.insert(name.clone(), head);
             }
@@ -507,6 +510,7 @@ impl Modules for Offered<'_> {
             dict_constraints: dict_constraints.clone(),
             body: body.clone(),
             projection: head.projection.clone(),
+            cases: head.cases.clone(),
             inline: *inline,
             optimize: *optimize,
         })

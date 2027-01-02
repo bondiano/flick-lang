@@ -227,6 +227,7 @@ fn build_never_module(sp: Span) -> (Module, Generic) {
         dict_constraints: vec![],
         body: ext_body,
         projection: Some(ext_proj),
+        cases: Vec::new(),
         inline: Some(InlineHint::Never),
         optimize: None,
     };
@@ -261,6 +262,7 @@ fn inline_never_blocks_small_single_use_projection_and_cost_paths() {
         primitives: &NoPrimitives,
         inline_cost: &cost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     let rep = optimize_with_telemetry(&mut m, &ctx);
 
@@ -307,6 +309,7 @@ fn inline_always_expands_above_small_threshold_and_respects_small_budget_determi
                 sp,
             ),
             projection: None,
+            cases: Vec::new(),
             inline: hint,
             optimize: None,
         };
@@ -367,6 +370,7 @@ fn inline_always_expands_above_small_threshold_and_respects_small_budget_determi
             primitives: &NoPrimitives,
             inline_cost: &small_budget,
             instances: &NoInstanceLookup,
+            spans: &|_| {},
         };
         let rep = optimize_with_telemetry(&mut m, &ctx);
         (m, rep)
@@ -506,6 +510,7 @@ fn inline_always_declines_recursion_mutual_cycles_and_ineligible_barriers() {
             sp,
         ),
         projection: None,
+        cases: Vec::new(),
         inline: Some(InlineHint::Always),
         optimize: None,
     };

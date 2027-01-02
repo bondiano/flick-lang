@@ -2,8 +2,9 @@
 
 The public backend ABI is the separate
 [`flick:backend` WIT world](../../flick-backend/wit/backend.wit). It exports
-`describe`, `check-target` and `generate`. Its only import is `inputs.read`,
-which accepts an opaque id from the request's content-addressed manifest.
+`describe`, `check-target` and `generate`. It imports `inputs.read`, which
+accepts an opaque id from the request's content-addressed manifest, and, if it
+wants to, [`spans`](#optional-spans), which gives nothing back.
 `flick:plugin` hooks have a different purpose and ABI.
 
 The native `flick_backend::Backend` trait uses records generated from this
@@ -284,7 +285,7 @@ component is built without WASI by `just js-component`. Native/WASM parity
 covers JS/TS and both profiles; explicit package selection exercises the
 common CLI, and the browser playground runs the same pinned `component.wasm`
 through an isolated Web Worker (`docs/src/playground/backend.worker.ts`) with
-WebCrypto SHA-256 verification and `inputs.read`-only imports. The component
+WebCrypto SHA-256 verification and no imports but `inputs` and `spans`. The component
 calculates release ABI and invokes the same portable optimizer with
 `Program.lang`. See [measurements.md](measurements.md) for per-stage native
 component cache-hit and cache-miss attribution.
@@ -309,7 +310,7 @@ before acceptance and again before process launch. The site playground executes
 the same pinned `flick/js` component (`backends/js/package/component.wasm`) inside
 an isolated browser Web Worker (`docs/src/playground/backend.worker.ts`) via
 `docs/src/playground/backend-component.ts`, verifying the component SHA-256 via
-WebCrypto and enforcing the `inputs.read`-only import allowlist before
+WebCrypto and refusing every import but `inputs` and `spans` before
 instantiation, while `flick-wasm` stays decoupled from `flick-backend-js` on
 `wasm32` and validates `BuildResult` through `flick_backend::validate_result`.
 Real-project cache-hit and cache-miss stage attribution measurements are tracked
@@ -610,8 +611,8 @@ says of their files (canonical path, size, modification time and inode) and
 computed again when one of these differs; a file changed in the last two
 seconds is not kept. Steps and launches still hash a tool before they run it.
 
-The host grants only declared, digest-checked `inputs.read` data. Other
-imports, including WASI filesystem, clock, random and process operations,
+The host grants only declared, digest-checked `inputs.read` data. Imports
+other than it and [`spans`](#optional-spans), including WASI filesystem, clock, random and process operations,
 trap when called. During driver-managed generation, the driver verifies every
 declared input and bounds the complete serialized request once per generation,
 and each component call (`check-target`, `generate`, and the determinism
@@ -662,8 +663,8 @@ exports dynamically (`WasmBackend`); components that implement only
 `world backend` report `SessionCapability::None`, are rejected cleanly by
 `:backend <name>` in `flick repl`, and continue building unchanged.
 
-The `session` interface defines three pure guest operations (with `inputs.read`
-remaining the only host import):
+The `session` interface defines three pure guest operations, with the host
+imports of the other calls:
 
 - `capability() -> session-capability` (`live`, `replay`, or `none`).
 - `open(config: session-config) -> result<session-plan, list<diagnostic>>`:
@@ -729,7 +730,7 @@ version `0.1.0`. The host then keeps every answer from one build to the next, an
 edit runs again only the calls whose input it changed. A backend without the
 interface keeps getting the whole program.
 
-The interface has four operations, with `inputs.read` as the only host import:
+The interface has four operations, with the host imports of the other calls:
 
 - `summarize(request) -> module-outline` checks one module. Its `summary` is
   what a plan needs to know of the module, and its `offers` are named facts that
@@ -839,6 +840,33 @@ counts like any other:
 
 Every request lists the program's language items, so the first use of a library
 module that declares one emits all modules once.
+
+## Optional spans
+
+A component may import
+[`flick:backend/spans@0.1.0`](../../flick-backend/wit/spans.wit) to say what it
+works on, and `flick build --timings` then shows where its time and memory went:
+
+1. `begin` names the phases and the counters of this call, at most 64 of each
+   with names of at most 64 bytes. It answers whether anybody listens. When
+   nobody does, the component reports nothing else.
+2. `enter` begins a phase inside the one that is open, and `leave` ends the
+   innermost one. `count` adds to a counter.
+
+The host reads the clock, and the component cannot. All time between two of these
+calls belongs to the innermost phase, so the phases and the time outside them add
+up to the call, and no time is counted twice. Growth of the memory is counted the
+same way.
+
+A build with `--timings` listens to the first call of each operation, `check-target`
+and `generate` or those of [units](#optional-emission-in-units), and adds up the
+phases that have the same name. The replay of a call has no listener, so a
+component whose files depend on `begin` fails the comparison of the two. A
+component that breaks the rules above, such as one that leaves a phase it did not
+enter, is refused while somebody listens.
+
+In Rust, `inputs.spans()` gives a `Spans`: `flick_backend::spans::Caller` in the
+guest's `Inputs`, and one that ignores everything in native code.
 
 ## Contract checks
 

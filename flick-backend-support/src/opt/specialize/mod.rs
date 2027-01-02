@@ -43,6 +43,9 @@ pub struct Generic {
     /// The projection summary its module exports for it, in a version
     /// this crate reads.
     pub projection: Option<Projection>,
+    /// Which parameters a function without a hint takes apart, when a call that
+    /// names the case of one may take its code.
+    pub cases: Vec<bool>,
     /// Its `@inline` hint, which a copy of it keeps; none when unannotated.
     pub inline: Option<InlineHint>,
     pub optimize: Option<flick_ir::OptimizeMode>,
@@ -89,6 +92,7 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                     dict_constraints: dict_constraints.clone(),
                     body: body.clone(),
                     projection: None,
+                    cases: Vec::new(),
                     inline: *inline,
                     optimize: *optimize,
                 },
@@ -231,6 +235,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
             dict_constraints: Vec::new(),
             body,
             projection: None,
+            cases: Vec::new(),
             inline: None,
             optimize: None,
         });
@@ -273,7 +278,15 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
         .find(|e| e.name == name)
         .and_then(|e| e.projection.clone())
         .filter(Projection::readable);
+    let plain = method.is_none() && dicts.is_empty() && inline.is_none() && optimize.is_none();
+    let cases = match &body.kind {
+        ExprKind::Lambda { params, body } if plain && projection.is_none() => {
+            super::cost::cases(&module.name, name, params, body)
+        }
+        _ => Vec::new(),
+    };
     names_only_linkable(module, body, exported).then(|| Generic {
+        cases,
         type_params: type_params.to_vec(),
         dicts: dicts.to_vec(),
         dict_constraints: dict_constraints.to_vec(),

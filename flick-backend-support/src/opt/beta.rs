@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use super::inline::{bind, exits, simple};
+use super::inline::{bind, exits};
 use crate::ir::{Expr, ExprKind, Lit, Stage};
 
 /// Reduces `(fun x -> body) arg` to `{ let x = arg; body }`, and hoists a
@@ -50,7 +50,7 @@ pub fn beta(e: &mut Expr, preserve_types: bool) -> bool {
     };
     if params
         .first()
-        .is_none_or(|p| p.stage != *stage || !simple(&p.pat))
+        .is_none_or(|p| p.stage != *stage)
         // a call of an effectful stage runs the body, which then runs here,
         // in the stage of the call; a stage before others runs nothing
         || (*stage != Stage::Pure && params.len() > 1)

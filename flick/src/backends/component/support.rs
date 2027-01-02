@@ -2,22 +2,22 @@
 //! loaded backend component.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flick_backend::host::WasmBackend;
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{Backend, StageTimings, command};
+use flick_backend::{Backend, BuildRequest, OperationCalls, StageTimings, cache_key, command};
 use flick_core::build::go::FILES;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{Compilation, Project, target};
 
 use super::super::launch;
-use super::super::request::Prepared;
+use super::super::request::{Prepared, record_sizes};
 use super::Package;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission, Purpose};
 use crate::commands::contributed::Contributor;
-use crate::timings;
+use crate::timings::{self, generation::Generation};
 
 impl Contributor for Package {
     fn describe(&self) -> Result<Vec<command::Descriptor>, String> {
@@ -83,9 +83,28 @@ impl Package {
     }
 }
 
+/// Records where the calls of this generation went, under a name of its own.
+/// `request` is the digest of what was generated.
+pub(super) fn record_generation(request: &str, elapsed: Duration, calls: Vec<OperationCalls>) {
+    let at = (SystemTime::now().duration_since(UNIX_EPOCH)).unwrap_or_default();
+    timings::generation(Generation::of(request, at, elapsed, calls));
+}
+
+/// Records the generation of a whole program for `request`, and returns the
+/// time it took with the naming of it.
+pub(super) fn record_whole(request: &BuildRequest, stages: &StageTimings) -> Duration {
+    let recorded = record_stage_timings(stages);
+    let named = Instant::now();
+    record_generation(&cache_key(request), stages.total, stages.operations());
+    let recorded = recorded.saturating_add(named.elapsed());
+    let program = u64::try_from(request.program.len()).unwrap_or(u64::MAX);
+    record_sizes(program, &request.inputs);
+    recorded
+}
+
 /// Records the driver's phases and returns the time they take together:
 /// the whole call, since some of them run at once.
-pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
+fn record_stage_timings(stages: &StageTimings) -> Duration {
     // a generation whose result cannot be stored is not replayed
     let replay = [
         (
@@ -124,11 +143,11 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
     }
     // nested in the calls above, so not attributed again
     for (call, parts) in [
-        ("backend check-target", stages.check_target_call),
-        ("backend generate #1", stages.generate_first_call),
+        ("backend check-target", &stages.check_target_call),
+        ("backend generate #1", &stages.generate_first_call),
         (
             "backend determinism replay generate #2",
-            stages.generate_replay_call,
+            &stages.generate_replay_call,
         ),
     ] {
         let Some(parts) = parts else { continue };

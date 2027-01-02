@@ -102,7 +102,9 @@ test("what a search found is led through, with its bounds and assumptions", asyn
   await lead(page, program("upload"), "Writing");
   await open(page, "found.json", made("found.json"));
   const which = said(page).getByRole("combobox", { name: "Result" });
-  await expect(which).toHaveValue("0");
+  // the file opens at the condition that is broken
+  await expect(which).toHaveValue("1");
+  await which.selectOption("0");
   await expect(said(page)).toContainText("Nothing against it was found in a part of the runs: 26 states");
   await expect(said(page)).toContainText("Only these values: Append.count: 1, 2.");
   // the page has the machine without the spec

@@ -193,11 +193,5 @@ pub fn string(text: &str) -> String {
 
 /// Whether `label` can follow a `.` in JS.
 pub fn is_property(label: &str) -> bool {
-    label
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
-        && label
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    flick_ir::is_name(label)
 }

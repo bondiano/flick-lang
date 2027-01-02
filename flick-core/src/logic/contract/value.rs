@@ -24,7 +24,7 @@ pub enum Value {
 impl Value {
     /// The value of type `ty` with a simplest one for each [`Self::Any`], or
     /// `None` when there is none.
-    pub(super) fn complete(&self, ty: &Ty, data: &Data, lang: &LangTypes) -> Option<Self> {
+    pub(crate) fn complete(&self, ty: &Ty, data: &Data, lang: &LangTypes) -> Option<Self> {
         let all = |values: &[Self], types: &[Ty]| -> Option<Vec<Self>> {
             let each = values.iter().zip(types);
             each.map(|(value, ty)| value.complete(ty, data, lang))

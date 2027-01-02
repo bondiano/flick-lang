@@ -59,16 +59,11 @@ type Decision state command reason = Accepted state (List command) | Rejected (R
 type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
   deriving Show
 
-/// A machine: where it starts, how it decides an event and what it shows of a
-/// state. One that is `Started` also has the commands it asks for then. A
-/// `machine` block gives its own as `model`.
+/// A machine: where it starts, what it `asked` for then, how it decides an
+/// event and what it shows of a state. A `machine` block gives its own as
+/// `model`.
 type Model state event command reason view =
   | Model {
-    initial : state
-    step : state -> event -> Decision state command reason
-    observe : state -> view
-  }
-  | Started {
     initial : state
     asked : List command
     step : state -> event -> Decision state command reason
@@ -84,7 +79,7 @@ make :
     observe : state -> view
   } ->
   Model state event command reason view
-let make parts = Model parts
+let make parts = Model { ...parts; asked = [] }
 
 /// A machine that asks for the commands `asked` when it starts.
 make_started :
@@ -95,58 +90,48 @@ make_started :
     observe : state -> view
   } ->
   Model state event command reason view
-let make_started parts = Started parts
+let make_started parts = Model parts
 
 /// The state the machine starts in, with the commands it asks for then.
 start : Model state event command reason view -> Start state command
-let start = fun
-  | Model model -> { state = model.initial; commands = [] }
-  | Started model -> { state = model.initial; commands = model.asked }
+let start (Model model) = { state = model.initial; commands = model.asked }
 
 /// The state the machine starts in. A machine whose states ask for commands
 /// when they are entered has those of its start in `start`.
 initial : Model state event command reason view -> state
-let initial = fun
-  | Model model -> model.initial
-  | Started model -> model.initial
+let initial (Model model) = model.initial
 
 /// Decides an event, as the `step` of the machine's own module.
 step : Model state event command reason view -> state -> event -> Decision state command reason
-let step = fun
-  | Model model -> model.step
-  | Started model -> model.step
+let step (Model model) = model.step
 
 /// What the machine shows of a state.
 observe : Model state event command reason view -> state -> view
-let observe = fun
-  | Model model -> model.observe
-  | Started model -> model.observe
+let observe (Model model) = model.observe
 
 /// The machine with each of its commands changed: that of a part of a
 /// program, whose commands are cases of the program's own.
 map_command :
   (command -> other) -> Model state event command reason view -> Model state event other reason view
-let map_command change machine =
+let map_command change (Model machine) =
   let decide state event =
-    match step machine state event with
+    match machine.step state event with
     | Accepted next commands -> Accepted next (List.map change commands)
     | Rejected refusal -> Rejected refusal
-  let { state; commands } = start machine
-  Started {
-    initial = state
-    asked = List.map change commands
+  Model {
+    initial = machine.initial
+    asked = List.map change machine.asked
     step = decide
-    observe = observe machine
+    observe = machine.observe
   }
 
 /// The machine that shows less of a state, or shows it another way. Its
 /// decisions still read the whole state.
 map_view :
   (view -> other) -> Model state event command reason view -> Model state event command reason other
-let map_view change machine =
-  let seen state = change (observe machine state)
-  let { state; commands } = start machine
-  Started { initial = state; asked = commands; step = step machine; observe = seen }
+let map_view change (Model machine) =
+  let seen state = change (machine.observe state)
+  Model { ...machine; observe = seen }
 
 /// A machine as the tools that check one read it. A block keeps one in its
 /// module: `complete` decides what became of a command, `settles` names the

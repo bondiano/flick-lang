@@ -7,7 +7,7 @@ var V_Repl_View__it flickrt.Value
 
 var K_Repl_View__0 = flickrt.NewOp("Repl.P1.Ask", "ask")
 
-func init_Repl_View() {
+func Init_Repl_View() {
 	{
 		var t2 flickrt.Value
 		{

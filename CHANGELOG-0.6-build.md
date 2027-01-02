@@ -4,6 +4,21 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 
 ## Unreleased
 
+- An edit of a comment in a program for `native` or `wasm` no longer leaves the
+  files of the old text. They named old places in the source, and a release
+  build with `--debug-info none` could print the line a call had before the edit.
+  Such an edit is now built like any other: in a small native program it takes
+  about 175 ms, not 25. The `trivia-cache/` directory in `.flick` is no longer
+  used and can be deleted.
+- Two clean `native` builds with debug information write the same executable.
+  Before, it named a temporary directory of the build.
+- A release build for `native` names the types in its LLVM code in the order of
+  the program. The names could follow where the compiler had its data in memory,
+  so an edit could change the code of modules it did not reach.
+- `.flick-backend.cbor`, which a build writes beside its output, names the
+  program by one digest for all targets, and lists the target, its options, the
+  tools and every file with its digest. See
+  [the record of a build](docs/backends/registry.md#the-record-of-a-build).
 - A `package.json`, or another file or directory of installed packages, that
   cannot be read is an error that names it, in `flick doctor` too. Before, it
   passed for a missing one, and an editor went on without the package after the
@@ -50,11 +65,28 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   [`--timings`](docs/src/content/docs/reference/cli.md#timings) names the first
   read that differs. The old `modules/` directory of the user cache is no longer
   used and can be deleted.
+- `flick build --timings` shows where a
+  [generation of the backend](docs/src/content/docs/reference/cli.md#timings)
+  spends its time and memory: each phase of the release optimizer, printing and
+  source maps, how many calls were inlined, and why the optimizer stopped. A
+  backend of your own can
+  [name its phases](docs/backends/contract.md#optional-spans) too.
+- A plugin that rewrites the IR may
+  [send evidence](docs/src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
+  that the parts it changed give the same values. Flick checks it, takes the
+  program only if all of it holds, and otherwise builds the program it had.
+  `flick build --freeze` keeps such a result in
+  [a file of the project](docs/src/content/docs/reference/plugins.md#a-result-in-a-file),
+  and later builds check it there and do not run the plugin.
 - The first `flick check` waits less: a module is checked as soon as those it
   imports are, not after every module of a level. The server of the Conduit
   example takes 0.54 s, not 0.83. After an edit, `flick check` for JS or Go no
   longer reads the code of all modules to see what the environment lacks, and
   takes a third less time in a project of 22k lines.
+- A check of a large module takes less: 0.44 s, not 0.61, for one of 974 lines.
+  What is found of the ownership of a type is kept for the whole check.
+- A Go build keeps a name such as `x_x24_1` apart from the one it gives to the
+  second `x` of a function. Before, a function with both did not compile.
 - A second `flick migrate explicit-std` in a workspace no longer panics when only
   some of its members use `std`.
 - A project with a warning is cached like any other. Before, one warning made

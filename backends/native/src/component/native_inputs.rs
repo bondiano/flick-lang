@@ -8,7 +8,8 @@ use flick_backend::{
     Toolchain, ToolchainStep,
 };
 
-use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
+use super::policy::{BuildPolicy, LtoPolicy};
+use super::steps::push_debug_flag;
 
 /// Validated structural native build & link inputs extracted from `BuildRequest`.
 pub(super) struct NativeLinkInputs {
@@ -165,11 +166,7 @@ pub(super) fn append_stub_steps(
             "-fPIC".into(),
             "-Wno-unused-command-line-argument".into(),
         ];
-        match policy.debug_info {
-            DebugInfoPolicy::Full => cc_args.push("-g".into()),
-            DebugInfoPolicy::LineTables => cc_args.push("-gline-tables-only".into()),
-            DebugInfoPolicy::None => {}
-        }
+        push_debug_flag(&mut cc_args, policy.debug_info);
         match policy.lto {
             LtoPolicy::None => {}
             LtoPolicy::Thin => cc_args.push("-flto=thin".into()),

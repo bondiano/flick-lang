@@ -16,6 +16,10 @@ The VM part of the [changelog](CHANGELOG.md).
   damaged byte is refused; an image without an entry was not checked. Bytecode is
   verified by the run, before its first instruction, and now also by `flick run`
   of sources. Rebuild older images.
+- `flick build --target vm` reads the library while the project compiles, decodes
+  the modules it keeps and encodes the parts of an image side by side, and checks
+  the lowered program once, not twice. In a project of 22,000 lines a build after
+  an edit takes about 0.33 s in debug, not 0.43, and 0.57 in release, not 0.64.
 - `flick-vm run --lazy-code app.fvb` leaves the code in the file and reads a
   function when it is first called. The same server starts with 0.4 MB of code
   and tables instead of 1.7 MB, in 8 ms instead of 2.

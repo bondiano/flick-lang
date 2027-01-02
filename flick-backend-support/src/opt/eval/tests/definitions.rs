@@ -26,6 +26,7 @@ fn kept(owner: &str, name: &str) -> Option<Generic> {
         dict_constraints: Vec::new(),
         body,
         projection: None,
+        cases: Vec::new(),
         inline: None,
         optimize: None,
     })
@@ -48,6 +49,7 @@ fn optimized(definitions: Generics) -> Module {
         primitives: &NoPrimitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     let _ = optimize_with_cost(&mut module, &ctx);
     module

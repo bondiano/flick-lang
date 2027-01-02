@@ -6,14 +6,15 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::dict_norm::InstanceLookup;
-use crate::ir::Module;
+use crate::ir::{Expr, Module};
 
 use super::cost::{self, ModuleInlineStats, OptimizeContext};
 use super::eval::{self, EvalCounters, OptimizeTelemetry};
 use super::simplify::simplify_with;
 use super::worklist::{BodyEligibility, WorklistStats, expand_dirty_consumers};
 use super::{
-    STEPS, bodies, constants, devirt, eta, fuse, fuse_list, known, lazy, project, shape, walk,
+    Phase, STEPS, bodies, constants, devirt, eta, fuse, fuse_list, known, lazy, project, shape,
+    walk,
 };
 
 pub(super) struct RoundState<'t> {
@@ -40,6 +41,7 @@ pub(super) fn run_round(
     dirty_seed: Option<&[bool]>,
     st: &mut RoundState<'_>,
 ) -> Vec<bool> {
+    let scanned = ctx.span(Phase::Scan);
     let n = module.items.len();
     let mut changed = vec![false; n];
     for idx in eta::module_changed(module, elsewhere) {
@@ -77,6 +79,16 @@ pub(super) fn run_round(
         }
     };
     let order = cost::item_visitation_order(&mod_name, &module.items, ctx.inline_cost);
+    drop(scanned);
+    let preserve_types = st.preserve_types;
+    let scan = |body: &Expr| {
+        let _span = ctx.span(Phase::Scan);
+        BodyEligibility::scan(body, ctx.lang)
+    };
+    let simplify = |body: &mut Expr| {
+        let _span = ctx.span(Phase::Simplify);
+        simplify_with(body, &arities, ctx.lang, preserve_types)
+    };
     for idx in order {
         if active.as_ref().is_some_and(|mask| !mask[idx]) {
             st.worklist.round_items_skipped += 1;
@@ -88,12 +100,14 @@ pub(super) fn run_round(
         let compact = item.optimize_mode() == Some(flick_ir::OptimizeMode::Size);
         let mut item_changed = false;
         for body in bodies(item) {
-            let mut elig = BodyEligibility::scan(body, ctx.lang);
+            let mut elig = scan(body);
             let mut step_changed = false;
             if elig.has_method_or_dicts {
+                let _span = ctx.span(Phase::Rewrite);
                 step_changed |= devirt::methods(body, &lookup, &mut st.fresh, 0);
             }
             if elig.has_app || step_changed {
+                let _span = ctx.span(Phase::Inline);
                 step_changed |= cost_round.run_fast_paths(
                     body,
                     mode,
@@ -109,8 +123,9 @@ pub(super) fn run_round(
                 );
             }
             if step_changed {
-                elig = BodyEligibility::scan(body, ctx.lang);
+                elig = scan(body);
             }
+            let rewrite = ctx.span(Phase::Rewrite);
             // The compact call path measures the simplified replacement.
             // Expanding a mapped projection here would bypass that check.
             if !compact && elig.has_app {
@@ -127,12 +142,15 @@ pub(super) fn run_round(
             if elig.has_lazy || step_changed {
                 step_changed |= lazy::hoist(body, &mut st.fresh, ctx.lang);
             }
-            step_changed |= simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            drop(rewrite);
+            step_changed |= simplify(body);
             if step_changed {
                 item_changed = true;
-                elig = BodyEligibility::scan(body, ctx.lang);
+                elig = scan(body);
             }
+            let mut settled = false;
             for _ in 0..STEPS {
+                let inline = ctx.span(Phase::Inline);
                 let inlined = elig.has_app
                     && cost_round.run_body(
                         body,
@@ -147,25 +165,34 @@ pub(super) fn run_round(
                         &mut st.inline_work,
                         st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
                     );
+                drop(inline);
+                let rewrite = ctx.span(Phase::Rewrite);
                 let branched = elig.has_match && known::branches(body, &mut st.fresh);
                 let named = elig.has_match
                     && devirt::named_scrutinees(body, &mut st.fresh, ctx.lang, st.preserve_types);
                 let shaped = elig.has_shape
                     && shape::shapes(body, &mut st.fresh, ctx.primitives, st.preserve_types);
+                drop(rewrite);
                 if !(inlined | branched | named | shaped) {
+                    settled = true;
                     break;
                 }
                 item_changed = true;
-                let _ = simplify_with(body, &arities, ctx.lang, st.preserve_types);
-                elig = BodyEligibility::scan(body, ctx.lang);
+                let _ = simplify(body);
+                elig = scan(body);
             }
-            if elig.has_lazy && lazy::hoist(body, &mut st.fresh, ctx.lang) {
+            st.worklist.bodies_out_of_steps += usize::from(!settled);
+            let rewrite = ctx.span(Phase::Rewrite);
+            let hoisted = elig.has_lazy && lazy::hoist(body, &mut st.fresh, ctx.lang);
+            drop(rewrite);
+            if hoisted {
                 item_changed = true;
-                let _ = simplify_with(body, &arities, ctx.lang, st.preserve_types);
+                let _ = simplify(body);
             }
         }
         changed[idx] |= item_changed;
     }
+    let evaluate = ctx.span(Phase::Evaluate);
     let eval_active: Option<Vec<bool>> = active.as_ref().map(|prev| {
         let seed: Vec<bool> = (0..n).map(|i| prev[i] || changed[i]).collect();
         expand_dirty_consumers(module, &seed)
@@ -182,7 +209,9 @@ pub(super) fn run_round(
     for idx in eval_changed {
         changed[idx] = true;
     }
+    drop(evaluate);
     let want_fusion_report = st.telemetry.is_some();
+    let _span = ctx.span(Phase::Fuse);
     for (idx, item) in module.items.iter_mut().enumerate() {
         if active
             .as_ref()
@@ -191,7 +220,7 @@ pub(super) fn run_round(
             continue;
         }
         for body in bodies(item) {
-            if !want_fusion_report && !BodyEligibility::scan(body, ctx.lang).has_collection {
+            if !want_fusion_report && !scan(body).has_collection {
                 continue;
             }
             if fuse_list::fuse_with_report(
@@ -203,7 +232,7 @@ pub(super) fn run_round(
             ) {
                 changed[idx] = true;
                 fuse::fuse_for(body, &mut st.fresh, ctx.lang);
-                let _ = simplify_with(body, &arities, ctx.lang, st.preserve_types);
+                let _ = simplify(body);
             }
         }
     }
@@ -228,6 +257,7 @@ fn run_eval_pass(
         &eval_lookup,
         ctx.definitions,
         ctx.generics,
+        instances,
         inliner,
         arities,
         ctx.lang,
@@ -249,6 +279,7 @@ fn run_eval_pass(
     for &idx in &changed_items {
         st.worklist.eval_items_resimplified += 1;
         for body in bodies(&mut module.items[idx]) {
+            let _span = ctx.span(Phase::Simplify);
             let _ = simplify_with(body, arities, ctx.lang, st.preserve_types);
         }
     }

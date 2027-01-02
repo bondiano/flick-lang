@@ -118,6 +118,7 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
         (2, fn_def(vec![0, 1], vec![Instruction::Drop(0)], 1)),
     ]);
     let entry = Name::new(module, "open_listener");
+    let near = MemorySpan { start: 1, ..span };
     (
         Program {
             functions,
@@ -125,7 +126,8 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
                 name: entry.clone(),
                 initializer: 0,
             }],
-            op_spans: BTreeMap::from([((1, 3), span)]),
+            // the places around that of the call must not be taken for it
+            op_spans: BTreeMap::from([((1, 2), near), ((1, 3), span), ((2, 0), near)]),
             ..Default::default()
         },
         entry,

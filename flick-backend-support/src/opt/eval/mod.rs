@@ -118,6 +118,9 @@ pub enum EvalOutcome<'a> {
 /// Stores only integer counts — never collects user input strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EvalCounters {
+    /// Steps taken off the limit of the module, also by evaluations that only
+    /// learn the value of a local name and leave no record.
+    pub steps: u64,
     pub unknown_op: u64,
     pub unsafe_context: u64,
     pub budget: u64,
@@ -237,8 +240,8 @@ pub trait PrimitiveEval {
         budget: &mut EvalBudget,
     ) -> PrimitiveOutcome<'a>;
 
-    /// The reviewed `List.length` or `List.get` that `(module, name)` is,
-    /// which the folds of list literals apply instead of the evaluator.
+    /// The reviewed `List.length`, `List.get` or `List.map` that `(module, name)`
+    /// is, which the folds of list literals apply instead of the evaluator.
     fn list_primitive(&self, _module: &str, _name: &str) -> Option<NativePrimitive> {
         None
     }

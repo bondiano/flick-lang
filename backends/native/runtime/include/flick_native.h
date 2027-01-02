@@ -194,6 +194,7 @@ typedef struct flick_alloc_stats {
 #ifdef __wasm__
 void *flick_wasm_page_alloc(size_t bytes);
 void *flick_wasm_calloc(size_t count, size_t size);
+void *flick_wasm_try_calloc(size_t count, size_t size);
 void flick_wasm_free(void *ptr);
 #endif
 
