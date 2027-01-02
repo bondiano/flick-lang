@@ -269,6 +269,7 @@ pub struct ProveArguments {
 }
 
 #[derive(Args)]
+#[expect(clippy::struct_excessive_bools, reason = "one per command-line flag")]
 pub struct BuildArguments {
     /// Files or directories to compile, with everything they import; by
     /// default the project's source root.
@@ -319,6 +320,11 @@ pub struct BuildArguments {
     /// Ignore `@native` overrides and lower Flick fallback bodies (for conformance testing).
     #[arg(long)]
     pub no_native_overrides: bool,
+
+    /// Run the IR plugins and write what each of them gives with evidence to
+    /// the file `frozen` of its table in `flick.toml`; other builds read it.
+    #[arg(long, conflicts_with_all = ["watch", "inputs"])]
+    pub freeze: bool,
 
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]

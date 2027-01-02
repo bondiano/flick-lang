@@ -119,7 +119,7 @@ pub(super) fn compile_fixture(
     (sources, compilation)
 }
 
-pub(super) fn materialize_fixture(
+pub(in crate::ir) fn materialize_fixture(
     root: &Path,
     package: &str,
     files: &[(&str, &str)],

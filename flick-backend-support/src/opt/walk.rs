@@ -351,52 +351,10 @@ pub fn total(op: BinOp) -> bool {
 /// keeps the locals of each definition unique.
 pub fn rename(e: &mut Expr, suffix: &str) {
     let mut names = HashMap::new();
-    binders(e, &mut names, suffix);
-    apply(e, &names);
-}
-
-fn fresh(names: &mut HashMap<String, String>, name: &str, suffix: &str) {
-    names.insert(name.to_owned(), format!("{name}{suffix}"));
-}
-
-fn pat_binders(p: &Pat, names: &mut HashMap<String, String>, suffix: &str) {
-    let mut bound = Vec::new();
-    p.binders(&mut bound);
-    for b in bound {
-        fresh(names, b, suffix);
-    }
-}
-
-fn binders(e: &Expr, names: &mut HashMap<String, String>, suffix: &str) {
-    e.walk_preorder(&mut |node| match &node.kind {
-        ExprKind::ControlLoop { id, .. } => fresh(names, id, suffix),
-        ExprKind::Lambda { params, .. } => {
-            for p in params {
-                pat_binders(&p.pat, names, suffix);
-            }
-        }
-        ExprKind::Block(stmts, _) => {
-            for s in stmts {
-                match s {
-                    Stmt::Let { pat: p, .. } => pat_binders(p, names, suffix),
-                    Stmt::Var { name, .. } | Stmt::Fun { name, .. } => fresh(names, name, suffix),
-                    Stmt::Assign(..) | Stmt::Expr(_) => {}
-                }
-            }
-        }
-        ExprKind::Match(_, arms) => {
-            for arm in arms {
-                pat_binders(&arm.pat, names, suffix);
-            }
-        }
-        ExprKind::Handle(h) => {
-            for arm in &h.errors {
-                pat_binders(&arm.pat, names, suffix);
-            }
-        }
-        ExprKind::Each { pat, .. } => pat_binders(pat, names, suffix),
-        _ => {}
+    e.each_binder(&mut |name| {
+        names.insert(name.to_owned(), format!("{name}{suffix}"));
     });
+    apply(e, &names);
 }
 
 fn rename_binder_types(

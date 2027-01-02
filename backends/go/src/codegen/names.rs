@@ -4,17 +4,28 @@
 
 use std::fmt::Write;
 
-/// `name` with every character Go does not allow in an identifier escaped.
+/// `name` with every character Go does not allow in an identifier escaped, and
+/// the `_` of what would be read as an escape: `a_x24_1` is not `a$1`.
 fn mangle(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
+    for (at, c) in name.char_indices() {
+        if c.is_ascii_alphanumeric() || (c == '_' && !starts_escape(&name[at..])) {
             out.push(c);
         } else {
             let _ = write!(out, "_x{:x}_", u32::from(c));
         }
     }
     out
+}
+
+/// Whether `_x`, hexadecimal digits and an `_`, or what is escaped by one, are
+/// first in `rest`.
+fn starts_escape(rest: &str) -> bool {
+    let Some(digits) = rest.strip_prefix("_x") else {
+        return false;
+    };
+    let after = digits.trim_start_matches(|c| matches!(c, '0'..='9' | 'a'..='f'));
+    after.len() < digits.len() && after.starts_with(|c: char| !c.is_ascii_alphanumeric())
 }
 
 /// What the names of a module's code and of its file have of its name.
@@ -126,6 +137,12 @@ mod tests {
             "F_Prelude___x24_default_Foldable_fold_map"
         );
         assert_eq!(local("x'"), "l_x_x27_");
+        // a name that has an escape in it is another one
+        assert_eq!(local("light$1"), "l_light_x24_1");
+        assert_eq!(local("light_x24_1"), "l_light_x5f_x24_1");
+        assert_eq!(local("a$x24_"), "l_a_x24_x24_");
+        assert_eq!(local("a_x24$"), "l_a_x5f_x24_x24_");
+        assert_eq!(local("_x_max_x2"), "l__x_max_x2");
         assert_eq!(string("a\"\n\u{1F30D}"), "\"a\\\"\\u000a\\U0001f30d\"");
     }
 

@@ -3,7 +3,7 @@
 use super::Validator;
 use super::agree::matches_scheme;
 use crate::storage::is_storage_handle;
-use crate::{Expr, ExprKind, IrType, Lang, Lit, Num, Param, TypeRef};
+use crate::{Expr, ExprKind, IrType, Lang, Lit, Num, Param, TypeRef, is_big_integer};
 
 impl Validator<'_> {
     pub(super) fn check_local_use(&mut self, name: &str, use_ty: Option<&TypeRef>) {
@@ -107,6 +107,7 @@ impl Validator<'_> {
         let module = self.module;
         match &e.kind {
             ExprKind::Lit(lit) => {
+                self.check_digits(lit);
                 if let Some(ty) = &e.ty {
                     self.check_lit_type(lit, ty, "literal");
                 }
@@ -336,6 +337,17 @@ impl Validator<'_> {
                 .find(|(n, _)| n == name)
                 .and_then(|(_, t)| t.clone()),
             _ => None,
+        }
+    }
+
+    pub(super) fn check_digits(&mut self, lit: &Lit) {
+        if let Lit::BigInt(digits) = lit
+            && !is_big_integer(digits)
+        {
+            let module = self.module;
+            self.problems.push(format!(
+                "`{module}` has the integer `{digits}`, which is no number"
+            ));
         }
     }
 

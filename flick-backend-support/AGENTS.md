@@ -32,6 +32,9 @@ dependency boundary.
 - Release passes keep every observable contract of the debug lowering, as
   [the codegen reference](../docs/src/content/docs/reference/codegen.md)
   states.
+- A change of a release pass or its limits is an engine, a policy or a
+  capability change. [Changing the release optimizer](../docs/architecture/optimizer-experiments.md)
+  says what each is compared with.
 - Code behind `native-project` is absent from minimal and browser builds.
 - The official JS/Go components in `backends/*/package/` are built from
   this crate and embedded in `flick`; rebuild them with

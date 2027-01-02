@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::spans::SpanReport;
 use crate::{Backend, BuildRequest, BuildResult, Diagnostic, Inputs, TargetSupport};
 
 /// One `generate` call made for [`Backend::generate_twice`].
@@ -95,7 +96,7 @@ impl Checked {
 
 /// Where one `check_target` or `generate` of a host that measures its calls
 /// spent its time ([`Backend::last_call_timings`]).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CallTimings {
     /// Preparing the call's state and converting the request.
     pub prepare: Duration,
@@ -103,10 +104,48 @@ pub struct CallTimings {
     pub instantiate: Duration,
     /// The guest's own work, from the call to its return.
     pub guest: Duration,
+    /// How long the guest's thread ran for it, where the system says so: less
+    /// than `guest` when the thread had to wait for a processor.
+    pub cpu: Option<Duration>,
+    /// The phases the guest told of, in a call that is timed.
+    pub spans: Option<SpanReport>,
     /// Declared inputs hashed by SHA-256 during this call's preparation
     /// (`0` when borrowing a verified snapshot).
     pub input_digests: usize,
     /// Request CBOR size checks performed during this call's preparation
     /// (`0` when the driver already checked the request size).
     pub request_size_checks: usize,
+}
+
+/// The calls of one operation of the guest in one generation, together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationCalls {
+    pub operation: &'static str,
+    pub calls: u64,
+    /// The sum of [`CallTimings::guest`], also of calls that ran at once.
+    pub guest: Duration,
+    /// `None` when the system does not say it of one call.
+    pub cpu: Option<Duration>,
+    /// The phases of the calls that were listened to.
+    pub spans: SpanReport,
+}
+
+impl OperationCalls {
+    #[must_use]
+    pub fn new(operation: &'static str) -> Self {
+        Self {
+            operation,
+            calls: 0,
+            guest: Duration::ZERO,
+            cpu: Some(Duration::ZERO),
+            spans: SpanReport::default(),
+        }
+    }
+
+    pub fn add(&mut self, call: CallTimings) {
+        self.calls += 1;
+        self.guest += call.guest;
+        self.cpu = (self.cpu.zip(call.cpu)).map(|(all, one)| all + one);
+        self.spans.add(call.spans.unwrap_or_default());
+    }
 }

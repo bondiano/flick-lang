@@ -16,6 +16,7 @@ mod options;
 mod pack;
 mod packages;
 mod session;
+mod spans;
 mod templates;
 mod units;
 mod value_abi;
@@ -398,8 +399,11 @@ impl Backend for Javascript {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        let data = data::Data::read(request, inputs)?;
-        data.check(request)?;
+        let data = spans::read(inputs, |inputs| {
+            let data = data::Data::read(request, inputs)?;
+            data.check(request)?;
+            Ok(data)
+        })?;
         emit::generate(request, &data)
     }
 }
