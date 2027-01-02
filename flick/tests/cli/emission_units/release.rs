@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::common::project;
 use super::{APP, build_with, clean, differing};
 
-const SHAPE: &str = "module App.Shape exposing (Shape(..), Sized, area, half, size, sum)
+pub(super) const SHAPE: &str = "module App.Shape exposing (Shape(..), Sized, area, half, size, sum)
 
 type Shape = Circle Float | Square Float
   deriving Eq, Show
@@ -35,7 +35,7 @@ let sum items =
   | [first, ...rest] -> first + sum rest
 ";
 
-const TEXT: &str = "module App.Text exposing (label)
+pub(super) const TEXT: &str = "module App.Text exposing (label)
 
 import App.Shape exposing (Shape(..), half, size, sum)
 
@@ -43,13 +43,13 @@ label : Float -> String
 let label n = \"\\{show (sum [size (Circle n), half n])}\"
 ";
 
-const NOTE: &str = "module App.Note exposing (note)
+pub(super) const NOTE: &str = "module App.Note exposing (note)
 
 note : String
 let note = \"done\"
 ";
 
-const MAIN: &str = "module App.Main exposing (main)
+pub(super) const MAIN: &str = "module App.Main exposing (main)
 
 import App.Note exposing (note)
 import App.Shape exposing (sum)
@@ -122,9 +122,9 @@ fn an_edit_in_release_emits_the_modules_that_read_what_it_changed() {
     assert_eq!(after("Main.fl", &reaching), [2, 1, 2]);
 }
 
-#[test]
-fn a_copy_in_release_follows_the_chosen_method_the_hint_and_the_size() {
-    // a second instance, and a method that an instance may leave to its class
+/// [`SHAPE`] with a second instance and a method that an instance may leave
+/// to its class, and [`TEXT`] that calls it.
+pub(super) fn with_methods() -> (String, String) {
     let shape = (SHAPE.replace("size, sum)", "size, sum, twice)"))
         .replace(
             "  size : a -> Float\n",
@@ -135,6 +135,12 @@ fn a_copy_in_release_follows_the_chosen_method_the_hint_and_the_size() {
             "instance Sized Float =\n  let size n = n\n\n@inline\n",
         );
     let text = (TEXT.replace("size, sum)", "sum, twice)")).replace("size (", "twice (");
+    (shape, text)
+}
+
+#[test]
+fn a_copy_in_release_follows_the_chosen_method_the_hint_and_the_size() {
+    let (shape, text) = with_methods();
     let files = [
         ("app/flick.toml", APP),
         ("app/src/App/Shape.fl", &shape),

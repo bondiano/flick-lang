@@ -1,37 +1,44 @@
-//! The image of a debug build, put together from definitions lowered each on
-//! its own. Those of the modules that did not change come from the build
-//! before; the image is the one that a build without them makes.
+//! The image of a program, put together from definitions lowered each on its
+//! own. Those that read nothing that changed come from the build before; the
+//! image is the one that a build without them makes.
 
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use flick_core::iface::Interface;
-use flick_core::ir::Exports;
-use flick_core::ir::memory::{Name, Program};
+use flick_core::ir::memory::Name;
 use flick_core::parallel::parallel;
 use flick_core::project::cache::Key;
-use flick_core::project::{Compilation, Project};
-use flick_core::repl::memory_lower::apart::{Library, lower_definitions, outline, stands_apart};
-use flick_vm::image::{BundledVmPlugin, ImageError, ImageParts, interface_part, program_part};
+use flick_core::project::{self, Compilation};
+use flick_core::repl::memory_lower::apart::{
+    Indices, Library, Work, is_copy, lower_definitions, outline, stands_apart, too_many_copies,
+};
+use flick_vm::image::{BundledVmPlugin, ImageError, program_part};
 use flick_vm::runtime::Runtime;
 use flick_vm::runtime::requirements::requirements;
 use tracing::debug;
 
 use crate::cache::packs::Packs;
-use crate::{static_areas, timings};
+use crate::timings;
 use kept::{Kept, Keys, Part};
+use modules::Project;
+use reads::Tells;
 
 mod kept;
+mod link;
+mod modules;
+mod reads;
 
 /// What an image is made from.
 pub(super) struct Request<'a> {
-    pub project: Option<&'a Project>,
+    pub project: Option<&'a project::Project>,
     pub compilation: &'a Compilation,
     pub roots: &'a [Name],
     pub entry: Option<Name>,
     pub runtime: Runtime,
     pub vm_plugins: Vec<BundledVmPlugin>,
+    /// Whether the code is optimized, and copied for the types and instances
+    /// it is used with.
+    pub release: bool,
     /// Whether the build takes what the one before kept, and keeps its own.
     pub keeps: bool,
 }
@@ -43,19 +50,33 @@ pub(super) fn image(request: Request<'_>) -> Result<Option<Vec<u8>>, ImageError>
     if !stands_apart(compilation) {
         return Ok(None);
     }
-    let Some(keys) = Keys::new(compilation) else {
+    let Some(keys) = Keys::new(compilation, request.release) else {
         return Ok(None);
     };
     let packs = request.project.filter(|_| request.keeps).map(|project| {
         timings::timed("vm parts: read", || {
-            Packs::open(&project.root, Key::default(), |key| {
-                key.action_key("flick/vm-definitions/v1")
+            let mut key = Key::default();
+            key.add("release", [u8::from(request.release)]);
+            Packs::open(&project.root, key, |key| {
+                key.action_key("flick/vm-definitions/v2")
             })
         })
     });
+    let optimized = || {
+        timings::timed("vm parts: optimize", || {
+            Project::of_release(compilation, &keys, packs.as_ref())
+        })
+    };
+    let project = match request.release {
+        true => match optimized() {
+            Some(project) => project,
+            None => return Ok(None),
+        },
+        false => Project::of_debug(compilation, &keys),
+    };
     let lowered = timings::timed("vm parts: lower", || {
-        let mut build = Build::new(compilation, &keys, packs.as_ref())?;
-        let reached = build.lower(request.roots)?;
+        let mut build = Build::new(compilation, &project, &keys, packs.as_ref())?;
+        let reached = build.lower(request.roots, request.release)?;
         Some((build, reached))
     });
     let Some((build, reached)) = lowered else {
@@ -65,16 +86,18 @@ pub(super) fn image(request: Request<'_>) -> Result<Option<Vec<u8>>, ImageError>
         return Ok(None);
     }
     let bytes = timings::timed("vm parts: link", || build.link(request, &reached))?;
-    timings::timed("vm parts: keep", || build.keep());
+    timings::timed("vm parts: keep", || build.keep(&reached));
     drop(build);
+    drop(project);
     if let Some(packs) = packs {
         timings::timed("vm parts: write", || packs.save());
     }
     Ok(Some(bytes))
 }
 
-struct Build<'a> {
+struct Build<'a, 'p> {
     compilation: &'a Compilation,
+    project: &'a Project<'p>,
     keys: &'a Keys,
     packs: Option<&'a Packs>,
     /// The places of the modules of the project by their names.
@@ -89,26 +112,28 @@ struct Build<'a> {
 /// Which definitions of each part the program uses, by the place of both.
 type Reached = Vec<Vec<bool>>;
 
-impl<'a> Build<'a> {
+/// A definition by its name, with the work that gives it when it is a copy of
+/// a function.
+type Wanted = (Name, Option<Work>);
+
+impl<'a, 'p> Build<'a, 'p> {
     /// What is kept of the modules, each that changed with its outline alone.
-    fn new(compilation: &'a Compilation, keys: &'a Keys, packs: Option<&'a Packs>) -> Option<Self> {
+    fn new(
+        compilation: &'a Compilation,
+        project: &'a Project<'p>,
+        keys: &'a Keys,
+        packs: Option<&'a Packs>,
+    ) -> Option<Self> {
         let modules = &compilation.modules;
-        let places = modules.iter().enumerate();
-        let own: HashMap<&str, usize> = places.map(|(i, m)| (m.name.as_str(), i)).collect();
-        let exports = |module: &str| own.get(module).map(|&i| modules[i].ir.exports());
         let all: Vec<usize> = (0..modules.len()).collect();
         let parts = parallel(&all, |i| {
-            let (module, key) = (&modules[i], keys.module(&modules[i]));
+            let (module, key) = (&modules[i], project.keys[i].clone());
             let kept = packs.and_then(|packs| packs.loaded(&module.name, &key));
-            let kept = kept.and_then(|bytes| Part::read(key.clone(), bytes));
-            let holds = |part: &Part<'_>| {
-                let mut reads = part.kept.reads.iter();
-                reads.all(|(module, item, known)| ownership(exports(module), item) == *known)
-            };
-            if let Some(part) = kept.filter(holds) {
+            let kept = kept.and_then(|bytes| Part::read(key.clone(), bytes, &project.tells));
+            if let Some(part) = kept {
                 return Some((module.name.clone(), part));
             }
-            let outline = outline(module)?;
+            let outline = outline(&project.modules.0[&*module.name], &module.declarations)?;
             let kept = Kept {
                 library: outline.library,
                 sole_tags: outline.sole_tags,
@@ -120,25 +145,31 @@ impl<'a> Build<'a> {
         let changed = parts.values().filter(|part: &&Part<'_>| part.changed);
         count("emission modules", modules.len());
         count("emission modules summarized", changed.count());
-        parts.extend(packs.map_or_default(|packs| library_parts(keys, packs)));
+        parts.extend(packs.map_or_default(|packs| library_parts(keys, packs, &project.tells)));
         Some(Self {
             compilation,
+            project,
             keys,
             packs,
-            own,
+            own: (modules.iter().zip(0..))
+                .map(|(m, i)| (m.name.as_str(), i))
+                .collect(),
             parts,
             root: None,
         })
     }
 
     /// Lowers what is not kept of all that the program uses.
-    fn lower(&mut self, roots: &[Name]) -> Option<Reached> {
+    fn lower(&mut self, roots: &[Name], release: bool) -> Option<Reached> {
         let names = self.parts.values().flat_map(|part| &part.kept.library);
         let names: BTreeSet<String> = names.cloned().collect();
         let natives = self.compilation.native_overrides.as_ref();
         let (read, once) = (|| Library::reached_by(&names, natives), OnceCell::new());
         // most edits ask nothing new of the library
         let library = || once.get_or_init(read);
+        let project = self.project;
+        let indices = OnceCell::new();
+        let indices = || indices.get_or_init(|| Indices::new(&project.modules, library()));
         self.root = self.root_layer(&names, &library);
         let roots: Vec<Name> = roots.iter().chain(&self.root).cloned().collect();
         let mut made = 0;
@@ -149,16 +180,22 @@ impl<'a> Build<'a> {
                 if self.add_constructed(&reached, &library) {
                     continue;
                 }
-                let used = reached.iter().flatten().filter(|used| **used).count();
-                count("emission units", used);
+                let used = || {
+                    self.reached(&reached)
+                        .map(|(_, part, i)| &part.kept.definitions[i])
+                };
+                let copies = used().filter(|definition| is_copy(&definition.names[0]));
+                if too_many_copies(copies.count()) {
+                    return None;
+                }
+                count("emission units", used().count());
                 count("emission units emitted", made);
                 return Some(reached);
             }
-            let asked = missing
-                .iter()
-                .filter_map(|name| self.own.get(name.module.as_str()));
-            at_hand.extend(asked.copied());
-            made += self.lower_missing(library(), &at_hand, missing)?;
+            let asked = missing.iter().map(|(name, _)| &name.module);
+            let asked = asked.filter(|module| self.own.contains_key(module.as_str()));
+            at_hand.extend(asked.cloned());
+            made += self.lower_missing(library(), release.then(indices), &at_hand, missing)?;
         }
     }
 
@@ -188,7 +225,7 @@ impl<'a> Build<'a> {
 
     /// The definitions that `roots` use, as far as they are known, and the
     /// names of those that are not.
-    fn walk(&self, roots: &[Name]) -> (Reached, Vec<Name>) {
+    fn walk(&self, roots: &[Name]) -> (Reached, Vec<Wanted>) {
         let mut places = HashMap::new();
         let mut reached = Vec::with_capacity(self.parts.len());
         let parts: Vec<_> = self.parts.iter().collect();
@@ -201,22 +238,30 @@ impl<'a> Build<'a> {
                 }
             }
         }
-        let mut missing = HashSet::new();
-        let mut waiting: Vec<(&str, &str)> = (roots.iter())
-            .map(|root| (root.module.as_str(), root.name.as_str()))
+        // each with a definition that asks for it
+        let mut missing = HashMap::new();
+        let mut waiting: Vec<((&str, &str), Option<(usize, usize, usize)>)> = (roots.iter())
+            .map(|root| ((root.module.as_str(), root.name.as_str()), None))
             .collect();
-        while let Some(name) = waiting.pop() {
+        while let Some((name, asker)) = waiting.pop() {
             let Some(&(at, i)) = places.get(&name) else {
-                missing.insert(name);
+                missing.insert(name, asker);
                 continue;
             };
             if !reached[at][i] {
                 reached[at][i] = true;
-                let asks = parts[at].1.kept.definitions[i].asks.iter();
-                waiting.extend(asks.map(|(module, name)| (module.as_str(), name.as_str())));
+                let asks = parts[at].1.kept.definitions[i].asks.iter().enumerate();
+                let asks = asks.map(|(ask, (module, name))| {
+                    ((module.as_str(), name.as_str()), Some((at, i, ask)))
+                });
+                waiting.extend(asks);
             }
         }
-        let missing = missing.iter().map(|(module, name)| Name::new(module, name));
+        let missing = missing.into_iter().map(|((module, name), asker)| {
+            let asker = asker.filter(|_| is_copy(name));
+            let work = asker.and_then(|(at, i, ask)| parts[at].1.work(i, ask));
+            (Name::new(module, name), work)
+        });
         (reached, missing.collect())
     }
 
@@ -225,8 +270,9 @@ impl<'a> Build<'a> {
     fn lower_missing(
         &mut self,
         library: &Library,
-        at_hand: &BTreeSet<usize>,
-        missing: Vec<Name>,
+        indices: Option<&Indices<'_>>,
+        at_hand: &BTreeSet<String>,
+        missing: Vec<Wanted>,
     ) -> Option<usize> {
         let has: HashSet<(&str, &str)> = (self.parts.iter())
             .flat_map(|(module, part)| {
@@ -236,34 +282,24 @@ impl<'a> Build<'a> {
             .collect();
         let skip = |name: &Name| {
             let module = name.module.as_str();
-            let elsewhere = self.own.get(module).is_some_and(|i| !at_hand.contains(i));
+            let elsewhere = self.own.contains_key(module) && !at_hand.contains(module);
             elsewhere || has.contains(&(module, name.name.as_str()))
         };
-        let at_hand: Vec<usize> = at_hand.iter().copied().collect();
-        let lowered =
-            lower_definitions(self.compilation, library, &at_hand, missing, &skip).ok()?;
-        let all: Vec<usize> = (0..lowered.definitions.len()).collect();
+        let modules = &self.project.modules;
+        let lowered = lower_definitions(modules, library, indices, at_hand, missing, &skip).ok()?;
+        let all: Vec<usize> = (0..lowered.len()).collect();
         let encoded = parallel(&all, |i| {
-            let program = &lowered.definitions[i].program;
+            let program = &lowered[i].program;
             let services = requirements(program, None).into_iter().map(|r| r.service);
             Some((program_part(program).ok()?, services.collect::<Vec<_>>()))
         });
-        for (module, reads) in lowered.reads {
-            let known = reads.into_iter().map(|(other, item)| {
-                let exports = self.own.get(other.as_str());
-                let exports = exports.map(|&i| self.compilation.modules[i].ir.exports());
-                let known = ownership(exports, &item);
-                (other, item, known)
-            });
-            let known = known.collect();
-            self.part(&module, library).kept.reads = known;
-        }
-        for (definition, encoded) in lowered.definitions.iter().zip(encoded) {
+        let project = self.project;
+        for (definition, encoded) in lowered.iter().zip(encoded) {
             let (program, services) = encoded?;
             let part = self.part(&definition.names[0].module, library);
-            part.add(definition, program, services);
+            part.add(definition, program, services, &project.tells);
         }
-        Some(lowered.definitions.len())
+        Some(lowered.len())
     }
 
     /// The part of `module`, which for one of the library may be a new one.
@@ -315,90 +351,15 @@ impl<'a> Build<'a> {
         })
     }
 
-    fn link(&self, request: Request<'_>, reached: &Reached) -> Result<Vec<u8>, ImageError> {
-        let mut globals = HashSet::new();
-        let mut modules: BTreeSet<&str> = self.own.keys().copied().collect();
-        let mut constructs = BTreeSet::new();
-        for (module, part, i) in self.reached(reached) {
-            let definition = &part.kept.definitions[i];
-            globals.extend(definition.names.iter().map(|name| (module, name.as_str())));
-            modules.insert(module);
-            constructs.insert(module);
-            constructs.extend(definition.constructs.iter().map(String::as_str));
-        }
-        let mut sole_tags: Vec<String> = (constructs.iter())
-            .filter_map(|module| self.parts.get(*module))
-            .flat_map(|part| part.kept.sole_tags.iter().cloned())
-            .collect();
-        sole_tags.sort_unstable();
-        let first = Program {
-            sole_tags,
-            ..Program::default()
-        };
-        let mut program = program_part(&first)?;
-        for (_, part, i) in self.reached(reached) {
-            program.extend_from_slice(&part.programs[i]);
-        }
-        let areas = static_areas::declared(&self.compilation.modules);
-        let static_areas = areas
-            .filter(|((module, name), _)| globals.contains(&(module.as_str(), name.as_str())))
-            .map(|((module, name), bytes)| (Name::new(&module, &name), bytes))
-            .collect();
-        ImageParts {
-            entry: request.entry,
-            root_layer: self.root.clone(),
-            modules: modules.iter().map(|&name| name.to_owned()).collect(),
-            interfaces: self.interfaces(&modules)?,
-            program,
-            static_areas,
-            vm_plugins: request.vm_plugins,
-        }
-        .encode()
-    }
-
-    /// The records of `modules`, one after another; those of the library are
-    /// empty.
-    fn interfaces(&self, modules: &BTreeSet<&str>) -> Result<Vec<u8>, ImageError> {
-        let modules: Vec<&str> = modules.iter().copied().collect();
-        let all: Vec<usize> = (0..modules.len()).collect();
-        let records = parallel(&all, |i| {
-            let Some(&own) = self.own.get(modules[i]) else {
-                let empty = Interface {
-                    module: modules[i].to_owned(),
-                    ..Interface::default()
-                };
-                return interface_part(&empty).map(Cow::Owned);
-            };
-            let interface = &self.compilation.modules[own].interface;
-            let text = (interface.text()).map_or_else(
-                || serde_json::to_vec(&**interface).map(Cow::Owned),
-                |text| Ok(Cow::Borrowed(text.as_bytes())),
-            );
-            let Some((packs, text)) = self.packs.zip(text.ok()) else {
-                return interface_part(interface).map(Cow::Owned);
-            };
-            let key = self.keys.of("interface", text);
-            if let Some(kept) = packs.loaded(modules[i], &key) {
-                packs.keep_for(modules[i], &key, None);
-                return Ok(Cow::Borrowed(kept));
-            }
-            let made = interface_part(interface)?;
-            packs.keep_for(modules[i], &key, Some(made.clone()));
-            Ok(Cow::Owned(made))
-        });
-        records.into_iter().try_fold(Vec::new(), |mut all, record| {
-            all.extend_from_slice(&record?);
-            Ok(all)
-        })
-    }
-
     /// Hands all that is known to the next build.
-    fn keep(&self) {
+    fn keep(&self, reached: &Reached) {
         let Some(packs) = self.packs else {
             return;
         };
-        for (module, part) in &self.parts {
-            packs.keep_for(module, &part.key, part.changed.then(|| part.write()));
+        let tells = &self.project.tells;
+        for ((module, part), reached) in self.parts.iter().zip(reached) {
+            let bytes = part.changed.then(|| part.write(tells, reached));
+            packs.keep_for(module, &part.key, bytes);
         }
         let library = self
             .parts
@@ -410,7 +371,7 @@ impl<'a> Build<'a> {
 }
 
 /// What earlier builds kept of the library, by its modules.
-fn library_parts<'a>(keys: &Keys, packs: &'a Packs) -> Vec<(String, Part<'a>)> {
+fn library_parts<'a>(keys: &Keys, packs: &'a Packs, tells: &Tells<'_>) -> Vec<(String, Part<'a>)> {
     let modules = packs.loaded("", &keys.of("library", ""));
     let modules = modules.and_then(|names| serde_json::from_slice::<Vec<String>>(names).ok());
     let modules = modules.unwrap_or_default();
@@ -418,19 +379,11 @@ fn library_parts<'a>(keys: &Keys, packs: &'a Packs) -> Vec<(String, Part<'a>)> {
     let parts = parallel(&all, |i| {
         let key = keys.of("library module", modules[i].as_str());
         let kept = packs.loaded(&modules[i], &key)?;
-        Some((modules[i].clone(), Part::read(key, kept)?))
+        Some((modules[i].clone(), Part::read(key, kept, tells)?))
     });
     parts.into_iter().flatten().collect()
 }
 
 fn count(counter: &str, n: usize) {
     debug!(counter, count = n as u64);
-}
-
-/// What is known of the ownership of `item`, one of `exports`, as text.
-fn ownership(exports: Option<&Exports>, item: &str) -> String {
-    let values = exports.map_or_default(|exports| exports.values.as_slice());
-    let value = values.iter().find(|value| value.name == item);
-    let known = value.and_then(|value| value.ownership.as_ref());
-    serde_json::to_string(&known).expect("ownership as JSON")
 }

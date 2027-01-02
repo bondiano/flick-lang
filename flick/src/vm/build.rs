@@ -235,20 +235,19 @@ fn encode_image(
     } else {
         Vec::new()
     };
-    if !output.release {
-        let request = parts::Request {
-            project,
-            compilation,
-            roots,
-            entry: entry.clone(),
-            runtime,
-            vm_plugins: bundled_plugins.clone(),
-            keeps: output.cacheable,
-        };
-        let bytes = parts::image(request).map_err(|err| image_failed("encoding", &err))?;
-        if let Some(bytes) = bytes {
-            return Ok((bytes, None));
-        }
+    let request = parts::Request {
+        project,
+        compilation,
+        roots,
+        entry: entry.clone(),
+        runtime,
+        vm_plugins: bundled_plugins.clone(),
+        release: output.release,
+        keeps: output.cacheable,
+    };
+    let bytes = parts::image(request).map_err(|err| image_failed("encoding", &err))?;
+    if let Some(bytes) = bytes {
+        return Ok((bytes, None));
     }
     let mut lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, output.release, false)

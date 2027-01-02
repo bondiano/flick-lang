@@ -1,6 +1,6 @@
 //! Counted memory-IR lowering for VM execution, shared by `flick` and `flick-wasm`.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
 pub mod apart;
 mod copies;
 mod edges;

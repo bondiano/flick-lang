@@ -3,14 +3,16 @@
 //! did not change.
 //!
 //! A definition sees the library, its own module and, of the other modules of
-//! the project, only the facts that [`Lowered::reads`] then names. Foreign
-//! code of the project and functions marked `@no_alloc` are not lowered here.
+//! the project, only what its [`Definition::reads`] then name. Foreign code of
+//! the project and functions marked `@no_alloc` are not lowered here.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ptr;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
-use flick_ir::{Exports, ItemKind, LangItem};
+use flick_backend_support::specialize::apart::{Modules, Work};
+use flick_ir::{Item, ItemKind, LangItem};
+use serde::{Deserialize, Serialize};
 
 use super::c_abi::CTypeCatalog;
 use super::c_structs::CStructs;
@@ -18,10 +20,24 @@ use super::definitions::follow;
 use super::{
     AggregatePolicy, Context, Lower, LowerError, OwnershipPlans, direct, foreign_bridge,
     global_sources, helpers, list_fuse, scalar_context, storage_supported, transient_sessions,
+    vm_specialize_config,
 };
 use crate::iface::Interface;
 use crate::ir::Module;
 use crate::ir::memory::{self, Name, Operation, Program, each_operation_mut};
+use crate::project::ModuleIr;
+use copies::{Copies, Own};
+use plans::{Exported, Summarized};
+
+mod copies;
+mod plans;
+
+/// The modules of a project.
+pub trait Project: Sync {
+    fn has(&self, module: &str) -> bool;
+
+    fn code(&self, module: &str) -> Option<&ModuleIr>;
+}
 
 /// What definitions are lowered from.
 pub struct Sources<'a> {
@@ -31,63 +47,60 @@ pub struct Sources<'a> {
     pub own: &'a [&'a Module],
     pub declarations: &'a [&'a Interface],
     pub lang: &'a [LangItem],
-    pub others: &'a Others<'a>,
+    pub project: &'a dyn Project,
+    /// What specializes the definitions, when the build does: both the
+    /// library and the project, by the names of the modules.
+    pub specialized: Option<&'a Modules<'a>>,
 }
 
-/// What a definition may know of the other modules of its project.
-pub struct Others<'a> {
-    exports: HashMap<&'a str, &'a Exports>,
-    /// Which module asked for the facts of which item, by module and name.
-    reads: Mutex<BTreeSet<(String, String, String)>>,
+/// What a definition looked at in another module of the project.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Read {
+    pub module: String,
+    pub name: String,
+    pub of: Part,
 }
 
-impl<'a> Others<'a> {
-    /// `exports` has those of every module of the project.
-    pub fn new(exports: HashMap<&'a str, &'a Exports>) -> Self {
-        Self {
-            exports,
-            reads: Mutex::default(),
-        }
-    }
-
-    /// The exports of `module` for a look at `item`, if it is of the project.
-    pub(super) fn read(&self, reader: &str, module: &str, item: &str) -> Option<&'a Exports> {
-        let exports = self.exports.get(module)?;
-        let read = (reader.to_owned(), module.to_owned(), item.to_owned());
-        let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        reads.insert(read);
-        Some(exports)
-    }
+/// The part of a definition that another one looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Part {
+    /// What its exports tell of who owns its arguments.
+    Ownership,
+    /// Its type and all else that its callers are specialized by.
+    Head,
+    Code,
 }
 
 /// A definition as a program that counts its codes, loops and files from zero.
 pub struct Definition {
     /// What it defines: the names of a pattern come together.
     pub names: Vec<Name>,
-    /// The globals it uses that it does not define.
-    pub asks: Vec<Name>,
+    /// The globals it uses that it does not define, each with the work that
+    /// gives it when it is a copy of a function.
+    pub asks: Vec<(Name, Option<Work>)>,
     /// The modules of the constructors it applies.
     pub constructs: BTreeSet<String>,
+    pub reads: BTreeSet<Read>,
     pub program: Program,
 }
 
-pub struct Lowered {
-    pub definitions: Vec<Definition>,
-    /// The items of other modules of the project whose ownership facts each
-    /// module asked for.
-    pub reads: BTreeMap<String, Vec<(String, String)>>,
+/// Whether a program with `copies` of functions has too many of them, and
+/// passes the instances at run time instead.
+pub fn too_many_copies(copies: usize) -> bool {
+    copies > vm_specialize_config().max_instances
 }
 
-/// Lowers `first` and all that they ask for, except what `skip` tells of.
+/// Lowers `first` and all that they ask for, except what `skip` tells of. A
+/// name that is a copy of a function comes with the work that gives it.
 ///
 /// # Errors
 ///
 /// Returns why one of them cannot be lowered, or not on its own.
 pub fn lower_apart(
     sources: &Sources<'_>,
-    first: Vec<Name>,
+    first: Vec<(Name, Option<Work>)>,
     skip: &(dyn Fn(&Name) -> bool + Sync),
-) -> Result<Lowered, LowerError> {
+) -> Result<Vec<Definition>, LowerError> {
     let all: Vec<&Module> = [sources.library, sources.own].concat();
     let none: Vec<Vec<bool>> = all.iter().map(|m| vec![false; m.items.len()]).collect();
     let (of_library, of_own) = none.split_at(sources.library.len());
@@ -106,8 +119,11 @@ pub fn lower_apart(
         allow_native_c_ffi: false,
         c_structs: CStructs::default(),
         enable_reuse: true,
-        aggregates: AggregatePolicy::default(),
-        ownership_plans: OwnershipPlans::new(&all, Some(sources.others)),
+        aggregates: AggregatePolicy {
+            specialize_record_reads: sources.specialized.is_some(),
+            ..AggregatePolicy::default()
+        },
+        ownership_plans: OwnershipPlans::default(),
         fusable: Some(list_fuse::trusted(sources.lang, &all, &none_external)),
         collect_fusion_report: false,
         collections: Some(transient_sessions::trusted(
@@ -127,35 +143,52 @@ pub fn lower_apart(
         let place = Place {
             module,
             all_supported: OnceLock::new(),
+            summarized: OnceLock::new(),
         };
         (module.name.as_str(), place)
     });
-    let places: HashMap<&str, Place<'_>> = places.collect();
-    let first = first.iter().map(|name| canonical(&context, name));
+    let lowering = Lowering {
+        cx: &context,
+        places: places.collect(),
+        exported: Exported::new(sources.project, sources.library),
+        copies: sources.specialized.map(Copies::new),
+    };
+    let first = first.into_iter().map(|(name, work)| {
+        let name = canonical(&context, &name);
+        lowering.expect(&name, work);
+        name
+    });
     let lowered = follow(first.collect(), |name| {
-        let definition = one(&context, &places, name);
+        let definition = lowering.one(name);
         let asks = definition.as_ref().map_or_default(|definition| {
-            let asks = definition.asks.iter().filter(|name| !skip(name));
-            asks.map(|name| canonical(&context, name)).collect()
+            let asks = definition.asks.iter().filter(|(name, _)| !skip(name));
+            let asks = asks.map(|(name, work)| {
+                lowering.expect(name, work.clone());
+                canonical(&context, name)
+            });
+            asks.collect()
         });
         (definition, asks)
     });
     let definitions = lowered.into_iter().map(|(_, definition)| definition);
     let mut definitions = definitions.collect::<Result<Vec<_>, _>>()?;
     definitions.sort_unstable_by(|a, b| a.names.cmp(&b.names));
-    let mut reads = BTreeMap::<_, Vec<_>>::new();
-    let asked = sources.others.reads.lock();
-    for (reader, module, item) in asked.unwrap_or_else(PoisonError::into_inner).iter() {
-        let of_reader = reads.entry(reader.clone()).or_default();
-        of_reader.push((module.clone(), item.clone()));
-    }
-    Ok(Lowered { definitions, reads })
+    Ok(definitions)
 }
 
 struct Place<'a> {
     module: &'a Module,
     /// Whether the VM has the storage that any of its items needs.
     all_supported: OnceLock<bool>,
+    summarized: OnceLock<Summarized<'a>>,
+}
+
+struct Lowering<'a, 'm> {
+    cx: &'a Context<'a>,
+    /// The modules whose definitions may be asked for.
+    places: HashMap<&'a str, Place<'a>>,
+    exported: Exported<'a>,
+    copies: Option<Copies<'m>>,
 }
 
 /// The name that stands for the definition of `name`.
@@ -179,31 +212,81 @@ fn defined_with(cx: &Context<'_>, name: &Name) -> Vec<Name> {
         .collect()
 }
 
-fn one(
-    cx: &Context<'_>,
-    places: &HashMap<&str, Place<'_>>,
-    name: &Name,
-) -> Result<Definition, LowerError> {
-    if let Some(span) = cx.demands.get(name) {
-        let why = "only the Engine of the VM checks what a function allocates";
-        return Err(LowerError::NoAlloc { why, span: *span });
+impl Lowering<'_, '_> {
+    /// Notes the work that gives `name`, for when its turn comes.
+    fn expect(&self, name: &Name, work: Option<Work>) {
+        if let (Some(copies), Some(work)) = (&self.copies, work) {
+            copies.expect(name, work);
+        }
     }
-    if let (Some(item), Some(place)) = (cx.sources.get(name), places.get(name.module.as_str()))
-        && !(place.all_supported).get_or_init(|| storage_supported(place.module, &[], true).is_ok())
-    {
-        let items = place.module.items.iter();
-        let this: Vec<bool> = items.map(|other| ptr::eq(other, *item)).collect();
-        storage_supported(place.module, &this, true)?;
+
+    fn one(&self, name: &Name) -> Result<Definition, LowerError> {
+        let cx = self.cx;
+        let Own {
+            item,
+            source,
+            copies,
+            mut reads,
+        } = match &self.copies {
+            Some(copies) => copies.own(name)?,
+            None => Own::of_source(name),
+        };
+        if let Some(span) = cx.demands.get(&source) {
+            let why = "only the Engine of the VM checks what a function allocates";
+            return Err(LowerError::NoAlloc { why, span: *span });
+        }
+        let place = self.places.get(name.module.as_str());
+        if let (Some(&item), Some(place)) = (cx.sources.get(&source), place) {
+            place.supports(item)?;
+        }
+        let names = defined_with(cx, name);
+        let mut lower = Lower::new(cx);
+        if let Some(place) = place
+            && let Some(item) = item.as_ref().or_else(|| cx.sources.get(name).copied())
+        {
+            lower.plan = Some(place.plan(&source, item, &self.exported, &mut reads));
+        }
+        match &item {
+            Some(item) => lower.define(name, item)?,
+            None => names.iter().try_for_each(|name| lower.global(name, None))?,
+        }
+        let asks = lower.pending_globals.into_iter().map(|(name, _)| name);
+        let asks: BTreeSet<Name> = asks.filter(|name| !names.contains(name)).collect();
+        let mut program = lower.program;
+        memory::validate_program_with_externals(&program, &asks).map_err(LowerError::Program)?;
+        program.debug = memory::DebugInfo::default();
+        program.number_files();
+        reads.retain(|read| read.module != name.module && self.exported.has(&read.module));
+        let constructs = constructs(&mut program);
+        let asks = asks.into_iter().map(|name| {
+            let work = copies.get(&name).cloned();
+            (name, work)
+        });
+        Ok(Definition {
+            names,
+            asks: asks.collect(),
+            constructs,
+            reads,
+            program,
+        })
     }
-    let names = defined_with(cx, name);
-    let mut lower = Lower::new(cx);
-    names.iter().try_for_each(|name| lower.global(name, None))?;
-    let asks = lower.pending_globals.into_iter().map(|(name, _)| name);
-    let asks: BTreeSet<Name> = asks.filter(|name| !names.contains(name)).collect();
-    let mut program = lower.program;
-    memory::validate_program_with_externals(&program, &asks).map_err(LowerError::Program)?;
-    program.debug = memory::DebugInfo::default();
-    program.number_files();
+}
+
+impl Place<'_> {
+    /// Whether the VM has the storage that `item` of the module needs.
+    fn supports(&self, item: &Item) -> Result<(), LowerError> {
+        let all = || storage_supported(self.module, &[], true).is_ok();
+        if *self.all_supported.get_or_init(all) {
+            return Ok(());
+        }
+        let items = self.module.items.iter();
+        let this: Vec<bool> = items.map(|other| ptr::eq(other, item)).collect();
+        storage_supported(self.module, &this, true)
+    }
+}
+
+/// The modules of the constructors that `program` applies.
+fn constructs(program: &mut Program) -> BTreeSet<String> {
     let mut constructs = BTreeSet::new();
     for function in program.functions.values_mut() {
         each_operation_mut(function, |operation| {
@@ -219,12 +302,7 @@ fn one(
             }
         });
     }
-    Ok(Definition {
-        names,
-        asks: asks.into_iter().collect(),
-        constructs,
-        program,
-    })
+    constructs
 }
 
 /// The constructors with fields that are the only one of their type in

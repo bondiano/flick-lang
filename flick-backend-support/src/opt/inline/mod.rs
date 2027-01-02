@@ -50,7 +50,7 @@ pub(super) fn summarized(summary: &Projection) -> (Vec<String>, Vec<Param>, Expr
 
 /// Whether `foreign` carries host-sensitive context or barrier annotations that
 /// forbid inlining callers across boundaries.
-pub(super) fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
+pub fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
     let a = &foreign.adapter;
     a.has_word("caller")
         || a.has_word("combat")

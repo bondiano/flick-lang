@@ -2,7 +2,11 @@
 //! library and of the other modules that takes.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{LazyLock, OnceLock};
+
+use flick_backend_support::specialize::apart::ModuleIndex;
+pub use flick_backend_support::specialize::apart::{Work, is_copy};
 
 use super::reachability::{Names, collect_interface_refs, collect_module_refs};
 use super::{combined_modules_from, reachable_builtins, root_layer};
@@ -10,9 +14,16 @@ use crate::iface::Interface;
 use crate::ir::memory::Name as MemoryName;
 use crate::ir::{Module, lang_items};
 use crate::opt::perceus::LowerError;
-use crate::opt::perceus::apart::{Lowered, Others, Sources, lower_apart, sole_tags};
-use crate::project::{Compilation, Compiled};
+pub use crate::opt::perceus::apart::{Definition, Part, Read, too_many_copies};
+use crate::opt::perceus::apart::{Project, Sources, lower_apart, sole_tags};
+use crate::project::{Compilation, ModuleIr};
 use crate::types::{self, NativeOverrideEnv};
+
+pub use digests::{Digests, short};
+pub use optimized::{Optimized, optimizer, read_optimized};
+
+mod digests;
+mod optimized;
 
 /// The modules of the library that a program reaches.
 pub struct Library {
@@ -44,6 +55,52 @@ impl Library {
     }
 }
 
+/// The code of a module, read when something looks into it.
+pub type Code<'a> = LazyLock<ModuleIr, Box<dyn FnOnce() -> ModuleIr + Send + 'a>>;
+
+/// The modules of a project by their names, as the build lowers them.
+#[derive(Default)]
+pub struct Modules<'a>(pub HashMap<&'a str, Code<'a>>);
+
+impl Project for Modules<'_> {
+    fn has(&self, module: &str) -> bool {
+        self.0.contains_key(module)
+    }
+
+    fn code(&self, module: &str) -> Option<&ModuleIr> {
+        self.0.get(module).map(|code| &**code)
+    }
+}
+
+/// What the definitions of a program are specialized by.
+pub struct Indices<'a> {
+    project: &'a dyn Project,
+    library: HashMap<&'a str, &'a Module>,
+    made: HashMap<&'a str, OnceLock<ModuleIndex<'a>>>,
+}
+
+impl<'a> Indices<'a> {
+    pub fn new<'p: 'a>(project: &'a Modules<'p>, library: &'a Library) -> Self {
+        let library = library.modules.iter().map(|m| (m.name.as_str(), &**m));
+        let library: HashMap<&str, &Module> = library.collect();
+        let names = library.keys().copied().chain(project.0.keys().copied());
+        Self {
+            made: names.map(|name| (name, OnceLock::new())).collect(),
+            project,
+            library,
+        }
+    }
+
+    fn of(&self, name: &str) -> Option<&ModuleIndex<'a>> {
+        let made = self.made.get(name)?;
+        let module = || match self.project.code(name) {
+            Some(code) => code,
+            None => self.library[name],
+        };
+        Some(made.get_or_init(|| ModuleIndex::new(module())))
+    }
+}
+
 /// What lowering definitions apart asks of a module only once.
 pub struct Outline {
     /// The modules of the library it names.
@@ -54,14 +111,14 @@ pub struct Outline {
 
 /// The outline of `module`, which has no C types: a program with those is
 /// lowered as a whole.
-pub fn outline(module: &Compiled) -> Option<Outline> {
-    let forms = module.ir.types.iter().flat_map(|decl| &decl.foreign_forms);
+pub fn outline(module: &Module, declarations: &Interface) -> Option<Outline> {
+    let forms = module.types.iter().flat_map(|decl| &decl.foreign_forms);
     if forms.into_iter().any(|form| form.attr == "c") {
         return None;
     }
     let mut names = Names::default();
-    collect_module_refs(&module.ir, &mut names);
-    collect_interface_refs(&module.declarations, &mut names);
+    collect_module_refs(module, &mut names);
+    collect_interface_refs(declarations, &mut names);
     let sources = types::builtin_sources().iter();
     let mut library: Vec<String> = (sources.filter(|(name, _)| names.0.contains(*name)))
         .map(|(name, _)| (*name).to_owned())
@@ -69,7 +126,7 @@ pub fn outline(module: &Compiled) -> Option<Outline> {
     library.sort_unstable();
     Some(Outline {
         library,
-        sole_tags: sole_tags(&module.ir),
+        sole_tags: sole_tags(module),
     })
 }
 
@@ -85,30 +142,32 @@ pub fn stands_apart(compilation: &Compilation) -> bool {
 }
 
 /// Lowers `first` and all that they ask for, except what `skip` tells of,
-/// from the library and the modules of `compilation` at the places `own`.
+/// from the library and the modules `own` of `project`; specialized when there
+/// are `indices` for that.
 ///
 /// # Errors
 ///
 /// Returns why a definition cannot be lowered, or not on its own.
 pub fn lower_definitions(
-    compilation: &Compilation,
+    project: &Modules<'_>,
     library: &Library,
-    own: &[usize],
-    first: Vec<MemoryName>,
+    indices: Option<&Indices<'_>>,
+    own: &BTreeSet<String>,
+    first: Vec<(MemoryName, Option<Work>)>,
     skip: &(dyn Fn(&MemoryName) -> bool + Sync),
-) -> Result<Lowered, LowerError> {
-    let modules = &compilation.modules;
-    let exports = modules.iter().map(|m| (m.name.as_str(), m.ir.exports()));
-    let others = Others::new(exports.collect());
+) -> Result<Vec<Definition>, LowerError> {
     let of_library: Vec<&Module> = library.modules.iter().map(AsRef::as_ref).collect();
-    let own: Vec<&Module> = own.iter().map(|&i| &*modules[i].ir).collect();
+    let own = own.iter().filter_map(|name| project.code(name));
+    let own: Vec<&Module> = own.map(|code| &**code).collect();
     let lang = lang_items();
+    let index = |name: &str| indices?.of(name);
     let sources = Sources {
         library: &of_library,
         own: &own,
         declarations: &library.declarations,
         lang: &lang,
-        others: &others,
+        project,
+        specialized: indices.is_some().then_some(&index),
     };
     lower_apart(&sources, first, skip)
 }

@@ -7,30 +7,24 @@ use flick_ir::IrType;
 /// The ownership plans of the modules whose definitions update records, each
 /// made when the first of those is lowered.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
 struct OwnershipPlans<'a> {
     modules: HashMap<&'a str, (&'a Module, OnceLock<ModuleOwnershipPlan>)>,
-    /// Where the looks at other modules of the project are noted, when they are.
-    others: Option<&'a apart::Others<'a>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<'a> OwnershipPlans<'a> {
-    fn new(modules: &[&'a Module], others: Option<&'a apart::Others<'a>>) -> Self {
+    fn new(modules: &[&'a Module]) -> Self {
         let none_made = |&module: &&'a Module| (module.name.as_str(), (module, OnceLock::new()));
         Self {
             modules: modules.iter().map(none_made).collect(),
-            others,
         }
     }
 
     fn of(&self, module: &str) -> Option<&ModuleOwnershipPlan> {
         let (module, plan) = self.modules.get(module)?;
         let imported = |other: &str, item: &str| {
-            let of_project = self.others.and_then(|o| o.read(&module.name, other, item));
-            let exports = match of_project {
-                Some(exports) => exports,
-                None => &self.modules.get(other)?.0.exports,
-            };
+            let exports = &self.modules.get(other)?.0.exports;
             (exports.values.iter().find(|value| value.name == item))?.ownership.clone()
         };
         Some(plan.get_or_init(|| ModuleOwnershipPlan::for_module(module, &imported)))
@@ -75,9 +69,8 @@ impl Lower<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.cx.enable_reuse && self.optimize_body()
             && let Some(owner_name) = self.debug_owner.clone()
-            && let Some(plan) = self.cx
-                .ownership_plans
-                .of(&owner_name.module)
+            && let Some(plan) = (self.plan.as_ref())
+                .or_else(|| self.cx.ownership_plans.of(&owner_name.module))
                 .and_then(|p| p.exclusive_update(expr))
                 .cloned()
             && let Some(IrType::Record {

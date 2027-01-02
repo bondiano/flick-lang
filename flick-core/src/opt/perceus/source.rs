@@ -30,6 +30,8 @@ mod direct;
 mod eff_combinators;
 mod entry_points;
 use entry_points::lower_in;
+#[cfg(not(target_arch = "wasm32"))]
+use entry_points::vm_specialize_config;
 pub use entry_points::{
     lower_roots_for_attach_client, lower_roots_typed,
     lower_roots_with_declarations_without_list_fuse, lower_roots_with_declarations_without_reuse,
@@ -481,7 +483,7 @@ fn lower_in_with_typed<'a>(
         enable_reuse: flags.enable_reuse,
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
-        ownership_plans: OwnershipPlans::new(&module_vec, None),
+        ownership_plans: OwnershipPlans::new(&module_vec),
         #[cfg(not(target_arch = "wasm32"))]
         fusable,
         #[cfg(not(target_arch = "wasm32"))]
