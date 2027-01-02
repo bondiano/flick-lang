@@ -174,7 +174,8 @@ literals and constructors. `numbers` adds `Int` arithmetic on its own terms (§8
 
 **The form of a new part.** A term of the kernel drops what only a backend reads. So
 the new part is compared with what the compiler writes, before anyone looks at the
-evidence and whatever its kind is (`flick-core/src/ir/region/strict.rs`):
+evidence and whatever its kind is (`flick-core/src/ir/region/strict.rs` and
+`flick-ir/src/validate/part.rs`):
 
 | In the new part | Has to be |
 | - | - |
@@ -182,12 +183,50 @@ evidence and whatever its kind is (`flick-core/src/ir/region/strict.rs`):
 | A constructor | as its type declares it, with its number of fields, its dictionaries and its representation |
 | A value of another module | exported by that module, or named in this one before |
 | A function, a tuple | with a parameter or more, with two parts or more |
-| An integer without a limit | digits |
+| An integer without a limit | digits, at most 1,000 |
+| A pattern | not `NaN`, since no value matches it |
 | An expression, a local that is bound | with its type |
 
 The optimizer counts on names that are bound once, and a backend prints names and
 digits as they are. The validation of the IR looks at the characters of both in every
 program, also in one without evidence.
+
+Only the forms of a list are taken, and any other one is refused by its name, so
+that no form passes because nobody looked at it. The types of each are compared
+inside the part and with what is around it:
+
+| Form | Its types |
+| - | - |
+| A literal, a local | that of the literal, that of the binder |
+| A global, a constructor | its declaration with the type arguments that it names. A constructor names all of them |
+| A call | the function takes the argument and gives the result |
+| A function, a tuple, a list, `if`, a block of `let` and of local functions | those of the parts |
+| `match` | each pattern is of the type that it takes, and each arm gives the result |
+| A record, a field, an update | each field is one of the type, once, with its type |
+| Arithmetic, `++`, `and`, `or`, `not` | the sides and the result are of the type of the operator |
+| A comparison | both sides have one type and the result is `Bool`. `<` takes numbers and texts. What compares identity takes only values whose identity is equality, so no `Float` |
+| A change of the stage of a function | the two types differ in the stage only |
+| `try` for errors | the value, the error and the result of each arm |
+| An operation, a method of a class | the type that the program already uses it with: the IR has no declaration of either |
+
+Not on the list, and so refused: a handler of operations, since nothing in the IR
+says what an operation takes; dictionaries, services and labels; variables, loops,
+sequences and `yield`; the early return of `?`; memory that is written to; tasks, and
+the forms that ask who owns a value. In a pattern, a constructor that says what a
+type variable is, as in an indexed type, is refused too.
+
+Looking at a part spends the same work as its evidence: for each expression of its
+function, each name around it and each part of each type. A type in the bytes of a
+program has at most 131,072 parts and is at most 1,024 deep. Types share their parts
+there, so without that limit forty entries would make one that nobody can read to its
+end.
+
+**What is refused though it is right.** Of the 2,351 functions of the library,
+1,976 pass when they are given back as they are. The others have a form that is not
+on the list, or an expression for which the lowering writes no type, such as an
+operator that stands for a function. Code that the optimizer wrote is refused more
+often: it has names with `$` in them that were not in the function before, and nodes
+without a type. So a plugin writes such a part in the forms above.
 
 `Source::put` takes the region again from the program it is given. When one of the
 three has changed, or when the replacement is not the expression that was
@@ -434,6 +473,12 @@ key too.
 A record that says "nothing was found" has no evidence, and nobody can check it. The
 program stays as it was, so nothing wrong comes of it but a slower program. The build
 says it in a note with the reason of the record, also when it has to have a result.
+
+A record is a file of the project, as a lock file is. Whoever can write it can also
+write "nothing was found" with the right digests, and then a build that has to have a
+result passes without the faster program. They could as well take the plugin out of
+the project, so this is a matter of the review of the repository and not of the
+checker. No wrong program comes of it.
 
 Inside one process, a checked program is an `Accepted`. Only the checker makes one.
 It has no copy and no bytes, and it gives its modules out for the program that it
