@@ -211,7 +211,7 @@ fn what_no_handler_settles_stays_unknown_at_its_place() {
             said("resumed", None),
             said("either", state()),
             said("guarded", state()),
-            said("received", Some(Term::Tuple(Vec::new()))),
+            said("received", Some(Term::Lit(Lit::Unit))),
             said("late", None),
             said("inside", None),
             said("written", state()),
