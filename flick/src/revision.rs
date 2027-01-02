@@ -306,7 +306,7 @@ pub fn release_tag(project: &Project) -> Result<Option<String>, String> {
     let named = prefix.as_ref().filter(|prefix| {
         tags.lines().any(|tag| {
             tag.strip_prefix(prefix.as_str())
-                .is_some_and(|v| Version::parse(v).is_ok())
+                .is_some_and(|v| Version::parse(v).is_ok_and(|v| v.pre.is_empty()))
         })
     });
     // A nested package must not inherit the repository's own vX.Y.Z tags.
@@ -340,6 +340,7 @@ fn release_inputs_clean(project: &Project) -> Result<bool, String> {
         "--literal-pathspecs",
         "status",
         "--porcelain",
+        "--untracked-files=normal",
         "--",
         CONFIG_FILE,
         &project.config.source_dir,

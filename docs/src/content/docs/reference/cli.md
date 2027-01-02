@@ -48,8 +48,8 @@ and [Contributed commands](../commands/)).
 | `add <pkg>… [--dev]`, `remove <pkg>…`, `update [pkg]…` | manages Flick `[dependencies]` (`--path`, `--git`, `--url`) and delegates target-ecosystem package operations to the selected backend (`FLICK-P063` if the backend manages no packages of its own) |
 | `deps [--why <pkg>]` | shows the Flick dependency graph and delegates target package inspection to the selected backend |
 | `plugins` | the plugins of the project's path, git and url dependencies, the compiler's own first: where each comes from, the hash of its component and whether `flick.lock` pins that build |
-| `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns when the public API breaks importers since the previous package release |
-| `diff [ref]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
+| `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns if the declared version is too low for the API changes |
+| `diff [ref] [--check-version] [--json]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
 | `doc --out-dir <dir> [--source-base-url <url>] [--check-examples] [--target <name>] [--std]` | Markdown pages of the public API: types, kinds, variances, constraints, effects, captures; with `--check-examples`, compiles and executes examples on the selected backend (or `--target <name>`) |
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
@@ -414,8 +414,8 @@ documented under
 [Plugin-contributed commands and backends](#plugin-contributed-commands-and-backends).
 
 `pack` checks or release-builds the project for the selected target, refuses any
-`todo` or `echo` left in it (`FLICK-P024`), and warns when the public API breaks
-importers since the previous package release. Whenever `flick.toml` declares `[package]`
+`todo` or `echo` left in it (`FLICK-P024`), and warns on stderr if the declared version is
+too low or a previous release could not be compared. Whenever `flick.toml` declares `[package]`
 (`name` and `version`), core writes a deterministic Flick source tarball
 `<name>-<version>.tgz` containing `flick.toml`, the source directory (excluding
 test companions), any declared `[package] plugin` component, and readme/license
@@ -441,6 +441,24 @@ package at the repository root can use `v0.5.0` if it has no package tags.
 A clean tagged release compares with its predecessor. Local edits to the
 sources or manifest compare with the tag at `HEAD`. Use an explicit revision
 such as `flick diff HEAD` to choose another baseline.
+
+The API determines a minimum. An addition requires a minor release,
+a removal or an incompatible change a major release, and an unchanged
+API a patch release. Before 1.0, both additions and breaking changes require
+a minor release. A larger increase is fine. Build metadata alone never
+increases a version. A prerelease sorts below the corresponding stable version.
+
+`flick diff v1.2.3 --check-version` exits with 1 if the declared version is
+too low or the versions cannot be checked, for example when the baseline
+has no stable version. Without this flag the comparison is advisory.
+Both modes require a revision and two projects that check successfully.
+
+`--json` writes one object to stdout, including when a version check fails.
+It has `schema-version` (1), `revision`, `previous`, `declared`, `required`,
+`sufficient`, `bump` and `changes`. Unavailable versions and an undecidable
+`sufficient` are `null`. Each change has `module`, `kind` (`added`, `removed`
+or `changed`), `name` and `bump`. Changed entries also have `was` and `now`.
+Diagnostics for a missing revision or a failed build go to stderr.
 
 ## Checked package documentation
 

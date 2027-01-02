@@ -653,8 +653,9 @@ table is removed and fails with `FLICK-P057`.
 
 `flick pack [--target <name>] [--out-dir <dir>]` produces up to two kinds of
 release artifacts, after checking that no `todo` or `echo` remains in the
-project (`FLICK-P024`) and warning on stderr if the public API breaks importers
-since the previous package release (`flick diff <tag>`):
+project (`FLICK-P024`) and warning on stderr if the version is too low for the
+API changes or comparison with the previous release fails. To enforce the
+minimum in CI, use `flick diff <tag> --check-version`. The available artifacts follow.
 
 1. **Flick source tarball (core, backend-neutral).** Whenever `flick.toml`
    declares `[package]` (`name` and `version`), core writes a deterministic
