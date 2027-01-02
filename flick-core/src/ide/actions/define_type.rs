@@ -133,7 +133,7 @@ fn arity(path: &[&Node]) -> usize {
 
 /// Collect in source order. The checker can stop at an unknown head `f` in
 /// `f a`, so its diagnostics alone need not include the argument `a`.
-fn free_parameters<'a>(
+pub(super) fn free_parameters<'a>(
     node: &Node,
     text: &'a str,
     bound: &mut Vec<&'a str>,

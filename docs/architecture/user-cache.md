@@ -21,6 +21,7 @@ small, and is found by a name made of those inputs.
 | `package-graphs/` | package in a directory, compiler, backend and kind of check | the same for the modules of the package |
 | `packages/` | fetched package with its dependencies, compiler and checked settings | the checked modules of the package, as one object of at most 15 MiB, or several |
 | `steps/` | tool step: the tool, its arguments, the variables and the `go env -w` settings it takes from the user, and the digests of its inputs; not the headers and libraries of the system | the files that the tool made |
+| `pkg/actions/` | project, compiler, target and profile | what a backend emitted for each unit in the last build, or the definitions of its VM image, in 16 packs; one over 15 MiB is not kept |
 | `.flick/cache/` of a project | build of the project | the files of the build, in packs |
 
 The first bytes of a saved module or package are what every command asks of it:

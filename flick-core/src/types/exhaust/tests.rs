@@ -13,6 +13,11 @@ fn variant_inference_follows_construction_aliases_and_the_current_arm() {
         "let t = Some true\n  let Some b = t\n  b",
         "match (Done true) with | Done b -> b",
         "match Waiting with | Waiting -> true",
+        "match (match () with | () ->\n      let (_, _) = (1, 2)\n      Done true) with | Done b -> b",
+        "let state =\n    let inner = Done true\n    ignore 1\n    inner\n  let Done b = state\n  b",
+        "let state =\n    let (x, _) = (true, 2)\n    if x then Done x else Done false\n  match state with | Done b -> b",
+        "let state =\n    let Some x = Some true else Done false\n    Done x\n  match state with | Done b -> b",
+        "match (match Done true with | Done _ as whole -> whole) with | Done b -> b",
     ] {
         let out = check(&format!("{STATE}f : Bool\nlet f =\n  {body}\n"));
         assert!(out.is_empty(), "{body}: {out:?}");
@@ -53,6 +58,11 @@ fn variant_inference_does_not_forget_payloads_guards_or_lexical_scope() {
         "match s with\n  | Done _ as x | Waiting as x -> match x with | Done b -> b",
         "let t = Done true\n  match t with | Done _ when false -> true",
         "let t = Done true\n  let Done true = t\n  true",
+        "let t =\n    let x = Done true\n    let x = s\n    x\n  match t with | Done b -> b",
+        "let t =\n    let mut x = Done true\n    x = s\n    x\n  match t with | Done b -> b",
+        "let t =\n    let Some x = Some true else Waiting\n    Done x\n  match t with | Done b -> b",
+        "let t =\n    let assert Some x = Some true\n    Done x\n  match t with | Done b -> b",
+        "let t =\n    let (x, _) = (true, 1)\n    if x then Done x else s\n  match t with | Done b -> b",
     ] {
         let out = check(&format!("{head}{body}\n"));
         assert!(

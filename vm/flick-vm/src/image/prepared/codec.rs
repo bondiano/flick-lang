@@ -25,7 +25,7 @@ use write::Writer;
 
 /// Why the bytes are not the value that was asked for, or cannot say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CodecError(String);
+pub(in crate::image) struct CodecError(String);
 
 impl Display for CodecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,14 +52,20 @@ fn fail<T>(message: &str) -> Result<T, CodecError> {
 }
 
 /// Appends `value` to `out`.
-pub(super) fn write<T: Serialize>(value: &T, out: &mut Vec<u8>) -> Result<(), CodecError> {
+pub(in crate::image) fn write<T: Serialize>(
+    value: &T,
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
     value.serialize(Writer { out })
 }
 
 /// Reads the one value that `bytes` are. A byte can stand for a value that takes
 /// a hundred in memory, so this lowers `budget` by the values it reads and fails
 /// when none is left.
-pub(super) fn read<T: DeserializeOwned>(bytes: &[u8], budget: &mut usize) -> Result<T, CodecError> {
+pub(in crate::image) fn read<T: DeserializeOwned>(
+    bytes: &[u8],
+    budget: &mut usize,
+) -> Result<T, CodecError> {
     let mut reader = Reader::new(bytes, *budget);
     let value = T::deserialize(&mut reader)?;
     *budget = reader.budget;
