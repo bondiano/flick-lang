@@ -7,10 +7,13 @@
 //! `[target.<name>.dependencies]` ask of it. `add` with a source option
 //! adds a Flick library instead, in `libraries`.
 
+mod updates;
+
+use std::cell::{Cell, RefCell};
 #[cfg(feature = "wasm-backends")]
 use std::io::{self, Write};
+use std::process::ExitCode;
 use std::time::Duration;
-use std::{cell::Cell, process::ExitCode};
 
 use flick_backend::command::Argument;
 #[cfg(feature = "wasm-backends")]
@@ -33,6 +36,7 @@ use crate::command::{Command, Outcome, done, has_errors, plural, run_command};
 use crate::commands::contributed;
 use crate::fetch;
 use crate::progress::{Mode, Progress};
+use crate::report;
 #[cfg(feature = "wasm-backends")]
 use crate::sources::FsHost;
 #[cfg(feature = "wasm-backends")]
@@ -52,9 +56,9 @@ pub enum Verb {
 pub struct DepsCommand<'a> {
     verb: &'a Verb,
     global: &'a GlobalArguments,
-    /// How many Flick packages the fetch took from their source, and whether
-    /// the backend ran its own command: what the summary may claim.
-    fetched: Cell<usize>,
+    /// Fetched packages, changes to their pins and whether the backend
+    /// ran its own command: what the summary may claim.
+    fetched: RefCell<updates::Summary>,
     ran: Cell<bool>,
 }
 
@@ -63,7 +67,7 @@ impl<'a> DepsCommand<'a> {
         Self {
             verb,
             global,
-            fetched: Cell::new(0),
+            fetched: RefCell::default(),
             ran: Cell::new(false),
         }
     }
@@ -75,9 +79,18 @@ impl<'a> DepsCommand<'a> {
             return None;
         }
         let progress = Progress::new(Mode::for_cli(self.global));
-        let failed = fetch(project, self.verb, &progress, &self.fetched);
+        let result = fetch(project, self.verb, &progress, self.global.offline);
         drop(progress);
-        failed
+        match result {
+            Ok(summary) => {
+                for warning in &summary.warnings {
+                    report::log(self.global, warning);
+                }
+                self.fetched.replace(summary);
+                None
+            }
+            Err(failed) => Some(failed),
+        }
     }
 
     /// Runs the backend's command, remembering whether it ran at all: a
@@ -121,13 +134,16 @@ impl Command for DepsCommand<'_> {
             Verb::Update { .. } => "Updated",
             _ => return None,
         };
-        let what = match (self.fetched.get(), self.ran.get()) {
+        let fetched = self.fetched.borrow();
+        let what = match (fetched.count, self.ran.get()) {
             (0, false) => "Everything is up to date".to_owned(),
             // the backend's command said what it did of its own packages
             (0, true) => return None,
             (n, _) => format!("{past} {}", plural(n, "package")),
         };
-        Some(done(&what, Some(took), color))
+        let mut summary = done(&what, Some(took), color);
+        summary.push_str(&fetched.details);
+        Some(summary)
     }
 }
 
@@ -138,13 +154,13 @@ fn failure(code: Code, message: String) -> Outcome {
     }
 }
 
-/// Fetches the Flick dependencies for `install` and `update`; the failure.
+/// Fetch the libraries and pin the official backend before reporting changes.
 fn fetch(
     project: &Project,
     verb: &Verb,
     progress: &Progress,
-    fetched: &Cell<usize>,
-) -> Option<Outcome> {
+    offline: bool,
+) -> Result<updates::Summary, Outcome> {
     let (update, options) = match verb {
         Verb::Install { locked, offline } => (
             Vec::new(),
@@ -153,38 +169,42 @@ fn fetch(
                 offline: *offline,
             },
         ),
-        Verb::Update { packages } => (packages.clone(), fetch::Options::default()),
-        _ => return None,
+        Verb::Update { packages } => (
+            packages.clone(),
+            fetch::Options {
+                locked: false,
+                offline,
+            },
+        ),
+        _ => return Ok(updates::Summary::default()),
     };
-    match fetch::install(
+    let lock = || fetch::lock_of(&project.root).map_err(|message| failure(codes::P034, message));
+    let before = matches!(verb, Verb::Update { .. }).then(lock).transpose()?;
+    let names = fetch::install(
         &project.root,
         &project.config.dependencies,
         &update,
         options,
         progress,
-    ) {
-        Ok(names) => {
-            fetched.set(names.len());
-            for name in names {
-                info!("fetched {name}");
-            }
-        }
-        Err(message) => return Some(failure(codes::P034, message)),
+    )
+    .map_err(|message| failure(codes::P034, message))?;
+    for name in &names {
+        info!("fetched {name}");
     }
     // `update` with no names, or naming the backend, moves its pin too
     let moved = matches!(verb, Verb::Update { packages }
         if packages.is_empty() || packages.iter().any(|p| p.starts_with("flick/")));
     #[cfg(feature = "wasm-backends")]
-    if let Err(diagnostic) = backends::pin_official(project, moved, options.locked, options.offline)
-    {
-        return Some(Outcome {
-            sources: SourceMap::default(),
-            diagnostics: vec![diagnostic],
-        });
-    }
+    backends::pin_official(project, moved, options.locked, options.offline)?;
     #[cfg(not(feature = "wasm-backends"))]
     let _ = moved;
-    None
+    match before {
+        Some(old) => Ok(updates::changes(&old, &lock()?, &names)),
+        None => Ok(updates::Summary {
+            count: names.len(),
+            ..updates::Summary::default()
+        }),
+    }
 }
 
 /// The verb's name and arguments as the backend's command takes them, or

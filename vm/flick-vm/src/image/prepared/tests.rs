@@ -2,17 +2,18 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::panic;
 
-use flick_core::ir::memory::HostServiceIntrinsic;
+use flick_core::ir::memory::{self, HostServiceIntrinsic, Program};
 use flick_vm_engine::opcode_meta::{ALL_KINDS, InstrKind};
 use sha2::{Digest as _, Sha256};
 
 use super::codec::{self, CodecError};
 use super::layout::{BYTECODE_VERSION, HEADER_BYTES, seal};
 use super::*;
-use crate::image::format_hash;
 use crate::image::tests_requirements::image_with_service;
+use crate::image::{IMAGE_FORMS, format_hash};
 
 type Names = &'static [&'static str];
 
@@ -63,20 +64,13 @@ fn every_instruction_comes_back_and_no_part_of_one_is_one() {
     }
 }
 
-/// The numbers in the file stand for fields and variants, so another order of
-/// them, or a new one, is another format.
-#[test]
-fn another_form_of_the_instructions_has_another_version() {
+fn hash_of_names() -> String {
     let names = |list: Names| {
         let known: Vec<_> = (list.iter())
             .filter(|name| !["NativeFfi", "Plugin"].contains(name))
             .collect();
         format!("{known:?}\n")
     };
-    PreparedImage::decode(&image().encode().expect("encode")).expect("decode");
-    for kind in kinds() {
-        read_all::<Instr>(&bytes_of(&kind.sample(1))).expect("a sample");
-    }
     let mut hash = Sha256::new();
     NAMES.with_borrow(|all| {
         for (of, lists) in all {
@@ -86,7 +80,56 @@ fn another_form_of_the_instructions_has_another_version() {
             }
         }
     });
-    let hash = format_hash(&hash.finalize().into());
+    format_hash(&hash.finalize().into())
+}
+
+/// Reads bytes at random, which comes to every type inside `T`.
+fn read_any<T: DeserializeOwned>(seeds: Range<u64>) {
+    for seed in seeds {
+        let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let bytes: Vec<u8> = (0..128)
+            .map(|at| {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                let [small, byte, ..] = random.to_be_bytes();
+                // the first says which variant it is, the others mostly go on
+                byte % if at == 0 || small % 4 == 0 { 128 } else { 4 }
+            })
+            .collect();
+        // most of them are no value, and only what was asked for matters
+        drop(read_all::<T>(&bytes));
+    }
+}
+
+#[test]
+fn another_form_of_an_image_has_another_hash() {
+    let read = |seeds: Range<u64>| {
+        read_any::<Program>(seeds.clone());
+        read_any::<memory::Instruction>(seeds.clone());
+        read_any::<memory::Operation>(seeds.clone());
+        read_any::<memory::Intrinsic>(seeds.clone());
+        read_any::<memory::ForeignCallSpec>(seeds);
+        hash_of_names()
+    };
+    let hash = read(0..100_000);
+    assert_eq!(
+        read(100_000..200_000),
+        hash,
+        "it has not come to every type"
+    );
+    assert_eq!(hash, IMAGE_FORMS, "write the new hash there");
+}
+
+/// The numbers in the file stand for fields and variants, so another order of
+/// them, or a new one, is another format.
+#[test]
+fn another_form_of_the_instructions_has_another_version() {
+    PreparedImage::decode(&image().encode().expect("encode")).expect("decode");
+    for kind in kinds() {
+        read_all::<Instr>(&bytes_of(&kind.sample(1))).expect("a sample");
+    }
+    let hash = hash_of_names();
     let pinned = (
         1,
         "e43e780aa41e1c2b812cacbeffdc106145746e11c140dab3dd46876d68ffddd3",

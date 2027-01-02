@@ -38,6 +38,7 @@ pub mod content_mapper;
 pub mod control_handlers;
 #[cfg(feature = "wasm-backends")]
 pub mod damaged_caches;
+pub mod dependency_updates;
 pub mod diff_command;
 pub mod doc_run_examples;
 pub mod dts_command;

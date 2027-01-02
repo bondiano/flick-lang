@@ -32,7 +32,7 @@ mod source;
 mod view;
 
 pub use source::{LazyModule, ModuleFacts, ModuleRef};
-pub use view::{ModuleView, ProgramView};
+pub use view::{InFiles, ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.
 pub const VERSION: &str = "0.38.0";

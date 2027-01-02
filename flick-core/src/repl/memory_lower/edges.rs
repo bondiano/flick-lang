@@ -3,6 +3,19 @@
 
 use super::reachability::Names;
 
+/// The module that the code written for one function names while nothing else
+/// of its own module does: a program without the function does not need it.
+///
+/// shortcut: only the code of a program is asked. A module of the library that
+/// calls one of them needs an edge of its own.
+pub(super) fn of_function(module: &str, name: &str) -> Option<&'static str> {
+    match (module, name) {
+        ("Effect.Errors", "ignore_" | "ignore_cause") => Some("Logger"),
+        ("HashMap" | "HashSet", "json") => Some("Codec"),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) fn push_template_edges(name: &str, out: &mut Names) {
     let edges: &[&str] = match name {
@@ -114,6 +127,7 @@ pub(super) fn push_template_edges(name: &str, out: &mut Names) {
             "Random",
             "Ref",
         ],
+        "Scheduler" => &["Context"],
         "ExecutionPlan" => &[
             "Schedule",
             "Cause",

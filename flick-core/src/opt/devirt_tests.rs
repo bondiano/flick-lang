@@ -127,6 +127,7 @@ fn settling_data_does_not_expand_a_recursive_method_function() {
             cases: Vec::new(),
             inline: None,
             optimize: None,
+            no_alloc: None,
         })
     };
     let table = ir::lang_items();

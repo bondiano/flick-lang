@@ -25,9 +25,21 @@ pub(in crate::commands) fn publish_artifacts(
     progress: &Progress,
     root: Option<&Path>,
 ) {
+    seal(emitted);
     publish_if(output, emitted, progress, root, &|| Ok(()));
 }
 
+/// Writes the digests of the files into their record. Nothing may change a file
+/// after that.
+#[cfg_attr(not(feature = "wasm-backends"), allow(unused_variables))]
+pub(super) fn seal(emitted: &mut Emission) {
+    #[cfg(feature = "wasm-backends")]
+    if let Err(why) = launch::seal(&mut emitted.artifacts) {
+        (emitted.diagnostics).push(Diagnostic::new(codes::P013, Severity::Error, why));
+    }
+}
+
+/// Publishes the sealed files of a build without errors.
 pub(super) fn publish_if(
     output: &BuildPlan,
     emitted: &mut Emission,
@@ -40,11 +52,6 @@ pub(super) fn publish_if(
         .iter()
         .any(|d| d.severity == Severity::Error)
     {
-        return;
-    }
-    #[cfg(feature = "wasm-backends")]
-    if let Err(why) = launch::seal(&mut emitted.artifacts) {
-        (emitted.diagnostics).push(Diagnostic::new(codes::P013, Severity::Error, why));
         return;
     }
     if let Err(diagnostic) = publish(output, &emitted.artifacts, progress, root, current) {

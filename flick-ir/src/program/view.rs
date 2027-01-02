@@ -77,6 +77,20 @@ impl Serialize for ModuleView<'_> {
     }
 }
 
+/// A part of a module, with the files of its spans numbered by `files`.
+#[derive(Debug, Clone, Copy)]
+pub struct InFiles<'a, T: ?Sized> {
+    pub part: &'a T,
+    pub files: &'a FileMap,
+}
+
+impl<T: Serialize + ?Sized> Serialize for InFiles<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let _guard = FileMapGuard::enter(self.files);
+        self.part.serialize(serializer)
+    }
+}
+
 /// A borrowed view of a [`Program`] that produces wire-identical JSON and CBOR
 /// without deep-cloning modules or mutating their spans.
 #[derive(Debug, Clone)]

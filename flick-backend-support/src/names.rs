@@ -195,3 +195,11 @@ pub fn string(text: &str) -> String {
 pub fn is_property(label: &str) -> bool {
     flick_ir::is_name(label)
 }
+
+/// The name in the source of a function that a pass may have copied: a copy has
+/// a `$` after the name, and before it the module, when that is another one.
+pub fn source_name(name: &str) -> &str {
+    let is_module = |part: &&str| part.starts_with(char::is_uppercase);
+    let source = name.split('$').find(|part| !is_module(part));
+    source.filter(|source| !source.is_empty()).unwrap_or(name)
+}

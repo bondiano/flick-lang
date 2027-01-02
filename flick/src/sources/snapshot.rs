@@ -7,6 +7,7 @@ use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
+use flick_core::parallel::parallel;
 use flick_core::project::store::store_dir;
 use sha2::{Digest, Sha256};
 
@@ -86,18 +87,21 @@ impl Snapshot {
     }
 
     pub(super) fn current(&self) -> bool {
-        self.reads
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(path, original)| !original.stands(path))
-            .all(|(path, original)| match (original, fs::read(path)) {
-                (Observation::Bytes(before, _), Ok(now)) => *before == now,
-                (Observation::Failed(before), Err(now)) => {
-                    before.kind() == now.kind() && before.raw_os_error() == now.raw_os_error()
+        let reads = self.reads.read().unwrap_or_else(PoisonError::into_inner);
+        let reads: Vec<_> = reads.iter().collect();
+        let stands = |i: usize| {
+            let (path, original) = reads[i];
+            original.stands(path)
+                || match (original, fs::read(path)) {
+                    (Observation::Bytes(before, _), Ok(now)) => *before == now,
+                    (Observation::Failed(before), Err(now)) => {
+                        before.kind() == now.kind() && before.raw_os_error() == now.raw_os_error()
+                    }
+                    _ => false,
                 }
-                _ => false,
-            })
+        };
+        let all: Vec<usize> = (0..reads.len()).collect();
+        parallel(&all, stands).into_iter().all(|stands| stands)
     }
 
     /// A hash of the files read, each by its path from `top`. The library and

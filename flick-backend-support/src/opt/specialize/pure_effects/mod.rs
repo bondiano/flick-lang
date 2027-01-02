@@ -19,9 +19,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::mem;
 
-use flick_ir::{Expr, ExprKind, Item, ItemKind, Lift, Lit, Module, Pat, Stage, StorageOp};
+use flick_ir::{Expr, ExprKind, Item, ItemKind, Lift, Lit, Module, Pat, Span, Stage, StorageOp};
 
-use super::Generic;
+use super::{Generic, mark_no_alloc, no_alloc};
 use crate::opt::Generics;
 use crate::opt::bodies;
 use crate::opt::walk::{respan, size};
@@ -40,6 +40,7 @@ struct PurePending {
     type_params: Vec<String>,
     inline: Option<flick_ir::InlineHint>,
     optimize: Option<flick_ir::OptimizeMode>,
+    no_alloc: Option<Span>,
     body: Expr,
 }
 
@@ -85,6 +86,7 @@ pub(in crate::opt) fn specialize_pure_effects(
                     cases: Vec::new(),
                     inline: *inline,
                     optimize: *optimize,
+                    no_alloc: no_alloc(module, name),
                 },
             )),
             _ => None,
@@ -138,6 +140,7 @@ pub(in crate::opt) fn specialize_pure_effects(
         rewrite_calls(&mut next.body, &mut find, &mut state);
         let span = next.body.span;
         let ty = preserve_types.then(|| next.body.ty.clone()).flatten();
+        mark_no_alloc(module, &next.copy, next.no_alloc);
         module.items.push(Item {
             kind: ItemKind::Value {
                 name: next.copy,
@@ -387,8 +390,10 @@ fn get_or_build_pure_copy(
     state.total_growth_nodes += nodes;
 
     let mut cloned = generic.body.clone();
+    let mut no_alloc = generic.no_alloc;
     if callee_mod != state.this_module {
         respan(&mut cloned, call_span);
+        no_alloc = no_alloc.and(Some(call_span));
     }
     if let ExprKind::Lambda { params, body } = &mut cloned.kind {
         for param in params.iter_mut() {
@@ -437,6 +442,7 @@ fn get_or_build_pure_copy(
         type_params,
         inline: generic.inline,
         optimize: generic.optimize,
+        no_alloc,
         body: cloned,
     });
     Some(copy)

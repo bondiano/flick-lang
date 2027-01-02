@@ -91,9 +91,7 @@ impl LowerCtx<'_, '_> {
         span: Span,
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
-        let is_packed_or_exists = ty
-            .as_ref()
-            .is_some_and(|t| contains_exists_or_module(t, &self.spec.index));
+        let is_packed_or_exists = ty.as_ref().is_some_and(|t| contains_exists_or_module(t));
         let is_open = ty.as_ref().is_some_and(|t| contains_open_record(t));
         let boxed = self.mode == LowerMode::Fallback || is_packed_or_exists || is_open;
 

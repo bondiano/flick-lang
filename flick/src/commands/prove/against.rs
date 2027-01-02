@@ -29,10 +29,10 @@ pub struct Against<'a> {
 }
 
 /// A revision without errors.
-struct Loaded {
-    sources: SourceMap,
-    definitions: Definitions,
-    root: PathBuf,
+pub struct Loaded {
+    pub sources: SourceMap,
+    pub definitions: Definitions,
+    pub project: Project,
     /// Its source modules.
     files: Vec<PathBuf>,
 }
@@ -61,26 +61,11 @@ impl<'a> Against<'a> {
     fn compared(&self) -> Result<ExitCode, Outcome> {
         let project = project(self.global)?;
         let paths = self.selection(&project)?;
-        let depth = self.baseline.path().components().count();
-        let top = project.root.ancestors().nth(depth).unwrap_or(&project.root);
-        let state = Cell::new(None);
-        let new = working_tree(&project.root, |host, root| {
-            let loaded = load(host, root);
-            #[cfg(feature = "wasm-backends")]
-            let isolated = self.baseline.isolated(&project, host);
-            #[cfg(not(feature = "wasm-backends"))]
-            let isolated = true;
-            // before the files are looked at again, so that it is of the same
-            let candidate = changed(root).map(|dirty| Candidate {
-                commit: head(root),
-                dirty,
-                digest: host.digest(top),
-            });
-            state.set(Some((candidate, isolated)));
-            loaded
-        });
-        let (candidate, isolated) = state.take().expect("the working tree is read");
-        let candidate = candidate?;
+        let Working {
+            loaded: new,
+            candidate,
+            isolated,
+        } = working(&self.baseline, &project, load)?;
 
         let sides = [&self.old, &new].map(|side| side.as_ref().ok());
         let selected = sides.map(|side| side.map_or_else(Vec::new, |s| s.selected(&paths)));
@@ -137,11 +122,60 @@ impl<'a> Against<'a> {
     }
 }
 
+/// The checked working tree and the identity of the snapshot it used.
+pub struct Working<T> {
+    pub loaded: Result<T, Outcome>,
+    pub candidate: Candidate,
+    pub isolated: bool,
+}
+
+pub fn working<T>(
+    baseline: &Baseline,
+    project: &Project,
+    load: impl Fn(&FsHost, &Path) -> Result<T, Outcome>,
+) -> Result<Working<T>, Outcome> {
+    let depth = baseline.path().components().count();
+    let top = project.root.ancestors().nth(depth).unwrap_or(&project.root);
+    let state = Cell::new(None);
+    let new = working_tree(&project.root, |host, root| {
+        let loaded = load(host, root);
+        #[cfg(feature = "wasm-backends")]
+        let isolated = baseline.isolated(project, host);
+        #[cfg(not(feature = "wasm-backends"))]
+        let isolated = true;
+        // before the files are looked at again, so that it is of the same
+        let candidate = changed(root).map(|dirty| Candidate {
+            commit: head(root),
+            dirty,
+            digest: host.digest(top),
+        });
+        state.set(Some((candidate, isolated)));
+        loaded
+    });
+    let (candidate, isolated) = state.take().expect("the working tree is read");
+    let candidate = candidate?;
+    Ok(Working {
+        loaded: new,
+        candidate,
+        isolated,
+    })
+}
+
 impl Loaded {
+    pub fn revision(&self) -> Revision<'_> {
+        Revision {
+            definitions: Some(&self.definitions),
+            selected: &self.files,
+        }
+    }
+
     /// The source modules at or under `paths`, or all of them without paths.
     fn selected(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
         let asked = |file: &&PathBuf| {
-            paths.is_empty() || paths.iter().any(|p| file.starts_with(self.root.join(p)))
+            paths.is_empty()
+                || paths
+                    .iter()
+                    .any(|p| file.starts_with(self.project.root.join(p)))
         };
         self.files.iter().filter(asked).cloned().collect()
     }
@@ -156,7 +190,7 @@ fn project(global: &GlobalArguments) -> Result<Project, Outcome> {
 
 /// Checks every source module of the project at `root`, also those that no
 /// path selects: a function may have moved to one, or be offered by it.
-fn load(host: &FsHost, root: &Path) -> Result<Loaded, Outcome> {
+pub fn load(host: &FsHost, root: &Path) -> Result<Loaded, Outcome> {
     let mut sources = SourceMap::default();
     let (project, mut files) = match select(host, &mut sources, Some(&root.to_string_lossy()), &[])
     {
@@ -183,7 +217,7 @@ fn load(host: &FsHost, root: &Path) -> Result<Loaded, Outcome> {
         Some(definitions) => Ok(Loaded {
             sources,
             definitions,
-            root: project.root,
+            project,
             files,
         }),
         None => Err(Outcome {

@@ -17,14 +17,13 @@ use crate::project::Compiled;
 /// module kept from an earlier build is decoded here.
 pub(super) fn explicit_modules(modules: &[Compiled], release: bool) -> Vec<Cow<'_, Module>> {
     let all: Vec<usize> = (0..modules.len()).collect();
-    parallel(&all, |i| {
-        #[cfg(not(target_arch = "wasm32"))]
-        if release {
-            return Cow::Owned(build::optimized(modules, &modules[i], false));
-        }
-        let _ = release;
-        Cow::Borrowed(&*modules[i].ir)
-    })
+    #[cfg(not(target_arch = "wasm32"))]
+    if release {
+        let optimized = build::optimizer(modules, false);
+        return parallel(&all, |i| Cow::Owned(optimized(&modules[i])));
+    }
+    let _ = release;
+    parallel(&all, |i| Cow::Borrowed(&*modules[i].ir))
 }
 
 /// Ends the modules that are not borrowed where nobody waits for it.

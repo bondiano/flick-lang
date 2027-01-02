@@ -31,7 +31,7 @@ use crate::engine::{self, Prepared};
 use crate::runtime::requirements::Requirement;
 use crate::sandbox::{CapabilitySet, SandboxError};
 
-mod codec;
+pub(super) mod codec;
 mod layout;
 mod needs;
 mod shelf;
@@ -82,7 +82,7 @@ fn write<T: Serialize>(value: &T, out: &mut Vec<u8>) -> Result<(), ImageError> {
 const REGISTERS_PER_BYTE: usize = 8;
 
 /// How many values the sections may hold, as many as those of an ordinary image.
-const MAX_VALUES: usize = 2_000_000;
+pub(super) const MAX_VALUES: usize = 2_000_000;
 
 /// The places of instructions in the source, once for each run of equal ones.
 type Runs = Vec<(usize, Option<MemorySpan>)>;

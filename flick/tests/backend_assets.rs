@@ -190,6 +190,11 @@ fn install_pins_the_backend_locked_refuses_without_one_and_update_moves_it() {
     let out = s.flick("store", &["update"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(s.lock().contains("version = \"0.1.1\""), "{}", s.lock());
+    assert!(
+        stderr(&out).contains("flick/js  0.5.0 -> 0.1.1"),
+        "{}",
+        stderr(&out)
+    );
 }
 
 /// An experimental engine is published under a name of its own: with a newer

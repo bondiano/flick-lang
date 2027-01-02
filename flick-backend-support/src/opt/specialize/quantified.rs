@@ -12,11 +12,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flick_ir::{Constraint, Dict, Expr, ExprKind, InlineHint, Item, ItemKind, Module};
+use flick_ir::{Constraint, Dict, Expr, ExprKind, InlineHint, Item, ItemKind, Module, Span};
 
-use super::Generic;
 use super::normalize::count_expr_quant_nodes;
 use super::operators::instantiate_with_instances;
+use super::{Generic, mark_no_alloc};
 use crate::Known;
 use crate::dict_norm::{
     InstanceLookup, NormLimits, SitePolicy, is_closed_dict, is_total_pure_dict, normalize_dict,
@@ -43,6 +43,7 @@ struct QuantPending {
     dict_constraints: Vec<Constraint>,
     inline: Option<InlineHint>,
     optimize: Option<flick_ir::OptimizeMode>,
+    no_alloc: Option<Span>,
     body: Expr,
 }
 
@@ -109,6 +110,7 @@ pub(in crate::opt) fn specialize_quantified(
         rewrite_calls(&mut next.body, find, &mut state);
         let span = next.body.span;
         let ty = preserve_types.then(|| next.body.ty.clone()).flatten();
+        mark_no_alloc(module, &next.copy, next.no_alloc);
         module.items.push(Item {
             kind: ItemKind::Value {
                 name: next.copy,
@@ -281,8 +283,10 @@ fn get_or_build_copy(
     }
 
     let mut trial_body = generic.body.clone();
+    let mut no_alloc = generic.no_alloc;
     if callee_mod != state.this_module {
         respan(&mut trial_body, call_span);
+        no_alloc = no_alloc.and(Some(call_span));
     }
     let given: Vec<(&str, &Dict)> = generic
         .dicts
@@ -343,6 +347,7 @@ fn get_or_build_copy(
         dict_constraints,
         inline: generic.inline,
         optimize: generic.optimize,
+        no_alloc,
         body: trial_body,
     });
     Some(copy)
