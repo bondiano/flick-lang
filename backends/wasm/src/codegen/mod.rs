@@ -34,7 +34,7 @@ use flick_backend_support::layout::PrimitiveTable;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, ValueRep, specialize,
 };
-use flick_ir::{Lit, Program, Span};
+use flick_ir::{Foreign, Lit, Program, Shape, Span};
 pub(crate) use optimize::optimize;
 
 /// A target limitation or invalid input at its original source location.
@@ -66,8 +66,10 @@ impl CodegenError {
     /// A foreign binding this backend cannot import. Arenas and the buffer
     /// pools carved from them, a static area among them, are named: their
     /// owner registry and allocator exist only on the VM, JavaScript and Go.
-    fn foreign(span: Option<Span>, item: &str, export: Option<(&str, &str)>) -> Self {
-        let message = match export {
+    fn foreign(span: Option<Span>, item: &str, foreign: &Foreign) -> Self {
+        let adapter = &foreign.adapter;
+        let lends = |shape: &Shape| matches!(shape, Shape::Lent { .. });
+        let message = match foreign.binding.module_export() {
             Some(("flick:rt", member))
                 if member.starts_with("arena")
                     || member.starts_with("bufferPool")
@@ -75,6 +77,14 @@ impl CodegenError {
             {
                 format!(
                     "direct Wasm does not support arenas or buffer pools: `{item}` needs the vm, js or go target"
+                )
+            }
+            Some((module, _))
+                if module.starts_with("wit:")
+                    && (!adapter.owned.is_empty() || adapter.shapes.iter().any(lends)) =>
+            {
+                format!(
+                    "`{item}` lends or gives storage to its host, which an import of direct Wasm cannot do: pass `Bytes` without `owned`"
                 )
             }
             _ => format!("unsupported Wasm seed foreign binding `{item}`"),

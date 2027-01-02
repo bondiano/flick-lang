@@ -42,7 +42,7 @@ impl Checker<'_> {
         }
         let givens = self.ownership_givens(&self.classes.givens.clone());
         matches!(
-            self.check_ownership(&zonked, &givens, Lang::Discard, &mut Vec::new(), 0),
+            self.check_ownership(&zonked, &givens, Lang::Discard),
             Outcome::Missing(..)
         )
     }

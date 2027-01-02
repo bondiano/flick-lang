@@ -87,6 +87,7 @@ impl Policy {
         };
         let (is, reached) = match evidence {
             Evidence::FiniteGraph { graph } => (Required::Finite, graph.states),
+            Evidence::Inductive { .. } => (Required::Finite, usize::MAX),
             Evidence::BoundedSearch { graph, .. } => (Required::Bounded, graph.states),
             // it is of one run
             Evidence::Trace { .. } => (Required::Bounded, 0),

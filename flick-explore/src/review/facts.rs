@@ -94,6 +94,11 @@ impl Facts {
                 difference: Some(difference.clone()),
                 ..of("divergence")
             },
+            Evidence::Inductive { .. } => of("inductive"),
+            Evidence::Unproved { why } => Facts {
+                why: Some(why.clone()),
+                ..of("unproved")
+            },
             Evidence::Inconclusive { why } => Facts {
                 why: Some(why.clone()),
                 ..of("inconclusive")

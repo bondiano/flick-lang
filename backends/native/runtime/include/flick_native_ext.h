@@ -8,6 +8,12 @@
 
 #include "flick_native.h"
 
+#ifdef __wasm__
+static inline bool flick_wasm_in_memory(uint32_t address, uint64_t size) {
+    return address + size <= (uint64_t)__builtin_wasm_memory_size(0) * 65536u;
+}
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

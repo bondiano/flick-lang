@@ -13,6 +13,7 @@ type Message =
   | { readonly about: "unfed"; readonly number: number; readonly why: string }
   | { readonly about: "halted"; readonly number: number; readonly reply: string }
   | { readonly about: "lost"; readonly number: number; readonly why: string }
+  | { readonly about: "opened"; readonly text: string }
   | { readonly about: "cursor"; readonly at: Place }
   | { readonly about: "problems"; readonly problems: ReadonlyArray<Problem> };
 
@@ -97,6 +98,8 @@ addEventListener("message", ({ data }: MessageEvent<Message>) => {
       return data.number === controlled.number ? controlled.resolve(data.reply) : undefined;
     case "lost":
       return data.number === controlled.number ? controlled.reject(new Error(data.why)) : undefined;
+    case "opened":
+      return host.opened(data.text);
     case "cursor":
       return host.cursor(text, data.at);
     case "problems":

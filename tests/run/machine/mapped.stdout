@@ -1,0 +1,12 @@
+Published [Uploading (Audit), Uploading (Commit 2)]
+Sealed [Uploading (Audit), Uploading (Audit)]
+Sealed []
+Writing [Uploading (Progress 0)], Writing []
+Writing [Uploading (Progress 2)], refused
+refused
+Published [Second (Uploading (Audit)), Second (Uploading (Commit 2))]
+refused
+Sealed []
+2 [Audit, Commit 2]
+7 [Uploading (Audit), Uploading (Commit 1)]
+16 [Uploading (Progress 7)]

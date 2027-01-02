@@ -75,7 +75,8 @@ fn opened_in(viewed: &str, modules: &Modules<'_>, led: Value) -> Replayed {
     project::replayed(&analysis, &sources, file, &led)
 }
 
-fn asked(text: &str, at: usize, system: Option<&str>) -> Value {
+fn asked(text: &str, at: impl Into<Option<usize>>, system: Option<&str>) -> Value {
+    let at = at.into();
     let system = system.map(|name| json!({ "module": "App.Client", "name": name }));
     json!({ "module": "", "name": "", "choices": [], "system": system, "file": { "text": text, "at": at } })
 }
@@ -393,6 +394,13 @@ spec Silent for Upload {
     let silent = silent.expect("the property of runs");
     let waits = opened(&modules, asked(&file, silent, None));
     out.push_str(&told(&waits));
+    // without a picked record it is the first that something breaks
+    let mut rest: Value = serde_json::from_str(&file).expect("JSON");
+    rest["records"].as_array_mut().expect("records").remove(0);
+    let first = opened(&modules, asked(&rest.to_string(), None, None));
+    let first = first.review.expect("a review");
+    assert!(first.at > 0, "one that holds is before it");
+    assert_eq!(first.titles[first.at], "Silent: resolution");
     let fair = &waits.review.as_ref().expect("a review").facts.fair;
     writeln!(out, "  {fair:?}").expect("text");
     insta::assert_snapshot!(out);

@@ -75,6 +75,17 @@ pub(super) struct WalkState<'p, 's> {
 }
 
 impl WalkState<'_, '_> {
+    /// Whether a call may be tried because it names a case. Such calls leave a
+    /// half of each budget of the module to hints and to the cost of the target.
+    pub(super) fn may_try_a_case(&self) -> bool {
+        let (size, work) = (&self.env.budget, &self.env.work_budget);
+        matches!(self.mode, WalkMode::Full | WalkMode::TrialNested)
+            && (self.trial_depth > 0
+                || self.work.trials_used < work.max_trials / 2
+                    && self.work.work_used < work.max_trial_work / 2
+                    && self.stats.inline_node_growth < size.max_module_growth / 2)
+    }
+
     #[inline(never)]
     pub(super) fn record_decision(&mut self, decision: InlineDecision) {
         if self.trial_depth != 0 || matches!(self.mode, WalkMode::ForeignOnly) {

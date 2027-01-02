@@ -253,9 +253,14 @@ export class Host {
       if (file === undefined) return;
       const refused = (why: string): void => this.#tell({ ...nothing, about: "refused", reply: why });
       if (file.size > LARGEST) return refused(`${file.name} is larger than 20 MB`);
-      file.text().then((text) => this.#tell({ ...nothing, about: "file", text }), (error: unknown) => refused(String(error)));
+      file.text().then((text) => this.opened(text), (error: unknown) => refused(String(error)));
     });
     input.click();
+  }
+
+  /** Goes through a result or a recorded run. */
+  opened(text: string): void {
+    this.#tell({ ...nothing, about: "file", text });
   }
 
   showSource(source: string, start: Place, end: Place): void {

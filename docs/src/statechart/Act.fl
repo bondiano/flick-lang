@@ -441,7 +441,7 @@ let ran handle one =
 opened : Handle -> Update ->{IO} Unit
 let opened handle one =
   if one.about == "file" then
-    update handle (Model.lead (Sim.open_file one.text))
+    update handle (fun m -> Model.lead (Sim.open_file one.text) (Model.simulate true m))
     ask handle
   else
     update handle (Model.lead (Sim.refuse one.reply))

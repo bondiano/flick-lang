@@ -160,7 +160,7 @@ pub(super) fn module_call_edges<'a>(
     edges
 }
 
-fn collect_own_callees<'a>(e: &'a Expr, module: &str, out: &mut Vec<&'a str>) {
+pub(super) fn collect_own_callees<'a>(e: &'a Expr, module: &str, out: &mut Vec<&'a str>) {
     let mut stack = vec![e];
     let mut children = Vec::new();
     while let Some(cur) = stack.pop() {

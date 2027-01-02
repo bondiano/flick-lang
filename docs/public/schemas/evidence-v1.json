@@ -148,6 +148,19 @@
           }
         },
         {
+          "description": "The condition holds in every state of every run, or of every step there, whatever the values: shown by induction over the steps.",
+          "type": "object",
+          "required": ["kind", "with"],
+          "properties": {
+            "kind": { "const": "inductive" },
+            "with": {
+              "description": "The other conditions on a state that the induction takes with it. They hold as well.",
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        {
           "description": "It holds as far as the search went.",
           "type": "object",
           "required": ["kind", "graph", "max-depth", "sampled"],
@@ -178,7 +191,11 @@
           "required": ["kind", "steps"],
           "properties": {
             "kind": { "const": "counterexample" },
-            "steps": { "$ref": "#/$defs/steps" }
+            "steps": { "$ref": "#/$defs/steps" },
+            "start": {
+              "description": "The first state. Only where there are no steps, since a step has the state before it.",
+              "$ref": "#/$defs/moment"
+            }
           }
         },
         {
@@ -334,6 +351,15 @@
           "required": ["kind", "why"],
           "properties": {
             "kind": { "const": "inconclusive" },
+            "why": { "type": "string" }
+          }
+        },
+        {
+          "description": "The prover has no proof, for this reason, which is nothing against the machine: a step that breaks the condition may start in a state where no run comes.",
+          "type": "object",
+          "required": ["kind", "why"],
+          "properties": {
+            "kind": { "const": "unproved" },
             "why": { "type": "string" }
           }
         },

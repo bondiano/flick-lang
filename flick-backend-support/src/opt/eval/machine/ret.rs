@@ -57,6 +57,7 @@ impl<'a> Machine<'a, '_> {
                         body,
                         rec_group,
                         copying,
+                        ..
                     } if dict_params.len() == dicts.len() => {
                         let next_env =
                             self.bind_dict_params(c_env, rec_group, dict_params, &dicts, 0)?;
