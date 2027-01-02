@@ -546,7 +546,14 @@ with `schema-version`: `diagnostic`, `log` (service messages),
 `range` (`start`, `end`: UTF-8 byte offsets, end exclusive; both `null`
 without a location), then `related` locations with their messages and
 `fixes` (a message, `safe` when `check --fix` applies it, and edits, each a
-`path`, a `range` and a `replacement`). A canonical rewrite (`FLICK-T097`)
+`path`, a `range` and a `replacement`). Where `flick prove` finds values with
+which a contract fails (`FLICK-T087`, `FLICK-T088`, `FLICK-T089`), the event has
+`counterexample`: `arguments`, the value of each parameter by its name, and
+`calls`, each a `function` and a `result` that its contract allows. A result of
+a call is no input, and the function may never return it. Values are strings,
+written as in the message. A parameter that is missing may have any value, `_`
+stands for any value of a field, and `calls` is missing when there are none. A
+canonical rewrite (`FLICK-T097`)
 also has `rewrite`: its stable `rule` (`canonical.reference`,
 `canonical.accessor`, `canonical.operator`,
 `canonical.partial-application`, `canonical.operator-section`,
