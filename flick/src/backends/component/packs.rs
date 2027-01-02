@@ -7,6 +7,7 @@
 //! project's last build; what an answer depends on is in its own key.
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{fs, mem, thread};
@@ -57,8 +58,13 @@ impl AsRef<[u8]> for Object {
 }
 
 impl Packs {
-    /// What the last build of `target` in `root` kept.
-    pub(super) fn open(root: &Path, pin: &BackendPin, target: &TargetRequest) -> Self {
+    /// What the last build of `target` in `root` with the limit `fuel` kept.
+    pub(super) fn open(
+        root: &Path,
+        pin: &BackendPin,
+        target: &TargetRequest,
+        fuel: Option<NonZeroU64>,
+    ) -> Self {
         let root = root.to_string_lossy().as_bytes().to_vec();
         let store = store_dir().map(|dir| {
             let host = DirectoryHost::new(&dir);
@@ -66,7 +72,7 @@ impl Packs {
             let _ = host.create();
             ContentStore::new(host.leased())
         });
-        let actions = actions(&root, pin, target);
+        let actions = actions(&root, pin, target, fuel);
         let answers = match &store {
             Some(store) => thread::scope(|scope| {
                 let read = |action| Pack::read(store, action, &root);
@@ -190,9 +196,14 @@ impl UnitStore for Packs {
 }
 
 /// The packs of the builds that keep their answers together: their targets
-/// agree. The capabilities a program needs change with an edit and say
-/// nothing more.
-fn actions(root: &[u8], pin: &BackendPin, target: &TargetRequest) -> Vec<ActionKey> {
+/// agree, and the fuel, since one with less may have to fail. The capabilities
+/// a program needs change with an edit and say nothing more.
+fn actions(
+    root: &[u8],
+    pin: &BackendPin,
+    target: &TargetRequest,
+    fuel: Option<NonZeroU64>,
+) -> Vec<ActionKey> {
     let target = TargetRequest {
         required_capabilities: Vec::new(),
         ..target.clone()
@@ -207,6 +218,7 @@ fn actions(root: &[u8], pin: &BackendPin, target: &TargetRequest) -> Vec<ActionK
         let mut key = Key::default();
         key.add("project", root);
         key.add("target", format!("{target:?}"));
+        key.add("fuel", format!("{fuel:?}"));
         key.add("pack", at.to_string());
         key.backend_action_key(PROVIDER, &backend)
     };

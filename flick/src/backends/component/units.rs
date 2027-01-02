@@ -33,8 +33,8 @@ impl Package {
         {
             return Ok(None);
         }
-        let backend =
-            (self.backend.for_build(output.options.backend_fuel)).map_err(Failure::Rejected)?;
+        let fuel = output.options.backend_fuel;
+        let backend = (self.backend.for_build(fuel)).map_err(Failure::Rejected)?;
         let replay = backend.for_build();
         let backend = if timings::enabled() {
             backend.listening()
@@ -42,7 +42,7 @@ impl Package {
             backend
         };
         let packs = timings::timed("backend units: read", || {
-            Packs::open(&self.root, &self.pin, &request.target)
+            Packs::open(&self.root, &self.pin, &request.target, fuel)
         });
         let started = Instant::now();
         let built = timings::timed("backend units: generate", || {
