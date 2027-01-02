@@ -121,6 +121,10 @@ fn an_answer_that_cannot_be_trusted_does_not_pass() {
         for why in whys {
             assert!(said.contains(why), "{answers}: {said}");
         }
+        assert!(
+            said.contains("evidence.json: `Flick: Open Result"),
+            "{said}"
+        );
     }
 
     java(&dir, HOLDS);
@@ -182,6 +186,13 @@ fn the_directory_of_the_user_keeps_their_files() {
     assert!(file("tla").exists() && file("notes").exists());
     assert!(file("Asked_why.log").exists() && file("Asked_1.txt").exists());
     assert!(!file("Asked_1.log").exists() && !file("Asked_99.log").exists());
+
+    let evidence = out.join("evidence.json");
+    fs::write(&evidence, "{}").expect("write");
+    let refused = ask(&dir, "UploadSafety", &["--out", "out"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(said(&refused).contains("evidence.json is not of `flick spec`"));
+    assert_eq!(fs::read(&evidence).expect("read"), b"{}");
 
     let [_, why] = spec(&dir, &["verify", "--out", "out"], 2);
     assert!(why.contains("are for `--backend tlc`"), "{why}");
@@ -268,6 +279,13 @@ fn evidence_names_the_checker_that_was_asked() {
     assert!(checker.options.iter().any(|one| one == "-Xss64m"));
     let [own, _] = spec(&dir, &["verify", "UploadSafety", "--json"], 0);
     assert_eq!(asked, Report::read(&own).expect("a file"));
+
+    // the files of TLC have it beside them, whatever is printed
+    for more in [&["--out", "out"][..], &["--out", "out", "--json"]] {
+        assert!(ask(&dir, "UploadSafety", more).status.success());
+        let kept = fs::read_to_string(dir.join("out/evidence.json")).expect("read");
+        assert_eq!(kept, text);
+    }
 }
 
 /// The real TLC, which `FLICK_TLC` has to name.

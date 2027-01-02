@@ -128,8 +128,11 @@ suite "a file" {
     let s = opened true |> Sim.run_with house |> Sim.edited
     let { system; file } = Sim.asked s
     Test.check (Test.equal (Some "a file", Some "other") (Option.map .text file, Option.map .name system))
+    // the compiler picks the first broken condition, until the reader picks one
+    let asks s = String.contains "\"at\":1" (Review.question house (Sim.asked s))
+    Test.check (Test.equal (false, true) (asks s, asks (Sim.record 1 s)))
     // another record of it is of a system of its own
     let { system; file } = Sim.asked (Sim.record 1 s)
-    Test.check (Test.equal (Some 1, None) (Option.map .at file, Option.map .name system))
+    Test.check (Test.equal (Some 1, None) (Option.bind .at file, Option.map .name system))
   }
 }

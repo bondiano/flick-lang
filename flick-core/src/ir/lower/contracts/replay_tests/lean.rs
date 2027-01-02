@@ -129,7 +129,7 @@ impl Names {
         lines(&numbered, |(i, name)| format!("/- {i} -/ {name:?}"))
     }
 
-    fn ty(&self, ty: &Ty) -> String {
+    pub(crate) fn ty(&self, ty: &Ty) -> String {
         match ty {
             Ty::Int => ".int".to_owned(),
             Ty::Bool => ".bool".to_owned(),
@@ -150,7 +150,7 @@ impl Names {
         }
     }
 
-    fn ctor(&self, c: &Ctor) -> String {
+    pub(crate) fn ctor(&self, c: &Ctor) -> String {
         if c.module == TUPLES {
             return format!("(.tuple {})", c.arity);
         }
