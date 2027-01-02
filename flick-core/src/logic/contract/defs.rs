@@ -10,6 +10,7 @@ use flick_ir::{Dict, Expr, ExprKind, ItemKind};
 use crate::logic::{Def, Program, Refused};
 use crate::source::Span;
 
+use super::ContractFailure;
 use super::term::{LangTypes, Term, TermKind, extract, extract_numeric_int_method};
 
 /// The non-contracted `PureTotalV2` definitions admitted for a contract (in
@@ -48,8 +49,8 @@ impl AdmittedV2 {
     }
 }
 
-fn refuse<T>(span: Span, why: String) -> Result<T, Refused> {
-    Err(Refused { span, why })
+fn refuse<T, E: From<Refused>>(span: Span, why: String) -> Result<T, E> {
+    Err(Refused { span, why }.into())
 }
 
 /// Admits every non-contracted definition reachable from `roots` into
@@ -64,7 +65,7 @@ pub fn admit_v2<S: BuildHasher>(
     contracted_in_module: &HashSet<(String, String), S>,
     lang: &LangTypes,
     span: Span,
-) -> Result<AdmittedV2, Refused> {
+) -> Result<AdmittedV2, ContractFailure> {
     admit_v2_for_module(roots, None, program, contracted_in_module, lang, span)
 }
 
@@ -78,7 +79,7 @@ pub fn admit_v2_for_module<S: BuildHasher>(
     contracted_in_module: &HashSet<(String, String), S>,
     lang: &LangTypes,
     span: Span,
-) -> Result<AdmittedV2, Refused> {
+) -> Result<AdmittedV2, ContractFailure> {
     let mut admitting = AdmittingV2 {
         owner_module,
         program,
@@ -105,7 +106,7 @@ struct AdmittingV2<'a, S> {
 }
 
 impl<S: BuildHasher> AdmittingV2<'_, S> {
-    fn visit(&mut self, t: &Term) -> Result<(), Refused> {
+    fn visit(&mut self, t: &Term) -> Result<(), ContractFailure> {
         match &t.kind {
             TermKind::Var(_)
             | TermKind::IntLit(_)
@@ -139,7 +140,7 @@ impl<S: BuildHasher> AdmittingV2<'_, S> {
         }
     }
 
-    fn definition(&mut self, d: &Rc<Def>) -> Result<(), Refused> {
+    fn definition(&mut self, d: &Rc<Def>) -> Result<(), ContractFailure> {
         if let Def::Value { module, name } = d.as_ref() {
             let key = (module.clone(), name.clone());
             if self.contracted_in_module.contains(&key) {
@@ -181,22 +182,22 @@ impl<S: BuildHasher> AdmittingV2<'_, S> {
     fn clamp_foreign(
         &self,
         is_local: bool,
-        result: Result<Term, Refused>,
-    ) -> Result<(Term, bool), Refused> {
+        result: Result<Term, ContractFailure>,
+    ) -> Result<(Term, bool), ContractFailure> {
         if is_local {
             result.map(|term| (term, true))
         } else {
             match result {
                 Ok(term) => Ok((term.remap_span(self.span), false)),
                 Err(mut err) => {
-                    err.span = self.span;
+                    err.each_span_mut(&mut |span| *span = self.span);
                     Err(err)
                 }
             }
         }
     }
 
-    fn body_of(&self, d: &Def) -> Result<(Term, bool), Refused> {
+    fn body_of(&self, d: &Def) -> Result<(Term, bool), ContractFailure> {
         let shown = d.shown();
         match d {
             Def::Value { module, name } if self.program.runs_on_host(module, name) => refuse(
@@ -337,88 +338,40 @@ pub fn collect_ir_contract_deps<S: BuildHasher>(
     let mut seen_deps = HashSet::new();
     let mut visited_values = HashSet::new();
     let mut visited_methods = HashSet::new();
-    for root in roots {
-        walk_ir_deps(
-            root,
-            module,
-            contracted,
-            program,
-            &mut deps,
-            &mut seen_deps,
-            &mut visited_values,
-            &mut visited_methods,
-        );
+    // a loop, as an expression nests as deep as its chain of operators is long
+    let mut pending: Vec<&Expr> = roots.iter().rev().copied().collect();
+    while let Some(expr) = pending.pop() {
+        let children = pending.len();
+        expr.each_child(&mut |child| pending.push(child));
+        pending[children..].reverse();
+        match &expr.kind {
+            ExprKind::Global {
+                module: m, name, ..
+            } => {
+                if m == module && contracted.contains(name) {
+                    if seen_deps.insert(name.clone()) {
+                        deps.push(name.clone());
+                    }
+                } else if visited_values.insert((m.clone(), name.clone()))
+                    && let Some(item) = program.item(m, name)
+                    && let ItemKind::Value { body, .. } = &item.kind
+                {
+                    pending.push(body);
+                }
+            }
+            ExprKind::Method { dict, name, .. } => {
+                if let Ok((inst_mod, inst_name)) = resolve_dict(dict, program, expr.span)
+                    && visited_methods.insert((inst_mod.clone(), inst_name.clone(), name.clone()))
+                    && let Some((_, methods)) = program.instance(&inst_mod, &inst_name)
+                    && let Some((_, body)) = methods.iter().find(|(m, _)| m == name)
+                {
+                    pending.push(body);
+                }
+            }
+            _ => {}
+        }
     }
     deps
-}
-
-#[allow(clippy::too_many_arguments)]
-fn walk_ir_deps<S: BuildHasher>(
-    expr: &Expr,
-    current_module: &str,
-    contracted: &HashSet<String, S>,
-    program: &dyn Program,
-    deps: &mut Vec<String>,
-    seen_deps: &mut HashSet<String>,
-    visited_values: &mut HashSet<(String, String)>,
-    visited_methods: &mut HashSet<(String, String, String)>,
-) {
-    match &expr.kind {
-        ExprKind::Global { module, name, .. } => {
-            if module == current_module && contracted.contains(name) {
-                if seen_deps.insert(name.clone()) {
-                    deps.push(name.clone());
-                }
-                return;
-            }
-            if visited_values.insert((module.clone(), name.clone()))
-                && let Some(item) = program.item(module, name)
-                && let ItemKind::Value { body, .. } = &item.kind
-            {
-                walk_ir_deps(
-                    body,
-                    current_module,
-                    contracted,
-                    program,
-                    deps,
-                    seen_deps,
-                    visited_values,
-                    visited_methods,
-                );
-            }
-        }
-        ExprKind::Method { dict, name, .. } => {
-            if let Ok((inst_mod, inst_name)) = resolve_dict(dict, program, expr.span)
-                && visited_methods.insert((inst_mod.clone(), inst_name.clone(), name.clone()))
-                && let Some((_, methods)) = program.instance(&inst_mod, &inst_name)
-                && let Some((_, body)) = methods.iter().find(|(m, _)| m == name)
-            {
-                walk_ir_deps(
-                    body,
-                    current_module,
-                    contracted,
-                    program,
-                    deps,
-                    seen_deps,
-                    visited_values,
-                    visited_methods,
-                );
-            }
-        }
-        _ => {}
-    }
-    expr.each_child(&mut |child| {
-        walk_ir_deps(
-            child,
-            current_module,
-            contracted,
-            program,
-            deps,
-            seen_deps,
-            visited_values,
-            visited_methods,
-        );
-    });
 }
 
 /// One contracted function in the intra-module dependency graph.

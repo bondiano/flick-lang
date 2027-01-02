@@ -371,8 +371,7 @@ fn verify_one(
 
     let body = body_of(module_name, contract, info, program)?;
     let spec = build_spec(module_name, contract, info, program, lang)?;
-    let body_term = extract(body, &hints(&spec.params, lang), program, lang)
-        .map_err(ContractFailure::Refused)?;
+    let body_term = extract(body, &hints(&spec.params, lang), program, lang)?;
 
     let (_, coverage) = verified.prove_and_record_with_coverage(
         &spec,
@@ -455,16 +454,14 @@ fn build_spec(
 
     let mut requires = Vec::with_capacity(contract.requires.len());
     for (req_expr, req_span) in &contract.requires {
-        let req_term =
-            extract(req_expr, &ty_env, program, lang).map_err(ContractFailure::Refused)?;
+        let req_term = extract(req_expr, &ty_env, program, lang)?;
         requires.push((req_term, *req_span));
     }
 
     let result_hint = prim_hint_of_ty(&info.result, lang);
     let mut ensures = Vec::with_capacity(contract.ensures.len());
     for (ens_expr, ens_span) in &contract.ensures {
-        let ens_term = extract_ensure(ens_expr, &ty_env, result_hint, program, lang)
-            .map_err(ContractFailure::Refused)?;
+        let ens_term = extract_ensure(ens_expr, &ty_env, result_hint, program, lang)?;
         ensures.push((ens_term, *ens_span));
     }
 
@@ -533,7 +530,7 @@ fn extract_ensure(
     result_hint: PrimHint,
     program: &dyn Program,
     lang: &LangTypes,
-) -> Result<Term, Refused> {
+) -> Result<Term, ContractFailure> {
     if let ExprKind::Lambda { params, body } = &expr.kind
         && let [param] = params.as_slice()
         && param.stage == Stage::Pure

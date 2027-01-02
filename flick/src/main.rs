@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::project::machine_induction::on_deep_stack;
 use flick_core::source::SourceMap;
 
 use crate::args::{
@@ -279,11 +280,13 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
 /// or of the paths given, or compare its functions with those of a revision.
 fn prove(options: &ProveArguments, global: &GlobalArguments) -> ExitCode {
     if let Some(revision) = &options.against {
-        return match Against::open(revision, &options.paths, global) {
+        let compare = || match Against::open(revision, &options.paths, global) {
             Err(outcome) => report(outcome, global),
             Ok(against) if options.watch => watch(|| against.run(), global, false),
             Ok(against) => against.run(),
         };
+        // a definition is encoded with a call for each operator of a chain
+        return on_deep_stack(compare);
     }
     let Some(paths) = commands::proof_paths(&options.paths, global.project.as_deref()) else {
         return ExitCode::SUCCESS;

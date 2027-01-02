@@ -44,6 +44,10 @@ pub const INT_MAX: i128 = i32::MAX as i128;
 pub const MAX_STEPS: u64 = 200_000;
 /// Deterministic recursion depth limit (also bounds native and WASM stacks).
 pub const MAX_DEPTH: u32 = 200;
+/// How deeply an expression may nest. Every walk over its term recurses, with
+/// up to 14 KB of an 8 MiB stack a level in a debug build, and one this deep is
+/// out of [`MAX_DEPTH`] wherever it is reached.
+pub const MAX_NESTING: u32 = 256;
 /// Deterministic maximum number of explored symbolic paths per contract.
 pub const MAX_PATHS: u32 = 1_024;
 /// Deterministic shared Omega derivation budget across all queries of one

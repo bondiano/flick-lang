@@ -207,7 +207,7 @@ fn project<'a>(
                 .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, &lang)))
                 .collect();
             let body = peel_body_params(body, &contract.params, contract.decl_span)
-                .and_then(|b| extract(b, &env, &program, &lang).map_err(ContractFailure::Refused))
+                .and_then(|b| extract(b, &env, &program, &lang))
                 .expect("a body of the domain");
             let mut roots = vec![&body];
             roots.extend(spec.requires.iter().chain(&spec.ensures).map(|(t, _)| t));

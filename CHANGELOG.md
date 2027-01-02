@@ -48,6 +48,9 @@ changes in memory, buffers and the storage that a host gets is in
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
+- `flick prove`, also with `--against`, answers that it ran out of its budget for
+  a function with a chain of a thousand operators or more. Before, it overflowed
+  its stack.
 - `flick prove` proves a contract whose function calls a helper that builds or
   takes apart a data type of its own. Before, it knew only the types that the
   function or its clauses name, and refused the rest with `FLICK-T082`.
