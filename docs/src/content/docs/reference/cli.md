@@ -442,6 +442,15 @@ A clean tagged release compares with its predecessor. Local edits to the
 sources or manifest compare with the tag at `HEAD`. Use an explicit revision
 such as `flick diff HEAD` to choose another baseline.
 
+When the package's `when` or the module's `@when` changes, Flick compares
+their combined conditions across the backend and host environments of
+both revisions. Losing any
+previously supported environment is a major change, even if the current
+build still works. Gaining support without a loss is a minor change.
+Reordering `js || go` to `go || js` leaves the API unchanged. If Flick cannot
+verify a changed condition, it reports a conservative major change.
+The comparison does not detect changes to host or backend definitions alone.
+
 The API determines a minimum. An addition requires a minor release,
 a removal or an incompatible change a major release, and an unchanged
 API a patch release. Before 1.0, both additions and breaking changes require

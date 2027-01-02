@@ -395,3 +395,115 @@ fn the_next_version_does_not_wrap() {
     assert_eq!(next_version("0.18446744073709551615.0", Bump::Major), None);
     assert_eq!(next_version("1.2.18446744073709551615", Bump::Patch), None);
 }
+
+#[cfg(not(slim))]
+mod availability_tests {
+    use super::*;
+    use crate::types::{HostTagModel, NativeOverrideEnv};
+
+    fn module(when: Option<&str>) -> Interface {
+        Interface {
+            module: "Lib".into(),
+            when: when.map(str::to_owned),
+            ..Interface::default()
+        }
+    }
+
+    #[test]
+    fn availability_is_compared_across_environments_in_both_directions() {
+        let any = module(None);
+        let js = module(Some("js"));
+        let changes = diff(&[any], slice::from_ref(&js));
+        assert_eq!(
+            changes[0].changes,
+            [Change::Changed {
+                name: "availability".into(),
+                was: "all environments".into(),
+                now: "js".into(),
+            }]
+        );
+        for (old, new, expected) in [
+            ("js || go", "js", Bump::Major),
+            ("js", "js || go", Bump::Minor),
+            ("js", "js && !browser", Bump::Major),
+            ("js", "go", Bump::Major),
+            ("js || go", "go || js", Bump::Patch),
+            ("js", "js && (rt || effect)", Bump::Patch),
+            ("go && cgo", "cgo", Bump::Patch),
+        ] {
+            let changes = diff(&[module(Some(old))], &[module(Some(new))]);
+            assert_eq!(bump(&changes), expected, "{old} -> {new}: {changes:?}");
+        }
+        assert_eq!(bump(&diff(&[js], &[module(None)])), Bump::Minor);
+        assert!(diff(&[module(None)], &[module(Some("js || !js"))]).is_empty());
+    }
+
+    #[test]
+    fn a_package_gate_and_a_module_gate_restrict_the_same_importers() {
+        let interfaces = [module(Some("js || go"))];
+        let old = PackageApi {
+            interfaces: &interfaces,
+            when: None,
+            environment: Some(NativeOverrideEnv::default_js()),
+        };
+        let narrow = PackageApi {
+            when: Some("js"),
+            ..old
+        };
+        assert_eq!(bump(&diff_packages(old, narrow)), Bump::Major);
+        assert_eq!(bump(&diff_packages(narrow, old)), Bump::Minor);
+        let js = [module(Some("js"))];
+        assert!(
+            diff_packages(
+                narrow,
+                PackageApi {
+                    interfaces: &js,
+                    ..old
+                }
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn comparison_honours_custom_hosts_and_does_not_assume_unknown_tags_are_false() {
+        let mut env = NativeOverrideEnv::official_js();
+        env.hosts.push(HostTagModel {
+            name: "worker".into(),
+            backend: "js".into(),
+            requires: Some("rt".into()),
+            tags: vec!["edge".into()],
+        });
+        env.vocabulary.extend(["worker".into(), "edge".into()]);
+        let interfaces = [module(None)];
+        let old = PackageApi {
+            interfaces: &interfaces,
+            when: Some("worker"),
+            environment: Some(&env),
+        };
+        let same = PackageApi {
+            when: Some("js && edge && rt"),
+            ..old
+        };
+        assert!(diff_packages(old, same).is_empty());
+        let lost = PackageApi {
+            when: Some("worker && effect"),
+            ..old
+        };
+        assert_eq!(bump(&diff_packages(old, lost)), Bump::Major);
+        let unknown = PackageApi {
+            environment: None,
+            ..lost
+        };
+        assert_eq!(bump(&diff_packages(old, unknown)), Bump::Major);
+        let incomplete = NativeOverrideEnv {
+            validate_tags: false,
+            ..env.clone()
+        };
+        let unresolved = PackageApi {
+            environment: Some(&incomplete),
+            ..same
+        };
+        assert_eq!(bump(&diff_packages(old, unresolved)), Bump::Major);
+    }
+}
