@@ -34,7 +34,8 @@ if (bootstrap.error) throw bootstrap.error;
 if (bootstrap.status !== 0) process.exit(bootstrap.status ?? 1);
 const wrapper = join(native.CARGO_TARGET_DIR, "debug", `flick-guest-rustc${process.platform === "win32" ? ".exe" : ""}`);
 const env = guestEnvironment({ root, cargoHome, cargo, rustc, wrapper, rustcVersion: version.stdout, environment: process.env });
-const buildArgs = vmPlugins[backend]
+// Go compiles every module of a cold build in the guest: speed is worth its size there.
+const buildArgs = vmPlugins[backend] || backend === "go"
   ? ["--release"]
   : ["--release", "--config", 'profile.release.opt-level="s"'];
 for (const [command, extra] of [["build", buildArgs], ["clippy", ["--", "-D", "warnings"]]]) {
