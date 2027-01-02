@@ -37,39 +37,39 @@ fn scalar_fields_pack_pointers_first_and_expose_runtime_boundaries() {
     // Pointer-bearing fields (interface, string) precede non-pointer scalars (float64, int32, bool).
     assert!(
         types.contains(
-            "type T_App__Entry struct {\n\tf3 string\n\tf1 float64\n\tf0 int32\n\tf2 bool\n}"
+            "type T_App__Entry struct {\n\tF3 string\n\tF1 float64\n\tF0 int32\n\tF2 bool\n}"
         ),
         "{types}"
     );
     assert!(
         types.contains(
-            "type T_App__Mixed struct {\n\tf1 flickrt.Value\n\tf3 string\n\tf2 int32\n\tf0 bool\n}"
+            "type T_App__Mixed struct {\n\tF1 flickrt.Value\n\tF3 string\n\tF2 int32\n\tF0 bool\n}"
         ),
         "{types}"
     );
     // Constructor takes declaration-order typed arguments and fills by field name.
     assert!(
-        types.contains("func New_T_App__Entry(f0 int32, f1 float64, f2 bool, f3 string) flickrt.Value {\n\treturn &T_App__Entry{f0: f0, f1: f1, f2: f2, f3: f3}\n}"),
+        types.contains("func New_T_App__Entry(f0 int32, f1 float64, f2 bool, f3 string) flickrt.Value {\n\treturn &T_App__Entry{F0: f0, F1: f1, F2: f2, F3: f3}\n}"),
         "{types}"
     );
     // Runtime boundary adapters preserve declaration order and equality semantics.
     assert!(
         types.contains(
-            "func (p *T_App__Entry) Fields() []flickrt.Value { return []flickrt.Value{p.f0, p.f1, p.f2, p.f3} }"
+            "func (p *T_App__Entry) Fields() []flickrt.Value { return []flickrt.Value{p.F0, p.F1, p.F2, p.F3} }"
         ),
         "{types}"
     );
     assert!(
-        types.contains("p.f0 == q.f0 && flickrt.EqualFloat(p.f1, q.f1, strictZero) && p.f2 == q.f2 && p.f3 == q.f3"),
+        types.contains("p.F0 == q.F0 && flickrt.EqualFloat(p.F1, q.F1, strictZero) && p.F2 == q.F2 && p.F3 == q.F3"),
         "{types}"
     );
     assert!(
-        types.contains("flickrt.EqualWith(p.f1, q.f1, strictZero)"),
+        types.contains("flickrt.EqualWith(p.F1, q.F1, strictZero)"),
         "{types}"
     );
     assert!(
         types.contains(
-            "&T_App__Entry{f0: flickrt.AsInt(f[0]), f1: flickrt.AsFloat(f[1]), f2: flickrt.AsBool(f[2]), f3: flickrt.AsString(f[3])}"
+            "&T_App__Entry{F0: flickrt.AsInt(f[0]), F1: flickrt.AsFloat(f[1]), F2: flickrt.AsBool(f[2]), F3: flickrt.AsString(f[3])}"
         ),
         "{types}"
     );
@@ -94,20 +94,20 @@ fn polymorphic_and_mixed_constructors_unbox_only_declaration_site_scalars() {
 
     // `Box a` is polymorphic at its declaration site, so its erased constructor struct stays boxed.
     assert!(
-        types.contains("type T_App__Box struct{ f [1]flickrt.Value }"),
+        types.contains("type T_App__Box struct{ F [1]flickrt.Value }"),
         "{types}"
     );
     assert!(
-        types.contains("func (p *T_App__Box) Fields() []flickrt.Value { return p.f[:] }"),
+        types.contains("func (p *T_App__Box) Fields() []flickrt.Value { return p.F[:] }"),
         "{types}"
     );
     // `Tagged Int a` unboxes its concrete `Int` field and keeps `a` as `flickrt.Value`.
     assert!(
-        types.contains("type T_App__Tagged struct {\n\tf1 flickrt.Value\n\tf0 int32\n}"),
+        types.contains("type T_App__Tagged struct {\n\tF1 flickrt.Value\n\tF0 int32\n}"),
         "{types}"
     );
     assert!(
-        go.contains("var l_n int32 = l_t.(*T_App__Tagged).f0"),
+        go.contains("var l_n int32 = l_t.(*T_App__Tagged).F0"),
         "{go}"
     );
 }
@@ -194,9 +194,9 @@ fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
     let go = file(&out.files, "m_App.go");
 
     // Single-constructor `let` destructuring reads typed fields directly on erased `*T_App__Pair`.
-    assert!(go.contains("var l_n int32 = l_p.(*T_App__Pair).f0"), "{go}");
+    assert!(go.contains("var l_n int32 = l_p.(*T_App__Pair).F0"), "{go}");
     assert!(
-        go.contains("var l_x float64 = l_p.(*T_App__Pair).f1"),
+        go.contains("var l_x float64 = l_p.(*T_App__Pair).F1"),
         "{go}"
     );
     // Mixed Or-pattern (`Num Int` native `int32` vs `Any a` boxed `flickrt.Value`) falls back cleanly to `flickrt.Value`.
@@ -237,7 +237,7 @@ fn optimized_release_ir_preserves_scalar_field_unboxing() {
     let types = file(&out.files, "own_types.go");
     let go = file(&out.files, "m_App.go");
     assert!(
-        types.contains("type T_App__Rect struct {\n\tf0 float64\n\tf1 float64\n}"),
+        types.contains("type T_App__Rect struct {\n\tF0 float64\n\tF1 float64\n}"),
         "{types}"
     );
     assert!(go.contains("flickrt.HashFloat("), "{go}");

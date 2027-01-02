@@ -104,7 +104,7 @@ pub(super) fn record_inline_equal_with(lhs: &str, rhs: &str, rec: &RecordShape) 
         .iter()
         .enumerate()
         .map(|(i, (_, s))| {
-            record_slot_equal_with_expr(&format!("{lhs}.f{i}"), &format!("{rhs}.f{i}"), s)
+            record_slot_equal_with_expr(&format!("{lhs}.F{i}"), &format!("{rhs}.F{i}"), s)
         })
         .collect();
     if parts.is_empty() {

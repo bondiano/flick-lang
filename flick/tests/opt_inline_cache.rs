@@ -51,7 +51,7 @@ fn run_dist(dir: &Path, target: &str, args: &[&str]) -> String {
 fn app_artifact(dir: &Path, target: &str) -> String {
     let path = match target {
         "js" => dir.join("dist/App/Main.js"),
-        "go" => dir.join("dist/go/main/m_App_Main.go"),
+        "go" => dir.join("dist/go/main/m_App_Main/m_App_Main.go"),
         other => panic!("unsupported target {other}"),
     };
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))

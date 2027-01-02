@@ -179,7 +179,7 @@ fn emit_decode_val_tuple(go: &mut String, typed: bool, items: &[SchemaPlan]) -> 
             "return out, false",
         )?;
         if typed {
-            writeln!(go, "\tout.f{i} = v{i}")?;
+            writeln!(go, "\tout.F{i} = v{i}")?;
         } else {
             writeln!(go, "\tres[{i}] = {}", box_plan_expr(&format!("v{i}"), item))?;
         }
@@ -212,7 +212,7 @@ fn emit_decode_val_record(go: &mut String, fields: &[(String, SchemaPlan)]) -> f
         )?;
         writeln!(go, "\t\t\tseen |= uint64(1) << {i}")?;
         emit_decode_val_expr(go, "\t\t\t", fp, "v", "rec.At(i)", "return out, false")?;
-        writeln!(go, "\t\t\tout.f{i} = v")?;
+        writeln!(go, "\t\t\tout.F{i} = v")?;
     }
     writeln!(go, "\t\tdefault:")?;
     writeln!(go, "\t\t\treturn out, false")?;
@@ -242,7 +242,7 @@ fn emit_decode_val_adt(
     for (vi, (v_plan, v_shape)) in variants.iter().zip(shape.variants.iter()).enumerate() {
         writeln!(go, "\tcase {}:", names::string(&v_plan.name))?;
         if disc {
-            writeln!(go, "\t\tout.tag = {vi}")?;
+            writeln!(go, "\t\tout.Tag = {vi}")?;
         }
         writeln!(
             go,
@@ -266,7 +266,7 @@ fn emit_decode_val_adt(
             writeln!(go, "\t\t\t\tseen |= uint64(1) << {fi}")?;
             if let Some(pool) = af.pool {
                 emit_decode_val_expr(go, "\t\t\t\t", fp, "v", "rec.At(i)", "return out, false")?;
-                writeln!(go, "\t\t\t\tout.f{pool} = v")?;
+                writeln!(go, "\t\t\t\tout.F{pool} = v")?;
             } else {
                 writeln!(
                     go,
@@ -304,9 +304,9 @@ fn emit_decode_val_result(
     emit_decode_val_expr(go, "\t\t", ok, "v", "rec.At(0)", "return out, false")?;
     if let Some(s) = shape {
         let ok_vi = s.variants.iter().position(|v| v.name == "Ok").unwrap_or(0);
-        writeln!(go, "\t\tout.tag = {ok_vi}")?;
+        writeln!(go, "\t\tout.Tag = {ok_vi}")?;
         if let Some(p) = s.variants[ok_vi].fields.first().and_then(|f| f.pool) {
-            writeln!(go, "\t\tout.f{p} = v")?;
+            writeln!(go, "\t\tout.F{p} = v")?;
         } else {
             writeln!(go, "\t\t_ = v")?;
         }
@@ -322,9 +322,9 @@ fn emit_decode_val_result(
     emit_decode_val_expr(go, "\t\t", err, "v", "rec.At(0)", "return out, false")?;
     if let Some(s) = shape {
         let err_vi = s.variants.iter().position(|v| v.name == "Err").unwrap_or(1);
-        writeln!(go, "\t\tout.tag = {err_vi}")?;
+        writeln!(go, "\t\tout.Tag = {err_vi}")?;
         if let Some(p) = s.variants[err_vi].fields.first().and_then(|f| f.pool) {
-            writeln!(go, "\t\tout.f{p} = v")?;
+            writeln!(go, "\t\tout.F{p} = v")?;
         } else {
             writeln!(go, "\t\t_ = v")?;
         }

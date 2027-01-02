@@ -78,10 +78,10 @@ fn write_shape(
     } else {
         writeln!(go, "\ntype {stem} struct {{")?;
         for (i, slot) in shape.slots.iter().enumerate() {
-            writeln!(go, "\tf{i} {}", slot.go_type())?;
+            writeln!(go, "\tF{i} {}", slot.go_type())?;
         }
         if shape.has_discriminant() {
-            writeln!(go, "\ttag uint8")?;
+            writeln!(go, "\tTag uint8")?;
         }
         writeln!(go, "}}")?;
     }
@@ -90,7 +90,7 @@ fn write_shape(
             if variant.fields.is_empty() {
                 let sname = shape.singleton_name(vi);
                 if shape.has_discriminant() && vi != 0 {
-                    writeln!(go, "\nvar {sname} = &{stem}{{tag: {vi}}}")?;
+                    writeln!(go, "\nvar {sname} = &{stem}{{Tag: {vi}}}")?;
                 } else {
                     writeln!(go, "\nvar {sname} = &{stem}{{}}")?;
                 }
@@ -203,7 +203,7 @@ fn write_box(
         return writeln!(go, "}}");
     }
     if shape.has_discriminant() {
-        writeln!(go, "\tswitch v.tag {{")?;
+        writeln!(go, "\tswitch v.Tag {{")?;
     }
     for (vi, variant) in shape.variants.iter().enumerate() {
         let indent = if shape.has_discriminant() {
@@ -274,9 +274,9 @@ fn write_unbox(
                 let mut pairs = Vec::new();
                 if let Some(pool) = field.pool {
                     let expr = if matches!(&field.slot, AdtSlot::Record(r) if *r == own_rec) {
-                        "x.rec".to_owned()
+                        "x.Rec".to_owned()
                     } else {
-                        adt_slot_unbox_expr("x.rec", &field.slot)
+                        adt_slot_unbox_expr("x.Rec", &field.slot)
                     };
                     pairs.push((pool, expr));
                 }
@@ -289,11 +289,11 @@ fn write_unbox(
                 for (k, field) in variant.fields.iter().enumerate() {
                     if let Some(pool) = field.pool {
                         let expr = if own_slots[k].is_some() {
-                            format!("x.f{k}")
+                            format!("x.F{k}")
                         } else if has_scalars {
-                            adt_slot_unbox_expr(&format!("x.f{k}"), &field.slot)
+                            adt_slot_unbox_expr(&format!("x.F{k}"), &field.slot)
                         } else {
-                            adt_slot_unbox_expr(&format!("x.f[{k}]"), &field.slot)
+                            adt_slot_unbox_expr(&format!("x.F[{k}]"), &field.slot)
                         };
                         pairs.push((pool, expr));
                     }
@@ -355,10 +355,10 @@ fn literal_init(shape: &AdtShape, vi: usize, fields: &[(usize, String)]) -> Stri
     let prefix = if shape.is_pointer() { "&" } else { "" };
     let mut parts = Vec::with_capacity(fields.len() + 1);
     if shape.has_discriminant() && (vi != 0 || !fields.is_empty()) {
-        parts.push(format!("tag: {vi}"));
+        parts.push(format!("Tag: {vi}"));
     }
     for (pool, expr) in fields {
-        parts.push(format!("f{pool}: {expr}"));
+        parts.push(format!("F{pool}: {expr}"));
     }
     if parts.is_empty() {
         format!("{prefix}{stem}{{}}")
@@ -373,8 +373,8 @@ fn variant_eq_cond(variant: &AdtVariant, strict_param: bool) -> String {
         .iter()
         .filter_map(|f| {
             let pool = f.pool?;
-            let lhs = format!("a.f{pool}");
-            let rhs = format!("b.f{pool}");
+            let lhs = format!("a.F{pool}");
+            let rhs = format!("b.F{pool}");
             Some(if strict_param {
                 adt_slot_equal_with_expr(&lhs, &rhs, &f.slot)
             } else {
@@ -411,7 +411,7 @@ fn write_eq(go: &mut String, shape: &AdtShape, ty: &str, strict_param: bool) -> 
     if shape.has_discriminant() {
         writeln!(
             go,
-            "\tif a.tag != b.tag {{\n\t\treturn false\n\t}}\n\tswitch a.tag {{"
+            "\tif a.Tag != b.Tag {{\n\t\treturn false\n\t}}\n\tswitch a.Tag {{"
         )?;
     }
     for (vi, variant) in shape.variants.iter().enumerate() {
@@ -432,14 +432,14 @@ fn write_eq(go: &mut String, shape: &AdtShape, ty: &str, strict_param: bool) -> 
 
 fn field_read(var: &str, pool: Option<usize>) -> String {
     match pool {
-        Some(idx) => format!("{var}.f{idx}"),
+        Some(idx) => format!("{var}.F{idx}"),
         None => "flickrt.Unit".to_owned(),
     }
 }
 
 fn variant_field_box_expr(var: &str, field: &AdtField) -> String {
     match field.pool {
-        Some(idx) => adt_slot_box_expr(&format!("{var}.f{idx}"), &field.slot),
+        Some(idx) => adt_slot_box_expr(&format!("{var}.F{idx}"), &field.slot),
         None => "flickrt.Unit".to_owned(),
     }
 }

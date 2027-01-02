@@ -102,6 +102,7 @@ mod opt_repr;
 mod order;
 pub mod outline;
 mod own;
+pub mod packages;
 mod pattern;
 mod pattern_or;
 mod predict;

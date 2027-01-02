@@ -178,7 +178,7 @@ let main () =
         "swap body unexpectedly touched erased slice representation:\n{swap_fn}"
     );
     assert!(
-        tuples.contains("\tf1 string\n\tf0 int32\n"),
+        tuples.contains("\tF1 string\n\tF0 int32\n"),
         "expected pointer-bearing string field packed first in (Int, String):\n{tuples}"
     );
 
@@ -207,14 +207,14 @@ var (
 )
 
 func TestSwapAndOrderingZeroAllocs(t *testing.T) {{
-	pair := {in_ty}{{f0: 42, f1: "hello"}}
+	pair := {in_ty}{{F0: 42, F1: "hello"}}
 	swapAllocs := testing.AllocsPerRun(1000, func() {{
 		sinkSwap = F_App__swap(nil, pair)
 	}})
 	if swapAllocs != 0 {{
 		t.Fatalf("expected 0 allocs for swap, got %v", swapAllocs)
 	}}
-	if sinkSwap.f0 != "hello" || sinkSwap.f1 != 42 {{
+	if sinkSwap.F0 != "hello" || sinkSwap.F1 != 42 {{
 		t.Fatalf("unexpected swap result: %+v", sinkSwap)
 	}}
 	ordAllocs := testing.AllocsPerRun(1000, func() {{

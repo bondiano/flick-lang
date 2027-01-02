@@ -270,7 +270,7 @@ impl<'a> Gen<'a> {
             "flickrt.ListSpanSlice"
         };
         let f_pack = self.a.alloc_str(&format!(
-            "func(l, r []{et}) {ot} {{ return {ot}{{f0: l, f1: r}} }}"
+            "func(l, r []{et}) {ot} {{ return {ot}{{F0: l, F1: r}} }}"
         ));
         Some(Typed {
             code: Code::call(call(

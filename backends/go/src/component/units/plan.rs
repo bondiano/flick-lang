@@ -15,8 +15,8 @@ use serde_bytes::ByteBuf;
 use super::super::data::Data;
 use super::summary::{Part, Summary};
 use super::{closing, decode, encode, refused};
-use crate::codegen::Input;
-use crate::codegen::units;
+use crate::codegen::packages::{Packages, packages};
+use crate::codegen::{Input, units};
 
 /// What the code of one module may know of the rest of the program: only what
 /// its reached items name, so a change elsewhere that it does not see leaves
@@ -29,6 +29,8 @@ pub(super) struct Facts {
     pub items: Vec<usize>,
     /// How many of the outlined modules of its role come before it.
     pub before: usize,
+    /// The packages of the modules with code among it and the outlined ones.
+    pub packages: Packages,
     others: Vec<Outlined>,
 }
 
@@ -136,15 +138,22 @@ pub(super) fn plan(
         .filter(|at| reached.contains_key(at))
         .map(|&at| request.modules[at].name.clone())
         .collect();
-    let whole = units::plan(&input, looked_at, with_code).ok_or_else(as_whole)?;
+    let visible: Vec<Items> = (reached.iter())
+        .map(|(&at, items)| links.visible(at, items))
+        .collect();
+    let places = places(request, &summaries, &reached, &visible);
+    let whole = units::plan(&input, looked_at, with_code, places.clone()).ok_or_else(as_whole)?;
 
     let mut units = Vec::with_capacity(reached.len());
-    for (at, items) in reached {
-        let others = links.visible(at, &items);
+    for ((at, items), others) in reached.into_iter().zip(visible) {
         let before = (others.range(..at)).filter(|&(&m, _)| is_own(m) == is_own(at));
         let facts = Facts {
             program: entry.name.clone(),
             before: before.count(),
+            packages: (others.keys().chain([&at]))
+                .filter_map(|&m| places.get_key_value(&request.modules[m].name))
+                .map(|(module, package)| (module.clone(), package.clone()))
+                .collect(),
             items: items.into_iter().collect(),
             others: (others.iter())
                 .map(|(&m, items)| Outlined {
@@ -166,6 +175,34 @@ pub(super) fn plan(
         units,
         rest: closing(entry.name.clone(), whole),
     })
+}
+
+/// The packages of the modules with code, `reached`, each of which may name
+/// those `visible` to it.
+fn places(
+    request: &BuildRequest,
+    summaries: &[Summary],
+    reached: &Items,
+    visible: &[Items],
+) -> Packages {
+    let place: HashMap<usize, usize> = (reached.keys().enumerate())
+        .map(|(place, &at)| (at, place))
+        .collect();
+    let names: Vec<&str> = (reached.keys())
+        .map(|&at| request.modules[at].name.as_str())
+        .collect();
+    let uses: Vec<BTreeSet<usize>> = (visible.iter())
+        .map(|others| {
+            (others.keys())
+                .filter_map(|m| place.get(m).copied())
+                .collect()
+        })
+        .collect();
+    let with_go: Vec<usize> = (reached.keys().enumerate())
+        .filter(|&(_, &at)| summaries[at].go_code)
+        .map(|(place, _)| place)
+        .collect();
+    packages(&names, &uses, &with_go)
 }
 
 /// The items of a program by module.

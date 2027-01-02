@@ -5,7 +5,7 @@ expression: matched
 … 4 lines of session code
 var V_Repl_View__it flickrt.Value
 
-func init_Repl_View() {
+func Init_Repl_View() {
 	{
 		var t1 flickrt.Opt[int32] = flickrt.Opt[int32]{Val: int32(41), Ok: true}
 		var t2 int32

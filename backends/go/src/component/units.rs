@@ -171,6 +171,7 @@ fn emit(
     facts: Facts,
 ) -> Result<EmittedUnit, Vec<Diagnostic>> {
     let (program, items, before) = (facts.program.clone(), facts.items.clone(), facts.before);
+    let packages = facts.packages.clone();
     let (others, builtins) = facts.modules()?;
     let mut own: Vec<&Module> = others.iter().collect();
     let mut builtins: Vec<&Module> = builtins.iter().collect();
@@ -200,7 +201,7 @@ fn emit(
         bindings: &data.bindings,
         lang: &Known::of(&data.program.lang),
     };
-    let emitted = units::emit(&input, at, &items)
+    let emitted = units::emit(&input, at, &items, &packages)
         .map_err(|unsupported| unsupported.into_iter().map(diagnostic).collect::<Vec<_>>())?;
     Ok(EmittedUnit {
         artifacts: (emitted.files.into_iter())

@@ -79,7 +79,7 @@ impl<'a> Gen<'a> {
                 {
                     self.register_adt(&shape);
                     match shape.slot_index(vi, *i) {
-                        Some(pool) => docvec![a, of, ".f", pool],
+                        Some(pool) => docvec![a, of, ".F", pool],
                         None => self.unit().doc,
                     }
                 } else if self.opt_con(c) == Some(OptCon::Some) && *i == 0 {
@@ -101,14 +101,14 @@ impl<'a> Gen<'a> {
                                     }
                                     own::Held::Record(shape) => {
                                         self.register_shape(&shape);
-                                        docvec![a, var, ".rec"]
+                                        docvec![a, var, ".Rec"]
                                     }
                                     own::Held::Fields(ref slots)
                                         if slots.iter().any(Option::is_some) =>
                                     {
-                                        docvec![a, var, ".f", *i]
+                                        docvec![a, var, ".F", *i]
                                     }
-                                    own::Held::Fields(_) => docvec![a, var, ".f[", *i, "]"],
+                                    own::Held::Fields(_) => docvec![a, var, ".F[", *i, "]"],
                                 }
                             } else {
                                 let ty = a.alloc_str(&ty);
@@ -118,15 +118,15 @@ impl<'a> Gen<'a> {
                                     }
                                     own::Held::Record(shape) => {
                                         self.register_shape(&shape);
-                                        docvec![a, of, ".(*", ty, ").rec"]
+                                        docvec![a, of, ".(*", ty, ").Rec"]
                                     }
                                     own::Held::Fields(ref slots)
                                         if slots.iter().any(Option::is_some) =>
                                     {
-                                        docvec![a, of, ".(*", ty, ").f", *i]
+                                        docvec![a, of, ".(*", ty, ").F", *i]
                                     }
                                     own::Held::Fields(_) => {
-                                        docvec![a, of, ".(*", ty, ").f[", *i, "]"]
+                                        docvec![a, of, ".(*", ty, ").F[", *i, "]"]
                                     }
                                 }
                             }
@@ -140,7 +140,7 @@ impl<'a> Gen<'a> {
                 match self.place_type(w, from) {
                     Some(GoType::Tuple(shape)) => {
                         self.register_tuple(&shape);
-                        docvec![a, of, ".f", *i]
+                        docvec![a, of, ".F", *i]
                     }
                     Some(GoType::List(elem)) => {
                         self.register_go_type(&elem);
@@ -172,7 +172,7 @@ impl<'a> Gen<'a> {
             && let Some(at) = shape.index_of(label)
         {
             self.register_shape(&shape);
-            return docvec![a, of, ".f", at];
+            return docvec![a, of, ".F", at];
         }
         call(a, "flickrt.Field", [of, self.string(label)])
     }

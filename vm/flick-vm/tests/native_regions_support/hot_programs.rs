@@ -15,8 +15,8 @@ use super::native_regions_support::{
     lower_source, lower_source_with_std, run_native_prepared_rendered, run_reference_rendered,
 };
 
-const MODULE: &str = "Regions.Hot";
-const FUEL: u64 = 200_000_000;
+pub const MODULE: &str = "Regions.Hot";
+pub const FUEL: u64 = 200_000_000;
 
 const SRC: &str = r#"
 module Regions.Hot exposing (told, seldom, scoped, chosen, caught, yielded, walked, stored, late, sorted)
@@ -51,7 +51,7 @@ let seldom n =
   sum
 
 close : Int -> Int ->{IO} Unit
-let close x sum = Host.raw_stdout_line "${show x} closes with ${show sum}"
+let close x sum = Host.raw_stdout_line "\{show x} closes with \{show sum}"
 
 // a scope closes in the middle of the loop, before the turn goes on
 scoped : Int ->{IO} Int
@@ -63,7 +63,7 @@ let scoped n =
       scope {
         Scope.add_finalizer (task { close x before })
         Scope.add_finalizer (task { close x (step before x) })
-        Host.raw_stdout_line "${show x} opens"
+        Host.raw_stdout_line "\{show x} opens"
       }
     sum = step sum x
   sum
@@ -160,7 +160,7 @@ fn program() -> Program {
     lower_source(SRC, &entries)
 }
 
-fn compiled_when_hot(program: &Program, function: &str) -> Prepared {
+pub fn compiled_when_hot(program: &Program, function: &str) -> Prepared {
     let bytecode = engine::prepare(program, &Name::new(MODULE, function)).expect("prepare");
     let backend = active_region_backend().expect("a backend");
     native::compile_prepared_with_backend(bytecode, Arc::new(Waiting(backend))).expect("compile")

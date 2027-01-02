@@ -470,7 +470,7 @@ impl<'a> Gen<'a> {
         let variant = &shape.variants[vi];
         let mut items: Vec<Document<'a>> = Vec::with_capacity(variant.fields.len() + 1);
         if shape.has_discriminant() && (vi != 0 || !variant.fields.is_empty()) {
-            items.push(docvec![a, "tag: ", vi]);
+            items.push(docvec![a, "Tag: ", vi]);
         }
         let has_side_unit = variant
             .fields
@@ -508,7 +508,7 @@ impl<'a> Gen<'a> {
         }
         for (field, code) in variant.fields.iter().zip(resolved) {
             if let Some(pool) = field.pool {
-                items.push(docvec![a, "f", pool, ": ", code.doc]);
+                items.push(docvec![a, "F", pool, ": ", code.doc]);
             }
         }
         if matches!(shape.repr, AdtRepr::PtrTagged { .. }) && variant.fields.is_empty() {

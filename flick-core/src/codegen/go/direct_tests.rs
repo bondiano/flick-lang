@@ -40,7 +40,7 @@ fn a_method_of_a_known_instance_is_a_function_called_directly() {
     assert!(go.contains("Show_A_App__Color(A_App__Color{})"), "{go}");
     // recursive pointer ADT derived `Show` lowers directly to its typed helper
     assert!(
-        go.contains("Show_AR_App__Chain(&AR_App__Chain{f0: (*AR_App__Chain)(nil)})"),
+        go.contains("Show_AR_App__Chain(&AR_App__Chain{F0: (*AR_App__Chain)(nil)})"),
         "{go}"
     );
     // ADT with a boxed `Value` slot calls its direct Go derived `Show` function

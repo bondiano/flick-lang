@@ -38,7 +38,7 @@ pub enum LetBangMode {
 /// Chronological action for one phrase module `Repl.P<k>` in `main.go`.
 #[derive(Debug, Clone)]
 pub enum StepAction {
-    /// Declarations or earlier expression (only runs `init_Repl_Pk()`).
+    /// Declarations or earlier expression (only runs `Init_Repl_Pk()`).
     InitOnly,
     /// Prior `:provide` layer wrapping all subsequent phrases.
     Provide { entry: String },
