@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_ir::IrType;
 
-use crate::ir::Arm;
+use crate::ir::{Arm, ExprKind, Rep};
 
 use super::match_in_place::{column_patterns, columns, reads_in_place, test_in_place};
 use super::{
@@ -55,6 +55,43 @@ impl Suffix {
             span,
         )
     }
+}
+
+/// In the uniform cell representation only the tag and the fields matter.
+/// In particular, `Result.map` can change the success type without changing `Err`.
+/// Do not assume that for a specialized layout or a constructor with evidence.
+fn returns_input(arm: &Arm, policy: &super::AggregatePolicy) -> bool {
+    let Pat::Con(input, fields) = &arm.pat else {
+        return false;
+    };
+    if arm.guard.is_some()
+        || fields.is_empty()
+        || fields.len() != input.arity
+        || input.dicts != 0
+        || input.rep != Rep::Tagged
+        || !policy.instantiated_reps.is_empty()
+        || !policy.instantiated_cell_layouts.is_empty()
+        || !policy.type_cell_layouts.is_empty()
+        || !policy.cell_layouts.is_empty()
+    {
+        return false;
+    }
+    let (head, args) = arm.body.pure_spine();
+    let ExprKind::Con(output) = &head.kind else {
+        return false;
+    };
+    // pattern_bindings already checked uniqueness. Compare in constructor
+    // order, not the lexical order of the names in the match result.
+    output.module == input.module
+        && output.ty == input.ty
+        && output.name == input.name
+        && output.rep == input.rep
+        && output.arity == input.arity
+        && output.dicts == 0
+        && args.len() == fields.len()
+        && fields.iter().zip(args).all(|(field, arg)| {
+            matches!((field, &arg.kind), (Pat::Bind(name), ExprKind::Local(local)) if name == local)
+        })
 }
 
 impl Lower<'_> {
@@ -210,7 +247,15 @@ impl Lower<'_> {
         let mut block = Code::new(params.clone());
         Lower::name_env(&outer, &mut block);
         let mut inside = outer.clone();
-        let (condition, success) = if self.direct.active() && reads_in_place(&arm.pat) {
+        let forward = matches!(suffix.mode, MatchMode::Ordinary)
+            && subject.reps == [ValueRep::Cell]
+            && self.cx.enable_reuse
+            && self.optimize_body()
+            && returns_input(arm, &self.cx.aggregates);
+        let (condition, success) = if forward {
+            let condition = test_in_place(&[&arm.pat], &subject.reps, &mut block, span)?;
+            (condition, block.successor())
+        } else if self.direct.active() && reads_in_place(&arm.pat) {
             let patterns = column_patterns(&arm.pat, count);
             let condition = test_in_place(&patterns, &subject.reps, &mut block, span)?;
             let mut success = block.successor();
@@ -249,7 +294,13 @@ impl Lower<'_> {
             self.debug_types.insert(name.clone(), ty.clone());
         }
         let subjects = &params[..count];
-        let yes = self.guarded_arm(arm, &inside, (subjects, &outer), success, suffix, span)?;
+        let yes = if forward {
+            // The tag test borrows the input. The arm owns one token for it,
+            // so returning that token needs neither projections nor a copy.
+            success.finish(subjects[0]).body
+        } else {
+            self.guarded_arm(arm, &inside, (subjects, &outer), success, suffix, span)?
+        };
         let mut no = block.successor();
         let fallback = suffix.call(subjects, &outer, &mut no, span)?;
         let code = self.reserve(span)?;

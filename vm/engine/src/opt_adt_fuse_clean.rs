@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::{Pat, Rep};
 
 use super::opcode::{CompiledFunction, Immediate, Instr, Prepared};
+use super::opt_adt_fuse::resolve_constructor_consumer;
 use super::opt_join_calls::{has_distinct_elements, thread_jumps};
 use super::opt_pc::{
     collect_jump_targets, compact_reachable, compute_fallback_pcs, rewrite_with_pc_map,
@@ -414,3 +416,110 @@ fn fold_bool_branches_in_fn(func: &mut CompiledFunction) {
     func.spans = new_spans;
     compact_reachable(func);
 }
+
+pub(super) fn scan_field0_or_drop_prefix(
+    instrs: &[Instr],
+    mut pc: usize,
+    obj: usize,
+    skip_m: Option<usize>,
+) -> Option<(Option<usize>, Vec<usize>, usize)> {
+    let mut drops = Vec::new();
+    while let Some(ins) = instrs.get(pc) {
+        match *ins {
+            Instr::Drop { src } if Some(src) == skip_m => pc += 1,
+            Instr::Drop { src } if src == obj => return Some((None, drops, pc + 1)),
+            Instr::Drop { src } => {
+                drops.push(src);
+                pc += 1;
+            }
+            Instr::ProjectOwned {
+                dst,
+                object,
+                field: 0,
+            } if object == obj && !drops.contains(&dst) => {
+                return Some((Some(dst), drops, pc + 1));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// A forwarded constructor still has its known tag at the next match.
+/// Replace the private `Move`/`Jump` pair with its consumer's unpack and a jump
+/// to the arm body. This keeps both direct and multi-register fusion viable.
+pub(super) fn forwarded_unpack(
+    instrs: &[Instr],
+    pc: usize,
+    jump_targets: &BTreeSet<usize>,
+    target_counts: &[usize],
+    fallback_pcs: &[bool],
+) -> Option<(Instr, usize)> {
+    let Instr::MatchBranch {
+        object,
+        pattern,
+        then_pc,
+        ..
+    } = &instrs[pc]
+    else {
+        return None;
+    };
+    let [Instr::Move { dst, src }, Instr::Jump { target }] = instrs.get(pc + 1..=pc + 2)? else {
+        return None;
+    };
+    let Pat::Con(con, fields) = pattern.as_ref() else {
+        return None;
+    };
+    if *then_pc != pc + 1
+        || target_counts[pc + 1] != 1
+        || target_counts[pc + 2] != 0
+        || *target <= pc + 2
+        || fallback_pcs[pc..=pc + 2].contains(&true)
+        || src != object
+        || dst == src
+        || con.dicts != 0
+        || con.arity != 1
+        || con.rep != Rep::Tagged
+        || !matches!(fields.as_slice(), [Pat::Wild])
+    {
+        return None;
+    }
+    let tag = format!("{}.{}.{}", con.module, con.ty, con.name);
+    let arm = resolve_constructor_consumer(
+        instrs,
+        *target,
+        *dst,
+        &tag,
+        1,
+        jump_targets,
+        target_counts,
+        fallback_pcs,
+    )?;
+    if !arm.prefix.is_empty()
+        || !arm.drops.is_empty()
+        || arm.body_pc <= *target
+        || arm.body_pc >= instrs.len()
+        || fallback_pcs[*target..=arm.body_pc].contains(&true)
+    {
+        return None;
+    }
+    for &slot in [src, dst].into_iter().chain(&arm.extra_dead) {
+        if arm.field0_dst == Some(slot)
+            || !slot_dead_from_pcs(instrs, instrs.len(), &[arm.body_pc], slot)
+        {
+            return None;
+        }
+    }
+    let unpack = match arm.field0_dst {
+        Some(dst) => Instr::ProjectOwned {
+            dst,
+            object: *src,
+            field: 0,
+        },
+        None => Instr::Drop { src: *src },
+    };
+    Some((unpack, arm.body_pc))
+}
+
+#[cfg(test)]
+mod tests;

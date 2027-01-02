@@ -1,5 +1,7 @@
 //! Tests and benchmarks for `#2119`: fusing `Result.map` into an immediate `Ok`/`Err` match.
 
+#[path = "result_map_fused/escaped.rs"]
+mod escaped;
 #[path = "native_regions_support/mod.rs"]
 mod support;
 
