@@ -11,6 +11,9 @@ mod go;
 mod release;
 #[path = "emission_units/stored.rs"]
 mod stored;
+#[cfg(feature = "vm")]
+#[path = "emission_units/vm.rs"]
+mod vm;
 
 use std::collections::BTreeMap;
 use std::fs;

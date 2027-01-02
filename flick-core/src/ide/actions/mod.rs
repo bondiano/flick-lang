@@ -13,6 +13,7 @@ mod defer;
 mod define_type;
 mod extract;
 mod extract_function;
+mod extract_record;
 mod function_clauses;
 mod let_else;
 mod lexical;
@@ -92,6 +93,7 @@ impl Ide<'_> {
         out.extend(self.qualify(file, start));
         out.extend(self.extract(file, start, end));
         out.extend(self.extract_function(file, start, end));
+        out.extend(self.extract_record(file, start, end));
         out.extend(self.to_use(file, start));
         out.extend(self.to_callback(file, start));
         out.extend(self.to_pipeline(file, start));

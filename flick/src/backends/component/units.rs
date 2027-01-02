@@ -1,18 +1,22 @@
 //! The build of a backend that emits in units: only what an edit changed
 //! runs again.
 
+use std::path::Path;
 use std::time::Instant;
 
 use flick_backend::spans::SpanReport;
 use flick_backend::{
-    Failure, Generated, OperationCalls, Policy, UnitCounts, emits_units, generate_units,
+    BackendPin, Failure, Generated, OperationCalls, Policy, TargetRequest, UnitCounts, emits_units,
+    generate_units,
 };
+use flick_core::project::cache::Key;
+use flick_core::project::lock::LockedBackend;
 use tracing::debug;
 
 use super::super::request::Prepared;
 use super::Package;
-use super::packs::Packs;
 use super::support::record_generation;
+use crate::cache::packs::Packs;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::timings;
 
@@ -41,7 +45,7 @@ impl Package {
             backend
         };
         let packs = timings::timed("backend units: read", || {
-            Packs::open(&self.root, &self.pin, &request.target)
+            kept(&self.root, &self.pin, &request.target)
         });
         let started = Instant::now();
         let built = timings::timed("backend units: generate", || {
@@ -67,6 +71,26 @@ impl Package {
         timings::timed("backend units: write", || packs.save());
         Ok(Some(generated))
     }
+}
+
+/// What the last build that `target` and `pin` also describe kept. The
+/// capabilities a program needs change with an edit and say nothing more.
+fn kept(root: &Path, pin: &BackendPin, target: &TargetRequest) -> Packs {
+    let target = TargetRequest {
+        required_capabilities: Vec::new(),
+        ..target.clone()
+    };
+    let mut inputs = Key::default();
+    inputs.add("target", format!("{target:?}"));
+    let backend = LockedBackend {
+        id: pin.identity.id.clone(),
+        version: pin.identity.version.clone(),
+        sha256: pin.sha256.clone(),
+        url: String::new(),
+    };
+    Packs::open(root, inputs, |key| {
+        key.backend_action_key("flick/emission-units/v1", &backend)
+    })
 }
 
 /// All `calls` as those of one operation, if there are any.

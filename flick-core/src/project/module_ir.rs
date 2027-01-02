@@ -26,7 +26,7 @@ use crate::source::FileId;
 #[cfg(feature = "native-project")]
 mod saved;
 #[cfg(feature = "native-project")]
-pub(crate) use saved::{decode, encode};
+pub(crate) use saved::{decode, decode_all, encode, encode_all};
 
 /// A module's IR, shared by all who hold it. Code that looks into it sees
 /// the [`Module`] itself.
@@ -209,7 +209,11 @@ impl ModuleIr {
     pub fn files(&self) -> Vec<FileId> {
         #[cfg(feature = "native-project")]
         if let Some(saved) = &self.0.saved {
-            return Vec::from_iter(self.facts().spans.then_some(saved.file));
+            return if self.facts().spans {
+                saved.files.clone()
+            } else {
+                Vec::new()
+            };
         }
         let mut files = Vec::new();
         self.each_span(&mut |span| {

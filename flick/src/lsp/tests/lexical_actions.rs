@@ -336,3 +336,37 @@ let answer () =
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn extract_record_respects_utf16_ranges_and_rechecks_the_changed_document() {
+    let written = Written::default();
+    let mut server = server(Box::new(written.clone()));
+    let path = env::temp_dir()
+        .join(format!("flick-lsp-extract-record-{}", process::id()))
+        .join("Post.fl");
+    let prefix = "type alias Post = { /* 📚 */ title : String; ";
+    let fields = "author_name : String; author_url : String";
+    let source = format!("module Post exposing (Post)\n\n{prefix}{fields} }}\n");
+    server.notify("textDocument/didOpen", &opened(&path, &source));
+    settle(&mut server);
+    let start = u32::try_from(prefix.encode_utf16().count()).expect("short line");
+    let end = start + u32::try_from(fields.len()).expect("ASCII fields");
+    let actions = code_actions_range(&mut server, &path, (2, start), (2, end));
+    let action =
+        find_action(&actions, "extract record `Author`").unwrap_or_else(|| panic!("{actions}"));
+    assert_eq!(action["kind"], "refactor.extract");
+    let edited = apply_lsp_action(&source, &path, action);
+    assert_eq!(
+        edited,
+        format!(
+            "module Post exposing (Post)\n\n{prefix}author : Author }}\n\ntype alias Author = {{ name : String; url : String }}\n"
+        )
+    );
+    assert_edited_checks_clean(&mut server, &written, &path, &edited);
+    let actions = code_actions_range(&mut server, &path, (2, start), (2, end));
+    assert!(find_action(&actions, "extract record").is_none());
+    server.notify(
+        "textDocument/didClose",
+        &json!({ "textDocument": { "uri": protocol::uri_of(&path) } }),
+    );
+}

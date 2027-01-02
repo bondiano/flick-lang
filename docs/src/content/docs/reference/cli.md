@@ -49,7 +49,7 @@ and [Contributed commands](../commands/)).
 | `deps [--why <pkg>]` | shows the Flick dependency graph and delegates target package inspection to the selected backend |
 | `plugins` | the plugins of the project's path, git and url dependencies, the compiler's own first: where each comes from, the hash of its component and whether `flick.lock` pins that build |
 | `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns if the declared version is too low for the API changes |
-| `diff [ref] [--check-version] [--json]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
+| `diff [ref] [--check-version] [--prove] [--json]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
 | `doc --out-dir <dir> [--source-base-url <url>] [--check-examples] [--target <name>] [--std]` | Markdown pages of the public API: types, kinds, variances, constraints, effects, captures; with `--check-examples`, compiles and executes examples on the selected backend (or `--target <name>`) |
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
@@ -356,6 +356,13 @@ edit can have changed and takes the others from the package store, checked by
 their digests. Only the emitted ones are asked for twice. The files are those of
 a clean build.
 
+For the VM the unit is a definition: a build lowers again those that read
+something the edit changed, and the image is that of a clean build too. In
+release it also optimizes only the modules that read such a thing, and keeps the
+copies of generic functions. A program with `foreign` functions of its own, an
+HTTP server, `@no_alloc`, or a module named like one of the library is lowered
+as a whole.
+
 Checked packages can also come from a read-only replica. Set
 `FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
 file containing `endpoint`, `namespace`, `builder` and `catalog_sha256`.
@@ -413,6 +420,14 @@ source options. Target-specific package managers and version checks are
 documented under
 [Plugin-contributed commands and backends](#plugin-contributed-commands-and-backends).
 
+After `flick update`, the summary on stderr lists the previous and new
+versions of Flick libraries and the official backend recorded in `flick.lock`.
+It also marks additions, removals and libraries fetched again without a change.
+For two commits of the same GitHub repository, the summary links to their
+comparison. If the files under the same Git tag changed, Flick warns even
+when the version stayed the same. `--diagnostics json` reports that warning
+as a `log` event and omits the summary. `--quiet` suppresses both.
+
 `pack` checks or release-builds the project for the selected target, refuses any
 `todo` or `echo` left in it (`FLICK-P024`), and warns on stderr if the declared version is
 too low or a previous release could not be compared. Whenever `flick.toml` declares `[package]`
@@ -469,6 +484,30 @@ It has `schema-version` (1), `revision`, `previous`, `declared`, `required`,
 or `changed`), `name` and `bump`. Changed entries also have `was` and `now`.
 Diagnostics for a missing revision or a failed build go to stderr.
 
+### Comparing behavior
+
+`flick diff v1.2.3 --prove` compares the contracts and results of public
+functions on inputs the earlier version accepted. It uses the same revision,
+working tree snapshot and proof engine as `flick prove --against`. Private
+helpers can affect a public function, but their own contracts do not set the
+package version.
+
+- `BREAKING` raises the minimum to a major release under the rules above.
+  A function may reject an input it accepted before, allow a result it
+  previously ruled out, or break its contract on a previously valid input.
+- `CHANGED` gives a counterexample when the results differ. Review it before
+  releasing. A bug fix can change a result without breaking the contract.
+- `INCOMPLETE` leaves compatibility open, for example when the prover cannot
+  compare an effectful body. It does not by itself raise the minimum.
+
+With `--json`, the same object gains a `behavior` field with the comparison
+outcome, counts, affected functions, proof obligations and available
+counterexamples. Its `breaking` flag records confirmed breaks. The top-level
+`changes` still lists structural changes. `--check-version` checks the combined
+minimum. To require a completed proof of preservation, run
+`flick prove --against v1.2.3` separately. Ordinary `diff` and `pack` skip
+the proofs.
+
 ## Checked package documentation
 
 `flick doc --out-dir api --check-examples` writes Markdown from the checked
@@ -507,7 +546,14 @@ with `schema-version`: `diagnostic`, `log` (service messages),
 `range` (`start`, `end`: UTF-8 byte offsets, end exclusive; both `null`
 without a location), then `related` locations with their messages and
 `fixes` (a message, `safe` when `check --fix` applies it, and edits, each a
-`path`, a `range` and a `replacement`). A canonical rewrite (`FLICK-T097`)
+`path`, a `range` and a `replacement`). Where `flick prove` finds values with
+which a contract fails (`FLICK-T087`, `FLICK-T088`, `FLICK-T089`), the event has
+`counterexample`: `arguments`, the value of each parameter by its name, and
+`calls`, each a `function` and a `result` that its contract allows. A result of
+a call is no input, and the function may never return it. Values are strings,
+written as in the message. A parameter that is missing may have any value, `_`
+stands for any value of a field, and `calls` is missing when there are none. A
+canonical rewrite (`FLICK-T097`)
 also has `rewrite`: its stable `rule` (`canonical.reference`,
 `canonical.accessor`, `canonical.operator`,
 `canonical.partial-application`, `canonical.operator-section`,
@@ -884,12 +930,12 @@ The `client` and `dev` runtimes support [native windows](../vm/#native-windows) 
 
 Use `flick build --target vm --runtime mobile` to check and build a shared `.fvm` image for iOS and Android. The [mobile host](../vm/#embedding-on-ios-and-android) embeds `flick-vm-c` with `dist-mobile`, forwards taps and drags to Flick and draws the frame. The mobile Engine runs with `--native off` and rejects `--native on`.
 
-The embedded VM applies the selection to source, `.fvm` images and tests. For projects targeting `vm`, `flick check` reads the manifest setting. The HTTP listener is available in `server` and `dev`. The `client` runtime retains outbound requests through the host bridge. A missing service in reachable code prevents entry into `main` even with `all` permissions. Select the build profile, `--tier` / `--vm-tier` and sandbox permissions separately. With `--attach` and `--connect`, the serving process owns the choice. A rejected image or code replacement leaves the session intact. Rebuild v1 applications and save REPL snapshots again in v2 format.
+The embedded VM applies the selection to source, `.fvm` images and tests. For projects targeting `vm`, `flick check` reads the manifest setting. The HTTP listener is available in `server` and `dev`. The `client` runtime retains outbound requests through the host bridge. A missing service in reachable code prevents entry into `main` even with `all` permissions. Select the build profile, `--tier` / `--vm-tier` and sandbox permissions separately. With `--attach` and `--connect`, the serving process owns the choice. A rejected image or code replacement leaves the session intact. Rebuild applications of an earlier image format and save REPL snapshots again.
 
 For `--exe`, a nonempty `FLICK_VM_BIN` specifies the exact file. Otherwise the CLI looks for `runtimes/<runtime>/flick-vm` relative to the directory containing `flick`. Only if that file is absent does it try the adjacent `flick-vm`. Both names take the `.exe` suffix on Windows. The CLI works offline. A missing binary produces `FLICK-P013`. A distribution, platform, ABI, format, compiler or IR mismatch produces `FLICK-P012`. Even a pure application requires a `dev` binary when the setting is omitted. The cache key includes the distribution and the SHA-256 digest of the entire binary. Use `flick-vm --runtime-info` to print the inventory as JSON without running an application.
 
 - **Options (`[target.vm]`)**: `--tier <tier>` (`build`, `run`, `test`; accepts `reference` or `engine`, defaulting to `engine`, with `--vm-tier <tier>` also accepted on `run`, `test`, and `repl` where `repl` defaults to `reference`; a value from before the rename fails with `FLICK-P058` naming its replacement: `0`/`tier0` → `reference`, `1`/`tier1` → `engine --native off`, `2`/`tier2` → `engine`), `--native <on|off>` (`build`, `run`, `test`; whether the Engine also runs native code, on by default when `native-regions` is enabled outside `mobile` and off otherwise; Reference ignores it), `--exe` (`build`, boolean, default `false`), `--prepared` (`build`, boolean, default `false`; also writes [prepared images](../vm/#prepared-images-fvb) `<entry>.fvb`), `--capabilities <all|pure|untrusted>` (`build`, `run`, `test`, default `all`), repeatable `--allow-capability <cap>` and `--deny-capability <cap>` (`build`, `run`, `test`; `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`; `run` and `test` check them before code starts, including on `.fvm` images), `--fuel <n>` (`build`), `--heap-bytes <n>` (`build`), `--wall-time <dur>` (`build`; `500ms`, `5s`, `2m`, or milliseconds), `--max-stack-depth <n>` (`build`), `--record-profile <path>` (`run`; writes a deterministic, privacy-safe CBOR `flick.vm-profile` v1 profile without raw values or private paths for opt-in AOT guidance via `--vm-profile`), and `--profile-label <label>` (`run`; optional sanitized provenance label stored in the recorded profile header, default `vm-run`). Every option is also configurable under `[target.vm]` in `flick.toml` (`exe = true`, `tier = "engine"`, `native = false`, `capabilities = "pure"`, `allow-capability = ["env"]`, `deny-capability = ["net"]`, `fuel = "100000"`, `heap-bytes = "16777216"`, `wall-time = "5s"`, `max-stack-depth = "256"`).
-- **Building (`build`)**: compiles a project or standalone `.fl` file into `.fvm` VM images in `out-dir` (`flick build --target vm`, supporting `--profile debug` and `--profile release`), or with `--exe` packs each application entry into a self-contained native executable `flick-<entry>` (`flick-<entry>.exe` on Windows) by appending the serialized sandbox policy, `.fvm` image, and 136-byte `FLKQ` Quickbin trailer onto the verified `flick-vm` binary. The version 2 `FLKM` image contains closed module interfaces, memory IR, service requirements, compiler and IR hashes and the digest of the code.
+- **Building (`build`)**: compiles a project or standalone `.fl` file into `.fvm` VM images in `out-dir` (`flick build --target vm`, supporting `--profile debug` and `--profile release`), or with `--exe` packs each application entry into a self-contained native executable `flick-<entry>` (`flick-<entry>.exe` on Windows) by appending the serialized sandbox policy, `.fvm` image, and 136-byte `FLKQ` Quickbin trailer onto the verified `flick-vm` binary. The `FLKM` image contains closed module interfaces, memory IR, compiler and IR hashes and the digest of the code.
 - **Standalone runtime (`flick-vm`)**: release archives install `flick-vm` beside `flick` without compiler, parser, checker, or backend components (`http`, `graphics`, `window`, `ffi`, and `native-regions` Cargo features are selected when building `flick-vm`). `flick-vm run [--vm-tier <tier>] [--native <on|off>] [--entry <Module>] <app.fvm> [-- <args>…]` executes an `.fvm` image with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing mismatched compiler or memory-IR hashes with both 64-hex digests on stderr. Invoking a Quickbin executable produced by `flick build --target vm --exe` runs the appended image directly (forwarding `argv[1..]` to `Platform.args ()`) and enforces the capability set and resource limits embedded at build time.
 - **Running (`run`)**: executes a project entry (`flick run --target vm`), a standalone source file (`flick run --target vm path/to/file.fl`), or a built VM image (`flick run --target vm path/to/main.fvm`) in process on the Engine, the register bytecode VM (default), with Cranelift-compiled native code (default on native builds with `native-regions`) or interpreted only (`--native off`), or on Reference, the executable specification and oracle (`--vm-tier reference`), supporting `--profile debug` and `--profile release`. With native code the Engine compiles eligible 32-bit integer `while` loops (with period unrolling for literal divisors `2..=8` and exact `numeric-policy` semantics) and eligible pure regions into `wasmparser`-validated standalone core WebAssembly importing only from `"flick_vm"`, compiled once per prepared program through `wasmtime` + Cranelift with zero `unsafe`, native locals, direct calls, a typed closure table, curried application devirtualization, direct closed-record slot loads, 1-word nominal wrappers, and objects read and made in the VM heap itself; any guard failure, trap, alias, active scheduler state, or fuel boundary bails out cleanly without leaking objects and replays on the interpreted Engine with the original unmodified inputs. The Engine applies six guarded preparation-time bytecode optimizations (closed dictionary pooling with interned labels, closure capture/dictionary specialization, short pure application splicing and tail forwarding, owned projection elision and cell retagging, scalar integer `OpClass::Tail` register handlers, and fused `try` calls with per-installation pure `Unit` tail-arm memoization, each falling back cleanly to base bytecode on guard miss) and executes synchronous code, standard-library intrinsics (schemas, codecs, JSON, `DateTime`, `Duration`, `TimeZone`, `Decimal`, `BigInt`, `Arbitrary`, `Host.Process.spawn`, native `Http.Server` / `Http.Router`, and `Cli` commands, argument parsing, help, and Bash/Zsh/Fish/PowerShell completions) via the shared VM stdlib, deep one-shot algebraic effect handlers (`tail`, `abort`, `control`), typed `try` recovery, sequences and generators, tasks, cooperative single-threaded fibers and structured concurrency (`spawn`, `Deferred`, `FiberGroup`, `race_first`, `race_success`, `timeout`, `par_map`, `par_zip`, `all`, `TestClock`), dynamic layers and contexts (`Host.live` rooted execution), arenas, and full C0–C6 scope closing; any reachable operation outside that subset (such as `ForeignCall`) fails with `FLICK-P012` naming the operation and its source span (no silent fallback to Reference).
 - **Testing (`test`)**: executes project test suites (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process on the Engine by default, with native code on native builds (`flick test --target vm`, `--native off` for interpreted bytecode only, or `--vm-tier reference` for the Reference oracle), verifying zero leaked heap slots and zero leaked host handles after every suite and supporting `--filter`, `--list`, `--forbid-only`, `--timeout`, `--seed`, `--reporter human|json`, and `--profile`.

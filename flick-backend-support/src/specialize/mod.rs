@@ -27,12 +27,14 @@
 //! - enforces explicit instantiation and output-size budgets, reporting the
 //!   offending definition when exceeded.
 
+pub mod apart;
 pub mod arena_infer;
 mod canonical_dict;
 mod classify;
 pub mod defunc;
 pub mod dense_loop;
 mod engine;
+mod index;
 mod ir;
 mod ir_walk;
 pub mod loop_range;

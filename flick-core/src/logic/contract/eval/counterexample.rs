@@ -6,8 +6,7 @@ use super::super::state::{BoolFormula, PathState, SymId, SymVal, lin_var};
 use super::super::{Counterexample, Value};
 
 /// Reads a real Omega model as parameter bindings in declaration order,
-/// stripping lowering suffixes (`x$1` -> `x`) and including any relevant call
-/// result witnesses.
+/// stripping lowering suffixes (`x$1` -> `x`), and the results of its calls.
 pub(super) fn format_counterexample(
     state: &PathState,
     model: &[i128],
@@ -23,12 +22,10 @@ pub(super) fn format_counterexample(
             bindings.push((name.to_owned(), value));
         }
     }
-    for (label, var) in &state.call_results {
-        if let Some(val) = lin_var(*var).eval(model) {
-            bindings.push((label.clone(), Value::Int(val)));
-        }
-    }
-    Counterexample { bindings }
+    let calls = (state.call_results.iter())
+        .filter_map(|(name, var)| Some((name.clone(), Value::Int(lin_var(*var).eval(model)?))))
+        .collect();
+    Counterexample { bindings, calls }
 }
 
 pub(in crate::logic::contract) fn display_param_name(raw: &str) -> Option<&str> {

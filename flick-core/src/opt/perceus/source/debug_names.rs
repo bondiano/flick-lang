@@ -272,7 +272,12 @@ impl Lower<'_> {
     /// Starts the body of global `owner`, whose local names are unique only
     /// within it; `entry` tells whether it is a lambda. Returns what
     /// [`Self::leave_debug_owner`] restores.
-    pub(super) fn enter_debug_owner(&mut self, owner: &Name, entry: bool) -> SavedOwner {
+    pub(super) fn enter_debug_owner(
+        &mut self,
+        owner: &Name,
+        optimize: Option<flick_ir::OptimizeMode>,
+        entry: bool,
+    ) -> SavedOwner {
         #[cfg(not(target_arch = "wasm32"))]
         {
             // so do the names the rewrites of its body add
@@ -283,11 +288,6 @@ impl Lower<'_> {
                 sessions.fresh = 0;
             }
         }
-        let optimize = self
-            .cx
-            .sources
-            .get(owner)
-            .and_then(|item| item.optimize_mode());
         SavedOwner {
             optimize: mem::replace(&mut self.optimize, optimize),
             owner: self.debug_owner.replace(owner.clone()),

@@ -6,7 +6,7 @@ use crate::dict_norm::{NormLimits, normalize_dict};
 use flick_ir::{Constructor, Dict, Expr, ExprKind, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
-use super::super::classify::ItemEntry;
+use super::super::index::ItemEntry;
 use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
@@ -94,8 +94,8 @@ impl LowerCtx<'_, '_> {
         let def: DefKey = (module.to_owned(), name.to_owned());
         let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
-        if let Some(ItemEntry::Foreign { foreign }) = self.spec.index.items.get(&def).copied() {
-            let polymorphic = self.spec.classification.fallback_reason(&def).is_some()
+        if let Some(ItemEntry::Foreign { foreign }) = self.spec.index.item(&def) {
+            let polymorphic = self.spec.index.fallback_reason(&def).is_some()
                 || type_args.iter().any(|a| !self.spec.is_concrete(a));
             let sym = self.spec.enqueue_foreign(&def, foreign, polymorphic);
             let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
@@ -118,13 +118,13 @@ impl LowerCtx<'_, '_> {
             });
         }
 
-        let static_fallback = self.spec.classification.fallback_reason(&def);
+        let static_fallback = self.spec.index.fallback_reason(&def);
         let non_concrete_arg = type_args.iter().find_map(|a| {
             if self.spec.is_concrete(a) {
                 None
             } else if contains_open_record(a) || has_free_type_vars(a) {
                 Some(FallbackReason::OpenRowPolymorphic)
-            } else if contains_exists_or_module(a, &self.spec.index) {
+            } else if contains_exists_or_module(a) {
                 Some(FallbackReason::PackedOrExistential)
             } else if contains_quantified_forall(a) {
                 Some(FallbackReason::HigherRankCallback)
@@ -133,7 +133,7 @@ impl LowerCtx<'_, '_> {
             }
         });
 
-        let expected_params = match self.spec.index.items.get(&def) {
+        let expected_params = match self.spec.index.item(&def) {
             Some(ItemEntry::Value { type_params, .. }) => type_params.len(),
             _ => 0,
         };
@@ -197,7 +197,7 @@ impl LowerCtx<'_, '_> {
                 type_params,
                 ty: Some(decl_ty),
                 ..
-            }) = self.spec.index.items.get(&def).copied()
+            }) = self.spec.index.item(&def)
             {
                 let sub: BTreeMap<String, TypeRef> = type_params
                     .iter()
@@ -285,7 +285,7 @@ impl LowerCtx<'_, '_> {
             &head.kind,
             SpecExprKind::CallForeign { module, name, .. }
                 if matches!(
-                    self.spec.index.items.get(&(module.clone(), name.clone())),
+                    self.spec.index.item(&(module.clone(), name.clone())),
                     Some(ItemEntry::Foreign { foreign })
                         if foreign.binding.module_export() == Some(("flick:rt", "scopeRun"))
                 )

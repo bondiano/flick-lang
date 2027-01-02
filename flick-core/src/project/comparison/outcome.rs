@@ -148,9 +148,25 @@ pub struct Compared {
 /// Every selected function once, in the order of modules and names.
 /// `isolated` as [`functions`] takes it.
 pub fn compare(baseline: Revision, candidate: Revision, isolated: bool) -> Vec<Compared> {
+    evaluate(
+        baseline,
+        candidate,
+        functions(baseline, candidate, isolated),
+    )
+}
+
+/// Compare the public API, including re-exports, across two package revisions.
+/// A newly exposed function has no previous public obligations.
+pub fn compare_public(baseline: Revision, candidate: Revision, isolated: bool) -> Vec<Compared> {
+    let selected = super::selected_functions(baseline, candidate, isolated, super::public);
+    evaluate(baseline, candidate, selected)
+}
+
+fn evaluate(baseline: Revision, candidate: Revision, selected: Vec<Function>) -> Vec<Compared> {
     let pairs = (baseline.definitions.zip(candidate.definitions))
         .map(|(baseline, candidate)| Pairs::new(baseline, candidate));
-    (functions(baseline, candidate, isolated).into_iter())
+    selected
+        .into_iter()
         .map(|function| compared(&function, pairs.as_ref()))
         .collect()
 }

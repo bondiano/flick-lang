@@ -87,6 +87,27 @@ Select a single-line expression such as `x + y` to **extract function**.
 The editor creates a local helper, passes the free scalar variables as
 arguments and leaves the call in the same branch.
 
+### Extract a record
+
+In a record type alias or a constructor's record argument, select two or more
+complete adjacent fields and choose **extract record** (`refactor.extract`).
+For example, select `author_name : String; author_url : String` in
+`type alias Post = { title : String; author_name : String; author_url : String }`.
+The shared prefix gives the new field and type their names.
+
+```flick
+type alias Post = { title : String; author : Author }
+
+type alias Author = { name : String; url : String }
+```
+
+Without a shared prefix, the editor suggests `details` and `Details` and
+keeps the original field names. It avoids existing names, carries over the
+type parameters the selected fields use and checks the edited module.
+Comments next to the selection and attributes on the selected fields can
+prevent extraction. Review callers in other modules, as the record shape
+changes and the editor only edits the declaration.
+
 ### Finding unfinished code
 
 Run **Find References** on a `todo` or `echo` expression to find uses of

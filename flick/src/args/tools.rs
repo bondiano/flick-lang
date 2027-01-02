@@ -448,6 +448,9 @@ pub struct DiffArguments {
     /// Fail when the declared version is insufficient or cannot be checked.
     #[arg(long)]
     pub check_version: bool,
+    /// Also compare public contracts and behavior on the inputs the baseline allowed.
+    #[arg(long)]
+    pub prove: bool,
     /// Write one JSON comparison report to stdout.
     #[arg(long)]
     pub json: bool,

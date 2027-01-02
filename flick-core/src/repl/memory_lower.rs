@@ -1,5 +1,7 @@
 //! Counted memory-IR lowering for VM execution, shared by `flick` and `flick-wasm`.
 
+#[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+pub mod apart;
 mod copies;
 mod edges;
 mod reachability;
@@ -98,14 +100,7 @@ pub fn lower_compilation(
         let vm_env = vm_native_env();
         combined_modules_from(&explicit_ir, &reachable, Some(&vm_env))
     };
-    let root_layer = MemoryName::new("Host", "live");
-    let has_root = ir.iter().any(|m| {
-        m.name == root_layer.module
-            && m.items.iter().any(
-                |i| matches!(&i.kind, ItemKind::Value { name, .. } if *name == root_layer.name),
-            )
-    });
-    let root = has_root.then_some(root_layer);
+    let root = root_layer(&ir);
     let roots: Vec<&MemoryName> = entries.iter().chain(&root).collect();
     let policy = perceus::AggregatePolicy {
         specialize_record_reads: release,
@@ -179,14 +174,7 @@ fn lower_explicit_for_vm_run(
         let vm_env = vm_native_env();
         combined_modules_from(explicit_ir, &reachable, Some(&vm_env))
     };
-    let root_layer = MemoryName::new("Host", "live");
-    let has_root = ir.iter().any(|m| {
-        m.name == root_layer.module
-            && m.items.iter().any(
-                |i| matches!(&i.kind, ItemKind::Value { name, .. } if *name == root_layer.name),
-            )
-    });
-    let root = has_root.then_some(root_layer);
+    let root = root_layer(&ir);
     let extra_globals = if include_all_module_globals {
         collect_extra_globals(explicit_ir, entries, root.as_ref())
     } else {
@@ -272,6 +260,15 @@ fn collect_extra_globals(
         }
     }
     extra_globals
+}
+
+/// `Host.live`, if `modules` have it.
+fn root_layer(modules: &[Cow<Module>]) -> Option<MemoryName> {
+    let layer = MemoryName::new("Host", "live");
+    let host = modules.iter().find(|m| m.name == layer.module)?;
+    let is_layer =
+        |item: &Item| matches!(&item.kind, ItemKind::Value { name, .. } if *name == layer.name);
+    host.items.iter().any(is_layer).then_some(layer)
 }
 
 /// Lowers `entries` from a client-side `flick repl --attach` compilation against
