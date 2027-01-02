@@ -513,6 +513,8 @@ impl Modules for Offered<'_> {
             cases: head.cases.clone(),
             inline: *inline,
             optimize: *optimize,
+            // a build for Go refuses a program with the mark
+            no_alloc: None,
         })
     }
 
