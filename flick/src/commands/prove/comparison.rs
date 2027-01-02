@@ -64,7 +64,7 @@ impl<'a> Comparison<'a> {
             .count()
     }
 
-    fn listed(&self) -> impl Iterator<Item = &Compared> {
+    pub fn listed(&self) -> impl Iterator<Item = &Compared> {
         (self.functions.iter()).filter(|f| f.outcome != Outcome::Unchanged)
     }
 
@@ -220,7 +220,7 @@ fn about(reason: Reason) -> &'static str {
 }
 
 /// What follows the name of a function in the text.
-fn detail(function: &Compared) -> Option<String> {
+pub fn detail(function: &Compared) -> Option<String> {
     let Some(reason) = function.reason else {
         let wider = function.wider.as_deref()?;
         return Some(format!(
@@ -414,8 +414,13 @@ impl<T: Serialize> Serialize for Fields<T> {
 impl Comparison<'_> {
     /// The event of `--diagnostics json`, on one line.
     pub fn event(&self) -> String {
+        serde_json::to_string(&self.event_data()).expect("a comparison serializes")
+    }
+
+    /// The same evidence can be nested in a release report.
+    pub fn event_data(&self) -> impl Serialize + '_ {
         let counts = COUNTED.map(|outcome| (outcome.word().to_owned(), self.count(outcome)));
-        let event = Event {
+        Event {
             schema_version: SCHEMA_VERSION,
             kind: "comparison",
             compiler: COMPILER,
@@ -431,8 +436,7 @@ impl Comparison<'_> {
             selected: self.functions.len(),
             counts: Fields(counts.into()),
             functions: self.listed().map(|c| self.function(c)).collect(),
-        };
-        serde_json::to_string(&event).expect("a comparison serializes")
+        }
     }
 
     fn function<'c>(&'c self, function: &'c Compared) -> Function<'c> {

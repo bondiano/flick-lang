@@ -2,6 +2,7 @@
 //! working tree, and that it leaves the repository and its own temporary
 //! files as they were.
 
+mod behavior;
 mod versions;
 
 use std::fs;
