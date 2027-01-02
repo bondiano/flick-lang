@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use flick_core::project;
 use serde_json::Value;
 
-use super::snapshot::canonical;
+use super::canonical;
 use super::{Context, Server, protocol};
 
 impl Server {

@@ -44,7 +44,7 @@ pub(super) struct Told {
 impl<'a> Query<Checking<'a>> for Source {
     type Value = Told;
     const NAME: &'static str = "source";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
     const KIND: Kind = Kind::Input;
     const INLINE: bool = true;
 
@@ -79,8 +79,9 @@ impl<'a> Query<Checking<'a>> for Source {
             u8::from(checking.is_plain(loaded)),
             u8::from(checking.proves_contracts(loaded)),
         ];
+        let text = Fingerprint::of_source(checking.sources.get(loaded.file));
         let all = Fingerprint::of_parts([
-            checking.sources.get(loaded.file).text.as_bytes(),
+            text.0.as_slice(),
             loaded.name.as_bytes(),
             root.as_bytes(),
             packages.as_bytes(),

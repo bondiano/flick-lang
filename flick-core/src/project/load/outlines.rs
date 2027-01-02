@@ -65,14 +65,15 @@ impl Outlines {
         self.grown.then(|| serde_json::to_vec(&kept).ok()).flatten()
     }
 
-    /// The module `text` as `file`, unparsed.
+    /// The module `text`, whose fingerprint is `of`, as `file`, unparsed.
     pub(super) fn take(
         &mut self,
+        of: Fingerprint,
         text: &str,
         file: FileId,
         catalog: &Arc<HeadCatalog>,
     ) -> Option<(Tree, ModuleSyntax)> {
-        let outline = self.of.get_mut(&Fingerprint::of(text.as_bytes()))?;
+        let outline = self.of.get_mut(&of)?;
         outline.idle = 0;
         let mut syntax = outline.syntax.clone();
         syntax.place_in(file);
@@ -82,8 +83,9 @@ impl Outlines {
         ))
     }
 
-    /// Outlines `text`, unless a later process has to parse it anyway.
-    pub(super) fn add(&mut self, text: &str, tree: &Tree, syntax: &ModuleSyntax) {
+    /// Outlines the text whose fingerprint is `of`, unless a later process
+    /// has to parse it anyway.
+    pub(super) fn add(&mut self, of: Fingerprint, tree: &Tree, syntax: &ModuleSyntax) {
         if !tree.diagnostics.is_empty() || !syntax.is_only_names() {
             return;
         }
@@ -94,7 +96,7 @@ impl Outlines {
             kinds: tree.kinds(),
             syntax,
         };
-        self.of.insert(Fingerprint::of(text.as_bytes()), outline);
+        self.of.insert(of, outline);
         self.grown = true;
     }
 }

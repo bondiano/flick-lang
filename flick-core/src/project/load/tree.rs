@@ -127,6 +127,7 @@ mod tests {
 
     use super::super::outlines::Outlines;
     use super::{K, Tree, parse};
+    use crate::query::Fingerprint;
     use crate::resolve::module_syntax;
     use crate::source::FileId;
     use crate::syntax::HeadCatalog;
@@ -143,10 +144,11 @@ mod tests {
         };
         let (tree, syntax) = read(first);
         let mut outlines = Outlines::default();
-        outlines.add(text, &tree, &syntax);
+        let of = Fingerprint::of(text.as_bytes());
+        outlines.add(of, &tree, &syntax);
         let mut saved = Outlines::restore(&outlines.save()?);
         assert!(saved.save().is_none(), "nothing new to save");
-        let (tree, syntax) = saved.take(text, next, &catalog)?;
+        let (tree, syntax) = saved.take(of, text, next, &catalog)?;
         assert!(!tree.is_parsed());
         Some((tree, format!("{syntax:?}"), format!("{:?}", read(next).1)))
     }

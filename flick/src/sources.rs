@@ -2,6 +2,7 @@
 //! diagnostics.
 
 use std::collections::HashMap;
+use std::fs::DirEntry;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -376,11 +377,18 @@ fn walk(path: &str, skip: &[String], out: &mut Vec<String>, keep: &dyn Fn(&Path)
         out.push(path.to_owned());
         return;
     };
-    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    // the listing says what an entry is unless it is a link
+    let is_dir = |entry: &DirEntry| match entry.file_type() {
+        Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+        _ => entry.path().is_dir(),
+    };
+    let mut entries: Vec<_> = (entries.flatten())
+        .map(|entry| (entry.path(), is_dir(&entry)))
+        .collect();
     entries.sort();
-    for entry in entries {
+    for (entry, is_dir) in entries {
         let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if entry.is_dir() && !name.starts_with('.') && !skip.iter().any(|s| s == name) {
+        if is_dir && !name.starts_with('.') && !skip.iter().any(|s| s == name) {
             walk(&entry.to_string_lossy(), skip, out, keep);
         } else if entry.extension().is_some_and(|e| e == "fl") && keep(&entry) {
             out.push(entry.to_string_lossy().into_owned());
