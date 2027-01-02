@@ -1,35 +1,99 @@
 /// The part of `Effect` that runs one task: schedules, delays, timing,
 /// repetition, defects and the exit of a task.
-module Effect.Core exposing (..)
+private module Effect.Core exposing (..)
 
 import Duration
 import Fiber
 import Resource
 import Schedule
 
-/// How many tasks of a collection run at once: one after another, at most
-/// `n`, or all of them.
+/// Concurrency policy for collection combinators such as `for_each`, `all`,
+/// `partition`, `validate`, `filter`, and `replicate_effect`.
+///
+/// - `Sequential`: runs tasks one at a time in input order.
+/// - `Bounded n`: runs at most `n` tasks concurrently, preserving input order
+///   in the output.
+/// - `Unbounded`: runs all tasks concurrently without an explicit limit,
+///   preserving input order in the output.
 type Concurrency = Sequential | Bounded Int | Unbounded
 
-/// A reusable cold task that succeeds with `()`, requires no services and
-/// has no expected errors. Use it instead of an empty `task` body.
+/// A reusable cold task that immediately succeeds with `()`, requires no
+/// services, and produces no typed errors.
+///
+/// Useful as a no-op task argument for combinators or default callbacks.
+///
+/// ```flick
+/// import Effect
+///
+/// noop : Unit -> Unit
+/// let noop () = await Effect.void
+/// ```
 void : (Eff none none Unit)^{}
 foreign pure void from "flick:Effect" "void"
 
-/// Suspends the fiber for the duration.
+/// Suspends the current fiber for `duration`, yielding to the scheduler until
+/// the timer elapses or the fiber is interrupted.
+///
+/// See [Duration](Duration.md) for constructing durations.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Result
+///
+/// pause : Unit ->{Async} Unit
+/// let pause () =
+///   let delay = Result.with_default Duration.zero (Duration.millis 50)
+///   Effect.sleep delay
+/// ```
 sleep : Duration.Duration ->{Async} Unit
 foreign effect sleep from "flick:Effect" "sleep"
 
-/// Runs `task` again after each typed failure, as long as the schedule,
-/// which gets the error, recurs; then fails with the last error. A defect
-/// or an interruption is never retried.
+/// Re-runs `task` after each typed failure as long as `schedule` recurs, then
+/// fails with the last typed error once the schedule stops.
+///
+/// `schedule` receives each typed error (`Errors e`) as its input so backoff
+/// and stop predicates can inspect the error. Defects and interruptions bypass
+/// retry and propagate immediately.
+///
+/// See [Schedule](Schedule.md) and `retry_or_else`.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// type error Busy = Busy
+///
+/// with_retries : Eff {Async} {Busy} String ->{Async; Busy} String
+/// let with_retries work =
+///   Effect.retry (Schedule.recurs 3) work
+/// ```
 retry : Schedule.Schedule r2 e2 (Errors e) o -> ~(Eff r e a)^c ->{Async | r + r2; e + e2} a
 foreign effect retry from "flick:Effect" "retry"
   arity 1
   retention call
 
-/// `retry`, with `fallback` given the last error and the schedule's output
-/// when the schedule stops.
+/// Retries `task` according to `schedule`, and invokes `fallback` with the
+/// final typed error and the schedule's last output if the schedule stops
+/// without a success.
+///
+/// Unlike `retry`, the original error row `e` is discharged because `fallback`
+/// handles exhaustion; only the schedule's errors `e2` and fallback's errors
+/// `e3` remain. Defects and interruptions still propagate without retrying.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// type error Unavailable = Unavailable String
+///
+/// fetch_or_cached : Eff {Async} {Unavailable} String ->{Async} String
+/// let fetch_or_cached work =
+///   Effect.retry_or_else
+///     (Schedule.recurs 2)
+///     (fun _ _ -> "stale-cache")
+///     work
+/// ```
 retry_or_else :
   Schedule.Schedule r2 e2 (Errors e) o ->
   (Errors e -> o ->{r3; e3} a) ->
@@ -39,16 +103,47 @@ foreign effect retry_or_else from "flick:Effect" "retryOrElse"
   arity 2
   retention call
 
-/// Runs `task`, then again as long as the schedule, which gets each
-/// result, recurs; the schedule's last output. The first typed failure
-/// stops it.
+/// Runs `task` once, then repeats it as long as `schedule` recurs, returning
+/// the schedule's final output.
+///
+/// `schedule` receives each succeeded result `a` as its input. The first typed
+/// failure, defect, or interruption stops repetition immediately.
+///
+/// See [Schedule](Schedule.md) and `repeat_or_else`.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// poll_three_times : Eff {Async} none Unit ->{Async} Int
+/// let poll_three_times ping =
+///   Effect.repeat (Schedule.recurs 2) ping
+/// ```
 repeat : Schedule.Schedule r2 e2 a o -> ~(Eff r e a)^c ->{Async | r + r2; e + e2} o
 foreign effect repeat from "flick:Effect" "repeat"
   arity 1
   retention call
 
-/// `repeat`, with `fallback` given the error and the metadata of the last
-/// step, if one ran, when the task or the schedule fails.
+/// Repeats `task` by `schedule`, recovering with `fallback` if either `task`
+/// or `schedule` fails with a typed error.
+///
+/// `fallback` receives the typed error (`Errors (e + e2)`) and the
+/// [Schedule.Metadata](Schedule.md) from the most recent completed step, if
+/// at least one step succeeded before the failure.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// type error Offline = Offline
+///
+/// poll_with_fallback : Eff {Async} {Offline} Int ->{Async} Int
+/// let poll_with_fallback check =
+///   Effect.repeat_or_else
+///     (Schedule.recurs 3)
+///     (fun _ _ -> 0)
+///     check
+/// ```
 repeat_or_else :
   Schedule.Schedule r2 e2 a o ->
   (Errors (e + e2) -> Option (Schedule.Metadata o a) ->{r3; e3} o) ->
@@ -58,75 +153,229 @@ foreign effect repeat_or_else from "flick:Effect" "repeatOrElse"
   arity 2
   retention call
 
-/// Runs `task` by the schedule, which gets no input, delaying before each
-/// run after the first; the schedule's last output.
+/// Runs `task` according to `schedule`, delaying *before* each scheduled
+/// execution and returning the schedule's final output.
+///
+/// Unlike `repeat`, `schedule` ignores `task`'s return value and drives the
+/// schedule with no task input.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// heartbeat : Eff {IO} none Unit ->{Async, IO} Int
+/// let heartbeat tick =
+///   Effect.schedule (Schedule.recurs 2) tick
+/// ```
 schedule : Schedule.Schedule r2 e2 i o -> (Eff r e a)^c ->{Async | r + r2; e + e2} o
 foreign effect schedule from "flick:Effect" "schedule"
   arity 1
   retention call
 
-/// `repeat` with `initial` as the schedule's first input.
+/// Runs `task` under `schedule` like `repeat`, seeding the schedule with
+/// `initial` as its first input before the first recurrence decision.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// poll_from_zero : Eff {IO} none Int ->{Async, IO} Int
+/// let poll_from_zero read =
+///   Effect.schedule_from 0 (Schedule.recurs 2) read
+/// ```
 schedule_from : a -> Schedule.Schedule r2 e2 a o -> (Eff r e a)^c ->{Async | r + r2; e + e2} o
 foreign effect schedule_from from "flick:Effect" "scheduleFrom"
   arity 2
   retention call
 
-/// Dies with a defect carrying the message: not a typed error, so no
-/// `try … with` handles it.
+/// Aborts the current computation with an untyped defect carrying `message`.
+///
+/// Defects represent unrecoverable bugs or violated invariants outside the
+/// typed error row `e`: `try ... with` never catches a defect. Inspect or
+/// recover from defects only at supervision boundaries with `catch_defect`,
+/// `catch_cause`, or `exit`.
+///
+/// ```flick
+/// import Effect
+///
+/// unreachable_branch : Unit -> Bool
+/// let unreachable_branch () =
+///   let outcome : Exit none Int = Effect.exit (task { Effect.die "invariant violated" })
+///   Exit.has_dies outcome
+/// ```
 die : String -> a
 foreign pure die from "flick:Effect" "die"
 
-/// Fails with the whole cause of the failure `f ()` gives.
+/// Lazily constructs a [Failure](Failure.md) via `f ()` and fails the current
+/// computation with its entire cause—preserving typed failures, defects,
+/// interruptions, and stack frames.
+///
+/// See [Cause](Cause.md) for building `Failure` values and
+/// [Failure.rethrow](Failure.md) for rethrowing an existing `Failure`.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// type error Denied = Denied
+///
+/// abort : Unit ->{; Denied} Unit
+/// let abort () =
+///   Effect.fail_cause_sync (fun () -> Cause.fail Denied)
+/// ```
 fail_cause_sync : (Unit -> Failure e)^c ->{; e} a
 foreign effect fail_cause_sync from "flick:Effect" "flickFailCauseSync"
   retention call
 
-/// Never ends; only an interruption stops it.
+/// Suspends forever without producing a value; only fiber interruption ends it.
+///
+/// Useful in timeouts, races, and long-lived services waiting for shutdown.
+///
+/// ```flick
+/// import Effect
+///
+/// wait_until_cancelled : Unit ->{Async} Option Unit
+/// let wait_until_cancelled () =
+///   timeout_option 5 (task { Effect.never () })
+/// ```
 never : Unit ->{Async} a
 foreign effect never from "flick:Effect" "flickNever"
   arity 0
 
-/// Lets the other fibers run before this one goes on.
+/// Cooperatively yields the current fiber back to the scheduler so sibling
+/// fibers can make progress before this fiber resumes.
+///
+/// ```flick
+/// import Effect
+///
+/// step : Unit ->{Async} Unit
+/// let step () =
+///   Effect.yield_now ()
+/// ```
 yield_now : Unit ->{Async} Unit
 foreign effect yield_now from "flick:Effect" "flickYieldNow"
   arity 0
 
-/// `yield_now` with the priority of the scheduler's task, a Float as the
-/// scheduler takes it.
+/// Cooperatively yields the current fiber to the scheduler with an explicit
+/// numeric `priority`.
+///
+/// ```flick
+/// import Effect
+///
+/// step_low_priority : Unit ->{Async} Unit
+/// let step_low_priority () =
+///   Effect.yield_now_with 1
+/// ```
 yield_now_with : Float ->{Async} Unit
 foreign effect yield_now_with from "flick:Effect" "yieldNowWith"
 
-/// How `task` ends, its typed failure, defect or interruption included;
-/// never fails itself.
+/// Runs `task` and reifies its complete outcome as an [Exit](Exit.md),
+/// capturing values, typed failures, defects, and interruptions without failing
+/// itself.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Oops = Oops String
+///
+/// observe : Unit -> Bool
+/// let observe () =
+///   let outcome : Exit {Oops} Int = Effect.exit (task { Fail.fail (Oops "bad") })
+///   Exit.is_failure outcome
+/// ```
 exit : ~(Eff r e a)^c ->{r} Exit e a
 foreign effect exit from "flick:Effect" "flickExit"
   retention call
 
-/// Runs `task`, then `other`: both results. `parallel` runs them at once.
+/// Runs `task` followed sequentially by `other`, returning both results as a
+/// pair `(first, second)`.
+///
+/// Designed for pipelines: `first |> Effect.zip second` runs `first` then
+/// `second` and returns `(a, b)`. Stops immediately if `first` fails. For
+/// concurrent execution, use `all` or `parallel`.
+///
+/// ```flick
+/// import Effect
+///
+/// pair : Unit -> (String, Int)
+/// let pair () =
+///   task { "first" } |> Effect.zip (task { 2 })
+/// ```
 zip : (Eff r2 e2 b)^c -> (Eff r e a)^c ->{r + r2; e + e2} (a, b)
 foreign effect zip from "flick:Effect" "zip"
   arity 1
   retention call
 
-/// Runs `task`, then `other`, and combines their results with `f`.
+/// Runs `task` followed sequentially by `other`, and combines their results
+/// with `f`.
+///
+/// Designed for pipelines: `first |> Effect.zip_with second f` runs `first`
+/// then `second` and computes `f a b`.
+///
+/// ```flick
+/// import Effect
+///
+/// product : Unit -> Int
+/// let product () =
+///   task { 6 } |> Effect.zip_with (task { 7 }) (*)
+/// ```
 zip_with : (Eff r2 e2 b)^c -> (a -> b -> d)^c -> (Eff r e a)^c ->{r + r2; e + e2} d
 foreign effect zip_with from "flick:Effect" "zipWith"
   arity 2
   retention call
 
-/// Runs `task` after the duration.
+/// Waits for `duration`, then runs `task` and returns its result.
+///
+/// If the fiber is interrupted during the delay, `task` never starts.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Result
+///
+/// deferred_answer : Unit -> Int
+/// let deferred_answer () =
+///   let d = Result.with_default Duration.zero (Duration.millis 10)
+///   Effect.delay d (task { 42 })
+/// ```
 delay : Duration.Duration -> ~(Eff r e a)^c ->{r; e} a
 foreign effect delay from "flick:Effect" "delay"
   arity 1
   retention call
 
-/// The result of `task` with how long it ran.
+/// Runs `task` and returns `(elapsed, result)` where `elapsed` is the
+/// [Duration](Duration.md) spent executing `task`.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+///
+/// measure : Eff {Async} none String ->{Async} (Duration.Duration, String)
+/// let measure work =
+///   let (elapsed, value) = Effect.timed work
+///   (elapsed, value)
+/// ```
 timed : (Eff r e a)^c ->{r; e} (Duration.Duration, a)
 foreign effect timed from "flick:Effect" "timed"
   retention call
 
-/// Runs `fallback` instead when `task` does not end within the duration;
-/// `task` is interrupted.
+/// Runs `task` with a deadline of `duration`; if it does not finish in time,
+/// interrupts `task` and runs `fallback` instead.
+///
+/// Designed for pipelines: `task |> Effect.timeout_or_else duration fallback`.
+/// Requires `Detached r` and `Send` capabilities because the timed task races
+/// against the deadline timer.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Result
+///
+/// with_deadline : Unit ->{Async} String
+/// let with_deadline () =
+///   let limit = Result.with_default Duration.zero (Duration.millis 10)
+///   task { Effect.never () } |> Effect.timeout_or_else limit (task { "timed-out" })
+/// ```
 timeout_or_else :
   (Detached r, Send c2, Send a, Send e) =>
   Duration.Duration -> ~(Eff r2 e2 a)^c -> ~(Eff r e a)^c2 ->{r + r2; e + e2} a
@@ -134,40 +383,130 @@ foreign effect timeout_or_else from "flick:Effect" "flickTimeoutOrElse"
   arity 2
   retention call
 
-/// Runs `task` again and again until it fails.
+/// Repeatedly runs `task` in an infinite loop until it fails with a typed
+/// error, dies with a defect, or is interrupted.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Stop = Stop
+///
+/// loop_until_stop : Eff {Async} {Stop} Unit ->{Async; Stop} Never
+/// let loop_until_stop step =
+///   Effect.forever step
+/// ```
 forever : ~(Eff r e a)^c ->{r; e} b
 foreign effect forever from "flick:Effect" "forever"
   retention call
 
-/// Runs `task` again after each typed failure until it succeeds.
+/// Re-runs `task` after every typed failure until it eventually succeeds,
+/// eliminating its typed error row `e`.
+///
+/// Only typed failures are retried; defects and interruptions propagate
+/// immediately. Use `retry` with a [Schedule](Schedule.md) when you need a
+/// backoff delay or an attempt cap.
+///
+/// ```flick
+/// import Effect
+/// import Ref
+///
+/// type error NotReady = NotReady
+///
+/// wait_until_ready : Unit ->{State} Int
+/// let wait_until_ready () =
+///   let tries = Ref.make 0
+///   Effect.eventually
+///     (task {
+///       let n = Ref.update_and_get tries (+ 1)
+///       if n < 3 then Fail.fail NotReady else n
+///     })
+/// ```
 eventually : (Eff r e a)^c ->{r} a
 foreign effect eventually from "flick:Effect" "eventually"
   retention call
 
-/// `n` copies of `task`, none of them run yet.
+/// Builds a list containing `n` references to the cold task `task` without
+/// executing any of them.
+///
+/// Pass the resulting list to `all` or use `replicate_effect` to execute `n`
+/// copies directly under a `Concurrency` policy.
+///
+/// ```flick
+/// import Effect
+/// import List
+///
+/// three_copies : Unit -> Int
+/// let three_copies () =
+///   List.length (Effect.replicate 3 Effect.void)
+/// ```
 replicate : Int -> Eff r e a -> List (Eff r e a)
 foreign pure replicate from "flick:Effect" "replicate"
   arity 1
 
-/// Runs `task` `n` times, as many at once as `concurrency` lets; the results
-/// in order. Kept separate from pure `replicate` (which duplicates an `Eff`
-/// description without running it) because it executes concurrently under `Detached r`.
+/// Executes `task` `n` times under `concurrency` and collects all results in
+/// index order.
+///
+/// Stops remaining runs on the first typed failure, defect, or interruption.
+/// Unlike pure `replicate` (which duplicates an unrun `Eff` description),
+/// `replicate_effect` executes immediately and requires `Detached r` and
+/// `Share c` for concurrent execution.
+///
+/// ```flick
+/// import Effect
+///
+/// sample_three : Unit -> List Int
+/// let sample_three () =
+///   Effect.replicate_effect Effect.Sequential 3 (task { 1 })
+/// ```
 replicate_effect :
   (Detached r, Share c, Send a, Send e) => Concurrency -> Int -> (Eff r e a)^c ->{r; e} List a
 foreign effect replicate_effect from "flick:Effect" "flickReplicateEffect"
   arity 2
   retention call
 
-/// Runs `task` only if `condition` gives `true`: its result, or `None`.
+/// Evaluates `condition`; if it returns `true`, runs `task` and wraps its
+/// result in `Some`, otherwise skips `task` and returns `None`.
+///
+/// Designed for pipelines: `task |> Effect.when_ condition`.
+///
+/// ```flick
+/// import Effect
+///
+/// maybe_run : Bool -> Option String
+/// let maybe_run enabled =
+///   task { "ran" } |> Effect.when_ (task { enabled })
+/// ```
 when_ : (Eff r2 e2 Bool)^c -> (Eff r e a)^c ->{r + r2; e + e2} Option a
 foreign effect when_ from "flick:Effect" "when"
   arity 1
   retention call
 
-/// A resource of the value `task` gives, refreshed automatically: it is
-/// acquired now and again by the schedule, and released when the innermost
-/// `scope` (or the one of region `s`) closes. What `task` registers in its
-/// region `t` may use the services it runs with, as in `Resource.manual`.
+/// Creates a region-scoped [Resource](Resource.md) whose value is acquired
+/// initially and automatically refreshed on `schedule`.
+///
+/// The resource belongs to the enclosing `scope` (region `s`) and is released
+/// when that scope closes. Each acquisition runs in its own nested region `t`
+/// with the caller's services (`Fiber.Provided r t`), and previous values are
+/// released once no `Resource.use` holds them.
+///
+/// See [Resource.manual](Resource.md) for on-demand refresh and
+/// [Schedule](Schedule.md) for refresh schedules.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Resource
+/// import Result
+/// import Schedule
+///
+/// auto_token : Unit ->{State} String
+/// let auto_token () =
+///   let interval = Result.with_default Duration.zero (Duration.seconds 30)
+///   scope {
+///     let res = Effect.resource_auto (Schedule.spaced interval) (task { "token" })
+///     Resource.use res identity
+///   }
+/// ```
 resource_auto :
   Fiber.Provided r2 s =>
   Schedule.Schedule r2 e2 i o ->

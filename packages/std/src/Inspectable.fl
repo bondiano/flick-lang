@@ -1,12 +1,41 @@
-/// The debugging text and JSON form of a value. Over inert data
-/// (`Unknown`), so no getter or method runs.
+/// Safe debugging text and JSON projection over inert `Unknown` values.
+///
+/// All operations inspect inert `Unknown` data directly so no user-defined
+/// getter or method executes during formatting. Pair `Inspectable` with
+/// [Json.parse](Json.md#parse) when logging arbitrary payloads, or use
+/// [Formatter](Formatter.md) for concise runtime message formatting and `show`
+/// (`Show`) for typed Flick values.
+///
+/// ```flick
+/// import Inspectable
+/// import Json
+///
+/// Result.map (Inspectable.to_string_unknown 0) (Json.parse "{\"ok\":true}") // => Ok "{\"ok\":true}"
+/// Result.map (Inspectable.to_json >> Inspectable.to_string_unknown 0) (Json.parse "[1,2]") // => Ok "[1,2]"
+/// ```
 module Inspectable exposing (..)
 
-/// The data as debugging text, indented by `indent` spaces (0 for one
-/// line).
+/// Renders an inert `Unknown` value as debugging text indented by `indent`
+/// spaces (`0` formats on a single line).
+///
+/// ```flick
+/// import Inspectable
+/// import Json
+///
+/// Result.map (Inspectable.to_string_unknown 0) (Json.parse "42") // => Ok "42"
+/// Result.map (Inspectable.to_string_unknown 2) (Json.parse "{\"a\":1}") // => Ok "{\n  \"a\": 1\n}"
+/// ```
 to_string_unknown : Int -> Unknown -> String
 foreign pure to_string_unknown from "flick:Inspectable" "flickToStringUnknown"
 
-/// The data in the JSON form it is logged in.
+/// Normalizes an inert `Unknown` value into the JSON-compatible form used by
+/// structured loggers.
+///
+/// ```flick
+/// import Inspectable
+/// import Json
+///
+/// Result.map (Inspectable.to_json >> Inspectable.to_string_unknown 0) (Json.parse "{\"a\":1}") // => Ok "{\"a\":1}"
+/// ```
 to_json : Unknown -> Unknown
 foreign pure to_json from "flick:Inspectable" "toJson"

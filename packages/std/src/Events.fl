@@ -1,6 +1,45 @@
-/// Event subscriptions owned by a scope: each event becomes a task of the
-/// handler, queued and run one at a time by the scope's owner; failures go
-/// to a supervisor.
+/// Scope-owned event subscriptions that queue incoming events and run a
+/// supervised handler sequentially.
+///
+/// External push-based event sources invoke callbacks outside structured fiber
+/// control. `Events` bridges them safely into a [Scope](Scope.md):
+///
+/// 1. `listen` creates a `Listener s a` tied to a [Fiber](Fiber.md) owner
+///    `Fiber.Owner s`, a bounded `QueuePolicy`, a `supervisor`, and an
+///    effectful `handler`.
+/// 2. Each incoming event is placed into the listener's bounded queue and
+///    processed strictly one at a time by `handler` as a child of `owner`.
+///    Overflow events and handler failures are routed to `supervisor` (such as
+///    `log_failures`).
+/// 3. `attach` registers the listener uninterruptibly and guarantees clean
+///    detachment as soon as `s` begins to close: late events are ignored at
+///    once, the exact same listener handle is passed to `remove`, and in-flight
+///    handler tasks finish before scope resources are released.
+///
+/// ## When to use `Events`
+///
+/// - Use `Events` to subscribe to callback-driven host, UI, or foreign event
+///   emitters with bounded memory, serialized handling, and leak-free cleanup.
+/// - Use [Queue](Queue.md) or [PubSub](PubSub.md) for purely in-Flick
+///   fiber-to-fiber messaging.
+///
+/// ## Example
+///
+/// ```flick
+/// import Events
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let seen = Ref.make 0
+///   scope s {
+///     let listener : Events.Listener s Int =
+///       Events.listen s (Events.queue 8) (fun _ -> ()) (fun n -> task { Ref.update seen (+ n) })
+///     Events.attach listener (fun _ -> ()) (fun _ -> ())
+///   }
+///   let _ = Ref.get seen
+///   ()
+/// ```
 module Events exposing (..)
 
 import Failure
@@ -8,27 +47,39 @@ import Fiber
 import Log
 import RawCause
 
-/// How events wait for their handler.
+/// Buffering policy controlling how incoming events wait for their handler.
 type QueuePolicy
 
-/// A bounded FIFO of `capacity` events; an event that finds it full is
-/// rejected and reported to the supervisor.
+/// Creates a bounded FIFO `QueuePolicy` holding at most `capacity` pending
+/// events.
+///
+/// Events arriving while the queue is full are rejected without blocking the
+/// event source and reported as failures to the listener's supervisor.
 queue : Int -> QueuePolicy
 foreign pure queue from "flick:rt" "eventsQueue"
 
-/// A supervisor that logs how a handler failed.
+/// A supervisor callback that inspects a handler [Failure](Failure.md) and
+/// logs its description via [Log.error](Log.md).
+///
+/// Pass `Events.log_failures` directly as the supervisor argument of `listen`
+/// when logging errors is sufficient.
 log_failures : Failure e ->{Log.Log} Unit
 let log_failures failure =
   let report = Failure.inspect failure
   Log.error ("event handler failed: " ++ RawCause.describe report)
 
-/// A JS function for an event source: each call queues an event for
-/// `handler`. Made by `listen`, registered with `attach`.
+/// A callback function for an external event source, owned by region `s`: each
+/// call enqueues an event of type `a` into a supervised queue for `handler`.
+///
+/// Created by `listen` and registered/unregistered with `attach`.
 type Listener (s : Region) a
 
-/// A listener whose events run `handler` one after another as a child of
-/// `owner`. An event that finds the queue full is dropped and reported to
-/// `supervisor`, and so is every failure of the handler.
+/// Creates a `Listener s a` whose incoming events run `handler` one at a time
+/// in FIFO order as supervised children of `owner`.
+///
+/// If an event arrives when `policy`'s queue is full, it is dropped and
+/// reported to `supervisor`. Any typed error or defect raised by `handler` is
+/// also delivered to `supervisor` rather than crashing the owning scope.
 listen :
   Fiber.Owner s ->
   QueuePolicy ->
@@ -38,10 +89,13 @@ listen :
 foreign effect listen from "flick:rt" "eventsListen"
   retention owner
 
-/// Registers `listener` with `add`, which is not interrupted. When the owner
-/// of `s` begins to close, later events are ignored at once and `remove` gets
-/// the very function `add` got; then the handler's tasks end and resources are
-/// released.
+/// Registers `listener` via `add` uninterruptibly and arranges automatic
+/// teardown via `remove` when the owner of region `s` closes.
+///
+/// When `s` begins to close, any later events arriving at `listener` are
+/// ignored immediately, `remove` receives the exact same `listener` handle
+/// passed to `add`, in-flight handler tasks run to completion, and scope
+/// resources are released.
 attach : Listener s a -> (Listener s a ->{r} Unit) -> (Listener s a ->{r} Unit) ->{Scope s | r} Unit
 foreign effect attach from "flick:rt" "eventsAttach"
   retention owner

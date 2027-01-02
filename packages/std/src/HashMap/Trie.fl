@@ -1,6 +1,5 @@
-/// The hash trie of `HashMap` and `HashSet` where a backend has none of its
-/// own: the JS runtime's, node for node, so that a walk visits the entries
-/// in the same order.
+/// Persistent 5-bit hash array mapped trie (HAMT) backing `HashMap` and
+/// `HashSet`, visiting entries in uniform bitmap-fragment order across targets.
 private module HashMap.Trie exposing (..)
 
 import EqHash

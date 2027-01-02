@@ -1,7 +1,7 @@
 /// The part of `Effect` that sees the whole failure of a task: its cause as
 /// an opaque `Failure`, its exit, a defect as inert text, and finalizers.
 /// Typed errors alone are handled by `try … with`.
-module Effect.Errors exposing (
+private module Effect.Errors exposing (
   catch_cause,
   catch_cause_if,
   catch_cause_filter,
@@ -32,22 +32,60 @@ module Effect.Errors exposing (
 
 import LogLevel
 
-/// Handles every failure of `task`, defects and interruptions included,
-/// with `f` of its cause.
+/// Recovers from *any* failure of `task`—typed errors, defects, and
+/// interruptions alike—by passing its full [Failure](Failure.md) to `f`.
+///
+/// For typed errors alone, prefer `try ... with`, which leaves defects and
+/// interruptions untouched. Because `catch_cause` intercepts every channel,
+/// inspect the cause with [Cause](Cause.md) and forward interruptions when
+/// appropriate (for example with [Failure.rethrow](Failure.md)).
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// safe_read : Unit -> String
+/// let safe_read () =
+///   task { Effect.die "boom" }
+///   |> Effect.catch_cause (fun f -> if Cause.has_dies f then "recovered" else "other")
+/// ```
 catch_cause : (Failure e ->{r2; e2} a)^c -> (Eff r e a)^c ->{r + r2; e2} a
 foreign effect catch_cause from "flick:Effect" "flickCatchCause"
   arity 1
   retention call
 
-/// `catch_cause` of the failures `p` holds for; the others stay.
+/// Conditionally recovers from a failure of `task` when `p` returns `true` for
+/// its [Failure](Failure.md); non-matching causes propagate unchanged.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// recover_defects_only : Eff none none String -> String
+/// let recover_defects_only work =
+///   work |> Effect.catch_cause_if Cause.has_dies (fun _ -> "fallback")
+/// ```
 catch_cause_if :
   (Failure e -> Bool)^c -> (Failure e ->{r2; e2} a)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect catch_cause_if from "flick:Effect" "flickCatchCauseIf"
   arity 2
   retention call
 
-/// `catch_cause` of the failures the filter passes, with what it gave; a
-/// failure it refuses stays as the filter returns it.
+/// Filters a failure of `task` through `filter`, running `handler b cause` on
+/// `Ok b` and failing with the returned cause on `Err cause`.
+///
+/// Useful when extracting a specific reason (for example via
+/// [Cause.find_defect](Cause.md)) while letting unmatched causes propagate or
+/// be transformed.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// recover_defect_text : Eff none none String -> String
+/// let recover_defect_text work =
+///   work |> Effect.catch_cause_filter Cause.find_defect (fun msg _ -> "defect: " ++ msg)
+/// ```
 catch_cause_filter :
   (Failure e -> Result (Failure e) b)^c ->
   (b -> Failure e ->{r2; e2} a)^c ->
@@ -57,27 +95,72 @@ foreign effect catch_cause_filter from "flick:Effect" "flickCatchCauseFilter"
   arity 2
   retention call
 
-/// Recovers from a defect of `task` with `f` of its inert text; typed
-/// failures stay.
+/// Recovers from an untyped defect in `task` by passing its inert diagnostic
+/// text to `f`, while letting typed failures and interruptions propagate.
+///
+/// ```flick
+/// import Effect
+///
+/// isolate_defect : Unit -> String
+/// let isolate_defect () =
+///   task { Effect.die "corrupt" } |> Effect.catch_defect ("defect: " ++)
+/// ```
 catch_defect : (String ->{r2; e2} a)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect catch_defect from "flick:Effect" "flickCatchDefect"
   arity 1
   retention call
 
-/// Runs `f` of the cause when `task` fails, then fails as it did.
+/// Observes any failure of `task` (typed errors, defects, or interruptions) by
+/// running `f` on its [Failure](Failure.md), then preserves the original
+/// failure.
+///
+/// If `f` itself fails, its failure is combined with or supersedes the
+/// observation; successful runs of `task` skip `f`.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// log_failures : Eff {IO} none String ->{IO} String
+/// let log_failures work =
+///   work |> Effect.tap_cause (fun f -> Effect.log_error (Cause.pretty f))
+/// ```
 tap_cause : (Failure e ->{r2; e2} b)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect tap_cause from "flick:Effect" "flickTapCause"
   arity 1
   retention call
 
-/// `tap_cause` of the failures `p` holds for.
+/// Runs `f` on the [Failure](Failure.md) of `task` only when `p` holds, then
+/// propagates the original failure unchanged.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// log_defects : Eff {IO} none String ->{IO} String
+/// let log_defects work =
+///   work |> Effect.tap_cause_if Cause.has_dies (fun f -> Effect.log_fatal (Cause.pretty f))
+/// ```
 tap_cause_if :
   (Failure e -> Bool)^c -> (Failure e ->{r2; e2} b)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect tap_cause_if from "flick:Effect" "flickTapCauseIf"
   arity 2
   retention call
 
-/// `tap_cause` of the failures the filter passes, with what it gave.
+/// Filters a failure of `task` through `filter`, running `f b cause` on `Ok b`,
+/// then propagating the original failure.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// log_interruptors : Eff {IO} none String ->{IO} String
+/// let log_interruptors work =
+///   work
+///   |> Effect.tap_cause_filter Cause.filter_interruptors (fun ids _ ->
+///     Effect.log_warning ("interrupted by " ++ show ids)
+///   )
+/// ```
 tap_cause_filter :
   (Failure e -> Result (Failure e) b)^c ->
   (b -> Failure e ->{r2; e2} x)^c ->
@@ -87,14 +170,37 @@ foreign effect tap_cause_filter from "flick:Effect" "flickTapCauseFilter"
   arity 2
   retention call
 
-/// Runs `f` of a defect's inert text when `task` dies, then dies as it did.
+/// Runs `f` with a defect's inert text when `task` dies, then re-raises the
+/// original defect.
+///
+/// Typed failures, interruptions, and successes do not trigger `f`.
+///
+/// ```flick
+/// import Effect
+///
+/// audit_defects : Eff {IO} none String ->{IO} String
+/// let audit_defects work =
+///   work |> Effect.tap_defect (fun msg -> Effect.log_fatal ("defect: " ++ msg))
+/// ```
 tap_defect : (String ->{r2; e2} b)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect tap_defect from "flick:Effect" "flickTapDefect"
   arity 1
   retention call
 
-/// Runs `on_failure` of the cause or `on_success` of the value; never fails
-/// when both handlers are pure.
+/// Folds over the complete outcome of `task`, running `on_failure` on any
+/// [Failure](Failure.md) (typed errors, defects, interruptions) or `on_success`
+/// on a value.
+///
+/// Eliminates the original error row `e`; the result can only fail with errors
+/// raised by `on_failure` (`e2`) or `on_success` (`e3`).
+///
+/// ```flick
+/// import Effect
+///
+/// summarize : Eff none none Int -> String
+/// let summarize work =
+///   work |> Effect.match_cause (fun _ -> "failed") (fun n -> "ok: " ++ show n)
+/// ```
 match_cause :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 foreign effect match_cause from "flick:Effect" "flickMatchCauseEffect"
@@ -102,7 +208,16 @@ foreign effect match_cause from "flick:Effect" "flickMatchCauseEffect"
   retention call
   @specialize pure "flickMatchCause"
 
-/// `match_cause`, reading an already ended task without a new step.
+/// Like `match_cause`, but inspects an already-settled task synchronously
+/// without scheduling an extra runtime step.
+///
+/// ```flick
+/// import Effect
+///
+/// summarize_eager : Unit -> String
+/// let summarize_eager () =
+///   task { 7 } |> Effect.match_cause_eager (fun _ -> "failed") (fun n -> "ok: " ++ show n)
+/// ```
 match_cause_eager :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEffectEager"
@@ -110,55 +225,148 @@ foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEffectEager
   retention call
   @specialize pure "flickMatchCauseEager"
 
-/// Deprecated alias for `Effect.match_cause`.
+/// Deprecated alias for `Effect.match_cause`; use `match_cause` directly.
 match_cause_effect :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 let match_cause_effect = match_cause
 
-/// Deprecated alias for `Effect.match_cause_eager`.
+/// Deprecated alias for `Effect.match_cause_eager`; use `match_cause_eager` directly.
 match_cause_effect_eager :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 let match_cause_effect_eager = match_cause_eager
 
-/// Turns each typed failure of `task` into a defect.
+/// Converts every typed failure of `task` into an untyped defect, emptying the
+/// error row `e`.
+///
+/// Interruptions and existing defects pass through unchanged. Use only when a
+/// typed error represents an unrecoverable invariant breach at the call site.
+///
+/// ```flick
+/// import Effect
+///
+/// type error MissingConfig = MissingConfig String
+///
+/// must_load : Eff none {MissingConfig} String -> String
+/// let must_load load =
+///   Effect.or_die load
+/// ```
 or_die : ~(Eff r e a)^c ->{r} a
 foreign effect or_die from "flick:Effect" "orDie"
   retention call
 
-/// Runs `task` and drops its typed failure, logging it at the level if
-/// one is given.
+/// Runs `task`, discarding both its return value and any typed failure,
+/// optionally logging the failure at `level` (`Some LogLevel.Warn`, etc.).
+///
+/// Defects and interruptions are *not* swallowed and still propagate; use
+/// `ignore_cause` to suppress defects as well.
+///
+/// ```flick
+/// import Effect
+/// import LogLevel
+///
+/// type error MetricsError = MetricsError String
+///
+/// best_effort : Eff {IO} {MetricsError} Unit ->{IO} Unit
+/// let best_effort emit =
+///   Effect.ignore_ (Some LogLevel.Debug) emit
+/// ```
 ignore_ : Option LogLevel.LogLevel -> ~(Eff r e a)^c ->{r} Unit
 foreign effect ignore_ from "flick:Effect" "flickIgnore"
   arity 1
   retention call
 
-/// Runs `task` and drops any failure, defects included, logging it at the
-/// level if one is given.
+/// Runs `task`, discarding its value and suppressing every failure (typed
+/// errors, defects, and interruptions), optionally logging the cause at `level`.
+///
+/// Prefer `ignore_` unless defects must also be absorbed (for instance at a
+/// background best-effort hook).
+///
+/// ```flick
+/// import Effect
+///
+/// fire_and_forget : Eff {IO} none Unit ->{IO} Unit
+/// let fire_and_forget hook =
+///   Effect.ignore_cause None hook
+/// ```
 ignore_cause : Option LogLevel.LogLevel -> (Eff r e a)^c ->{r} Unit
 foreign effect ignore_cause from "flick:Effect" "flickIgnoreCause"
   arity 1
   retention call
 
-/// Runs `finalizer` after `task`, however it ends.
+/// Guarantees `finalizer` runs after `task` finishes—whether `task` succeeds,
+/// fails with a typed error, dies with a defect, or is interrupted.
+///
+/// Designed for pipelines: `task |> Effect.ensuring finalizer`. The finalizer
+/// runs uninterruptibly and cannot fail with a typed error (`none`); for
+/// resource acquisition/release pairs, prefer [Resource.make](Resource.md) or
+/// [Resource.bracket](Resource.md).
+///
+/// ```flick
+/// import Effect
+/// import Ref
+///
+/// with_flag : Unit ->{State} Int
+/// let with_flag () =
+///   let done = Ref.make false
+///   task { 42 } |> Effect.ensuring (task { Ref.set done true })
+/// ```
 ensuring : (Eff r2 none b)^c -> (Eff r e a)^c ->{r + r2; e} a
 foreign effect ensuring from "flick:Effect" "ensuring"
   arity 1
   retention call
 
-/// Runs `cleanup` of the cause when `task` fails, then fails as it did.
+/// Runs `cleanup` with the [Failure](Failure.md) if `task` ends in any
+/// failure (typed error, defect, or interruption), then preserves that failure.
+///
+/// Unlike `tap_cause`, `cleanup` is an uninterruptible finalizer whose error
+/// row must be `none`. Successful executions of `task` skip `cleanup`.
+///
+/// ```flick
+/// import Effect
+/// import Ref
+///
+/// mark_on_error : Eff {State} none Int ->{State} Int
+/// let mark_on_error work =
+///   let failed = Ref.make false
+///   work |> Effect.on_error (fun _ -> Ref.set failed true)
+/// ```
 on_error : (Failure e ->{r2} b)^c -> (Eff r e a)^c ->{r + r2; e} a
 foreign effect on_error from "flick:Effect" "flickOnError"
   arity 1
   retention call
 
-/// `on_error` of the failures `p` holds for.
+/// Runs `cleanup` uninterruptibly on a failure of `task` only when `p` returns
+/// `true` for its [Failure](Failure.md), then preserves the failure.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// alert_on_defect : Eff {IO} none Unit ->{IO} Unit
+/// let alert_on_defect work =
+///   work |> Effect.on_error_if Cause.has_dies (fun _ -> Effect.log_fatal "defect observed")
+/// ```
 on_error_if :
   (Failure e -> Bool)^c -> (Failure e ->{r2; e2} Unit)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect on_error_if from "flick:Effect" "flickOnErrorIf"
   arity 2
   retention call
 
-/// `on_error` of the failures the filter passes, with what it gave.
+/// Filters a failure of `task` through `filter`, running the cleanup callback
+/// with the extracted value and full [Failure](Failure.md) when `filter`
+/// returns `Ok`, then preserving the original failure.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// report_defect : Eff {IO} none Unit ->{IO} Unit
+/// let report_defect work =
+///   work
+///   |> Effect.on_error_filter Cause.find_defect (fun msg _ ->
+///     Effect.log_error ("defect: " ++ msg)
+///   )
+/// ```
 on_error_filter :
   (Failure e -> Result (Failure e) b)^c ->
   (b -> Failure e ->{r2; e2} Unit)^c ->
@@ -168,20 +376,51 @@ foreign effect on_error_filter from "flick:Effect" "flickOnErrorFilter"
   arity 2
   retention call
 
-/// Runs `f` of the exit after `task`, however it ends.
+/// Runs `f` uninterruptibly with the [Exit](Exit.md) of `task` after `task`
+/// completes—whether it succeeded, failed, died, or was interrupted—and returns
+/// `task`'s original outcome.
+///
+/// ```flick
+/// import Effect
+/// import Ref
+///
+/// record_exit : Eff {State} none Int ->{State} Int
+/// let record_exit work =
+///   let ok = Ref.make false
+///   work |> Effect.on_exit (fun x -> Ref.set ok (Exit.is_success x))
+/// ```
 on_exit : (Exit e a ->{r2; e2} Unit)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect on_exit from "flick:Effect" "flickOnExit"
   arity 1
   retention call
 
-/// `on_exit` of the exits `p` holds for.
+/// Runs `f` uninterruptibly with the [Exit](Exit.md) of `task` only when `p`
+/// returns `true`, preserving `task`'s original outcome.
+///
+/// ```flick
+/// import Effect
+///
+/// log_failures : Eff {IO} none Int ->{IO} Int
+/// let log_failures work =
+///   work |> Effect.on_exit_if Exit.is_failure (fun _ -> Effect.log_warning "task failed")
+/// ```
 on_exit_if :
   (Exit e a -> Bool)^c -> (Exit e a ->{r2; e2} Unit)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect on_exit_if from "flick:Effect" "flickOnExitIf"
   arity 2
   retention call
 
-/// `on_exit` of the exits the filter passes, with what it gave.
+/// Filters the [Exit](Exit.md) of `task` through `filter`, running `f`
+/// uninterruptibly with the extracted value and full exit on `Ok`, then
+/// preserving `task`'s original outcome.
+///
+/// ```flick
+/// import Effect
+///
+/// audit_value : Eff {IO} none Int ->{IO} Int
+/// let audit_value work =
+///   work |> Effect.on_exit_filter Exit.filter_value (fun n _ -> Effect.log_info (show n))
+/// ```
 on_exit_filter :
   (Exit e a -> Result x b)^c ->
   (b -> Exit e a ->{r2; e2} Unit)^c ->
@@ -191,29 +430,86 @@ foreign effect on_exit_filter from "flick:Effect" "flickOnExitFilter"
   arity 2
   retention call
 
-/// `on_exit` with a finalizer `f` may skip by giving `None`; with
-/// `interruptible` the finalizer may be interrupted.
+/// Low-level `on_exit` allowing `f` to skip cleanup by returning `None` and
+/// controlling whether the returned finalizer is `interruptible`.
+///
+/// Pass `false` for `interruptible` to match standard uninterruptible
+/// finalizers; pass `true` only when cleanup itself may be safely cancelled.
+///
+/// ```flick
+/// import Effect
+///
+/// conditional_cleanup : Eff {IO} none Int ->{IO} Int
+/// let conditional_cleanup work =
+///   work
+///   |> Effect.on_exit_primitive false (fun x ->
+///     if Exit.is_failure x then Some (task { Effect.log_info "cleanup" }) else None
+///   )
+/// ```
 on_exit_primitive :
   Bool -> (Exit e a -> Option (Eff r2 e2 Unit))^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect on_exit_primitive from "flick:Effect" "flickOnExitPrimitive"
   arity 2
   retention call
 
-/// Runs `f` of the ids of the interrupting fibers when `task` is
-/// interrupted.
+/// Runs `f` uninterruptibly with the list of interrupting fiber IDs when `task`
+/// ends due to interruption, then preserves the interruption.
+///
+/// Normal successes, typed failures, and defects do not trigger `f`.
+///
+/// ```flick
+/// import Effect
+///
+/// note_cancel : Eff {IO, Async} none Unit ->{IO, Async} Unit
+/// let note_cancel work =
+///   work |> Effect.on_interrupt (fun ids -> Effect.log_info ("cancelled by " ++ show ids))
+/// ```
 on_interrupt : (List Float ->{r2; e2} Unit)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect on_interrupt from "flick:Effect" "flickOnInterrupt"
   arity 1
   retention call
 
-/// Registers `finalizer` with the owner of region `s`: it runs when that
-/// scope closes, with the cause of its failure if it failed.
+/// Registers `finalizer` on the enclosing `scope` (region `s`) so it runs when
+/// that scope closes, receiving `None` on success or `Some raw_cause` on failure.
+///
+/// Finalizers run in reverse registration order (LIFO), after child fibers
+/// finish and resources acquired later are released. Inspect the optional
+/// [RawCause](RawCause.md) with `RawCause.inspect` and `RawCause.describe`.
+/// For an `Exit`-based callback or typed resource ownership, see
+/// [Scope.defer](Scope.md) and [Resource](Resource.md).
+///
+/// ```flick
+/// import Effect
+/// import RawCause
+///
+/// scoped_work : Unit ->{IO} Int
+/// let scoped_work () =
+///   scope {
+///     Effect.add_finalizer (fun cause ->
+///       match cause with
+///       | None -> Effect.log_info "scope closed cleanly"
+///       | Some raw -> Effect.log_error (RawCause.describe (RawCause.inspect raw))
+///     )
+///     42
+///   }
+/// ```
 add_finalizer : (Option RawCause ->{r} Unit)^c ->{Scope s | r} Unit
 foreign effect add_finalizer from "flick:Effect" "flickAddFinalizer"
   retention owner
 
-/// Runs `task`, reporting its failures (only defects with `defects_only`)
-/// to the current error reporters.
+/// Runs `task` and forwards any failure to the fiber's installed error
+/// reporters before propagating the failure unchanged.
+///
+/// Pass `true` for `defects_only` to report only untyped defects and skip
+/// expected typed errors; pass `false` to report all failures.
+///
+/// ```flick
+/// import Effect
+///
+/// report_defects : Eff {IO} none Unit ->{IO} Unit
+/// let report_defects work =
+///   Effect.with_error_reporting true work
+/// ```
 with_error_reporting : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_error_reporting from "flick:Effect" "flickWithErrorReporting"
   arity 1

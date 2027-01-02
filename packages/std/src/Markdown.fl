@@ -1,17 +1,44 @@
-/// Markdown into HTML that is safe to show: every text is escaped and only
-/// the markup made here is HTML, so a script, an event attribute or a
-/// `javascript:` link in the source stays text. The subset is CommonMark's
-/// everyday one: `#` headings, paragraphs, `-`, `*`, `+` and `1.` lists,
-/// `>` quotes, fenced code, `---` rules, and inline `code`, `**strong**`,
-/// `*emphasis*` and `[links](https://…)` to `http`, `https`, `mailto` and
-/// relative URLs.
+/// Safe Markdown-to-HTML rendering over the everyday CommonMark subset.
+///
+/// ## Supported CommonMark subset
+///
+/// - **Blocks:** `#`–`######` headings, paragraphs, unordered lists (`-`, `*`,
+///   `+`), ordered lists (`1.`), `>` blockquotes (recursively parsed), ```` ``` ````
+///   fenced code blocks, and `---` / `***` / `___` thematic breaks (`<hr>`).
+/// - **Inline:** `` `code` `` spans, `**strong**`, `*emphasis*` / `_emphasis_`,
+///   and `[label](url)` links.
+///
+/// ## Security: HTML escaping and URL allowlist
+///
+/// Every text run and attribute value is escaped with `Markdown.escape` (`&`,
+/// `<`, `>`, `"`, `'`), so raw HTML such as `<script>` tags or event-handler
+/// attributes in the source remains harmless escaped text. Links emit
+/// `<a href="...">` **only** when the URL uses an allowlisted scheme
+/// (`http://`, `https://`, `mailto:`) or is a relative URL (containing neither
+/// `:` nor `\`); disallowed schemes such as `javascript:` render as plain
+/// escaped label text without an anchor tag.
+///
+/// ```flick
+/// import Markdown
+///
+/// Markdown.to_html "# Hello\n\nUse **Flick** and [docs](https://example.com)." // => "<h1>Hello</h1><p>Use <strong>Flick</strong> and <a href=\"https://example.com\">docs</a>.</p>"
+/// Markdown.to_html "<script>alert(1)</script> [bad](javascript:evil)" // => "<p>&lt;script&gt;alert(1)&lt;/script&gt; bad</p>"
+/// ```
 module Markdown exposing (to_html, escape)
 
 import List
 import Option
 import String
 
-/// `text` with `&`, `<`, `>`, `"` and `'` as entities.
+/// Escapes `&`, `<`, `>`, `"`, and `'` as HTML character entities (`&amp;`,
+/// `&lt;`, `&gt;`, `&quot;`, `&#39;`) so arbitrary text is safe inside HTML
+/// content and quoted attributes.
+///
+/// ```flick
+/// import Markdown
+///
+/// Markdown.escape "<a title=\"x\">a & 'b'</a>" // => "&lt;a title=&quot;x&quot;&gt;a &amp; &#39;b&#39;&lt;/a&gt;"
+/// ```
 escape : String -> String
 let escape text =
   text
@@ -21,7 +48,21 @@ let escape text =
   |> String.replace_all "\"" "&quot;"
   |> String.replace_all "'" "&#39;"
 
-/// The HTML of the Markdown `source`.
+/// Renders Markdown `source` into sanitized HTML covering headings,
+/// paragraphs, lists, blockquotes, fenced code, horizontal rules, inline code,
+/// strong/emphasis, and allowlisted links (`http://`, `https://`, `mailto:`,
+/// and relative URLs).
+///
+/// Raw HTML in `source` is escaped, and links with disallowed URL schemes
+/// render as plain label text.
+///
+/// ```flick
+/// import Markdown
+///
+/// Markdown.to_html "- one\n- `two`" // => "<ul><li>one</li><li><code>two</code></li></ul>"
+/// Markdown.to_html "> quoted\n\n---" // => "<blockquote><p>quoted</p></blockquote><hr>"
+/// Markdown.to_html "[home](/docs) [nope](javascript:evil)" // => "<p><a href=\"/docs\">home</a> nope</p>"
+/// ```
 to_html : String -> String
 let to_html source = String.join "" (blocks (String.lines source))
 

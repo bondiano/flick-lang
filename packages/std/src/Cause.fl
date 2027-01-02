@@ -1,170 +1,545 @@
-/// Causes over the opaque `Failure e`: build, combine and read how a
-/// computation failed. A cause's reasons keep a typed failure, a defect and
-/// an interruption apart; a defect is read only as inert text.
+/// Building, combining, querying, and formatting structured failure causes
+/// (`Failure e`).
+///
+/// Every failed Flick computation produces an opaque `Failure e` holding an
+/// ordered list of `Reason e` entries across three distinct channels:
+///
+/// - **Typed failures** (`fail` / `make_fail_reason`): expected domain errors
+///   tracked in error row `e` and handled by `try ... with`.
+/// - **Defects** (`die` / `make_die_reason`): unrecoverable bugs or foreign
+///   exceptions outside `e`. Defects are never exposed as live values—queries
+///   such as `find_defect` return inert text.
+/// - **Interruptions** (`interrupt` / `make_interrupt_reason`): fiber
+///   cancellation, optionally recording the interrupting fiber's ID.
+///
+/// ## `Cause` vs `Failure`, `RawCause`, and `Exit`
+///
+/// - Use `Cause` (this module) to construct, transform, combine, search, and
+///   pretty-print `Failure e` values, or to inspect attached `StackFrame`s.
+/// - Use [Failure](Failure.md) for the minimal boundary operations (`primary`,
+///   `raw_cause`, `inspect`, `rethrow`).
+/// - Use [RawCause](RawCause.md) when the error row has been erased (scope
+///   finalizers, loggers).
+/// - Use [Exit](Exit.md) when a computation may have either succeeded with a
+///   value or failed with a `Failure e`.
+///
+/// This module also defines standard general-purpose error types
+/// (`NoSuchElementError`, `IllegalArgumentError`, `UnknownError`) shared across
+/// the standard library.
+///
+/// ```flick
+/// import Cause
+///
+/// type error Timeout = Timeout Int
+///   deriving Eq, Show
+///
+/// let combined : Failure {Timeout} =
+///   Cause.combine (Cause.die "cleanup failed") (Cause.fail (Timeout 500))
+///
+/// Cause.has_fails combined // => true
+/// Cause.has_dies combined // => true
+/// Cause.find_error_option combined // => Some (Timeout 500)
+/// Cause.find_defect combined |> Result.is_ok // => true
+/// ```
 module Cause exposing (..)
 
-/// One reason of a failure: a typed failure with an error of `e`, a
-/// defect, or an interruption.
+/// One entry inside a `Failure e`: a typed failure of row `e`, an untyped
+/// defect, or a fiber interruption.
+///
+/// Construct individual reasons with `make_fail_reason`, `make_die_reason`, and
+/// `make_interrupt_reason`; classify them with `is_fail_reason`,
+/// `is_die_reason`, and `is_interrupt_reason`.
 type Reason (e : ErrorRow)
 
-/// A frame of the stack trace attached to a failure.
+/// A trace frame attached to a failure or reason, naming a span or traced
+/// function and optionally linking to its enclosing parent frame.
+///
+/// Inspect frames with `frame_name`, `frame_stack`, and `frame_parent`, or
+/// attach one to a failure with `annotate`.
 type StackFrame
 
-/// A value that should be there is not: the first element of an empty
-/// list, a span outside every span.
+/// Raised when a requested element does not exist—for example, `Effect.head`
+/// on an empty list or `Effect.current_span` outside any active span.
 type error NoSuchElementError = NoSuchElementError String
   deriving Eq, Show
 
-/// An argument outside what a function accepts.
+/// Raised when a caller passes an argument outside a function's accepted
+/// domain.
 type error IllegalArgumentError = IllegalArgumentError String
   deriving Eq, Show
 
-/// An error of foreign code that has no type of its own.
+/// Wraps an error originating from foreign code that carries no dedicated
+/// Flick error type.
 type error UnknownError = UnknownError String
   deriving Eq, Show
 
-/// The failure without reasons.
+/// An empty failure containing no reasons.
+///
+/// Serves as the identity element for `combine`.
+///
+/// ```flick
+/// import Cause
+///
+/// let f : Failure none = Cause.empty
+/// Cause.has_fails f // => false
+/// Cause.has_dies f // => false
+/// Cause.has_interrupts f // => false
+/// ```
 empty : Failure e
 foreign pure empty from "flick:Cause" "flickEmpty"
 
-/// A typed failure with `error`.
+/// Constructs a failure containing a single typed error from row `e`.
+///
+/// ```flick
+/// import Cause
+///
+/// type error NotFound = NotFound String
+///   deriving Eq, Show
+///
+/// let f : Failure {NotFound} = Cause.fail (NotFound "item")
+/// Cause.has_fails f // => true
+/// Cause.find_error_option f // => Some (NotFound "item")
+/// ```
 fail : Errors e -> Failure e
 foreign pure fail from "flick:Cause" "flickFail"
 
-/// A defect with the message.
+/// Constructs a failure containing a single defect with the given message.
+///
+/// Defects represent unexpected failures outside the typed error row `e`.
+///
+/// ```flick
+/// import Cause
+///
+/// let f : Failure none = Cause.die "index out of bounds"
+/// Cause.has_dies f // => true
+/// Cause.find_defect f |> Result.to_option // => Some "index out of bounds"
+/// ```
 die : String -> Failure e
 foreign pure die from "flick:Cause" "flickDie"
 
-/// An interruption, by the fiber of the id if one is given.
+/// Constructs a failure representing fiber interruption, optionally recording
+/// the interrupting fiber's ID.
+///
+/// ```flick
+/// import Cause
+///
+/// let f : Failure none = Cause.interrupt (Some 7)
+/// Cause.has_interrupts_only f // => true
+/// Cause.interruptors f // => [7]
+/// ```
 interrupt : Option Float -> Failure e
 foreign pure interrupt from "flick:Cause" "flickInterrupt"
 
-/// The failure of these reasons.
+/// Assembles a `Failure e` from an ordered list of reasons.
+///
+/// Passing an empty list yields an empty failure equivalent to `empty`.
+///
+/// ```flick
+/// import Cause
+///
+/// let f : Failure none =
+///   Cause.from_reasons [Cause.make_die_reason "boom", Cause.make_interrupt_reason (Some 2)]
+///
+/// Cause.has_dies f // => true
+/// Cause.has_interrupts f // => true
+/// ```
 from_reasons : List (Reason e) -> Failure e
 foreign pure from_reasons from "flick:Cause" "flickFromReasons"
 
-/// The reasons of a failure, in order.
+/// Returns the reasons recorded in a failure, in order.
+///
+/// ```flick
+/// import Cause
+/// import List
+///
+/// let f : Failure none = Cause.combine (Cause.die "a") (Cause.interrupt None)
+/// List.length (Cause.reasons f) // => 2
+/// ```
 reasons : Failure e -> List (Reason e)
 foreign pure reasons from "flick:Cause" "flickReasons"
 
-/// The reason of a typed failure with `error`.
+/// Creates a typed-failure `Reason e` carrying `error`.
+///
+/// ```flick
+/// import Cause
+///
+/// type error Denied = Denied
+///   deriving Eq, Show
+///
+/// Cause.is_fail_reason (Cause.make_fail_reason Denied : Cause.Reason {Denied}) // => true
+/// ```
 make_fail_reason : Errors e -> Reason e
 foreign pure make_fail_reason from "flick:Cause" "makeFailReason"
 
-/// The reason of a defect with the message.
+/// Creates a defect `Reason e` carrying the given message.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.is_die_reason (Cause.make_die_reason "bug" : Cause.Reason none) // => true
+/// ```
 make_die_reason : String -> Reason e
 foreign pure make_die_reason from "flick:Cause" "makeDieReason"
 
-/// The reason of an interruption, by the fiber of the id if one is given.
+/// Creates an interruption `Reason e`, optionally recording the interrupting
+/// fiber's ID.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.is_interrupt_reason (Cause.make_interrupt_reason (Some 5) : Cause.Reason none) // => true
+/// ```
 make_interrupt_reason : Option Float -> Reason e
 foreign pure make_interrupt_reason from "flick:Cause" "flickMakeInterruptReason"
 
-/// Whether the reason is a typed failure.
+/// Returns `true` when `reason` is a typed failure.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.is_fail_reason (Cause.make_die_reason "x" : Cause.Reason none) // => false
+/// ```
 is_fail_reason : Reason e -> Bool
 foreign pure is_fail_reason from "flick:Cause" "isFailReason"
 
-/// Whether the reason is a defect.
+/// Returns `true` when `reason` is a defect.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.is_die_reason (Cause.make_die_reason "x" : Cause.Reason none) // => true
+/// ```
 is_die_reason : Reason e -> Bool
 foreign pure is_die_reason from "flick:Cause" "isDieReason"
 
-/// Whether the reason is an interruption.
+/// Returns `true` when `reason` is a fiber interruption.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.is_interrupt_reason (Cause.make_interrupt_reason None : Cause.Reason none) // => true
+/// ```
 is_interrupt_reason : Reason e -> Bool
 foreign pure is_interrupt_reason from "flick:Cause" "isInterruptReason"
 
-/// Whether every reason is an interruption, and there is one.
+/// Returns `true` when the failure is non-empty and every reason in it is an
+/// interruption.
+///
+/// Returns `false` for `empty` and for any failure that also contains a typed
+/// failure or defect.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.has_interrupts_only (Cause.interrupt (Some 1) : Failure none) // => true
+/// Cause.has_interrupts_only (Cause.empty : Failure none) // => false
+/// Cause.has_interrupts_only (Cause.combine (Cause.interrupt None) (Cause.die "x") : Failure none) // => false
+/// ```
 has_interrupts_only : Failure e -> Bool
 foreign pure has_interrupts_only from "flick:Cause" "flickHasInterruptsOnly"
 
-/// Whether a reason is a typed failure.
+/// Returns `true` when the failure contains at least one typed failure.
+///
+/// ```flick
+/// import Cause
+///
+/// type error Bad = Bad
+///   deriving Eq, Show
+///
+/// Cause.has_fails (Cause.fail Bad : Failure {Bad}) // => true
+/// Cause.has_fails (Cause.die "x" : Failure {Bad}) // => false
+/// ```
 has_fails : Failure e -> Bool
 foreign pure has_fails from "flick:Cause" "flickHasFails"
 
-/// Whether a reason is a defect.
+/// Returns `true` when the failure contains at least one defect.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.has_dies (Cause.die "boom" : Failure none) // => true
+/// Cause.has_dies (Cause.interrupt None : Failure none) // => false
+/// ```
 has_dies : Failure e -> Bool
 foreign pure has_dies from "flick:Cause" "flickHasDies"
 
-/// Whether a reason is an interruption.
+/// Returns `true` when the failure contains at least one interruption.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.has_interrupts (Cause.interrupt None : Failure none) // => true
+/// Cause.has_interrupts (Cause.die "boom" : Failure none) // => false
+/// ```
 has_interrupts : Failure e -> Bool
 foreign pure has_interrupts from "flick:Cause" "flickHasInterrupts"
 
-/// The typed errors changed by `f`; defects and interruptions stay.
+/// Maps every typed error in the failure with `f`, leaving defects and
+/// interruptions untouched.
+///
+/// ```flick
+/// import Cause
+///
+/// type error E1 = E1 Int
+///   deriving Eq, Show
+/// type error E2 = E2 String
+///   deriving Eq, Show
+///
+/// let f : Failure {E1} = Cause.fail (E1 4)
+/// let mapped = Cause.map (fun (E1 n) -> E2 (show n)) f
+/// Cause.find_error_option mapped // => Some (E2 "4")
+/// ```
 map : (Errors e -> Errors e2)^c -> Failure e -> Failure e2
 foreign pure map from "flick:Cause" "flickMap"
   arity 1
   retention call
 
-/// The reasons of both failures.
+/// Combines the reasons of two failures into a single `Failure (e + e2)`.
+///
+/// Designed for pipelines: `first |> Cause.combine second` preserves all
+/// reasons from both failures, merging their error rows.
+///
+/// ```flick
+/// import Cause
+/// import List
+///
+/// let both : Failure none = Cause.die "first" |> Cause.combine (Cause.interrupt (Some 9))
+/// List.length (Cause.reasons both) // => 2
+/// Cause.has_dies both // => true
+/// Cause.has_interrupts both // => true
+/// ```
 combine : Failure e2 -> Failure e -> Failure (e + e2)
 foreign pure combine from "flick:Cause" "flickCombine"
   arity 1
 
-/// The first typed failure, or the failure without one.
+/// Finds the first typed-failure `Reason e`, or returns `Err` with the
+/// non-typed remainder of the failure (`Failure none`).
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// type error E = E Int
+///   deriving Eq, Show
+///
+/// Cause.find_fail (Cause.fail (E 1) : Failure {E}) |> Result.is_ok // => true
+/// Cause.find_fail (Cause.die "x" : Failure {E}) |> Result.is_err // => true
+/// ```
 find_fail : Failure e -> Result (Failure none) (Reason e)
 foreign pure find_fail from "flick:Cause" "flickFindFail"
 
-/// The first typed error, or the failure without one.
+/// Extracts the first typed error as `Ok`, or returns `Err` with the failure
+/// narrowed to `Failure none` when no typed error is present.
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// type error E = E Int
+///   deriving Eq, Show
+///
+/// Cause.find_error (Cause.fail (E 7) : Failure {E}) |> Result.to_option // => Some (E 7)
+/// Cause.find_error (Cause.die "x" : Failure {E}) |> Result.is_err // => true
+/// ```
 find_error : Failure e -> Result (Failure none) (Errors e)
 foreign pure find_error from "flick:Cause" "flickFindError"
 
-/// The first typed error, if any.
+/// Returns `Some` of the first typed error in the failure, or `None` if it
+/// contains only defects, interruptions, or no reasons.
+///
+/// ```flick
+/// import Cause
+///
+/// type error E = E String
+///   deriving Eq, Show
+///
+/// Cause.find_error_option (Cause.fail (E "bad") : Failure {E}) // => Some (E "bad")
+/// Cause.find_error_option (Cause.die "bug" : Failure {E}) // => None
+/// ```
 find_error_option : Failure e -> Option (Errors e)
 foreign pure find_error_option from "flick:Cause" "flickFindErrorOption"
 
-/// The first defect's reason, or the failure without one.
+/// Finds the first defect `Reason e`, or returns `Err` with the original
+/// failure when it contains no defects.
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// Cause.find_die (Cause.die "bug" : Failure none) |> Result.is_ok // => true
+/// Cause.find_die (Cause.interrupt None : Failure none) |> Result.is_err // => true
+/// ```
 find_die : Failure e -> Result (Failure e) (Reason e)
 foreign pure find_die from "flick:Cause" "flickFindDie"
 
-/// The first defect as inert text: an error's message, a string, or the
-/// constructor of a value; or the failure without one.
+/// Extracts the first defect as inert diagnostic text—its error message, string
+/// value, or constructor name—or returns `Err` with the original failure when
+/// no defect is present.
+///
+/// Reading a defect through `find_defect` never runs user or foreign payload
+/// code.
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// Cause.find_defect (Cause.die "corrupt header" : Failure none) |> Result.to_option // => Some "corrupt header"
+/// Cause.find_defect (Cause.interrupt None : Failure none) |> Result.is_err // => true
+/// ```
 find_defect : Failure e -> Result (Failure e) String
 foreign pure find_defect from "flick:Cause" "flickFindDefect"
 
-/// The first interruption's reason, or the failure without one.
+/// Finds the first interruption `Reason e`, or returns `Err` with the original
+/// failure when it contains no interruptions.
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// Cause.find_interrupt (Cause.interrupt (Some 3) : Failure none) |> Result.is_ok // => true
+/// Cause.find_interrupt (Cause.die "bug" : Failure none) |> Result.is_err // => true
+/// ```
 find_interrupt : Failure e -> Result (Failure e) (Reason e)
 foreign pure find_interrupt from "flick:Cause" "flickFindInterrupt"
 
-/// The ids of the fibers that interrupted.
+/// Returns the IDs of all fibers recorded as interrupting this failure.
+///
+/// Anonymous interruptions (`Cause.interrupt None`) do not add an ID to the
+/// returned list.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.interruptors (Cause.interrupt (Some 4) : Failure none) // => [4]
+/// Cause.interruptors (Cause.interrupt None : Failure none) // => []
+/// ```
 interruptors : Failure e -> List Float
 foreign pure interruptors from "flick:Cause" "flickInterruptors"
 
-/// The ids of the interrupting fibers, or the failure without interruptions.
+/// Extracts the interrupting fiber IDs when the failure contains at least one
+/// interruption, or returns `Err` with the failure otherwise.
+///
+/// ```flick
+/// import Cause
+/// import Result
+///
+/// Cause.filter_interruptors (Cause.interrupt (Some 8) : Failure none) |> Result.to_option // => Some [8]
+/// Cause.filter_interruptors (Cause.die "x" : Failure none) |> Result.is_err // => true
+/// ```
 filter_interruptors : Failure e -> Result (Failure e) (List Float)
 foreign pure filter_interruptors from "flick:Cause" "flickFilterInterruptors"
 
-/// A readable report of every reason, with stack traces.
+/// Formats every reason in the failure as a human-readable diagnostic report,
+/// including any attached stack traces.
+///
+/// ```flick
+/// import Cause
+/// import String
+///
+/// String.contains "broken" (Cause.pretty (Cause.die "broken" : Failure none)) // => true
+/// ```
 pretty : Failure e -> String
 foreign pure pretty from "flick:Cause" "flickPretty"
 
-/// `name: message` of each reason as an error.
+/// Formats the typed failures and defects in the failure as human-readable
+/// error summary strings.
+///
+/// ```flick
+/// import Cause
+/// import List
+///
+/// let f : Failure none = Cause.combine (Cause.die "first") (Cause.die "second")
+/// List.length (Cause.pretty_errors f) // => 2
+/// ```
 pretty_errors : Failure e -> List String
 foreign pure pretty_errors from "flick:Cause" "flickPrettyErrors"
 
-/// The stack frame annotated on the failure, if any.
+/// Returns the `StackFrame` annotated on the failure, if one was captured.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.stack_trace (Cause.die "plain" : Failure none) |> Option.is_none // => true
+/// ```
 stack_trace : Failure e -> Option StackFrame
 foreign pure stack_trace from "flick:Cause" "flickStackTrace"
 
-/// The stack frame of the interrupting fiber, if annotated.
+/// Returns the `StackFrame` of the fiber that interrupted this computation,
+/// if captured.
+///
+/// ```flick
+/// import Cause
+///
+/// Cause.interruptor_stack_trace (Cause.interrupt (Some 1) : Failure none) |> Option.is_none // => true
+/// ```
 interruptor_stack_trace : Failure e -> Option StackFrame
 foreign pure interruptor_stack_trace from "flick:Cause" "flickInterruptorStackTrace"
 
-/// The stack frame annotated on one reason, if any.
+/// Returns the `StackFrame` annotated on a single `Reason e`, if present.
+///
+/// ```flick
+/// import Cause
+///
+/// let r : Cause.Reason none = Cause.make_die_reason "plain"
+/// Cause.reason_stack_trace r |> Option.is_none // => true
+/// ```
 reason_stack_trace : Reason e -> Option StackFrame
 foreign pure reason_stack_trace from "flick:Cause" "flickReasonStackTrace"
 
-/// Every reason annotated with the frame; with `overwrite` it replaces a
-/// frame already there.
+/// Attaches `frame` to every reason in the failure.
+///
+/// When `overwrite` is `true`, any existing stack frame on a reason is replaced;
+/// when `false`, existing frames are preserved.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+/// import Option
+/// import Tracer
+///
+/// annotate_with_span : Tracer.SpanOptions -> Failure none
+/// let annotate_with_span span_opts =
+///   let outcome : Exit {Cause.UnknownError} Unit =
+///     Effect.exit
+///       (task { Tracer.with_span "worker" span_opts (task { Fail.fail (Cause.UnknownError "e") }) })
+///   match Option.bind Cause.stack_trace (Exit.failure outcome) with
+///   | Some frame -> Cause.annotate true frame (Cause.die "follow-up" : Failure none)
+///   | None -> Cause.die "follow-up"
+/// ```
 annotate : Bool -> StackFrame -> Failure e -> Failure e
 foreign pure annotate from "flick:Cause" "flickAnnotate"
   arity 1
 
-/// The name of the frame: a span or a function.
+/// Returns the name of the span or traced function represented by `frame`.
+///
+/// ```flick
+/// import Cause
+///
+/// name_of : Cause.StackFrame -> String
+/// let name_of frame = Cause.frame_name frame
+/// ```
 frame_name : StackFrame -> String
 foreign pure frame_name from "flick:Cause" "flickFrameName"
 
-/// The JS stack of the frame, if it was captured.
+/// The runtime stack trace of the frame, if captured.
+///
+/// ```flick
+/// import Cause
+///
+/// trace_of : Cause.StackFrame -> Option String
+/// let trace_of frame = Cause.frame_stack frame
+/// ```
 frame_stack : StackFrame -> Option String
 foreign pure frame_stack from "flick:Cause" "flickFrameStack"
 
-/// The frame around this one.
+/// Returns the enclosing parent `StackFrame`, or `None` for a root frame.
+///
+/// ```flick
+/// import Cause
+///
+/// parent_name : Cause.StackFrame -> Option String
+/// let parent_name frame =
+///   Option.map Cause.frame_name (Cause.frame_parent frame)
+/// ```
 frame_parent : StackFrame -> Option StackFrame
 foreign pure frame_parent from "flick:Cause" "flickFrameParent"

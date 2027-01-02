@@ -5,110 +5,195 @@ private module Graph.Algorithms exposing (..)
 
 import Graph.Types exposing (..)
 
-/// A cycle of the graph, if it has one.
+/// Finds a cycle in the graph, returning `Some { path; edges }` (with the
+/// starting node repeated at the end of `path`), or `None` if acyclic.
 find_cycle : Graph n e k -> Option CycleResult
 foreign pure find_cycle from "flick:Graph" "findCycle"
 
-/// Whether the graph has no cycle.
+/// Returns `true` if the graph contains no cycle, `false` otherwise.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let dag = Graph.add_edge a b () g2
+/// let cyc = Result.bind (fun (_, g) -> Graph.add_edge b a () g) dag
+/// let dag_acyclic = Result.map (fun (_, g) -> Graph.is_acyclic g) dag // => Ok true
+/// let cyc_acyclic = Result.map (fun (_, g) -> Graph.is_acyclic g) cyc // => Ok false
+/// ```
 is_acyclic : Graph n e k -> Bool
 foreign pure is_acyclic from "flick:Graph" "isAcyclic"
 
-/// Whether the nodes split in two sets with every edge between them.
+/// Returns `true` if an undirected graph is 2-colorable (its nodes partition
+/// into two independent sets with every edge crossing between them).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.undirected ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let ok = Result.map (fun (_, g) -> Graph.is_bipartite g) (Graph.add_edge a b () g2) // => Ok true
+/// ```
 is_bipartite : Graph n e Undirected -> Bool
 foreign pure is_bipartite from "flick:Graph" "isBipartite"
 
-/// A largest set of edges without a shared node; a graph that is not
-/// bipartite is an error.
+/// Computes a maximum-cardinality matching (largest set of edges sharing no
+/// endpoint) on a bipartite undirected graph.
+///
+/// Returns `Err (GraphError ...)` if the graph is not bipartite.
 maximum_bipartite_matching : Graph n e Undirected -> Result GraphError (List BipartiteMatch)
 foreign pure maximum_bipartite_matching from "flick:Graph" "flickMaximumBipartiteMatching"
 
-/// The number of edges from `source` to each node it reaches.
+/// Computes the shortest hop count (number of edges) from `source` to every
+/// reachable node via BFS. Returns `Err (GraphError ...)` if `source` is
+/// missing.
 unweighted_distances :
   NodeIndex -> ReachabilityConfig -> Graph n e k -> Result GraphError (List (NodeIndex, Int))
 foreign pure unweighted_distances from "flick:Graph" "flickUnweightedDistances"
 
-/// Whether `source` reaches `target`.
+/// Returns `Ok true` if `target` is reachable from `source` along
+/// `config.direction` (default outgoing), or `Err (GraphError ...)` if either
+/// node is missing.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let reachable =
+///   Graph.add_edge a b () g2
+///   |> Result.bind (fun (_, g) -> Graph.has_path a b { direction = None } g) // => Ok true
+/// ```
 has_path : NodeIndex -> NodeIndex -> ReachabilityConfig -> Graph n e k -> Result GraphError Bool
 foreign pure has_path from "flick:Graph" "flickHasPath"
 
-/// The sets of nodes joined by paths.
+/// Partitions an undirected graph into its connected components (lists of
+/// `NodeIndex`).
 connected_components : Graph n e Undirected -> List (List NodeIndex)
 foreign pure connected_components from "flick:Graph" "connectedComponents"
 
-/// The edges whose removal disconnects their component.
+/// Returns every bridge edge whose removal increases the number of connected
+/// components in an undirected graph.
 bridges : Graph n e Undirected -> List EdgeIndex
 foreign pure bridges from "flick:Graph" "bridges"
 
-/// The nodes whose removal disconnects their component.
+/// Returns every articulation point (cut vertex) whose removal disconnects its
+/// component in an undirected graph.
 articulation_points : Graph n e Undirected -> List NodeIndex
 foreign pure articulation_points from "flick:Graph" "articulationPoints"
 
-/// The maximal sets of nodes that no single removed node disconnects.
+/// Returns the maximal biconnected components of an undirected graph (maximal
+/// subgraphs that remain connected after removing any single node).
 biconnected_components : Graph n e Undirected -> List (List NodeIndex)
 foreign pure biconnected_components from "flick:Graph" "biconnectedComponents"
 
-/// The sets of nodes joined by paths when edge directions are ignored.
+/// Returns the connected components of a directed graph ignoring edge
+/// direction.
 weakly_connected_components : Graph n e Directed -> List (List NodeIndex)
 foreign pure weakly_connected_components from "flick:Graph" "weaklyConnectedComponents"
 
-/// The sets of nodes that each reach every other.
+/// Returns the strongly connected components of a directed graph (maximal sets
+/// of mutually reachable nodes).
 strongly_connected_components : Graph n e Directed -> List (List NodeIndex)
 foreign pure strongly_connected_components from "flick:Graph" "stronglyConnectedComponents"
 
-/// Whether every node reaches every other.
+/// Returns `true` if an undirected graph has at most one connected component.
 is_connected : Graph n e Undirected -> Bool
 foreign pure is_connected from "flick:Graph" "isConnected"
 
-/// Whether the graph is connected when edge directions are ignored.
+/// Returns `true` if a directed graph is connected when edge directions are
+/// ignored.
 is_weakly_connected : Graph n e Directed -> Bool
 foreign pure is_weakly_connected from "flick:Graph" "isWeaklyConnected"
 
-/// Whether every node reaches every other along the edges.
+/// Returns `true` if every node in a directed graph can reach every other node
+/// along directed edges.
 is_strongly_connected : Graph n e Directed -> Bool
 foreign pure is_strongly_connected from "flick:Graph" "isStronglyConnected"
 
-/// Whether the graph is connected and has no cycle.
+/// Returns `true` if an undirected graph is connected and acyclic.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.undirected ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let ok = Result.map (fun (_, g) -> Graph.is_tree g) (Graph.add_edge a b () g2) // => Ok true
+/// ```
 is_tree : Graph n e Undirected -> Bool
 foreign pure is_tree from "flick:Graph" "isTree"
 
-/// The greatest flow from `source` to `target` within each edge's capacity.
+/// Computes the maximum flow from `source` to `target` respecting each edge's
+/// non-negative capacity, returning the flow value, per-edge flows, and a
+/// corresponding minimum cut.
+///
+/// Returns `Err (GraphError ...)` on missing endpoints or negative/`NaN`
+/// capacities.
 maximum_flow : MaximumFlowConfig e -> Graph n e Directed -> Result GraphError MaximumFlowResult
 foreign pure maximum_flow from "flick:Graph" "flickMaximumFlow"
 
-/// The cheapest set of edges whose removal separates `source` from `target`.
+/// Computes a minimum-capacity s-t cut separating `source` from `target`.
 minimum_cut : MaximumFlowConfig e -> Graph n e Directed -> Result GraphError MinimumCutResult
 foreign pure minimum_cut from "flick:Graph" "flickMinimumCut"
 
-/// A spanning tree of least total cost for each component.
+/// Computes a minimum-weight spanning tree for each connected component of an
+/// undirected graph. Returns `Err (GraphError ...)` on `NaN` weights.
 minimum_spanning_forest :
   (e -> Float) -> Graph n e Undirected -> Result GraphError (Graph n e Undirected)
 foreign pure minimum_spanning_forest from "flick:Graph" "flickMinimumSpanningForest"
 
-/// The fewest edges that keep the graph's reachability; a cycle is an error.
+/// Removes redundant transitive edges from a directed acyclic graph while
+/// preserving reachability. Returns `Err (GraphError ...)` if the graph has a
+/// cycle.
 transitive_reduction : Graph n e Directed -> Result GraphError (Graph n e Directed)
 foreign pure transitive_reduction from "flick:Graph" "flickTransitiveReduction"
 
-/// The cheapest path, for non-negative costs.
+/// Computes a shortest path from `source` to `target` via Dijkstra's algorithm
+/// for non-negative edge costs.
+///
+/// Returns `Ok None` when `target` is unreachable, and `Err (GraphError ...)`
+/// if either endpoint is missing or any edge cost is negative or `NaN`.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let res =
+///   Graph.add_edge a b 4.5 g2
+///   |> Result.bind (fun (_, g) -> Graph.dijkstra { source = a; target = b; cost = identity } g)
+/// let distance = Result.map (Option.map .distance) res // => Ok (Some 4.5)
+/// ```
 dijkstra : DijkstraConfig e -> Graph n e k -> Result GraphError (Option (PathResult e))
 foreign pure dijkstra from "flick:Graph" "flickDijkstra"
 
-/// The cheapest path, guided by an estimate of the remaining cost that never
-/// overestimates.
+/// Computes a shortest path using A* search guided by an admissible
+/// `heuristic node target` (never overestimating remaining cost).
+///
+/// Returns `Err (GraphError ...)` on missing endpoints or negative/`NaN` costs.
 astar : AstarConfig e n -> Graph n e k -> Result GraphError (Option (PathResult e))
 foreign pure astar from "flick:Graph" "flickAstar"
 
-/// The cheapest path, for any costs; a reachable negative cycle is an error.
+/// Computes a shortest path via Bellman-Ford, allowing negative edge costs.
+///
+/// Returns `Err (GraphError ...)` on missing endpoints, `NaN` costs, or a
+/// reachable negative-weight cycle.
 bellman_ford : BellmanFordConfig e -> Graph n e k -> Result GraphError (Option (PathResult e))
 foreign pure bellman_ford from "flick:Graph" "flickBellmanFord"
 
-/// The cheapest paths between every pair of nodes.
+/// Computes all-pairs shortest distances and paths via Floyd-Warshall.
+///
+/// Returns `Err (GraphError ...)` on `NaN` costs or a negative-weight cycle.
 floyd_warshall : (e -> Float) -> Graph n e k -> Result GraphError (AllPairsResult e)
 foreign pure floyd_warshall from "flick:Graph" "flickFloydWarshall"
 
-/// The paths from `source` to `target` that repeat no node, at most `limit`.
+/// Enumerates simple (loop-free) paths from `source` to `target`, capped at
+/// `config.limit` if given.
 simple_paths : SimplePathsConfig -> Graph n e k -> Result GraphError (PathWalker e)
 foreign pure simple_paths from "flick:Graph" "flickSimplePaths"
 
-/// Every cheapest path from `source` to `target`, at most `limit`.
+/// Enumerates all minimum-cost paths from `source` to `target`, capped at
+/// `config.limit` if given.
 all_shortest_paths : AllShortestPathsConfig e -> Graph n e k -> Result GraphError (PathWalker e)
 foreign pure all_shortest_paths from "flick:Graph" "flickAllShortestPaths"

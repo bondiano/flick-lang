@@ -1,5 +1,5 @@
 /// An immutable sequence for repeated concatenation.
-module Chunk.Core exposing (..)
+private module Chunk.Core exposing (..)
 
 import Chunk.Tree as Tree
 import List
@@ -12,34 +12,57 @@ import Proven
 @capability Send when Send a
 @capability Share when Share a
 @capability DeepImmutable when DeepImmutable a
+/// An immutable, persistent sequence backed by a balanced concatenation tree.
+///
+/// Supports `O(1)` `size`, `O(log n)` `at`/`get`/`concat`/`slice`, and `O(n)`
+/// full traversals. See [Chunk](Chunk.md) for complexity bounds and type-class
+/// instances, and `NonEmptyChunk` for chunks guaranteed to have at least one
+/// element.
 type Chunk a = ChunkTree (Tree.Node a)
   @native when js || go || vm
 
-/// The chunk without elements.
+/// The empty chunk with `0` elements.
 empty : Chunk a
 let empty = ChunkTree Tree.empty
   @native "flick:rt" "chunkEmpty" when js || go || vm
 
-/// The chunk of the list's elements.
+/// Wraps the elements of a [List](List.md) into a `Chunk` in `O(1)`.
 from_list : List a -> Chunk a
 let from_list xs = ChunkTree (Tree.Leaf xs)
   @native "flick:rt" "chunkFromList" when js || go || vm
 
-/// The chunk's elements as a list.
+/// Materializes all elements into a flat [List](List.md) in index order in `O(n)`.
 to_list : Chunk a -> List a
 let to_list chunk =
   match chunk with
   | ChunkTree t -> Tree.to_list t
   @native "flick:rt" "chunkToList" when js || go || vm
 
-/// The chunk with `x` at the end.
+/// Appends `x` to the end of `chunk` (`chunk |> Chunk.append x`) without
+/// copying existing subtrees.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.from_list [1, 2] |> Chunk.append 3 |> Chunk.to_list // => [1, 2, 3]
+/// ```
 append : a -> Chunk a -> Chunk a
 let append x chunk =
   match chunk with
   | ChunkTree t -> ChunkTree (Tree.concat t (Tree.Leaf [x]))
   @native "flick:rt" "chunkAppend" when js || go || vm
 
-/// `concat c d` is `c` followed by `d`.
+/// Concatenates `left` followed by `right` in `O(log n)` while sharing
+/// unchanged subtrees.
+///
+/// For pipe-friendly concatenation (`left |> Chunk.append_all right`), see
+/// `Chunk.append_all`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.concat (Chunk.from_list [1, 2]) (Chunk.from_list [3, 4])) // => [1, 2, 3, 4]
+/// ```
 concat : Chunk a -> Chunk a -> Chunk a
 let concat left right =
   match (left, right) with
@@ -47,14 +70,23 @@ let concat left right =
   @native "flick:rt" "chunkConcat" when js || go || vm
 
 @lang chunk_size
-/// How many elements the chunk has.
+/// Returns the number of elements in `O(1)`.
 size : Chunk a -> Int
 let size chunk =
   match chunk with
   | ChunkTree t -> Tree.size t
   @native "flick:rt" "chunkSize" when js || go || vm
 
-/// The element at `index`, counting from 0.
+/// Returns the element at zero-based `index` in `O(log n)`, or `None` when
+/// `index < 0` or `index >= Chunk.size chunk`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.at 1 (Chunk.from_list ["a", "b", "c"]) // => Some "b"
+/// Chunk.at (-1) (Chunk.from_list ["a", "b"]) // => None
+/// Chunk.at 5 (Chunk.from_list ["a", "b"]) // => None
+/// ```
 at : Int -> Chunk a -> Option a
 let at index chunk =
   match chunk with
@@ -62,16 +94,33 @@ let at index chunk =
   @native "flick:rt" "chunkGet" when js || go || vm
 
 @lang chunk_get_proven
-/// The element at `index`, where the code around the call proves that `index`
-/// is within the chunk: `if i >= 0 && i < Chunk.size chunk then …`. Any other
-/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+/// Returns the element at `index` in `O(log n)` without wrapping in `Option`,
+/// when the surrounding path or loop invariant proves `index >= 0` and
+/// `index < Chunk.size chunk`.
+///
+/// Calling `get` without a static proof is rejected at compile time with
+/// `FLICK-T142`; use `Chunk.at` when bounds are unchecked.
+///
+/// ```flick
+/// import Chunk
+///
+/// let c = Chunk.from_list ["x", "y"]
+/// let i = 1
+/// (if i >= 0 && i < Chunk.size c then Chunk.get i c else "") // => "y"
+/// ```
 get : Int -> Chunk a -> a
 let get index chunk =
   match at index chunk with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
-/// Applies a pure function to each element.
+/// Applies a pure function `f` to every element in index order in `O(n)`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.map (* 2) (Chunk.from_list [1, 2, 3])) // => [2, 4, 6]
+/// ```
 map : (a -> b)^c -> Chunk a -> Chunk b
 let map f chunk =
   match chunk with
@@ -96,68 +145,104 @@ instance Show a => Show (Chunk a) =
 @capability Send when Send a
 @capability Share when Share a
 @capability DeepImmutable when DeepImmutable a
-/// A chunk with at least one element.
+/// An immutable chunk guaranteed at the type level to contain at least one
+/// element.
+///
+/// Enables total `head_non_empty`, `last_non_empty`, and `tail_non_empty`
+/// without `Option`. Convert to a general `Chunk` in `O(1)` with `to_chunk`.
 type NonEmptyChunk a = NonEmptyTree (Tree.Node a)
   @native when js || go || vm
 
-/// The non-empty chunk as a chunk.
+/// Views a `NonEmptyChunk` as a `Chunk` in `O(1)` without copying.
 to_chunk : NonEmptyChunk a -> Chunk a
 let to_chunk chunk =
   match chunk with
   | NonEmptyTree t -> ChunkTree t
   @native "flick:rt" "identity" when js || go || vm
 
-/// The chunk as a non-empty one, `None` when it is empty.
+/// Refines a `Chunk` into `Some (NonEmptyChunk a)`, or `None` when empty, in
+/// `O(1)`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Option.map Chunk.head_non_empty (Chunk.non_empty (Chunk.from_list [10, 20])) // => Some 10
+/// Chunk.non_empty (Chunk.empty : Chunk.Chunk Int) // => None
+/// ```
 non_empty : Chunk a -> Option (NonEmptyChunk a)
 let non_empty chunk =
   match chunk with
   | ChunkTree t -> if Tree.size t > 0 then Some (NonEmptyTree t) else None
   @native "flick:Chunk" "flickNonEmpty" when js || go || vm
 
-/// Whether the chunk has no element.
+/// Returns `true` if `chunk` has zero elements, `false` otherwise, in `O(1)`.
 is_empty : Chunk a -> Bool
 let is_empty chunk =
   match chunk with
   | ChunkTree t -> Tree.size t == 0
   @native "flick:Chunk" "isEmpty" when js || go || vm
 
-/// The chunk of one element.
+/// Constructs a single-element `NonEmptyChunk`.
 of : a -> NonEmptyChunk a
 let of x = NonEmptyTree (Tree.Leaf [x])
   @native "flick:Chunk" "of" when js || go || vm
 
-/// The chunk of `x` and then the elements of `rest`.
+/// Constructs a `NonEmptyChunk` with `x` followed by the elements of `rest`.
 make : a -> List a -> NonEmptyChunk a
 let make x rest = NonEmptyTree (Tree.Leaf ([x] ++ rest))
   @native "flick:Chunk" "make" when js || go || vm
     variadic
 
-/// `f 0`, …, `f (n - 1)`, with at least `f 0`.
+/// Builds a `NonEmptyChunk` containing `[f 0, ..., f (n - 1)]`, clamping `n`
+/// to at least `1` so `f 0` is always evaluated.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.to_chunk (Chunk.make_by 4 (* 2))) // => [0, 2, 4, 6]
+/// Chunk.to_list (Chunk.to_chunk (Chunk.make_by 0 (+ 5))) // => [5]
+/// ```
 make_by : Int -> (Int -> a)^c -> NonEmptyChunk a
 let make_by n f = NonEmptyTree (Tree.Leaf (NonEmpty.to_list (NonEmpty.make_by n f)))
   @native "flick:Chunk" "makeBy" when js || go || vm
     retention call
 
-/// `start` to `end`, both included; `[start]` when `end < start`.
+/// Builds the inclusive integer range `[start, start + 1, ..., end]`.
+///
+/// Returns a single-element chunk `[start]` when `end <= start`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.to_chunk (Chunk.range 2 5)) // => [2, 3, 4, 5]
+/// Chunk.to_list (Chunk.to_chunk (Chunk.range 5 2)) // => [5]
+/// ```
 range : Int -> Int -> NonEmptyChunk Int
 let range start end = NonEmptyTree (Tree.Leaf (NonEmpty.to_list (NonEmpty.range start end)))
   @native "flick:Chunk" "range" when js || go || vm
 
-/// The first element.
+/// Returns the first element in `O(log n)`, or `None` when empty.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.head (Chunk.from_list [1, 2, 3]) // => Some 1
+/// Chunk.head (Chunk.empty : Chunk.Chunk Int) // => None
+/// ```
 head : Chunk a -> Option a
 let head chunk =
   match chunk with
   | ChunkTree t -> Tree.get 0 t
   @native "flick:Chunk" "head" when js || go || vm
 
-/// The first element of a non-empty chunk.
+/// Returns the first element of a `NonEmptyChunk` directly without `Option`.
 head_non_empty : NonEmptyChunk a -> a
 let head_non_empty chunk =
   match chunk with
   | NonEmptyTree t -> Tree.unsafe_get 0 t
   @native "flick:Chunk" "headNonEmpty" when js || go || vm
 
-/// The last element.
+/// Returns the last element in `O(log n)`, or `None` when empty.
 last : Chunk a -> Option a
 let last chunk =
   match chunk with
@@ -166,14 +251,21 @@ let last chunk =
     if len == 0 then None else Tree.get (len - 1) t
   @native "flick:Chunk" "last" when js || go || vm
 
-/// The last element of a non-empty chunk.
+/// Returns the last element of a `NonEmptyChunk` directly without `Option`.
 last_non_empty : NonEmptyChunk a -> a
 let last_non_empty chunk =
   match chunk with
   | NonEmptyTree t -> Tree.unsafe_get (Tree.size t - 1) t
   @native "flick:Chunk" "lastNonEmpty" when js || go || vm
 
-/// Every element after the first; `None` for the empty chunk.
+/// Returns all elements after the first, or `None` when empty.
+///
+/// ```flick
+/// import Chunk
+///
+/// Option.map Chunk.to_list (Chunk.tail (Chunk.from_list [1, 2, 3])) // => Some [2, 3]
+/// Chunk.tail (Chunk.empty : Chunk.Chunk Int) // => None
+/// ```
 tail : Chunk a -> Option (Chunk a)
 let tail chunk =
   match chunk with
@@ -182,14 +274,21 @@ let tail chunk =
     if len == 0 then None else Some (ChunkTree (Tree.slice 1 len t))
   @native "flick:Chunk" "tail" when js || go || vm
 
-/// Every element of a non-empty chunk after the first.
+/// Returns all elements of a `NonEmptyChunk` after the first as a `Chunk`
+/// (empty if the input had one element).
 tail_non_empty : NonEmptyChunk a -> Chunk a
 let tail_non_empty chunk =
   match chunk with
   | NonEmptyTree t -> ChunkTree (Tree.slice 1 (Tree.size t) t)
   @native "flick:Chunk" "tailNonEmpty" when js || go || vm
 
-/// The chunk with `x` in front.
+/// Prepends `x` in front of `chunk`, returning a `NonEmptyChunk`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.to_chunk (Chunk.prepend 0 (Chunk.from_list [1, 2]))) // => [0, 1, 2]
+/// ```
 prepend : a -> Chunk a -> NonEmptyChunk a
 let prepend x chunk =
   match chunk with
@@ -197,7 +296,14 @@ let prepend x chunk =
   @native "flick:Chunk" "prepend" when js || go || vm
     arity 1
 
-/// `c |> append_all d` is `c` followed by `d`.
+/// Pipe-friendly concatenation: `c |> Chunk.append_all d` produces `c`
+/// followed by `d`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.from_list [1, 2] |> Chunk.append_all (Chunk.from_list [3, 4]) |> Chunk.to_list // => [1, 2, 3, 4]
+/// ```
 append_all : Chunk a -> Chunk a -> Chunk a
 let append_all that self =
   match (self, that) with
@@ -205,7 +311,15 @@ let append_all that self =
   @native "flick:Chunk" "appendAll" when js || go || vm
     arity 1
 
-/// The first `n` elements.
+/// Returns the first `n` elements in `O(log n)`, clamping `n <= 0` to empty
+/// and `n >= size chunk` to the full chunk.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.take 2 (Chunk.from_list [1, 2, 3, 4])) // => [1, 2]
+/// Chunk.to_list (Chunk.take (-1) (Chunk.from_list [1, 2])) // => []
+/// ```
 take : Int -> Chunk a -> Chunk a
 let take n chunk =
   match chunk with
@@ -213,7 +327,7 @@ let take n chunk =
   @native "flick:Chunk" "take" when js || go || vm
     arity 1
 
-/// The last `n` elements.
+/// Returns the last `n` elements in `O(log n)`, clamping `n <= 0` to empty.
 take_right : Int -> Chunk a -> Chunk a
 let take_right n chunk =
   match chunk with
@@ -224,7 +338,7 @@ let take_right n chunk =
   @native "flick:Chunk" "takeRight" when js || go || vm
     arity 1
 
-/// Every element but the first `n`.
+/// Drops the first `n` elements in `O(log n)`, clamping `n <= 0` to `0`.
 drop : Int -> Chunk a -> Chunk a
 let drop n chunk =
   match chunk with
@@ -232,7 +346,7 @@ let drop n chunk =
   @native "flick:Chunk" "drop" when js || go || vm
     arity 1
 
-/// Every element but the last `n`.
+/// Drops the last `n` elements in `O(log n)`, clamping `n <= 0` to `0`.
 drop_right : Int -> Chunk a -> Chunk a
 let drop_right n chunk =
   match chunk with
@@ -242,7 +356,13 @@ let drop_right n chunk =
   @native "flick:Chunk" "dropRight" when js || go || vm
     arity 1
 
-/// The longest prefix whose elements satisfy `p`.
+/// Returns the longest leading prefix whose elements satisfy `p`.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.take_while (< 3) (Chunk.from_list [1, 2, 3, 1])) // => [1, 2]
+/// ```
 take_while : (a -> Bool)^c -> Chunk a -> Chunk a
 let take_while p chunk =
   match chunk with
@@ -256,7 +376,8 @@ let take_while p chunk =
     arity 1
     retention call
 
-/// The chunk without its longest prefix whose elements satisfy `p`.
+/// Drops the longest leading prefix whose elements satisfy `p`, returning the
+/// remainder.
 drop_while : (a -> Bool)^c -> Chunk a -> Chunk a
 let drop_while p chunk =
   match chunk with
@@ -271,7 +392,14 @@ let drop_while p chunk =
     arity 1
     retention call
 
-/// The first `n` elements, and the rest.
+/// Splits `chunk` at index `n` into `(take n chunk, drop n chunk)`.
+///
+/// ```flick
+/// import Chunk
+///
+/// let (l, r) = Chunk.split_at 2 (Chunk.from_list [1, 2, 3, 4])
+/// (Chunk.to_list l, Chunk.to_list r) // => ([1, 2], [3, 4])
+/// ```
 split_at : Int -> Chunk a -> (Chunk a, Chunk a)
 let split_at n chunk =
   match chunk with
@@ -281,7 +409,15 @@ let split_at n chunk =
   @native "flick:Chunk" "splitAt" when js || go || vm
     arity 1
 
-/// The first `n` elements, at least one, and the rest.
+/// Splits a `NonEmptyChunk` into a non-empty prefix of at least `1` element
+/// (clamping `n <= 1` to `1`) and the remaining `Chunk`.
+///
+/// ```flick
+/// import Chunk
+///
+/// let (l, r) = Chunk.split_non_empty_at 2 (Chunk.make 1 [2, 3, 4])
+/// (Chunk.to_list (Chunk.to_chunk l), Chunk.to_list r) // => ([1, 2], [3, 4])
+/// ```
 split_non_empty_at : Int -> NonEmptyChunk a -> (NonEmptyChunk a, Chunk a)
 let split_non_empty_at n chunk =
   match chunk with
@@ -291,7 +427,15 @@ let split_non_empty_at n chunk =
   @native "flick:Chunk" "splitNonEmptyAt" when js || go || vm
     arity 1
 
-/// The chunk cut into `n` runs of about the same length.
+/// Splits `chunk` into at most `n` contiguous sub-chunks of nearly equal size.
+/// Returns `Chunk.empty` when the input is empty.
+///
+/// ```flick
+/// import Chunk
+///
+/// let parts = Chunk.split 2 (Chunk.from_list [1, 2, 3, 4, 5])
+/// List.map Chunk.to_list (Chunk.to_list parts) // => [[1, 2, 3], [4, 5]]
+/// ```
 split : Int -> Chunk a -> Chunk (Chunk a)
 let split n chunk =
   match chunk with
@@ -302,7 +446,15 @@ let split n chunk =
   @native "flick:Chunk" "split" when js || go || vm
     arity 1
 
-/// The elements before the first one that satisfies `p`, and the rest.
+/// Splits `chunk` at the first element satisfying `p`: the prefix before it,
+/// and the suffix starting with it.
+///
+/// ```flick
+/// import Chunk
+///
+/// let (l, r) = Chunk.split_where (== 0) (Chunk.from_list [1, 2, 0, 3])
+/// (Chunk.to_list l, Chunk.to_list r) // => ([1, 2], [0, 3])
+/// ```
 split_where : (a -> Bool)^c -> Chunk a -> (Chunk a, Chunk a)
 let split_where p chunk =
   match chunk with
@@ -314,7 +466,15 @@ let split_where p chunk =
     arity 1
     retention call
 
-/// Runs of `n` elements; the last one may be shorter.
+/// Groups consecutive elements into sub-chunks of size `n` (clamped to at
+/// least `1`). The final sub-chunk may be shorter than `n`.
+///
+/// ```flick
+/// import Chunk
+///
+/// let parts = Chunk.chunks_of 2 (Chunk.from_list [1, 2, 3, 4, 5])
+/// List.map Chunk.to_list (Chunk.to_list parts) // => [[1, 2], [3, 4], [5]]
+/// ```
 chunks_of : Int -> Chunk a -> Chunk (Chunk a)
 let chunks_of n chunk =
   match chunk with
@@ -327,7 +487,15 @@ let chunks_of n chunk =
   @native "flick:Chunk" "chunksOf" when js || go || vm
     arity 1
 
-/// The chunk without the element at index `i`; out of range, unchanged.
+/// Removes the element at zero-based index `i` in `O(log n)`; returns the
+/// chunk unchanged when `i` is out of range.
+///
+/// ```flick
+/// import Chunk
+///
+/// Chunk.to_list (Chunk.remove 1 (Chunk.from_list [10, 20, 30])) // => [10, 30]
+/// Chunk.to_list (Chunk.remove 9 (Chunk.from_list [10, 20])) // => [10, 20]
+/// ```
 remove : Int -> Chunk a -> Chunk a
 let remove i chunk =
   match chunk with
@@ -340,7 +508,15 @@ let remove i chunk =
   @native "flick:Chunk" "remove" when js || go || vm
     arity 1
 
-/// The element at index `i` replaced by `f` of it; `None` out of range.
+/// Replaces the element at zero-based index `i` with `f old`, returning `None`
+/// when `i` is out of range.
+///
+/// ```flick
+/// import Chunk
+///
+/// Option.map Chunk.to_list (Chunk.modify 1 (* 10) (Chunk.from_list [1, 2, 3])) // => Some [1, 20, 3]
+/// Chunk.modify 5 (* 10) (Chunk.from_list [1, 2]) // => None
+/// ```
 modify : Int -> (a -> a)^c -> Chunk a -> Option (Chunk a)
 let modify i f chunk =
   match chunk with
@@ -359,13 +535,14 @@ let modify i f chunk =
     arity 2
     retention call
 
-/// The element at index `i` replaced by `x`; `None` out of range.
+/// Replaces the element at zero-based index `i` with `x`, returning `None`
+/// when `i` is out of range.
 replace : Int -> a -> Chunk a -> Option (Chunk a)
 let replace i x chunk = modify i (fun _ -> x) chunk
   @native "flick:Chunk" "replace" when js || go || vm
     arity 2
 
-/// The elements in reverse order.
+/// Returns a new chunk with all elements in reverse order in `O(n)`.
 reverse : Chunk a -> Chunk a
 let reverse chunk =
   match chunk with

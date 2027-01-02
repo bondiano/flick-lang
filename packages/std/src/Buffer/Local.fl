@@ -1,5 +1,34 @@
-/// Fixed-capacity buffers in a `mut` region. Writes may extend the initialized
-/// prefix but cannot leave a hole. All aliases see the same prefix length.
+/// Fixed-capacity mutable buffers scoped to a `mut` region with gap-free prefix growth.
+///
+/// `Mutable s m n a` lives strictly inside a `mut { ... }` block (region `s`),
+/// so callers outside the block remain completely pure. Writes may overwrite
+/// existing initialized slots or append at the end of the initialized prefix,
+/// but can never leave an uninitialized hole (`RangeLeavesGap`). Every alias of
+/// the same handle observes the same prefix length.
+///
+/// ## Typical workflows
+///
+/// - Use `build` to allocate, populate, and freeze a `Buffer Managed n a` from
+///   [Buffer](Buffer.md) in a single pure expression.
+/// - Use `lend` to expose a read-only zero-copy [Buffer.Range](Buffer.Range.md)
+///   slice without copying.
+/// - For byte-budgeted frame buffers use [Buffer.Frame](Buffer.Frame.md); for
+///   scope-owned arenas or reusable pools use [Arena](Arena.md) and
+///   [BufferPool](BufferPool.md); for general local arrays without a `Nat`
+///   capacity see [Local.Array](Local.Array.md).
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let cap = Buffer.double (Buffer.double Buffer.one)
+/// let built =
+///   LocalBuffer.build cap 0 0 (fun b ->
+///     ignore (LocalBuffer.set b 0 10)
+///     ignore (LocalBuffer.set b 1 20)
+///   )
+/// Option.map Buffer.to_list built // => Some [10, 20]
+/// ```
 module Buffer.Local exposing (
   Mutable,
   make,
@@ -25,14 +54,31 @@ import List
 
 type alias Prefix = { mut used : Int }
 
-/// Mutable storage tied to its block's region `s`.
+/// Fixed-capacity mutable buffer tied to `mut` region `s`, placement `m`, and
+/// capacity `n : Nat`. Cannot escape its enclosing `mut` block.
 opaque type Mutable (s : Region) m (n : Nat) a = Mutable (Local.Array.Array s a) (Local s Prefix)
 
 prefix : Int ->{mut s} Local s Prefix
 let prefix used = { used }
 
-/// Reserve the chosen capacity with the first `used` elements equal to `x`.
-/// The remaining slots are inaccessible until explicitly written.
+/// Allocates a mutable buffer of capacity `bound` with the first `used` elements
+/// initialized to `x` (`0 <= used <= bound`).
+///
+/// Remaining slots (`used .. capacity - 1`) are inaccessible to reads until
+/// written sequentially via `set`, `write`, `fill`, or `copy`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 2 7 with
+///   | Some b -> (LocalBuffer.length b, LocalBuffer.capacity b, LocalBuffer.to_list b)
+///   | None -> (0, 0, [])
+/// }
+/// // => (2, 4, [7, 7])
+/// ```
 make : Size n -> Int -> a ->{mut s} Option (Mutable s Managed n a)
 let make bound used x =
   match Buffer.size bound with
@@ -40,13 +86,41 @@ let make bound used x =
     if used >= 0 && used <= n then Some (Mutable (Local.Array.make n x) (prefix used)) else None
   | None -> None
 
-/// The number of initialized elements.
+/// Returns the current number of initialized elements in `b`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 1 0 with
+///   | Some b ->
+///     ignore (LocalBuffer.set b 1 5)
+///     LocalBuffer.length b
+///   | None -> 0
+/// }
+/// // => 2
+/// ```
 length : Mutable s m n a ->{mut s} Int
 let length b =
   match b with
   | Mutable _ p -> p.used
 
-/// The number of slots in the backing array.
+/// Returns the fixed slot capacity of `b`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make three 0 0 with
+///   | Some b -> LocalBuffer.capacity b
+///   | None -> 0
+/// }
+/// // => 3
+/// ```
 capacity : Mutable s m n a -> Int
 let capacity b =
   match b with
@@ -57,16 +131,62 @@ let at b i =
   match b with
   | Mutable slots p -> if i < p.used then Local.Array.get_option slots i else None
 
-/// Read by a run-time index within the initialized prefix.
+/// Reads the element at runtime index `i` if it lies within the initialized prefix,
+/// or returns `None`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make three 1 9 with
+///   | Some b -> (LocalBuffer.get b 0, LocalBuffer.get b 1)
+///   | None -> (None, None)
+/// }
+/// // => (Some 9, None)
+/// ```
 get : Mutable s m n a -> Int ->{mut s} Option a
 let get b i = if i < 0 then None else at b i
 
-/// A capacity proof still needs the initialized-length check.
+/// Reads by a capacity-bounded `Fin n` index, still returning `None` when the
+/// index lies beyond the initialized prefix.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match (LocalBuffer.make three 1 9, Buffer.fin three 0, Buffer.fin three 2) with
+///   | (Some b, Some i0, Some i2) -> (LocalBuffer.read b i0, LocalBuffer.read b i2)
+///   | _ -> (None, None)
+/// }
+/// // => (Some 9, None)
+/// ```
 read : Mutable s m n a -> Fin n ->{mut s} Option a
 let read b i = at b (Buffer.index i)
 
-/// Replace a slot or append the next element. Reject a gap or an invalid
-/// position without changing the array.
+/// Overwrites an initialized slot (`0 <= i < length b`) or appends at `i == length b`.
+///
+/// Returns `false` without mutating `b` if `i` is negative, past `capacity`, or
+/// would leave an uninitialized gap (`i > length b`).
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make three 0 0 with
+///   | Some b ->
+///     let ok0 = LocalBuffer.set b 0 10
+///     let gap = LocalBuffer.set b 2 30
+///     (ok0, gap, LocalBuffer.to_list b)
+///   | None -> (false, false, [])
+/// }
+/// // => (true, false, [10])
+/// ```
 set : Mutable s Managed n a -> Int -> a ->{mut s} Bool
 let set b i x =
   match b with
@@ -77,7 +197,23 @@ let set b i x =
     else
       false
 
-/// Replace or append by a bounded index. A gap is still invalid.
+/// Overwrites or appends at a capacity-bounded `Fin n` index; still returns
+/// `false` if writing at `i` would leave a gap past the initialized prefix.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let two = Buffer.double Buffer.one
+/// mut {
+///   match (LocalBuffer.make two 0 0, Buffer.fin two 0) with
+///   | (Some b, Some i0) ->
+///     let ok = LocalBuffer.write b i0 42
+///     (ok, LocalBuffer.to_list b)
+///   | _ -> (false, [])
+/// }
+/// // => (true, [42])
+/// ```
 write : Mutable s Managed n a -> Fin n -> a ->{mut s} Bool
 let write b i x = set b (Buffer.index i) x
 
@@ -114,13 +250,48 @@ let replace b start count item =
       if start + count > p.used then p.used = start + count
       Ok ()
 
-/// Write `count` copies of `x` starting at `start`, or nothing when the range
-/// is refused.
+/// Writes `count` copies of `x` starting at `start`, extending the initialized
+/// prefix if needed.
+///
+/// Validates the entire destination range before writing; returns `Err` without
+/// changing `b` on `NegativeRange`, `RangeOutOfBounds`, or `RangeLeavesGap`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 0 0 with
+///   | Some b ->
+///     let r = LocalBuffer.fill b 0 3 5
+///     (r, LocalBuffer.to_list b)
+///   | None -> (Ok (), [])
+/// }
+/// // => (Ok (), [5, 5, 5])
+/// ```
 fill : Mutable s Managed n a -> Int -> Int -> a ->{mut s} Result RangeError Unit
 let fill b start count x = replace b start count (fun _ -> x)
 
-/// Copy exactly the visible part of `source`, starting at `start` in `b`, or
-/// nothing when the range is refused.
+/// Copies every visible element of `source` into `b` starting at `start`.
+///
+/// Validates bounds and gap constraints before mutating any slot.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// let src = Buffer.from_list four [10, 20]
+/// mut {
+///   match (LocalBuffer.make four 1 1, src) with
+///   | (Some b, Some s) ->
+///     let r = LocalBuffer.copy b 1 s
+///     (r, LocalBuffer.to_list b)
+///   | _ -> (Ok (), [])
+/// }
+/// // => (Ok (), [1, 10, 20])
+/// ```
 copy : Mutable s Managed n a -> Int -> Buffer m k a ->{mut s} Result RangeError Unit
 let copy b start source =
   replace b start (Buffer.length source) (fun i ->
@@ -129,8 +300,27 @@ let copy b start source =
     | None -> Flick.Defect.defect "Invalid buffer view"
   )
 
-/// Lends `count` of the initialized elements from `start` to `body`, to read
-/// in place. `body` cannot write the buffer.
+/// Lends `count` initialized elements starting at `start` to `body` as a
+/// read-only [Buffer.Range](Buffer.Range.md) `Range u a`.
+///
+/// Rank-2 region quantification prevents `body` from writing to `b` or letting
+/// the borrowed range escape.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 3 7 with
+///   | Some b ->
+///     ignore (LocalBuffer.set b 1 9)
+///     LocalBuffer.lend b 0 3 Range.to_list
+///   | None -> Ok []
+/// }
+/// // => Ok [7, 9, 7]
+/// ```
 lend :
   Mutable s m n a ->
   Int ->
@@ -144,9 +334,23 @@ let lend b start count body =
     | Ok range -> Ok (body range)
     | Err e -> Err e
 
-/// An independent list of the initialized elements. The mutable buffer
-/// stays usable. A mutable value among the elements is shared; `snapshot`
-/// admits none.
+/// Copies the initialized elements into an independent `List a` while keeping `b` usable.
+///
+/// If elements themselves are mutable handles, they remain shared; use
+/// `snapshot` to require `DeepImmutable` elements.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make three 2 4 with
+///   | Some b -> LocalBuffer.to_list b
+///   | None -> []
+/// }
+/// // => [4, 4]
+/// ```
 to_list : Mutable s m n a ->{mut s} List a
 let to_list b =
   match b with
@@ -154,14 +358,43 @@ let to_list b =
     let xs = Local.Array.to_list slots
     if p.used == Local.Array.length slots then xs else List.slice 0 p.used xs
 
-/// The initialized elements as they are now, which nothing changes any more:
-/// the list is a copy and its elements are immutable.
+/// Copies the initialized prefix of `DeepImmutable` elements into an immutable `List a`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let two = Buffer.double Buffer.one
+/// mut {
+///   match LocalBuffer.make two 2 3 with
+///   | Some b -> LocalBuffer.snapshot b
+///   | None -> []
+/// }
+/// // => [3, 3]
+/// ```
 snapshot : DeepImmutable a => Mutable s m n a ->{mut s} List a
 let snapshot b = to_list b
 
-/// Another buffer with the capacity of `b` and the elements it has now. Both
-/// are written and grow on their own, but hold the same elements, a mutable
-/// value included.
+/// Creates an independent mutable copy with the same capacity and initialized prefix.
+///
+/// Subsequent writes or prefix growth on either buffer do not affect the other
+/// (nested mutable element handles, if any, remain shared).
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let two = Buffer.double Buffer.one
+/// mut {
+///   match LocalBuffer.make two 1 10 with
+///   | Some a ->
+///     let b = LocalBuffer.clone a
+///     ignore (LocalBuffer.set b 0 99)
+///     (LocalBuffer.to_list a, LocalBuffer.to_list b)
+///   | None -> ([], [])
+/// }
+/// // => ([10], [99])
+/// ```
 clone : Mutable s Managed n a ->{mut s} Mutable s Managed n a
 let clone b =
   match b with
@@ -174,8 +407,24 @@ let finish b writer =
   writer b
   to_list b
 
-/// Run a local writer, then return its initialized prefix with the original
-/// capacity and fresh managed storage. The writer cannot keep the handle.
+/// Allocates a region-scoped buffer, runs `writer` on it, and returns its
+/// initialized prefix frozen as an immutable `Buffer Managed n a`.
+///
+/// Returns `None` if `used` is outside `0 .. bound` or `bound` overflowed. The
+/// rank-2 region parameter prevents `writer` from retaining the mutable handle.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// let frozen =
+///   LocalBuffer.build three 0 0 (fun b ->
+///     ignore (LocalBuffer.set b 0 1)
+///     ignore (LocalBuffer.set b 1 2)
+///   )
+/// Option.map Buffer.to_list frozen // => Some [1, 2]
+/// ```
 build :
   Size n ->
   Int ->

@@ -1,6 +1,50 @@
-/// Direct `Schema`-driven FLN serialization and deserialization with exact source
-/// spans, configurable resource limits, optional field defaults, unknown-field
-/// policies, and versioned schema migrations.
+/// [Schema](Schema.md)-driven typed `.fln` decoding and canonical encoding with
+/// exact source spans, resource limits, field defaults, unknown-field policies,
+/// and versioned schema migrations.
+///
+/// While [Fln](Fln.md) parses raw `Fln.Value` syntax trees and
+/// `Codec.decode_fln` in [Codec](Codec.md) wraps decoding in a flat
+/// `SchemaError`, `Fln.Codec` preserves structured `Fln.Error` (`Parse` vs
+/// `Decode` with exact `Fln.Span`) and adds forward-compatibility controls:
+///
+/// - **Defaults:** fill omitted top-level record fields from raw `Fln.Value`
+///   pairs (`DecodeOptions.defaults`) or automatically from a typed default
+///   value via [`decode_with_defaults`](#decode_with_defaults).
+/// - **Unknown fields:** reject (`Strict`), discard (`Ignore`), or capture
+///   sorted extra fields (`Preserve` via
+///   [`decode_spanned_preserving`](#decode_spanned_preserving)).
+/// - **Schema migrations:** upgrade older FLN trees step-by-step with
+///   [`apply_migrations`](#apply_migrations).
+///
+/// For open heterogeneous component bags and scene graphs built on these
+/// primitives, see [Fln.Entity](Fln.Entity.md).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Fln
+/// import Fln.Codec
+/// import Schema
+///
+/// type alias Config = { host : String; port : Int }
+///   deriving Schema
+///
+/// Fln.Codec.encode Config.schema { host = "localhost"; port = 8080 }
+/// // => Ok "{ host = \"localhost\"; port = 8080 }"
+///
+/// Fln.Codec.decode Config.schema "{ port = 8080; host = \"localhost\" }"
+/// // => Ok { host = "localhost"; port = 8080 }
+///
+/// // Fill omitted fields from a typed default and ignore unknown keys
+/// let fallback = { host = "127.0.0.1"; port = 3000 }
+/// Fln.Codec.decode_with_defaults
+///   Config.schema
+///   fallback
+///   Fln.Codec.Ignore
+///   Fln.default_limits
+///   "{ port = 9000; extra = true }"
+/// // => Ok { host = "127.0.0.1"; port = 9000 }
+/// ```
 module Fln.Codec exposing (..)
 
 import Codec
@@ -11,18 +55,26 @@ import List
 import Result
 import String
 
-/// How unknown record fields are handled during typed FLN decoding.
+/// Policy governing unrecognized record fields during typed FLN decoding:
+/// - `Strict`: fail with a decode error pointing at the unknown key's span.
+/// - `Ignore`: strip unknown fields before validating the schema.
+/// - `Preserve`: strip unknown fields during validation and return top-level
+///   extras sorted by key (used by [`decode_spanned_preserving`](#decode_spanned_preserving)).
 type UnknownFields = Strict | Ignore | Preserve
   deriving Eq, Show
 
-/// Options governing typed FLN decoding.
+/// Configuration for [`decode_with`](#decode_with),
+/// [`decode_spanned`](#decode_spanned), and
+/// [`decode_spanned_preserving`](#decode_spanned_preserving): parser resource
+/// `limits`, `unknown_fields` policy, and raw top-level record `defaults`.
 type alias DecodeOptions = {
   limits : Fln.Limits
   unknown_fields : UnknownFields
   defaults : List (String, Fln.Value)
 }
 
-/// Default decoding options: default parser limits, strict fields, no defaults.
+/// Default decoding options: `Fln.default_limits`, `Strict` unknown-field
+/// handling, and no field defaults.
 default_options : DecodeOptions
 let default_options = {
   limits = Fln.default_limits
@@ -30,18 +82,40 @@ let default_options = {
   defaults = []
 }
 
-/// A versioned migration step transforming raw FLN data from `from_version` to `to_version`.
+/// A versioned migration step transforming a raw `Fln.Value` from
+/// `from_version` to a strictly higher `to_version`.
 type alias Migration = {
   from_version : Int
   to_version : Int
   migrate : Fln.Value -> Result String Fln.Value
 }
 
-/// The canonical FLN codec for a `Schema` witness (alias of `Codec.fln`).
+/// Returns the canonical FLN `PureCodec` for a [Schema](Schema.md) witness
+/// (alias of `Codec.fln`).
 codec : Schema a -> PureCodec Fln.Value a
 let codec schema = Codec.fln schema
 
-/// Chains registered migrations from `doc_version` up to `target_version`.
+/// Chains registered `Migration` steps from `doc_version` up to
+/// `target_version`.
+///
+/// Fails with `Err` if `doc_version > target_version` (unsupported future
+/// version), if no step advances from the current version, if a migration step
+/// fails, or if the step budget is exhausted.
+///
+/// ```flick
+/// import Fln
+/// import Fln.Codec
+///
+/// let upgrade = fun v ->
+///   match v with
+///   | Fln.Record fs -> Ok (Fln.Record (fs ++ [("v2", Fln.Bool true)]))
+///   | _ -> Err "expected record"
+///
+/// let v1_to_v2 = { from_version = 1; to_version = 2; migrate = upgrade }
+///
+/// Fln.Codec.apply_migrations 1 2 [v1_to_v2] (Fln.Record [("id", Fln.encode_int 1)])
+/// // => Ok (Fln.Record [("id", Fln.encode_int 1), ("v2", Fln.Bool true)])
+/// ```
 apply_migrations : Int -> Int -> List Migration -> Fln.Value -> Result String Fln.Value
 let apply_migrations doc_version target_version migrations initial =
   if doc_version > target_version then
@@ -276,8 +350,25 @@ let strip_unknown_at_steps steps node =
           | _ -> None
         | _ -> None
 
-/// Decodes a `SpannedValue` with `options`, preserving exact source spans on errors and
-/// returning any preserved top-level unknown record fields when `options.unknown_fields == Preserve`.
+/// Decodes a `SpannedValue` with `options`, preserving exact source spans on
+/// errors and returning canonicalized top-level unknown record fields when
+/// `options.unknown_fields == Preserve`.
+///
+/// ```flick
+/// import Fln
+/// import Fln.Codec
+/// import Result
+/// import Schema
+///
+/// type alias Point = { x : Int }
+///   deriving Schema
+///
+/// let opts = { ...Fln.Codec.default_options; unknown_fields = Fln.Codec.Preserve }
+/// Fln.parse_spanned "{ x = 5; note = \"hi\" }"
+/// |> Result.map_err Fln.Parse
+/// |> Result.bind (fun s -> Result.map_err Fln.Decode (Fln.Codec.decode_spanned_preserving opts Point.schema s))
+/// // => Ok ({ x = 5 }, [("note", Fln.String "hi")])
+/// ```
 decode_spanned_preserving :
   DecodeOptions ->
   Schema a ->
@@ -350,7 +441,17 @@ let decode_with options schema text =
     | Err perr -> Err (Fln.Parse perr)
     | Ok spanned -> Result.map_err Fln.Decode (decode_spanned options schema spanned)
 
-/// Parses and decodes `.fln` text using `schema` with default options and exact source spans.
+/// Parses and decodes `.fln` text using `schema` with
+/// [`default_options`](#default_options), reporting exact source spans on both
+/// parse and decode failures.
+///
+/// ```flick
+/// import Fln.Codec
+/// import Schema
+///
+/// Fln.Codec.decode (Schema.list Schema.int) "[10, 20, 30]"
+/// // => Ok [10, 20, 30]
+/// ```
 decode : Schema a -> String -> Result Fln.Error a
 let decode schema text = decode_with default_options schema text
 
@@ -367,7 +468,22 @@ let decode_with_defaults schema default_val policy limits =
 encode_value : Schema a -> a -> Result SchemaError Fln.Value
 let encode_value schema value = Codec.encode_result (Codec.fln schema) value
 
-/// Encodes `value` into deterministic canonical single-line `.fln` text.
+/// Encodes `value` into deterministic canonical single-line `.fln` text with
+/// record fields sorted in UTF-16 key order.
+///
+/// Fails with `SchemaError` if `value` contains a non-finite float or a schema
+/// node without an FLN representation.
+///
+/// ```flick
+/// import Fln.Codec
+/// import Schema
+///
+/// type alias Pair = { b : Int; a : Int }
+///   deriving Schema
+///
+/// Fln.Codec.encode Pair.schema { b = 2; a = 1 }
+/// // => Ok "{ a = 1; b = 2 }"
+/// ```
 encode : Schema a -> a -> Result SchemaError String
 let encode schema value =
   match encode_value schema value with
@@ -388,6 +504,15 @@ let encode_pretty_with width schema value =
     | Ok text -> Ok text
     | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
 
-/// Encodes `value` into deterministic canonical pretty-printed `.fln` text (100-column layout).
+/// Encodes `value` into deterministic canonical pretty-printed `.fln` text
+/// using Flick's 100-column layout.
+///
+/// ```flick
+/// import Fln.Codec
+/// import Schema
+///
+/// Fln.Codec.encode_pretty (Schema.list Schema.int) [1, 2, 3]
+/// // => Ok "[1, 2, 3]"
+/// ```
 encode_pretty : Schema a -> a -> Result SchemaError String
 let encode_pretty schema value = encode_pretty_with 100 schema value

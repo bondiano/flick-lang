@@ -185,6 +185,8 @@ pub use builtins::{
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
 pub(crate) use classes::capability::{is_storage_capability_name, kind_supports_capability};
+#[cfg(not(slim))]
+pub(crate) use classes::split as split_class_head;
 pub(crate) use classes::super_slot;
 pub use classes::{
     CoercedMethod, Dict, DictCoercion, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod,
@@ -194,7 +196,9 @@ pub use comprehension::{comprehension, for_parts};
 pub use contracts::ContractInfo;
 pub use convert::is_type;
 pub(crate) use display::show_signature_external_qualified;
-pub use display::{show_signature, show_type};
+pub use display::{
+    TypeToken, show_kind_tokens, show_signature, show_signature_tokens, show_type, show_type_tokens,
+};
 pub use do_notation::{bind_key, guard_key};
 pub use elem::{Atom, Elem};
 pub use env::{
@@ -222,6 +226,8 @@ pub(crate) use lints::canonical::{
     has_excluded_construct, is_compound_expr, placeable as section_placeable,
     section_text as format_section_text,
 };
+#[cfg(not(slim))]
+pub(crate) use local_storage::slot_parts;
 #[cfg(feature = "ide")]
 pub(crate) use local_storage::{field_payload, stored_record};
 #[cfg(not(slim))]

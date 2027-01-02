@@ -1,4 +1,41 @@
-/// Optional values: `Some x` or `None`.
+/// Combinators for optional values (`Some x` or `None`).
+///
+/// The `Option a` type and its constructors `Some` and `None` are built into
+/// the prelude. This module provides pipe-friendly (`|>`) transformations,
+/// predicates, fallbacks, and combinations over `Option` values.
+///
+/// ## Choosing a control type
+///
+/// - Use `Option` when absence has a single, self-evident meaning (a missing
+///   map entry, an empty list's head, an optional configuration field).
+/// - Use [Result](Result.md) when a failure carries a reason value that the
+///   caller needs to inspect or display.
+/// - Use [Validation](Validation.md) when independent checks should accumulate
+///   every error instead of stopping at the first failure.
+/// - Use typed error rows (`->{; MyError}`) with `Fail.fail` and `try ... with`
+///   for effectful control flow that propagates automatically across calls.
+///
+/// Functions in this module put the `Option` subject last so they compose cleanly
+/// with `|>`:
+///
+/// ```flick
+/// import Option
+///
+/// let port =
+///   Some "8080"
+///   |> Option.filter (!= "")
+///   |> Option.map (++ "/api")
+///   |> Option.with_default "3000/api"
+///
+/// port // => "8080/api"
+///
+/// let fallback =
+///   (None : Option Int)
+///   |> Option.or_else (Some 42)
+///   |> Option.to_result "missing"
+///
+/// fallback // => Ok 42
+/// ```
 module Option exposing (
   map,
   bind,
@@ -39,7 +76,14 @@ import List.Core
 import NonEmpty
 
 @inline
-/// `Some (f x)` for `Some x`.
+/// Transforms the value inside `Some` with `f`, leaving `None` unchanged.
+///
+/// ```flick
+/// import Option
+///
+/// Some 2 |> Option.map (* 3) // => Some 6
+/// (None : Option Int) |> Option.map (* 3) // => None
+/// ```
 map :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
   (forall (v : CaptureRow). a^v ->{r; e} b)^c -> (Option a)^d ->{r; e} (Option b)^c
@@ -50,7 +94,19 @@ let map f value =
 
 @lang option_bind
 @inline
-/// `f x` for `Some x`.
+/// Chains an optional-returning function `f` onto `value`.
+///
+/// Returns `f x` when `value` is `Some x`, and `None` immediately when `value`
+/// is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// let positive x = if x > 0 then Some x else None
+/// Some 5 |> Option.bind positive // => Some 5
+/// Some 0 |> Option.bind positive // => None
+/// (None : Option Int) |> Option.bind positive // => None
+/// ```
 bind :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} Option b)^c -> Option a ->{r; e} Option b
@@ -60,7 +116,17 @@ let bind f value =
   | Some x -> f x
 
 @inline
-/// The value of `Some`, `fallback` for `None`.
+/// Extracts the value inside `Some`, or returns `fallback` for `None`.
+///
+/// `fallback` is evaluated eagerly; use `match_` when computing the fallback
+/// is expensive or effectful.
+///
+/// ```flick
+/// import Option
+///
+/// Some 10 |> Option.with_default 0 // => 10
+/// (None : Option Int) |> Option.with_default 0 // => 0
+/// ```
 with_default : forall (affine a). a -> Option a -> a
 let with_default fallback value =
   match value with
@@ -68,7 +134,14 @@ let with_default fallback value =
   | Some x -> x
 
 @inline
-/// Whether the option is `Some`.
+/// Returns `true` when `value` is `Some _`, and `false` for `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.is_some (Some 1) // => true
+/// Option.is_some (None : Option Int) // => false
+/// ```
 is_some : forall (affine a). Option a -> Bool
 let is_some value =
   match value with
@@ -76,12 +149,29 @@ let is_some value =
   | Some _ -> true
 
 @inline
-/// Whether the option is `None`.
+/// Returns `true` when `value` is `None`, and `false` for `Some _`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.is_none (None : Option Int) // => true
+/// Option.is_none (Some 1) // => false
+/// ```
 is_none : forall (affine a). Option a -> Bool
 let is_none value = not (is_some value)
 
 @inline
-/// `value` when it is `Some`, otherwise `fallback`: `value |> Option.or_else fallback`.
+/// Returns `value` if it is `Some`, otherwise returns `fallback`.
+///
+/// Designed for pipelines: `value |> Option.or_else fallback`. Both operands
+/// are evaluated eagerly; use `or_else_some` or `match_` for a lazy fallback.
+///
+/// ```flick
+/// import Option
+///
+/// Some 1 |> Option.or_else (Some 2) // => Some 1
+/// (None : Option Int) |> Option.or_else (Some 2) // => Some 2
+/// ```
 or_else : forall (affine a). Option a -> Option a -> Option a
 let or_else fallback value =
   match value with
@@ -89,7 +179,17 @@ let or_else fallback value =
   | Some x -> Some x
 
 @inline
-/// `Ok x` for `Some x`, `Err failure` for `None`.
+/// Converts `Some x` into `Ok x` and `None` into `Err failure`.
+///
+/// See [Result.from_option](Result.md) for the same conversion from the
+/// [Result](Result.md) side.
+///
+/// ```flick
+/// import Option
+///
+/// Some 42 |> Option.to_result "missing" // => Ok 42
+/// (None : Option Int) |> Option.to_result "missing" // => Err "missing"
+/// ```
 to_result : forall (affine e) (linear a). e -> Option a -> Result e a
 let to_result failure value =
   match value with
@@ -97,7 +197,14 @@ let to_result failure value =
   | Some x -> Ok x
 
 @inline
-/// `[x]` for `Some x`, `[]` for `None`.
+/// Converts `Some x` into a single-element list `[x]` and `None` into `[]`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.to_list (Some "a") // => ["a"]
+/// Option.to_list (None : Option String) // => []
+/// ```
 to_list : forall (linear a). Option a -> List a
 let to_list value =
   match value with
@@ -105,7 +212,16 @@ let to_list value =
   | Some x -> [x]
 
 @inline
-/// `Some` of the values when every option is `Some`, `None` otherwise.
+/// Collects a list of options into `Some` of their values if every element is
+/// `Some`, or `None` if any element is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.all [Some 1, Some 2, Some 3] // => Some [1, 2, 3]
+/// Option.all [Some 1, None, Some 3] // => None
+/// Option.all ([] : List (Option Int)) // => Some []
+/// ```
 all : List (Option a) -> Option (List a)
 let all options =
   if List.Core.any is_none options then
@@ -114,26 +230,68 @@ let all options =
     Some (List.Core.filter_map (fun option -> option) options)
 
 @inline
-/// `Some x` replaced by `Some value`.
+/// Replaces the value inside `Some` with `replacement`, leaving `None` as `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 1 |> Option.as_ "ok" // => Some "ok"
+/// (None : Option Int) |> Option.as_ "ok" // => None
+/// ```
 as_ : b -> Option a -> Option b
 let as_ replacement value = map (fun _ -> replacement) value
 
 @inline
-/// `Some x` replaced by `Some ()`.
+/// Discards the value inside `Some`, yielding `Some ()`, and leaves `None` as `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.as_void (Some 99) // => Some ()
+/// Option.as_void (None : Option Int) // => None
+/// ```
 as_void : Option a -> Option Unit
 let as_void value = as_ () value
 
-/// `Some ()`.
+/// The unit option `Some ()`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.void // => Some ()
+/// ```
 void : Option Unit
 let void = Some ()
 
 @inline
-/// `compose_k g f` runs `f`, then `g` on its `Some`.
+/// Composes two optional-returning functions right-to-left: `compose_k g f`
+/// runs `f` first, then passes any `Some` result to `g`.
+///
+/// ```flick
+/// import Option
+///
+/// let non_zero x = if x == 0 then None else Some x
+/// let half_even x = if x % 2 == 0 then Some (x / 2) else None
+/// let step = Option.compose_k half_even non_zero
+///
+/// step 8 // => Some 4
+/// step 0 // => None
+/// step 3 // => None
+/// ```
 compose_k : (b -> Option c) -> (a -> Option b) -> a -> Option c
 let compose_k g f x = bind g (f x)
 
 @inline
-/// Whether the option is `Some` of a value `same` as `x`.
+/// Returns `true` when `value` is `Some y` and `same y x` holds.
+///
+/// Use `contains` when the element type already has an `Eq` instance.
+///
+/// ```flick
+/// import Option
+///
+/// Some 4 |> Option.contains_with (fun a b -> a % 2 == b % 2) 2 // => true
+/// (None : Option Int) |> Option.contains_with (==) 2 // => false
+/// ```
 contains_with : (a -> a -> Bool)^c -> a -> Option a -> Bool
 let contains_with same x value =
   match value with
@@ -141,12 +299,30 @@ let contains_with same x value =
   | Some y -> same y x
 
 @inline
-/// Whether the option is `Some` of a value equal to `x`.
+/// Returns `true` when `value` is `Some y` and `y == x`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 3 |> Option.contains 3 // => true
+/// Some 4 |> Option.contains 3 // => false
+/// (None : Option Int) |> Option.contains 3 // => false
+/// ```
 contains : Eq a => a -> Option a -> Bool
 let contains x value = contains_with eq x value
 
 @inline
-/// Whether the option is `Some` of a value that satisfies `p`.
+/// Returns `true` when `value` is `Some x` and `p x` evaluates to `true`.
+///
+/// Returns `false` without calling `p` when `value` is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 10 |> Option.exists (> 5) // => true
+/// Some 2 |> Option.exists (> 5) // => false
+/// (None : Option Int) |> Option.exists (> 5) // => false
+/// ```
 exists : (a ->{r; e} Bool)^c -> Option a ->{r; e} Bool
 let exists p value =
   match value with
@@ -155,7 +331,15 @@ let exists p value =
 
 // The VM fuses the guarded match with the next Option consumer.
 @inline
-/// `Some x` when `p x` holds, `None` otherwise.
+/// Keeps `Some x` when `p x` holds, otherwise returns `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 8 |> Option.filter (> 5) // => Some 8
+/// Some 2 |> Option.filter (> 5) // => None
+/// (None : Option Int) |> Option.filter (> 5) // => None
+/// ```
 filter : (a ->{r; e} Bool)^c -> Option a ->{r; e} Option a
 let filter p value =
   match value with
@@ -163,7 +347,17 @@ let filter p value =
   | _ -> None
 
 @inline
-/// `Some` of the `Ok` value of `f`, `None` for an `Err`.
+/// Applies a [Result](Result.md)-returning function `f` to `Some x`, keeping
+/// `Ok y` as `Some y` and turning `Err _` or `None` into `None`.
+///
+/// ```flick
+/// import Option
+///
+/// let check x = if x > 0 then Ok (x * 2) else Err "non-positive"
+/// Some 3 |> Option.filter_map check // => Some 6
+/// Some 0 |> Option.filter_map check // => None
+/// (None : Option Int) |> Option.filter_map check // => None
+/// ```
 filter_map : (a ->{r; err} Result e b)^c -> Option a ->{r; err} Option b
 let filter_map f value =
   match value with
@@ -174,28 +368,76 @@ let filter_map f value =
     | Err _ -> None
 
 @inline
-/// The first `Some` of the list.
+/// Returns the first `Some` element in `options`, or `None` if every element
+/// is `None` or the list is empty.
+///
+/// ```flick
+/// import Option
+///
+/// Option.first_some_of [None, Some 2, Some 3] // => Some 2
+/// Option.first_some_of [(None : Option Int), None] // => None
+/// ```
 first_some_of : List (Option a) -> Option a
 let first_some_of options = flatten (List.Core.find is_some options)
 
 @inline
-/// `Some (Some x)` as `Some x`.
+/// Removes one layer of nesting: turns `Some (Some x)` into `Some x`, and
+/// `Some None` or `None` into `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.flatten (Some (Some 7)) // => Some 7
+/// Option.flatten (Some (None : Option Int)) // => None
+/// Option.flatten (None : Option (Option Int)) // => None
+/// ```
 flatten : forall (linear a). Option (Option a) -> Option a
 let flatten value = bind (fun inner -> inner) value
 
 @inline
-/// `lift2 f` applies `f` to the values of two options when both are `Some`:
-/// `self |> lift2 f that` is `f self that`.
+/// Combines two options with a two-argument function `f` when both are `Some`.
+///
+/// Designed for pipelines: `self |> Option.lift2 f that` calls `f` with the
+/// value of `self` first and the value of `that` second, returning `None` if
+/// either side is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 10 |> Option.lift2 (-) (Some 3) // => Some 7
+/// Some 10 |> Option.lift2 (-) (None : Option Int) // => None
+/// ```
 lift2 : (a -> b -> c) -> Option b -> Option a -> Option c
 let lift2 f that self = zip_with that f self
 
 @inline
-/// `Some x` when `p x` holds, `None` otherwise.
+/// Wraps `x` in `Some x` when `p x` holds, and returns `None` otherwise.
+///
+/// ```flick
+/// import Option
+///
+/// Option.lift_predicate (> 0) 5 // => Some 5
+/// Option.lift_predicate (> 0) 0 // => None
+/// ```
 lift_predicate : (a -> Bool) -> a -> Option a
 let lift_predicate p x = if p x then Some x else None
 
 @inline
-/// `onNone ()` for `None`, `onSome x` for `Some x`.
+/// Eliminates an `Option` by running `cases.onNone ()` for `None` or
+/// `cases.onSome x` for `Some x`.
+///
+/// Unlike `with_default`, the `onNone` branch is only evaluated when `value`
+/// is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// let describe opt =
+///   opt |> Option.match_ { onNone = fun () -> "empty"; onSome = fun n -> "got " ++ show n }
+///
+/// describe (Some 4) // => "got 4"
+/// describe None // => "empty"
+/// ```
 match_ :
   forall (r : ServiceRow) (e : ErrorRow) (linear a) (linear b).
   { onNone : Unit ->{r; e} b; onSome : a ->{r; e} b } -> Option a ->{r; e} b
@@ -205,7 +447,19 @@ let match_ cases value =
   | Some x -> cases.onSome x
 
 @inline
-/// `Some (Err x)` for `Some x`, otherwise `that ()` with its value as `Ok`.
+/// Falls back lazily to `that ()` on `None`, tagging which branch produced the
+/// value as a [Result](Result.md).
+///
+/// Returns `Some (Err x)` when `value` is `Some x` (without calling `that`),
+/// and `Option.map Ok (that ())` when `value` is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some "cached" |> Option.or_else_result (fun () -> Some 1) // => Some (Err "cached")
+/// (None : Option String) |> Option.or_else_result (fun () -> Some 1) // => Some (Ok 1)
+/// (None : Option String) |> Option.or_else_result (fun () -> (None : Option Int)) // => None
+/// ```
 or_else_result :
   forall (c : CaptureRow) (linear a) (linear b).
   (Unit -> Option b)^c -> Option a -> Option (Result a b)
@@ -215,7 +469,15 @@ let or_else_result that value =
   | Some x -> Some (Err x)
 
 @inline
-/// The option itself when `Some`, `Some (fallback ())` otherwise.
+/// Returns `value` when it is `Some`, or lazily computes `Some (fallback ())`
+/// when it is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Some 1 |> Option.or_else_some (fun () -> 99) // => Some 1
+/// (None : Option Int) |> Option.or_else_some (fun () -> 99) // => Some 99
+/// ```
 or_else_some :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (Unit ->{r; e} a)^c -> Option a ->{r; e} Option a
@@ -225,7 +487,20 @@ let or_else_some fallback value =
   | Some x -> Some x
 
 @inline
-/// The `Ok` and the `Err` of `f` of the value, each as an option.
+/// Splits an option by applying `f` to any `Some` value and placing `Ok` in the
+/// first element and `Err` in the second element of the returned pair.
+///
+/// Returns `(None, None)` when `value` is `None`, `(Some y, None)` when `f x`
+/// is `Ok y`, and `(None, Some e)` when `f x` is `Err e`.
+///
+/// ```flick
+/// import Option
+///
+/// let classify n = if n >= 0 then Ok n else Err "neg"
+/// Some 5 |> Option.partition_map classify // => (Some 5, None)
+/// Some (-2) |> Option.partition_map classify // => (None, Some "neg")
+/// (None : Option Int) |> Option.partition_map classify // => (None, None)
+/// ```
 partition_map :
   forall (c : CaptureRow) (linear a) (linear b) (linear d).
   (a -> Result b d)^c -> Option a -> (Option d, Option b)
@@ -238,16 +513,46 @@ let partition_map f value =
     | Err e -> (None, Some e)
 
 @inline
-/// `self |> product that`: both values as a pair when both are `Some`.
+/// Pairs the values of two options when both are `Some`, returning `None` if
+/// either is `None`.
+///
+/// Designed for pipelines: `self |> Option.product that` produces `Some (a, b)`
+/// with `self`'s value first.
+///
+/// ```flick
+/// import Option
+///
+/// Some "a" |> Option.product (Some 1) // => Some ("a", 1)
+/// Some "a" |> Option.product (None : Option Int) // => None
+/// ```
 product : Option b -> Option a -> Option (a, b)
 let product that self = zip_with that (fun a b -> (a, b)) self
 
-/// `self |> product_many others`: every value, `self`'s first, when all are `Some`.
+/// Combines `self` with a list of additional options into a [NonEmpty](NonEmpty.md)
+/// list when every option is `Some`, or `None` if any is `None`.
+///
+/// Designed for pipelines: `self |> Option.product_many others` places `self`'s
+/// value at the head followed by the values of `others` in order.
+///
+/// ```flick
+/// import Option
+/// import NonEmpty
+///
+/// Some 1 |> Option.product_many [Some 2, Some 3] |> Option.map NonEmpty.to_list // => Some [1, 2, 3]
+/// Some 1 |> Option.product_many [Some 2, None] // => None
+/// ```
 product_many : List (Option a) -> Option a -> Option (NonEmpty.NonEmpty a)
 foreign pure product_many from "flick:Option" "flickProductMany"
 
 @inline
-/// Folds the values of the `Some` elements.
+/// Left-folds over only the `Some` elements in `options`, skipping `None`.
+///
+/// ```flick
+/// import Option
+///
+/// Option.reduce_compact 0 (+) [Some 2, None, Some 5, Some 3] // => 10
+/// Option.reduce_compact 0 (+) [None, None] // => 0
+/// ```
 reduce_compact : b -> (b -> a -> b)^c -> (List (Option a) -> b)^c
 let reduce_compact initial f options =
   List.Core.fold_left
@@ -260,7 +565,17 @@ let reduce_compact initial f options =
     options
 
 @inline
-/// The option itself when `f` of its value is `Some`, `None` otherwise.
+/// Validates `Some x` with `f`, keeping the original `Some x` when `f x` is
+/// `Some _` and turning it into `None` when `f x` is `None`.
+///
+/// ```flick
+/// import Option
+///
+/// let check_even n = if n % 2 == 0 then Some () else None
+/// Some 4 |> Option.tap check_even // => Some 4
+/// Some 3 |> Option.tap check_even // => None
+/// (None : Option Int) |> Option.tap check_even // => None
+/// ```
 tap : (a -> Option x)^c -> Option a -> Option a
 let tap f value =
   match value with
@@ -268,12 +583,30 @@ let tap f value =
   | Some x -> if is_some (f x) then value else None
 
 @inline
-/// `self |> zip_left that`: `self` when both are `Some`.
+/// Keeps `self` when both `self` and `that` are `Some`, otherwise returns `None`.
+///
+/// Designed for pipelines: `self |> Option.zip_left that`.
+///
+/// ```flick
+/// import Option
+///
+/// Some "left" |> Option.zip_left (Some 1) // => Some "left"
+/// Some "left" |> Option.zip_left (None : Option Int) // => None
+/// ```
 zip_left : Option x -> Option a -> Option a
 let zip_left that self = zip_with that (fun a _ -> a) self
 
 @inline
-/// `self |> zip_right that`: `that` when both are `Some`.
+/// Keeps `that` when both `self` and `that` are `Some`, otherwise returns `None`.
+///
+/// Designed for pipelines: `self |> Option.zip_right that`.
+///
+/// ```flick
+/// import Option
+///
+/// Some "left" |> Option.zip_right (Some 1) // => Some 1
+/// (None : Option String) |> Option.zip_right (Some 1) // => None
+/// ```
 zip_right : Option b -> Option x -> Option b
 let zip_right that self =
   match self with
@@ -281,7 +614,18 @@ let zip_right that self =
   | Some _ -> that
 
 @inline
-/// `self |> zip_with that f`: `f` of both values when both are `Some`.
+/// Combines two options with `f` when both are `Some`, returning `None` if
+/// either is `None`.
+///
+/// Designed for pipelines: `self |> Option.zip_with that f` passes `self`'s
+/// value as the first argument to `f` and `that`'s value as the second.
+///
+/// ```flick
+/// import Option
+///
+/// Some 2 |> Option.zip_with (Some 5) (+) // => Some 7
+/// Some 2 |> Option.zip_with (None : Option Int) (+) // => None
+/// ```
 zip_with : Option b -> (a -> b ->{r; e} d)^c -> (Option a ->{r; e} Option d)^c
 let zip_with that f self =
   match (self, that) with

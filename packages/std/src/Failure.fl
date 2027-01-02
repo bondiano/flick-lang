@@ -1,19 +1,107 @@
-/// How a child failed, as its supervisor sees it: the typed error recovery
-/// would select, or the whole cause for diagnostics.
+/// Inspecting and rethrowing the opaque `Failure e` of a failed computation.
+///
+/// A `Failure e` captures the complete cause of a failure—typed errors in row
+/// `e`, untyped defects, interruptions, and stack traces—without exposing
+/// arbitrary defect payloads as runnable values. Supervisors, [Exit](Exit.md)
+/// handlers, and [Effect.catch_cause](Effect.md) receive a `Failure e`.
+///
+/// ## `Failure` vs `Cause` vs `RawCause`
+///
+/// - `Failure` (this module) is the small boundary API for reading the primary
+///   typed error (`primary`), extracting an inert diagnostic report (`inspect`),
+///   dropping to an untyped runtime cause (`raw_cause`), or rethrowing the
+///   exact original cause unchanged (`rethrow`).
+/// - [Cause](Cause.md) provides rich pure constructors and queries over
+///   `Failure e` (building causes, combining them, checking `has_fails` /
+///   `has_dies` / `has_interrupts`, extracting reasons, pretty-printing, and
+///   reading stack frames).
+/// - [RawCause](RawCause.md) represents a cause whose typed error row has been
+///   erased (as received by scope finalizers and loggers) and can only be turned
+///   into an inert `CauseReport` and formatted as text.
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// type error NotFound = NotFound String
+///   deriving Eq, Show
+///
+/// let failure : Failure {NotFound} = Cause.fail (NotFound "user-1")
+/// Failure.primary failure // => Some (NotFound "user-1")
+///
+/// let died : Failure {NotFound} = Cause.die "invariant broken"
+/// Failure.primary died // => None
+/// RawCause.describe (Failure.inspect died) // => "die invariant broken"
+/// ```
 module Failure exposing (primary, raw_cause, inspect, rethrow)
 
-/// The typed error `try … with` would handle, if any.
+/// Returns the first typed error that `try ... with` would match, or `None` if
+/// the failure contains only defects, interruptions, or no reasons.
+///
+/// ```flick
+/// import Cause
+/// import Failure
+///
+/// type error Boom = Boom Int
+///   deriving Eq, Show
+///
+/// Failure.primary (Cause.fail (Boom 1) : Failure {Boom}) // => Some (Boom 1)
+/// Failure.primary (Cause.die "crash" : Failure {Boom}) // => None
+/// ```
 primary : Failure e -> Option (Errors e)
 foreign pure primary from "flick:rt" "failurePrimary"
 
-/// Extracts the stored runtime cause for further inspection.
+/// Erases the typed error row and returns the underlying [RawCause](RawCause.md)
+/// for uniform logging or diagnostics.
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// let raw = Failure.raw_cause (Cause.die "boom" : Failure none)
+/// RawCause.describe (RawCause.inspect raw) // => "die boom"
+/// ```
 raw_cause : Failure e -> RawCause
 foreign pure raw_cause from "flick:rt" "failureRawCause"
 
-/// An inert report; building it runs no code of a payload.
+/// Produces an inert `CauseReport` summarizing every typed failure, defect,
+/// and interruption in the failure.
+///
+/// Building the report is pure and never invokes user or foreign payload code
+/// on a defect. Format the result with [RawCause.describe](RawCause.md).
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// let f : Failure none = Cause.die "unreachable"
+/// RawCause.describe (Failure.inspect f) // => "die unreachable"
+/// ```
 inspect : Failure e -> CauseReport
 foreign pure inspect from "flick:rt" "failureInspectPure"
 
-/// Fails with the original cause, unchanged.
+/// Fails the current computation with the exact original cause—preserving
+/// typed errors, defects, interruptions, and attached stack traces unchanged.
+///
+/// Prefer `rethrow` over `Fail.fail` when forwarding a `Failure e` caught by
+/// [Effect.catch_cause](Effect.md) or read from [Exit.failure](Exit.md), so
+/// defects, interruptions, and stack traces are not lost.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+/// import Failure
+///
+/// type error Boom = Boom String
+///   deriving Eq, Show
+///
+/// rethrow_example : Unit -> Exit {Boom} Unit
+/// let rethrow_example () =
+///   let original : Failure {Boom} = Cause.fail (Boom "lost")
+///   Effect.exit (task { Failure.rethrow original })
+/// ```
 rethrow : Failure e ->{; e} a
 foreign effect rethrow from "flick:rt" "failureRethrow"

@@ -1,42 +1,133 @@
-/// A total order as a Flick function, `compare` for the types with an `Ord`
-/// instance. The combinators build orders from others.
+/// First-class total orders (`Order a = a -> a -> Ordering`) and combinators
+/// for custom sorting, multi-key tie-breaking, and range checks.
+///
+/// Every type with an `Ord` instance already has a canonical order in
+/// `compare`. Use `Order` when you need a non-canonical order — such as
+/// descending sorts (`flip`), ordering records by derived keys (`map_input`),
+/// or lexicographic tie-breaking (`combine`, `combine_all`) — to pass into
+/// functions like `List.sort_by` in [List](List.md).
+///
+/// Combinators follow pipe-last argument order:
+/// - `primary |> Order.combine secondary` compares by `primary` first, then `secondary`.
+/// - `x |> Order.is_less_than order bound` tests `order x bound == LT`.
+///
+/// See [Ordering](Ordering.md) for manipulating `LT`/`EQ`/`GT` results, and
+/// [Equivalence](Equivalence.md) when you only need equality without an order.
+///
+/// ```flick
+/// import Order
+///
+/// let by_len_then_alpha =
+///   Order.map_input String.length compare
+///   |> Order.combine compare
+///
+/// List.sort_by by_len_then_alpha ["pear", "fig", "apple", "ant"]
+/// // => ["ant", "fig", "pear", "apple"]
+/// ```
 module Order exposing (..)
 
 import Reducer
 import List
 
-/// An order: `LT` when `self` comes before `that`.
+/// A total order on `a`: returns `LT` when the first argument comes before the
+/// second, `EQ` when they are equivalent, and `GT` when the first comes after.
+///
+/// A valid order is reflexive (`o x x == EQ`), antisymmetric
+/// (`o x y == Ordering.reverse (o y x)`), and transitive.
 type alias Order a = a -> a -> Ordering
 
-/// The order `compare` gives.
+/// Wraps a comparison function as an `Order a` (an identity at runtime, useful
+/// for documenting intent or constraining types).
+///
+/// ```flick
+/// import Order
+///
+/// let by_abs = Order.make (fun a b -> compare (Int.abs a) (Int.abs b))
+/// by_abs (-5) 2 // => GT
+/// ```
 make : (a -> a -> Ordering) -> Order a
 let make compare = compare
 
-/// The reverse order.
+/// Reverses an order so descending becomes ascending and vice versa:
+/// `flip order a b == order b a`.
+///
+/// ```flick
+/// import Order
+///
+/// List.sort_by (Order.flip compare) [3, 1, 4, 2] // => [4, 3, 2, 1]
+/// ```
 flip : Order a -> Order a
 let flip order = fun self that -> order that self
 
-/// By `order`, then by `next` among the equal ones.
+/// Combines two orders lexicographically: compares with `order` first and
+/// falls back to `next` only when `order` returns `EQ`.
+///
+/// Designed for pipelines: `primary |> Order.combine secondary`.
+///
+/// ```flick
+/// import Order
+///
+/// let by_abs_then_val =
+///   Order.map_input Int.abs compare
+///   |> Order.combine compare
+///
+/// List.sort_by by_abs_then_val [2, -1, 1, -2] // => [-1, 1, -2, 2]
+/// ```
 combine : Order a -> Order a -> Order a
 let combine next order = fun self that ->
   match order self that with
   | EQ -> next self that
   | o -> o
 
-/// Every value equal to every other.
+/// The trivial order that treats every pair of values as `EQ`.
+///
+/// Serves as the identity element for `combine` and `combine_all`.
+///
+/// ```flick
+/// import Order
+///
+/// Order.always_equal () 1 999 // => EQ
+/// ```
 always_equal : Unit -> Order a
 let always_equal () = fun _ _ -> EQ
 
-/// By each order of the list in turn.
+/// Combines a list of orders lexicographically from first to last, returning
+/// `EQ` if every order returns `EQ` (or if the list is empty).
+///
+/// ```flick
+/// import Order
+///
+/// ord : Order.Order { group : Int; rank : Int }
+/// let ord =
+///   Order.combine_all [Order.map_input .group compare, Order.map_input .rank compare]
+///
+/// ord { group = 1; rank = 2 } { group = 1; rank = 5 } // => LT
+/// ```
 combine_all : List (Order a) -> Order a
 let combine_all orders = fun self that ->
   List.fold_left (fun acc order -> if acc == EQ then order self that else acc) EQ orders
 
-/// Orders `b` by the `a` that `f` gives.
+/// Contramaps an order through a projection `f`: orders values of `b` by
+/// comparing `f self` and `f that` with `order`.
+///
+/// ```flick
+/// import Order
+///
+/// let by_length = Order.map_input String.length compare
+/// List.sort_by by_length ["banana", "fig", "kiwi"] // => ["fig", "kiwi", "banana"]
+/// ```
 map_input : (b -> a) -> Order a -> Order b
 let map_input f order = fun self that -> order (f self) (f that)
 
-/// Pairs by their first part, then their second.
+/// Orders pairs lexicographically: compares the first component with `first`
+/// and breaks ties using `second`.
+///
+/// ```flick
+/// import Order
+///
+/// let ord = Order.tuple compare (Order.flip compare)
+/// List.sort_by ord [(1, 2), (1, 5), (0, 9)] // => [(0, 9), (1, 5), (1, 2)]
+/// ```
 tuple : Order a -> Order b -> Order (a, b)
 let tuple first second = fun self that ->
   let (a1, b1) = self
@@ -45,46 +136,139 @@ let tuple first second = fun self that ->
   | EQ -> second b1 b2
   | o -> o
 
-/// Lists element by element; a prefix comes first.
+/// Orders lists lexicographically element by element; when one list is a
+/// prefix of the other, the shorter list comes first.
+///
+/// ```flick
+/// import Order
+///
+/// let ord = Order.list compare
+/// ord [1, 2] [1, 2, 0] // => LT
+/// ord [1, 3] [1, 2, 9] // => GT
+/// ```
 list : Order a -> Order (List a)
 let list order = fun self that ->
   let first =
     List.fold_left (fun acc (x, y) -> if acc == EQ then order x y else acc) EQ (List.zip self that)
   if first == EQ then compare (List.length self) (List.length that) else first
 
-/// `self < that` by the order: `x |> Order.is_less_than compare 3`.
+/// Returns `true` when `self` precedes `that` under `order` (`order self that == LT`).
+///
+/// Designed for pipelines: `x |> Order.is_less_than compare 3`.
+///
+/// ```flick
+/// import Order
+///
+/// 2 |> Order.is_less_than compare 3 // => true
+/// 3 |> Order.is_less_than compare 3 // => false
+/// ```
 is_less_than : Order a -> a -> a -> Bool
 let is_less_than order that self = order self that == LT
 
-/// `self > that` by the order.
+/// Returns `true` when `self` follows `that` under `order` (`order self that == GT`).
+///
+/// Designed for pipelines: `x |> Order.is_greater_than compare 3`.
+///
+/// ```flick
+/// import Order
+///
+/// 5 |> Order.is_greater_than compare 3 // => true
+/// 3 |> Order.is_greater_than compare 3 // => false
+/// ```
 is_greater_than : Order a -> a -> a -> Bool
 let is_greater_than order that self = order self that == GT
 
-/// `self <= that` by the order.
+/// Returns `true` when `self` precedes or equals `that` under `order`
+/// (`order self that != GT`).
+///
+/// ```flick
+/// import Order
+///
+/// 3 |> Order.is_less_than_or_equal_to compare 3 // => true
+/// 4 |> Order.is_less_than_or_equal_to compare 3 // => false
+/// ```
 is_less_than_or_equal_to : Order a -> a -> a -> Bool
 let is_less_than_or_equal_to order that self = order self that != GT
 
-/// `self >= that` by the order.
+/// Returns `true` when `self` follows or equals `that` under `order`
+/// (`order self that != LT`).
+///
+/// ```flick
+/// import Order
+///
+/// 3 |> Order.is_greater_than_or_equal_to compare 3 // => true
+/// 2 |> Order.is_greater_than_or_equal_to compare 3 // => false
+/// ```
 is_greater_than_or_equal_to : Order a -> a -> a -> Bool
 let is_greater_than_or_equal_to order that self = order self that != LT
 
-/// The lesser of the two; `self` on a tie.
+/// Returns the lesser of `self` and `that` under `order`, keeping `self` on a
+/// tie.
+///
+/// Designed for pipelines: `self |> Order.min order that`.
+///
+/// ```flick
+/// import Order
+///
+/// 7 |> Order.min compare 3 // => 3
+/// 2 |> Order.min compare 3 // => 2
+/// ```
 min : Order a -> a -> a -> a
 let min order that self = if order self that == GT then that else self
 
-/// The greater of the two; `self` on a tie.
+/// Returns the greater of `self` and `that` under `order`, keeping `self` on a
+/// tie.
+///
+/// Designed for pipelines: `self |> Order.max order that`.
+///
+/// ```flick
+/// import Order
+///
+/// 7 |> Order.max compare 3 // => 7
+/// 2 |> Order.max compare 3 // => 3
+/// ```
 max : Order a -> a -> a -> a
 let max order that self = if order self that == LT then that else self
 
-/// `self` kept within `minimum` and `maximum`.
+/// Clamps `self` into the inclusive range `[minimum, maximum]` under `order`.
+///
+/// Assumes `order bounds.minimum bounds.maximum != GT`.
+///
+/// ```flick
+/// import Order
+///
+/// 15 |> Order.clamp compare { minimum = 0; maximum = 10 } // => 10
+/// (-3) |> Order.clamp compare { minimum = 0; maximum = 10 } // => 0
+/// 5 |> Order.clamp compare { minimum = 0; maximum = 10 } // => 5
+/// ```
 clamp : Order a -> { minimum : a; maximum : a } -> a -> a
 let clamp order bounds self = max order bounds.minimum (min order bounds.maximum self)
 
-/// Whether `self` lies within `minimum` and `maximum`, both included.
+/// Returns `true` when `self` lies within `[minimum, maximum]` (both bounds
+/// inclusive) under `order`.
+///
+/// ```flick
+/// import Order
+///
+/// 5 |> Order.is_between compare { minimum = 1; maximum = 5 } // => true
+/// 6 |> Order.is_between compare { minimum = 1; maximum = 5 } // => false
+/// ```
 is_between : Order a -> { minimum : a; maximum : a } -> a -> Bool
 let is_between order bounds self =
   order self bounds.minimum != LT && order self bounds.maximum != GT
 
-/// Combines orders with `combine`, starting from `always_equal`.
+/// Returns a [Reducer](Reducer.md) that combines orders lexicographically
+/// starting from `always_equal ()`.
+///
+/// ```flick
+/// import Order
+/// import Reducer
+///
+/// let ord =
+///   Reducer.combine_all
+///     (Order.make_reducer ())
+///     [Order.map_input String.length compare, compare]
+/// ord "ab" "aa" // => GT
+/// ```
 make_reducer : Unit -> Reducer.Reducer (Order a)
 let make_reducer () = Reducer.make (fun first next -> combine next first) (always_equal ())

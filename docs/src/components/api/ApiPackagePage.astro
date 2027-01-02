@@ -1,0 +1,104 @@
+---
+import ApiLayout, { type TocItem } from "./ApiLayout.astro";
+import {
+  type DocModule,
+  type IndexedCatalog,
+  moduleHref,
+  packageMeta,
+  summarizeDoc,
+} from "../../api/catalog.ts";
+
+interface Props {
+  locale: "en" | "ru";
+  catalog: IndexedCatalog;
+  pkgName: string;
+  modules: ReadonlyArray<DocModule>;
+}
+
+const { locale, catalog, pkgName, modules } = Astro.props;
+const ru = locale === "ru";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const meta = packageMeta(pkgName);
+const symbolCount = modules.reduce(
+  (sum, m) =>
+    sum +
+    m.types.filter((x) => !x.hidden).length +
+    m.classes.filter((x) => !x.hidden).length +
+    m.services.filter((x) => !x.hidden).length +
+    m.values.filter((x) => !x.hidden).length,
+  0,
+);
+
+const tocItems: TocItem[] =
+  pkgName === "std"
+    ? [
+        { text: pkgName, slug: "_top" },
+        ...catalog.stdByCategory.map((c) => ({ text: ru ? c.ru : c.en, slug: `cat-${c.id}` })),
+      ]
+    : [
+        { text: pkgName, slug: "_top" },
+        { text: ru ? "Модули" : "Modules", slug: "modules" },
+      ];
+---
+<ApiLayout
+  locale={locale}
+  title={`${pkgName} (${ru ? meta.ru : meta.en})`}
+  description={ru ? meta.descRu : meta.descEn}
+  canonicalPath={`/api/packages/${pkgName.toLowerCase()}/`}
+  catalog={catalog}
+  activePackage={pkgName}
+  tocItems={tocItems}
+>
+  <header class="api-page-header">
+    <div class="api-title-row">
+      <h1 id="_top">{pkgName}</h1>
+      <span class={`api-badge api-badge-${meta.line}`}>{ru ? meta.ru : meta.en}</span>
+    </div>
+    <p class="api-lead">{ru ? meta.descRu : meta.descEn}</p>
+    <div class="api-meta-counts">
+      <span><strong>{modules.length}</strong> {ru ? "модулей" : "modules"}</span>
+      <span aria-hidden="true">·</span>
+      <span><strong>{symbolCount.toLocaleString(ru ? "ru-RU" : "en-US")}</strong> {ru ? "символов" : "symbols"}</span>
+      {pkgName !== "core" && (
+        <>
+          <span aria-hidden="true">·</span>
+          <code>{`${pkgName} = "0.5.0"`}</code>
+        </>
+      )}
+    </div>
+  </header>
+
+  {pkgName === "std" ? (
+    <div class="api-category-stack">
+      {catalog.stdByCategory.map((cat) => (
+        <section class="api-category-block" aria-labelledby={`cat-${cat.id}`}>
+          <div class="api-category-head">
+            <h2 id={`cat-${cat.id}`}>{ru ? cat.ru : cat.en}</h2>
+            <span class="api-count">{cat.modules.length}</span>
+          </div>
+          <p class="api-category-desc">{ru ? cat.descRu : cat.descEn}</p>
+          <ul class="api-module-table">
+            {cat.modules.map((mod) => (
+              <li>
+                <a class="api-module-link" href={moduleHref(base, ru, mod.name)}>{mod.name}</a>
+                <span class="api-module-summary">{summarizeDoc(mod.doc)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  ) : (
+    <section class="api-section" aria-labelledby="modules">
+      <h2 id="modules">{ru ? "Модули" : "Modules"}</h2>
+      <ul class="api-module-table">
+        {modules.map((mod) => (
+          <li>
+            <a class="api-module-link" href={moduleHref(base, ru, mod.name)}>{mod.name}</a>
+            <span class="api-module-summary">{summarizeDoc(mod.doc)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+</ApiLayout>

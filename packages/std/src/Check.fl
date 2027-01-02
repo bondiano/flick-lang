@@ -1,140 +1,212 @@
-/// Checks of decoded values: filters as values, applied to a codec by
-/// `apply`: `String.json |> Check.apply (Check.min_length 3)`. The strict
-/// JSON Schema exporter states a check only when its keywords are exact,
-/// and refuses it otherwise.
+/// Composable validation checks attached to [Codec](Codec.md) pipelines with
+/// `Check.apply`.
+///
+/// Each `Check a` refines a `PureCodec i a` symmetrically on both decode and
+/// encode, rejecting values that violate the constraint with `SchemaError`.
+/// Combine multiple checks with `Check.all` so every failing constraint is
+/// reported together.
+///
+/// ## JSON Schema compatibility
+///
+/// Strict JSON Schema export (`Codec.json_schema`) emits keywords only for
+/// checks whose semantics JSON Schema represents exactly (such as length,
+/// numeric bounds, `pattern`, and `unique`); arbitrary checks built with
+/// `predicate` or custom `Ord` comparators have no exact JSON Schema keyword
+/// and are refused by strict export.
+///
+/// For `refined type ... where` predicates evaluated by the compiler, see
+/// [Checks](Checks.md).
+///
+/// ```flick
+/// import Check
+/// import NonEmpty
+///
+/// username_codec : PureCodec Json String
+/// let username_codec =
+///   let checks = NonEmpty.cons Check.trimmed [Check.length_between 3 32, Check.lowercased]
+///   String.json |> Check.apply (Check.all checks)
+/// ```
 module Check exposing (..)
 
 import BigDecimal
 import HashSet
 import NonEmpty
 
-/// A check of values of type `a`.
+/// A reusable validation filter over decoded values of type `a`, applied to a
+/// codec with `apply`.
 type Check a
 
-/// The codec, accepting only values that pass the check both ways.
+/// Attaches `check` to a `PureCodec i a` so both decoding and encoding reject
+/// values that fail the check with `SchemaError`.
+///
+/// ```flick
+/// import Check
+///
+/// non_empty_title : PureCodec Json String
+/// let non_empty_title = String.json |> Check.apply Check.non_empty
+/// ```
 apply : Check a -> PureCodec i a -> PureCodec i a
 foreign pure apply from "flick:Schema" "flickCheck"
 
-/// All of the checks, reported together.
+/// Combines a non-empty list of checks into a single `Check a`, reporting all
+/// failing checks together.
 all : NonEmpty.NonEmpty (Check a) -> Check a
 foreign pure all from "flick:Schema" "makeFilterGroup"
 
-/// A check by a pure predicate, failing with `message`; it has no JSON
-/// Schema form.
+/// Builds a custom `Check a` from a pure boolean predicate and failure
+/// `message`.
+///
+/// Because arbitrary predicates cannot be represented faithfully in JSON
+/// Schema, strict JSON Schema export refuses codecs carrying a `predicate`
+/// check.
+///
+/// ```flick
+/// import Check
+///
+/// even_int : PureCodec Json Int
+/// let even_int = Int.json |> Check.apply (Check.predicate (fun n -> n % 2 == 0) "expected an even integer")
+/// ```
 predicate : (a -> Bool) -> String -> Check a
 foreign pure predicate from "flick:Schema" "flickMakeFilter"
 
-/// At least `n` UTF-16 code units.
+/// Requires a string of at least `n` UTF-16 code units. For Unicode scalar
+/// counts, see `min_code_points`.
 min_length : Int -> Check String
 foreign pure min_length from "flick:Schema" "isMinLength"
 
-/// At most `n` UTF-16 code units.
+/// Requires a string of at most `n` UTF-16 code units. For Unicode scalar
+/// counts, see `max_code_points`.
 max_length : Int -> Check String
 foreign pure max_length from "flick:Schema" "isMaxLength"
 
-/// Between `low` and `high` UTF-16 code units, inclusive.
+/// Requires a string whose length in UTF-16 code units lies in `[low, high]`.
+/// For Unicode scalar counts, see `code_points_between`.
 length_between : Int -> Int -> Check String
 foreign pure length_between from "flick:Schema" "isBetweenLength"
 
-/// Not the empty string.
+/// Requires a string containing at least one character (length >= 1).
 non_empty : Check String
 foreign pure non_empty from "flick:Schema" "flickIsNonEmpty"
 
-/// At least `n` code points.
+/// Requires a string of at least `n` Unicode code points.
 min_code_points : Int -> Check String
 foreign pure min_code_points from "flick:Schema" "isMinCodePoints"
 
-/// At most `n` code points.
+/// Requires a string of at most `n` Unicode code points.
 max_code_points : Int -> Check String
 foreign pure max_code_points from "flick:Schema" "isMaxCodePoints"
 
-/// Between `low` and `high` code points, inclusive.
+/// Requires a string whose Unicode code-point count lies in `[low, high]`.
 code_points_between : Int -> Int -> Check String
 foreign pure code_points_between from "flick:Schema" "isBetweenCodePoints"
 
-/// Matches the regular expression `source` (no flags); a malformed one is
-/// a defect.
+/// Requires a string matching the regular expression `source` (without flags).
+/// Passing a malformed regular expression raises a defect.
+///
+/// ```flick
+/// import Check
+///
+/// slug_codec : PureCodec Json String
+/// let slug_codec = String.json |> Check.apply (Check.pattern "^[a-z0-9-]+$")
+/// ```
 pattern : String -> Check String
 foreign pure pattern from "flick:Schema" "flickIsPattern"
 
-/// Begins with the prefix.
+/// Requires a string starting with the given prefix.
 starts_with : String -> Check String
 foreign pure starts_with from "flick:Schema" "isStartingWith"
 
-/// Ends with the suffix.
+/// Requires a string ending with the given suffix.
 ends_with : String -> Check String
 foreign pure ends_with from "flick:Schema" "isEndingWith"
 
-/// Contains the text.
+/// Requires a string containing the given substring.
 includes : String -> Check String
 foreign pure includes from "flick:Schema" "isIncluding"
 
-/// No leading or trailing whitespace.
+/// Requires a string with no leading or trailing whitespace.
 trimmed : Check String
 foreign pure trimmed from "flick:Schema" "flickIsTrimmed"
 
-/// No uppercase letter.
+/// Requires a string containing no uppercase characters.
 lowercased : Check String
 foreign pure lowercased from "flick:Schema" "flickIsLowercased"
 
-/// No lowercase letter.
+/// Requires a string containing no lowercase characters.
 uppercased : Check String
 foreign pure uppercased from "flick:Schema" "flickIsUppercased"
 
-/// The first character is not lowercase.
+/// Requires a string whose first character is not lowercase.
 capitalized : Check String
 foreign pure capitalized from "flick:Schema" "flickIsCapitalized"
 
-/// The first character is not uppercase.
+/// Requires a string whose first character is not uppercase.
 uncapitalized : Check String
 foreign pure uncapitalized from "flick:Schema" "flickIsUncapitalized"
 
-/// A UUID, of the version given or of any.
+/// Requires a canonical UUID string; pass `Some version` (for example
+/// `Some 4`) to require a specific UUID version, or `None` to allow any.
 uuid : Option Int -> Check String
 foreign pure uuid from "flick:Schema" "isUUID"
   optional 0
 
-/// A ULID: 26 characters of Crockford base32.
+/// Requires a valid 26-character Crockford base32 ULID string.
 ulid : Check String
 foreign pure ulid from "flick:Schema" "flickIsULID"
 
-/// A GUID: a UUID of any version, or the nil or max one.
+/// Requires a GUID string (any UUID version, or the nil or max UUID).
 guid : Check String
 foreign pure guid from "flick:Schema" "flickIsGUID"
 
-/// Base64 text, padded.
+/// Requires standard padded base64-encoded text.
 base64 : Check String
 foreign pure base64 from "flick:Schema" "flickIsBase64"
 
-/// URL-safe base64 text, without padding.
+/// Requires URL-safe base64-encoded text without padding.
 base64url : Check String
 foreign pure base64url from "flick:Schema" "flickIsBase64Url"
 
-/// The text of a finite number.
+/// Requires a string representing a finite decimal number.
 string_finite : Check String
 foreign pure string_finite from "flick:Schema" "flickIsStringFinite"
 
-/// The text of an integer, as `BigInt` reads it.
+/// Requires a string representing a base-10 integer accepted by [BigInt](BigInt.md).
 string_bigint : Check String
 foreign pure string_bigint from "flick:Schema" "flickIsStringBigInt"
 
-/// Greater than the bound.
+/// Requires a `Float` strictly greater than the bound.
 greater_than : Float -> Check Float
 foreign pure greater_than from "flick:Schema" "isGreaterThan"
 
-/// At least the bound.
+/// Requires a `Float` greater than or equal to the bound.
 greater_than_or_equal_to : Float -> Check Float
 foreign pure greater_than_or_equal_to from "flick:Schema" "isGreaterThanOrEqualTo"
 
-/// Less than the bound.
+/// Requires a `Float` strictly less than the bound.
 less_than : Float -> Check Float
 foreign pure less_than from "flick:Schema" "isLessThan"
 
-/// At most the bound.
+/// Requires a `Float` less than or equal to the bound.
 less_than_or_equal_to : Float -> Check Float
 foreign pure less_than_or_equal_to from "flick:Schema" "isLessThanOrEqualTo"
 
-/// Between the bounds; each excluded when its flag is set.
+/// Requires a `Float` between `minimum` and `maximum`, excluding either
+/// endpoint when `exclusiveMinimum` or `exclusiveMaximum` is `true`.
+///
+/// ```flick
+/// import Check
+///
+/// percentage : PureCodec Json Float
+/// let percentage =
+///   Float.json
+///     |> Check.apply
+///       (Check.between {
+///         minimum = 0.0
+///         maximum = 100.0
+///         exclusiveMinimum = false
+///         exclusiveMaximum = false
+///       })
+/// ```
 between :
   {
     /// The lower bound.
@@ -149,43 +221,44 @@ between :
   Check Float
 foreign pure between from "flick:Schema" "isBetween"
 
-/// A multiple of the divisor.
+/// Requires a `Float` that is an exact multiple of `divisor`.
 multiple_of : Float -> Check Float
 foreign pure multiple_of from "flick:Schema" "isMultipleOf"
 
-/// A safe integer.
+/// Requires a `Float` representing an exact safe integer.
 int : Check Float
 foreign pure int from "flick:Schema" "flickIsInt"
 
-/// An integer that fits in 32 signed bits.
+/// Requires a `Float` representing a signed 32-bit integer (`-2^31`..`2^31 - 1`).
 int32 : Check Float
 foreign pure int32 from "flick:Schema" "flickIsInt32"
 
-/// An integer that fits in 32 unsigned bits.
+/// Requires a `Float` representing an unsigned 32-bit integer (`0`..`2^32 - 1`).
 uint32 : Check Float
 foreign pure uint32 from "flick:Schema" "flickIsUint32"
 
-/// Neither `NaN` nor an infinity.
+/// Requires a finite `Float` (neither `NaN`, `Infinity`, nor `-Infinity`).
 finite : Check Float
 foreign pure finite from "flick:Schema" "flickIsFinite"
 
-/// Greater than the bound.
+/// Requires a `BigInt` strictly greater than the bound.
 greater_than_bigint : BigInt -> Check BigInt
 foreign pure greater_than_bigint from "flick:Schema" "isGreaterThanBigInt"
 
-/// At least the bound.
+/// Requires a `BigInt` greater than or equal to the bound.
 greater_than_or_equal_to_bigint : BigInt -> Check BigInt
 foreign pure greater_than_or_equal_to_bigint from "flick:Schema" "isGreaterThanOrEqualToBigInt"
 
-/// Less than the bound.
+/// Requires a `BigInt` strictly less than the bound.
 less_than_bigint : BigInt -> Check BigInt
 foreign pure less_than_bigint from "flick:Schema" "isLessThanBigInt"
 
-/// At most the bound.
+/// Requires a `BigInt` less than or equal to the bound.
 less_than_or_equal_to_bigint : BigInt -> Check BigInt
 foreign pure less_than_or_equal_to_bigint from "flick:Schema" "isLessThanOrEqualToBigInt"
 
-/// Between the bounds; each excluded when its flag is set.
+/// Requires a `BigInt` between `minimum` and `maximum`, excluding either
+/// endpoint when its exclusive flag is `true`.
 between_bigint :
   {
     /// The lower bound.
@@ -200,23 +273,24 @@ between_bigint :
   Check BigInt
 foreign pure between_bigint from "flick:Schema" "isBetweenBigInt"
 
-/// Greater than the bound.
+/// Requires a [BigDecimal](BigDecimal.md) strictly greater than the bound.
 greater_than_decimal : BigDecimal.BigDecimal -> Check BigDecimal.BigDecimal
 foreign pure greater_than_decimal from "flick:Schema" "isGreaterThanBigDecimal"
 
-/// At least the bound.
+/// Requires a [BigDecimal](BigDecimal.md) greater than or equal to the bound.
 greater_than_or_equal_to_decimal : BigDecimal.BigDecimal -> Check BigDecimal.BigDecimal
 foreign pure greater_than_or_equal_to_decimal from "flick:Schema" "isGreaterThanOrEqualToBigDecimal"
 
-/// Less than the bound.
+/// Requires a [BigDecimal](BigDecimal.md) strictly less than the bound.
 less_than_decimal : BigDecimal.BigDecimal -> Check BigDecimal.BigDecimal
 foreign pure less_than_decimal from "flick:Schema" "isLessThanBigDecimal"
 
-/// At most the bound.
+/// Requires a [BigDecimal](BigDecimal.md) less than or equal to the bound.
 less_than_or_equal_to_decimal : BigDecimal.BigDecimal -> Check BigDecimal.BigDecimal
 foreign pure less_than_or_equal_to_decimal from "flick:Schema" "isLessThanOrEqualToBigDecimal"
 
-/// Between the bounds; each excluded when its flag is set.
+/// Requires a [BigDecimal](BigDecimal.md) between `minimum` and `maximum`,
+/// excluding either endpoint when its exclusive flag is `true`.
 between_decimal :
   {
     /// The lower bound.
@@ -231,73 +305,95 @@ between_decimal :
   Check BigDecimal.BigDecimal
 foreign pure between_decimal from "flick:Schema" "isBetweenBigDecimal"
 
-/// Greater than the bound by the type's `Ord`.
+/// Requires a value strictly greater than the bound using its `Ord` instance.
 greater_than_by : Ord a => a -> Check a
 foreign pure greater_than_by from "flick:Schema" "flickMakeIsGreaterThan"
 
-/// At least the bound by the type's `Ord`.
+/// Requires a value greater than or equal to the bound using its `Ord`
+/// instance.
 greater_than_or_equal_to_by : Ord a => a -> Check a
 foreign pure greater_than_or_equal_to_by from "flick:Schema" "flickMakeIsGreaterThanOrEqualTo"
 
-/// Less than the bound by the type's `Ord`.
+/// Requires a value strictly less than the bound using its `Ord` instance.
 less_than_by : Ord a => a -> Check a
 foreign pure less_than_by from "flick:Schema" "flickMakeIsLessThan"
 
-/// At most the bound by the type's `Ord`.
+/// Requires a value less than or equal to the bound using its `Ord` instance.
 less_than_or_equal_to_by : Ord a => a -> Check a
 foreign pure less_than_or_equal_to_by from "flick:Schema" "flickMakeIsLessThanOrEqualTo"
 
-/// Between the bounds, inclusive, by the type's `Ord`.
+/// Requires a value within `[low, high]` inclusive using its `Ord` instance.
 between_by : Ord a => a -> a -> Check a
 foreign pure between_by from "flick:Schema" "flickMakeIsBetween"
 
-/// `remainder value divisor` is `zero` (compared with JS `===`, so for
-/// primitive types).
+/// Requires `remainder value divisor` to equal `zero` under exact primitive
+/// equality (IEEE strict equality for floats), so use with primitive numeric
+/// types such as `Int`, `Float`, or `BigInt`.
+///
+/// ```flick
+/// import Check
+///
+/// multiple_of_five : PureCodec Json Int
+/// let multiple_of_five = Int.json |> Check.apply (Check.multiple_of_by (%) 0 5)
+/// ```
 multiple_of_by : (a -> a -> a) -> a -> a -> Check a
 foreign pure multiple_of_by from "flick:Schema" "flickMakeIsMultipleOf"
 
-/// At least `n` elements.
+/// Requires a `List` with at least `n` elements.
 min_items : Int -> Check (List a)
 foreign pure min_items from "flick:Schema" "isMinLength"
 
-/// At most `n` elements.
+/// Requires a `List` with at most `n` elements.
 max_items : Int -> Check (List a)
 foreign pure max_items from "flick:Schema" "isMaxLength"
 
-/// No two elements equal by structural equality.
+/// Requires a `List` with no duplicate elements under structural equality.
 unique : Check (List a)
 foreign pure unique from "flick:Schema" "flickIsUnique"
 
-/// No two pairs with equal keys.
+/// Requires an association list `List (k, v)` with no duplicate keys under
+/// structural equality.
 unique_keys : Check (List (k, v))
 foreign pure unique_keys from "flick:Schema" "flickIsUniqueKey"
 
-/// A set of at least `n` elements.
+/// Requires a [HashSet](HashSet.md) with at least `n` elements.
 min_size : Int -> Check (HashSet.HashSet w a)
 foreign pure min_size from "flick:Schema" "flickIsMinSize"
 
-/// A set of at most `n` elements.
+/// Requires a [HashSet](HashSet.md) with at most `n` elements.
 max_size : Int -> Check (HashSet.HashSet w a)
 foreign pure max_size from "flick:Schema" "flickIsMaxSize"
 
-/// A set of `low` to `high` elements, inclusive.
+/// Requires a [HashSet](HashSet.md) whose size lies in `[low, high]` inclusive.
 size_between : Int -> Int -> Check (HashSet.HashSet w a)
 foreign pure size_between from "flick:Schema" "flickIsBetweenSize"
 
-/// At least `n` keys in the object of a `Codec.entries` codec.
+/// Constrains a `Codec.entries` JSON object codec to have at least `n` keys.
 min_properties : Int -> PureCodec Json (List (String, v)) -> PureCodec Json (List (String, v))
 foreign pure min_properties from "flick:Schema" "flickIsMinProperties"
 
-/// At most `n` keys in the object of a `Codec.entries` codec.
+/// Constrains a `Codec.entries` JSON object codec to have at most `n` keys.
 max_properties : Int -> PureCodec Json (List (String, v)) -> PureCodec Json (List (String, v))
 foreign pure max_properties from "flick:Schema" "flickIsMaxProperties"
 
-/// `low` to `high` keys in the object of a `Codec.entries` codec.
+/// Constrains a `Codec.entries` JSON object codec to have between `low` and
+/// `high` keys inclusive.
 properties_between :
   Int -> Int -> PureCodec Json (List (String, v)) -> PureCodec Json (List (String, v))
 foreign pure properties_between from "flick:Schema" "flickIsBetweenProperties"
 
-/// Every key of the object of a `Codec.entries` codec decodes with `key`.
+/// Constrains every property name of a `Codec.entries` JSON object codec to
+/// satisfy the `key` string codec.
+///
+/// ```flick
+/// import Check
+/// import Codec
+///
+/// lower_headers : PureCodec Json (List (String, String))
+/// let lower_headers =
+///   Codec.entries String.json
+///     |> Check.property_names (String.json |> Check.apply Check.lowercased)
+/// ```
 property_names :
   PureCodec Json String -> PureCodec Json (List (String, v)) -> PureCodec Json (List (String, v))
 foreign pure property_names from "flick:Schema" "flickIsPropertyNames"

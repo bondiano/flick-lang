@@ -1,7 +1,7 @@
-/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) as JS's `normalize`
-/// computes it over the kernel's UTF-16 code units: Hangul syllables
-/// (`U+AC00..U+D7A3`) algorithmically, other scalars by the packed tables of
-/// `String.NormalizeData`, and lone surrogates left untouched.
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code
+/// units: Hangul syllables (`U+AC00..U+D7A3`) algorithmically, other scalars
+/// by the packed tables of `String.NormalizeData`, and lone surrogates left
+/// untouched.
 private module String.Normalize exposing (nfc, nfd, nfkc, nfkd)
 
 import String.Case exposing (text_of)

@@ -1,6 +1,20 @@
-/// An exact, non-negative number of bytes, made from decimal (`kilobytes`,
-/// 1000) or binary (`kibibytes`, 1024) units and formatted back into them.
-/// Constructors refuse a negative or inexact size.
+/// Exact, non-negative byte quantities backed by [BigInt](BigInt.md), with SI
+/// decimal (`1 kB = 1000 B`) and IEC binary (`1 KiB = 1024 B`) units.
+///
+/// `Float` constructors validate a whole non-negative safe integer
+/// (`<= 9007199254740991` B) and return `None` otherwise; build larger exact
+/// sizes with `from_string`, `sum`, `times`, or `json_bigint`. `ByteSize` is
+/// `unboxed` over `BigInt` with `Eq`, `Ord`, `Hash`, and `Show`; pipe-friendly
+/// ops take `that` first (`a |> ByteSize.subtract b`).
+///
+/// ```flick
+/// import ByteSize
+///
+/// ByteSize.kibibytes 2.0 |> Option.map ByteSize.to_bigint // => Some 2048n
+/// ByteSize.from_string "1.5 kB" |> Option.map ByteSize.to_bigint // => Some 1500n
+/// ByteSize.bytes 1536.0 |> Option.map (ByteSize.format ByteSize.default_format)
+/// // => Some "1.5 KiB"
+/// ```
 module ByteSize exposing (
   ByteSize,
   ByteUnit(..),
@@ -62,10 +76,11 @@ import List
 import Option
 import String
 
-/// A number of bytes, a `BigInt` at run time.
+/// Exact non-negative byte count (`unboxed` `BigInt`) with `Eq`, `Ord`, `Hash`, `Show`.
 opaque unboxed type ByteSize = ByteSize BigInt
 
-/// A unit: the byte, the decimal units (`KB` is `kB`) and the binary ones.
+/// Byte unit: `B`, SI decimal `KB`–`QB` (`1000^k`, `KB` formats `"kB"`), and
+/// IEC binary `KiB`–`YiB` (`1024^k`).
 type ByteUnit =
   | B
   | KB
@@ -87,9 +102,9 @@ type ByteUnit =
   | ZiB
   | YiB
 
-/// How `format` writes a size: the digits after the point (2 by default; cut
-/// to an integer from 0 to 20), whether to keep trailing zeros, and either a
-/// unit or the largest fitting one of the binary or the decimal units.
+/// Options for `format`: `precision` (default 2, clamped `0..=20`),
+/// `trailingZeros` (default `false`), `binary` (auto-pick binary vs decimal
+/// when `unit` is `None`), and optional explicit `unit`.
 type alias FormatOptions = {
   precision : Option Int
   trailingZeros : Option Bool
@@ -97,15 +112,13 @@ type alias FormatOptions = {
   unit : Option ByteUnit
 }
 
-/// The options of `format` that pick the largest fitting binary unit.
+/// Default `format` options: precision 2, no trailing zeros, auto binary units.
 default_format : FormatOptions
 let default_format = { precision = None; trailingZeros = None; binary = true; unit = None }
 
-/// The most bytes a `Float` counts exactly.
 safe : BigInt
 let safe = 9007199254740991n
 
-/// The place of a binary unit above the byte after the decimal units, 11 for `KiB`.
 binary_place : ByteUnit -> Int
 let binary_place unit =
   match unit with
@@ -119,7 +132,6 @@ let binary_place unit =
   | YiB -> 18
   | B | KB | MB | GB | TB | PB | EB | ZB | YB | RB | QB -> 0
 
-/// The place of a unit: 0 for the byte, 1 to 10 for the decimal units.
 place : ByteUnit -> Int
 let place unit =
   match unit with
@@ -134,7 +146,6 @@ let place unit =
   | YB -> 8
   | RB | QB | KiB | MiB | GiB | TiB | PiB | EiB | ZiB | YiB -> later_place unit
 
-/// The places past `YB`.
 later_place : ByteUnit -> Int
 let later_place unit =
   match unit with
@@ -166,7 +177,6 @@ let symbols = [
   "YiB",
 ]
 
-/// The bytes of the unit at each place.
 factors : List BigInt
 let factors =
   List.map
@@ -175,19 +185,15 @@ let factors =
     )
     (List.range 0 19)
 
-/// The bytes of the unit at a place.
 factor_at : Int -> BigInt
 let factor_at at = Option.with_default 1n (List.at at factors)
 
-/// The bytes of a unit.
 factor : ByteUnit -> BigInt
 let factor unit = factor_at (place unit)
 
-/// How the unit at a place is written after a number.
 symbol_at : Int -> String
 let symbol_at at = Option.with_default "B" (List.at at symbols)
 
-/// The bytes of the unit named by `unit`: its symbol, its word or its plural.
 unit_factor : String -> Option BigInt
 let unit_factor unit =
   match unit with
@@ -212,7 +218,6 @@ let unit_factor unit =
   | "YiB" | "yobibyte" | "yobibytes" -> Some (factor_at 18)
   | _ -> None
 
-/// Whether `text` is one decimal digit or more.
 digits : String -> Bool
 let digits text =
   let n = String.length text
@@ -228,9 +233,6 @@ let digits text =
         c >= 48 && c <= 57 && go (i + 1)
     go 0
 
-/// `10` to the power `n`.
-/// Ten to each power up to thirty, made once: a size is scaled and rounded
-/// by one of these in nearly every call.
 tens : List BigInt
 let tens = List.map (fun n -> 10n ** Numeric.bigint_of n) (List.range 0 31)
 
@@ -240,8 +242,6 @@ let ten_to n =
   | Some power -> power
   | None -> 10n ** Numeric.bigint_of n
 
-/// The bytes of `quantity` units of `by` bytes, when that is whole: `quantity`
-/// is digits, with a fraction or an exponent as a `Float` is written.
 scaled : String -> BigInt -> Option BigInt
 let scaled quantity by =
   let (mantissa, exponent) =
@@ -273,7 +273,6 @@ let scaled quantity by =
       if prod % divisor == 0n then Some (prod / divisor) else None
   | _ -> None
 
-/// `n` units as a size, when that is a whole, non-negative, safe number of bytes.
 counted : ByteUnit -> Float -> Option ByteSize
 let counted unit n =
   if not (Float.is_finite n) || n < 0 then
@@ -287,11 +286,9 @@ let counted unit n =
     | Some count when count <= safe -> Some (ByteSize count)
     | _ -> None
 
-/// `value` in units of `by` bytes times `scale`, rounded half up.
 rounded : BigInt -> BigInt -> BigInt -> BigInt
 let rounded value by scale = (2n * value * scale + by) / (2n * by)
 
-/// `text` without the zeros it ends with.
 unpadded : String -> String
 let unpadded text =
   let len = String.length text
@@ -304,7 +301,6 @@ let unpadded text =
   let end = scan len
   if end == len then text else String.slice 0 end text
 
-/// `value` bytes written in the unit at `at` with `precision` digits after the point.
 written : BigInt -> Int -> Int -> Bool -> String
 let written value at precision zeros =
   let scale = ten_to precision
@@ -317,12 +313,11 @@ let written value at precision zeros =
   else
     whole ++ "." ++ fraction ++ " " ++ symbol_at at
 
-/// The place, from `at` down to `least`, of the largest unit `value` reaches.
 reached : BigInt -> Int -> Int -> Int
 let reached value least at =
   if at > least && value < factor_at at then reached value least (at - 1) else at
 
-/// No bytes.
+/// The zero byte size (`0 B`).
 zero : ByteSize
 let zero = ByteSize 0n
 
@@ -338,83 +333,92 @@ instance Hash ByteSize =
 instance Show ByteSize =
   let show x = format default_format x
 
-/// `n` bytes; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` bytes (`1` B); `None` if negative, non-finite, fractional, or unsafe.
 bytes : Float -> Option ByteSize
 let bytes n = counted B n
 
-/// `n` kB (1000 bytes); `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` kilobytes (`1000` B); `None` if not a whole non-negative safe count.
 kilobytes : Float -> Option ByteSize
 let kilobytes n = counted KB n
 
-/// `n` MB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` megabytes (`1000^2` B); `None` if not a whole non-negative safe count.
 megabytes : Float -> Option ByteSize
 let megabytes n = counted MB n
 
-/// `n` GB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` gigabytes (`1000^3` B); `None` if not a whole non-negative safe count.
 gigabytes : Float -> Option ByteSize
 let gigabytes n = counted GB n
 
-/// `n` TB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` terabytes (`1000^4` B); `None` if not a whole non-negative safe count.
 terabytes : Float -> Option ByteSize
 let terabytes n = counted TB n
 
-/// `n` PB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` petabytes (`1000^5` B); `None` if not a whole non-negative safe count.
 petabytes : Float -> Option ByteSize
 let petabytes n = counted PB n
 
-/// `n` EB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` exabytes (`1000^6` B); `None` if outside safe byte range.
 exabytes : Float -> Option ByteSize
 let exabytes n = counted EB n
 
-/// `n` ZB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` zettabytes (`1000^7` B); `None` if outside safe byte range.
 zettabytes : Float -> Option ByteSize
 let zettabytes n = counted ZB n
 
-/// `n` YB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` yottabytes (`1000^8` B); `None` if outside safe byte range.
 yottabytes : Float -> Option ByteSize
 let yottabytes n = counted YB n
 
-/// `n` RB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` ronnabytes (`1000^9` B); `None` if outside safe byte range.
 ronnabytes : Float -> Option ByteSize
 let ronnabytes n = counted RB n
 
-/// `n` QB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` quettabytes (`1000^10` B); `None` if outside safe byte range.
 quettabytes : Float -> Option ByteSize
 let quettabytes n = counted QB n
 
-/// `n` KiB (1024 bytes); `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` kibibytes (`1024` B); `None` if not a whole non-negative safe count.
 kibibytes : Float -> Option ByteSize
 let kibibytes n = counted KiB n
 
-/// `n` MiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` mebibytes (`1024^2` B); `None` if not a whole non-negative safe count.
 mebibytes : Float -> Option ByteSize
 let mebibytes n = counted MiB n
 
-/// `n` GiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` gibibytes (`1024^3` B); `None` if not a whole non-negative safe count.
 gibibytes : Float -> Option ByteSize
 let gibibytes n = counted GiB n
 
-/// `n` TiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` tebibytes (`1024^4` B); `None` if not a whole non-negative safe count.
 tebibytes : Float -> Option ByteSize
 let tebibytes n = counted TiB n
 
-/// `n` PiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` pebibytes (`1024^5` B); `None` if not a whole non-negative safe count.
 pebibytes : Float -> Option ByteSize
 let pebibytes n = counted PiB n
 
-/// `n` EiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` exbibytes (`1024^6` B); `None` if outside safe byte range.
 exbibytes : Float -> Option ByteSize
 let exbibytes n = counted EiB n
 
-/// `n` ZiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` zebibytes (`1024^7` B); `None` if outside safe byte range.
 zebibytes : Float -> Option ByteSize
 let zebibytes n = counted ZiB n
 
-/// `n` YiB; `None` unless that is a whole, non-negative, safe number of bytes.
+/// `n` yobibytes (`1024^8` B); `None` if outside safe byte range.
 yobibytes : Float -> Option ByteSize
 let yobibytes n = counted YiB n
 
-/// The size a string spells, as `"1.5 kB"` or `"2 mebibytes"`.
+/// Parses a non-negative quantity and unit symbol/name (`"1.5 kB"`, `"2 KiB"`,
+/// `"2 mebibytes"`). Unlike `Float` constructors, uncapped by safe integers;
+/// returns `None` on unknown units or fractional bytes.
+///
+/// ```flick
+/// import ByteSize
+///
+/// ByteSize.from_string "2 KiB" |> Option.map ByteSize.to_bigint // => Some 2048n
+/// ByteSize.from_string "1.5 B" // => None
+/// ```
 from_string : String -> Option ByteSize
 let from_string text =
   let trimmed = String.trim text
@@ -433,32 +437,33 @@ let from_string text =
   | Some by -> Option.map ByteSize (scaled quantity by)
   | None -> None
 
-/// Whether the size is no bytes.
+/// Returns `true` when the byte size is `0 B`.
 is_zero : ByteSize -> Bool
 let is_zero (ByteSize bytes) = bytes == 0n
 
-/// The number of bytes.
+/// Returns the exact byte count as a non-negative [BigInt](BigInt.md).
 to_bigint : ByteSize -> BigInt
 let to_bigint (ByteSize bytes) = bytes
 
-/// The number of bytes, when it is a safe integer.
+/// Returns the byte count as a [Float](Float.md) when `<= 9007199254740991`,
+/// or `None` for larger sizes.
 to_number : ByteSize -> Option Float
 let to_number (ByteSize bytes) = if bytes <= safe then Some (BigInt.to_number bytes) else None
 
-/// The size in a unit, as a number that may be fractional.
+/// Converts a `ByteSize` into a possibly fractional `Float` in `unit`.
 to_unit : ByteUnit -> ByteSize -> Float
 let to_unit unit (ByteSize bytes) = BigInt.to_number bytes / BigInt.to_number (factor unit)
 
-/// Whether both are the same number of bytes.
+/// Returns `true` when both sizes represent the same byte count (`self |> equals that`).
 equals : ByteSize -> ByteSize -> Bool
 let equals (ByteSize that) (ByteSize self) = self == that
 
-/// Whether `self` lies within `minimum` and `maximum`, both included.
+/// Returns `true` when `self` lies within `[minimum, maximum]` inclusive.
 between : { minimum : ByteSize; maximum : ByteSize } -> ByteSize -> Bool
 let between bounds self =
   to_bigint self >= to_bigint bounds.minimum && to_bigint self <= to_bigint bounds.maximum
 
-/// `self` kept within `minimum` and `maximum`.
+/// Clamps `self` into the inclusive range `[minimum, maximum]`.
 clamp : { minimum : ByteSize; maximum : ByteSize } -> ByteSize -> ByteSize
 let clamp bounds self =
   if to_bigint self < to_bigint bounds.minimum then
@@ -468,40 +473,40 @@ let clamp bounds self =
   else
     self
 
-/// The smaller of the two.
+/// Returns the smaller of two byte sizes (`self |> ByteSize.min that`).
 min : ByteSize -> ByteSize -> ByteSize
 let min that self = if to_bigint self < to_bigint that then self else that
 
-/// The larger of the two.
+/// Returns the larger of two byte sizes (`self |> ByteSize.max that`).
 max : ByteSize -> ByteSize -> ByteSize
 let max that self = if to_bigint self > to_bigint that then self else that
 
-/// `self < that`: `size |> ByteSize.is_less_than limit`.
+/// Pipe-friendly strict less-than: `self |> ByteSize.is_less_than that`.
 is_less_than : ByteSize -> ByteSize -> Bool
 let is_less_than (ByteSize that) (ByteSize self) = self < that
 
-/// `self <= that`.
+/// Pipe-friendly less-than-or-equal: `self |> ByteSize.is_less_than_or_equal_to that`.
 is_less_than_or_equal_to : ByteSize -> ByteSize -> Bool
 let is_less_than_or_equal_to (ByteSize that) (ByteSize self) = self <= that
 
-/// `self > that`.
+/// Pipe-friendly strict greater-than: `self |> ByteSize.is_greater_than that`.
 is_greater_than : ByteSize -> ByteSize -> Bool
 let is_greater_than (ByteSize that) (ByteSize self) = self > that
 
-/// `self >= that`.
+/// Pipe-friendly greater-than-or-equal: `self |> ByteSize.is_greater_than_or_equal_to that`.
 is_greater_than_or_equal_to : ByteSize -> ByteSize -> Bool
 let is_greater_than_or_equal_to (ByteSize that) (ByteSize self) = self >= that
 
-/// Both sizes together.
+/// Adds two byte sizes exactly (`self |> ByteSize.sum that`, never overflows).
 sum : ByteSize -> ByteSize -> ByteSize
 let sum (ByteSize that) (ByteSize self) = ByteSize (self + that)
 
-/// `self - that`; `None` when `that` is larger.
+/// Checked subtraction (`self |> subtract that`); `None` when `that > self`.
 subtract : ByteSize -> ByteSize -> Option ByteSize
 let subtract (ByteSize that) (ByteSize self) =
   if self < that then None else Some (ByteSize (self - that))
 
-/// `self` times a whole, non-negative, safe number; `None` otherwise.
+/// Multiplies `self` by a whole non-negative safe `multiplier`, or `None`.
 times : Float -> ByteSize -> Option ByteSize
 let times multiplier (ByteSize self) =
   if Float.is_safe_integer multiplier && multiplier >= 0 then
@@ -509,8 +514,7 @@ let times multiplier (ByteSize self) =
   else
     None
 
-/// `self` divided by a whole, positive, safe number, rounded down; `None`
-/// otherwise.
+/// Integer division of `self` by a whole safe `divisor >= 1` toward zero, or `None`.
 divide : Float -> ByteSize -> Option ByteSize
 let divide divisor (ByteSize self) =
   if Float.is_safe_integer divisor && divisor >= 1 then
@@ -518,7 +522,15 @@ let divide divisor (ByteSize self) =
   else
     None
 
-/// The size as text in a unit: `"1.5 KiB"`.
+/// Formats a `ByteSize` using `options`, rounding half-up and auto-promoting
+/// across step boundaries (`1024` binary, `1000` decimal).
+///
+/// ```flick
+/// import ByteSize
+///
+/// let dec = { precision = Some 1; trailingZeros = Some true; binary = false; unit = None }
+/// ByteSize.bytes 1500.0 |> Option.map (ByteSize.format dec) // => Some "1.5 kB"
+/// ```
 format : FormatOptions -> ByteSize -> String
 let format options (ByteSize value) =
   let wanted = Option.with_default 2 options.precision
@@ -539,27 +551,29 @@ let format options (ByteSize value) =
       let shown = if next then at + 1 else at
       written value (if shown == first then 0 else shown) precision zeros
 
-/// Sums sizes from `zero`.
+/// Additive [Reducer](Reducer.md) summing byte sizes starting from `zero`.
 reducer_sum : Reducer.Reducer ByteSize
 let reducer_sum = Reducer.make (fun a b -> sum b a) zero
 
-/// The larger of two sizes.
+/// [Combiner](Combiner.md) keeping the larger of two byte sizes.
 combiner_max : Combiner.Combiner ByteSize
 let combiner_max = Combiner.make (fun a b -> max b a)
 
-/// The smaller of two sizes.
+/// [Combiner](Combiner.md) keeping the smaller of two byte sizes.
 combiner_min : Combiner.Combiner ByteSize
 let combiner_min = Combiner.make (fun a b -> min b a)
 
-/// A size as JSON text such as `"1.5 KiB"` or `"10 MB"`; encodes as
-/// `"1536 bytes"`. Other text is a `SchemaError`.
+/// JSON codec decoding human-readable byte-size strings (`"1.5 KiB"`, `"10 MB"`)
+/// and encoding as `"<bytes> bytes"`.
 json : PureCodec Json ByteSize
 foreign pure json from "flick:ByteSize" "flickJson"
 
-/// A size as a whole, non-negative JSON number of bytes.
+/// JSON codec encoding and decoding a `ByteSize` as a non-negative whole JSON
+/// number of bytes (up to the safe-integer limit).
 json_number : PureCodec Json ByteSize
 foreign pure json_number from "flick:ByteSize" "flickJsonNumber"
 
-/// A size as a JSON string of digits, for sizes past the safe numbers.
+/// JSON codec encoding and decoding a `ByteSize` as a JSON string of decimal
+/// digits, supporting arbitrary exact sizes beyond the safe-integer limit.
 json_bigint : PureCodec Json ByteSize
 foreign pure json_bigint from "flick:ByteSize" "flickJsonBigint"

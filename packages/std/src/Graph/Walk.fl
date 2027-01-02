@@ -5,45 +5,100 @@ private module Graph.Walk exposing (..)
 
 import Graph.Types exposing (..)
 
-/// Depth-first from `start` (default: nothing), along `direction` (default
-/// outgoing), at most `radius` steps.
+/// Depth-first pre-order traversal starting from `config.start` (default: no
+/// start nodes), following `config.direction` (default: outgoing), up to
+/// `config.radius` steps.
+///
+/// Returns `Err (GraphError ...)` on a missing start node or invalid radius.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "B" g1
+/// let walked =
+///   Graph.add_edge a b () g2
+///   |> Result.bind (fun (_, g) -> Graph.dfs { start = Some [a]; direction = None; radius = None } g)
+/// let order = Result.map Graph.values walked // => Ok ["A", "B"]
+/// ```
 dfs : SearchConfig -> Graph n e k -> Result GraphError (NodeWalker n)
 foreign pure dfs from "flick:Graph" "flickDfs"
 
-/// Breadth-first, as `dfs` is depth-first.
+/// Breadth-first traversal starting from `config.start` along
+/// `config.direction` up to `config.radius` steps.
+///
+/// Returns `Err (GraphError ...)` on a missing start node or invalid radius.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "B" g1
+/// let (c, g3) = Graph.add_node "C" g2
+/// let walked =
+///   Graph.add_edge a b () g3
+///   |> Result.bind (fun (_, g) -> Graph.add_edge b c () g)
+///   |> Result.bind (fun (_, g) -> Graph.bfs { start = Some [a]; direction = None; radius = Some 1 } g)
+/// let order = Result.map Graph.values walked // => Ok ["A", "B"]
+/// ```
 bfs : SearchConfig -> Graph n e k -> Result GraphError (NodeWalker n)
 foreign pure bfs from "flick:Graph" "flickBfs"
 
-/// Depth-first, each node after the nodes it leads to.
+/// Depth-first post-order traversal: visits each node after every descendant
+/// reachable from it.
 dfs_post_order : SearchConfig -> Graph n e k -> Result GraphError (NodeWalker n)
 foreign pure dfs_post_order from "flick:Graph" "flickDfsPostOrder"
 
-/// Each node before the nodes it leads to, from `initials` (default: the
-/// nodes without incoming edges); a cycle, or an initial node with incoming
-/// edges, is an error.
+/// Topological ordering of a directed acyclic graph: every edge `(u -> v)`
+/// places `u` before `v`.
+///
+/// Defaults `initials` to all nodes with in-degree `0`. Returns
+/// `Err (GraphError ...)` if the graph contains a cycle or if an explicit
+/// initial node has incoming edges.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "parse" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "check" g1
+/// let ordered =
+///   Graph.add_edge a b () g2
+///   |> Result.bind (fun (_, g) -> Graph.topo { initials = None } g)
+/// let names = Result.map Graph.values ordered // => Ok ["parse", "check"]
+/// ```
 topo : TopoConfig -> Graph n e Directed -> Result GraphError (NodeWalker n)
 foreign pure topo from "flick:Graph" "flickTopo"
 
-/// Every node, in index order.
+/// Walker visiting every node in ascending `NodeIndex` order.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g1) = Graph.add_node "x" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let (_, g2) = Graph.add_node "y" g1
+/// let all_values = Graph.values (Graph.nodes g2) // => ["x", "y"]
+/// ```
 nodes : Graph n e k -> NodeWalker n
 foreign pure nodes from "flick:Graph" "nodes"
 
-/// Every edge, in index order.
+/// Walker visiting every edge in ascending `EdgeIndex` order.
 edges : Graph n e k -> EdgeWalker e
 foreign pure edges from "flick:Graph" "edges"
 
-/// The nodes without edges in the direction (default outgoing).
+/// Walker visiting external nodes — nodes with no edges in `config.direction`
+/// (default `outgoing`, i.e. sinks).
 externals : ExternalsConfig -> Graph n e k -> NodeWalker n
 foreign pure externals from "flick:Graph" "flickExternals"
 
-/// The indices a walker visits, in order.
+/// Materializes the indices visited by a walker in traversal order.
 indices : Walker t a -> List t
 foreign pure indices from "flick:Graph" "flickIndices"
 
-/// The data a walker visits, in order.
+/// Materializes the payloads visited by a walker in traversal order.
 values : Walker t a -> List a
 foreign pure values from "flick:Graph" "flickValues"
 
-/// The index and data of each visit, in order.
+/// Materializes `(index, payload)` pairs visited by a walker in traversal
+/// order.
 entries : Walker t a -> List (t, a)
 foreign pure entries from "flick:Graph" "flickEntries"

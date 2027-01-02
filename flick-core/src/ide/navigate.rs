@@ -28,11 +28,17 @@ pub struct Source {
 }
 
 impl Source {
-    /// The `///` comments of its declarations, those of generated code too.
+    /// The `///` comments of its declarations, those of generated code too,
+    /// cleaned for reader-facing IDE display.
     pub fn docs(&self) -> HashMap<String, String> {
         let mut docs = doc::comments(&self.generated);
         docs.extend(doc::comments(&self.text));
-        docs
+        docs.into_iter()
+            .filter_map(|(k, v)| {
+                let cleaned = doc::format_for_display(&v);
+                (!cleaned.is_empty()).then_some((k, cleaned))
+            })
+            .collect()
     }
 }
 

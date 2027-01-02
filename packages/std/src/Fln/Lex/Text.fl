@@ -6,6 +6,8 @@ import List
 import Option
 import String
 
+/// A half-open source span in UTF-16 code-unit offsets (`start`..`end`) and
+/// 1-based `line`/`column` to `end_line`/`end_column` positions.
 type alias Span = {
   start : Int
   end : Int
@@ -15,6 +17,8 @@ type alias Span = {
   end_column : Int
 }
 
+/// Immutable lexer position over `src`, tracking UTF-16 length `len`, current
+/// code-unit offset `pos`, and 1-based `line` and `col`.
 type alias Cursor = {
   src : String
   len : Int
@@ -23,6 +27,8 @@ type alias Cursor = {
   col : Int
 }
 
+/// Lexical error carrying its `message`, 1-based `line` and `column`, UTF-16
+/// `offset`, and half-open `span`.
 type alias LexError = {
   message : String
   line : Int
@@ -31,6 +37,8 @@ type alias LexError = {
   span : Span
 }
 
+/// Reusable zero-width span at offset `0` (line `1`, column `1`) for unspanned
+/// parsing.
 zero_span : Span
 let zero_span = {
   start = 0

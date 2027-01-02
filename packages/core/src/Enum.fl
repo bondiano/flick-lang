@@ -1,15 +1,63 @@
-/// Enums: an `untagged type` whose constructors are literals,
-/// `untagged type Method = Get = "GET" | Post = "POST"`. The compiler gives
-/// each enum its instance; its companions `Method.value`, `Method.parse` and
-/// `Method.all` are the methods at that type.
+/// Literal-backed enumerations declared with `untagged type`.
+///
+/// An `untagged type` whose constructors map to string or numeric literals
+/// (for example `untagged type Method = Get = "GET" | Post = "POST"`)
+/// automatically receives a compiler-generated `Enum` instance and companion
+/// functions (`Method.value`, `Method.parse`, and `Method.all`).
+///
+/// Use an `untagged type` enum when values represent a closed wire protocol,
+/// status code, or configuration set with exact literal representations; use an
+/// ordinary `type` when constructors carry payloads or need no fixed literal
+/// encoding. See [Schema](Schema.md) and [Codec](Codec.md) for richer
+/// serialization.
+///
+/// ```flick
+/// import Enum
+///
+/// untagged type Method = Get = "GET" | Post = "POST"
+///
+/// Method.value Get // => "GET"
+/// Method.parse "POST" // => Ok Post
+/// Method.all // => [Get, Post]
+/// ```
 module Enum exposing (Enum(..))
 
 @lang enum
-/// `t` is an enum whose values are the literals of type `b`.
+/// Associates an `untagged type` enum `t` with its underlying literal type `b`.
+///
+/// The functional dependency `t -> b` determines the literal type from the
+/// enum type. The compiler generates every instance automatically from the
+/// enum declaration.
 class Enum t b | t -> b =
-  /// The literal of a value.
+  /// Returns the underlying literal for an enum value.
+  ///
+  /// ```flick
+  /// import Enum
+  ///
+  /// untagged type Level = Low = 1 | High = 2
+  ///
+  /// Enum.value High // => 2
+  /// ```
   value : t -> b
-  /// The value of a literal, or why it is none of them.
+  /// Parses a literal into the matching enum value, or returns a
+  /// `SchemaError` if the literal does not match any constructor.
+  ///
+  /// ```flick
+  /// import Enum
+  ///
+  /// untagged type Level = Low = 1 | High = 2
+  ///
+  /// Enum.parse 1 // => (Ok Low : Result SchemaError Level)
+  /// Result.is_err (Enum.parse 99 : Result SchemaError Level) // => true
+  /// ```
   parse : b -> Result SchemaError t
-  /// Every value, in the order of declaration.
+  /// Lists every constructor of the enum in declaration order.
+  ///
+  /// ```flick
+  /// import Enum
+  ///
+  /// untagged type Level = Low = 1 | High = 2
+  ///
+  /// (Enum.all : List Level) // => [Low, High]
+  /// ```
   all : List t

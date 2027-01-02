@@ -1,178 +1,307 @@
-/// Layers build services from their dependencies: `Layer inputs errors outputs`.
-/// `provide layer { body }` builds one for a body; the functions here make,
-/// combine and build layers as values. The span layers are in `Layer.Trace`.
+/// Composable, resource-managed recipes for building services from their
+/// dependencies.
+///
+/// A `Layer ri e ro` describes how to construct output services `ro` while
+/// requiring input services `ri` and potentially failing with typed errors
+/// `e`. Use `provide layer { body }` (which desugars to `Layer.run`) to build
+/// a layer for a lexical block: every resource acquired during layer
+/// construction is released automatically when the block ends.
+///
+/// ## Composition and sharing
+///
+/// - **Construct**: `succeed`, `sync`, `effect`, `effect_discard`,
+///   `succeed_context`, `effect_context`.
+/// - **Combine horizontally**: `merge` combines layers with disjoint outputs
+///   (duplicate services are rejected); `override` and `merge_all` allow a
+///   later layer to replace an earlier service.
+/// - **Wire vertically**: `provide_` feeds one layer's outputs into another's
+///   inputs; `provide_merge` feeds them while also keeping the dependency's
+///   outputs exposed.
+/// - **Sharing**: within a single `provide` (or one `MemoMap`), the same layer
+///   value is built once and shared across all dependents—wrap a layer in
+///   `fresh` to opt out of sharing.
+///
+/// For manipulating built `Context` values directly, see [Context](Context.md);
+/// for host layers, see [Host](Host.md); for tracing layers, see
+/// [Layer.Trace](Layer.Trace.md); for dynamic/refreshable layers, see
+/// [LayerMap](LayerMap.md) and [LayerRef](LayerRef.md).
+///
+/// ```flick
+/// import Flick.Defect
+///
+/// service Greeting =
+///   hello : String -> String
+///
+/// let greeting_layer : Layer none none {Greeting} =
+///   Layer.succeed Greeting { hello = fun name -> "Hello, " ++ name ++ "!" }
+///
+/// main : Unit -> Unit
+/// let main () =
+///   let msg = provide greeting_layer { Greeting.hello "Flick" }
+///   if msg == "Hello, Flick!" then () else Flick.Defect.defect "wrong greeting"
+/// ```
 module Layer exposing (..)
 
 import Fiber
 
-/// Built services: the implementations of the services of `r`, as a layer
-/// builds them (`build`) or as `Context` puts them together.
+/// An immutable map of constructed service implementations for service row
+/// `r`, produced by `Layer.build` or assembled with [Context](Context.md).
 type Context (r : ServiceRow)
 
 // Shared across fibers building layers in one scope: Go guards its entries
 // with a mutex, and JS and the VM run fibers on one thread.
 @capability Share
-/// What a build shares: each layer built through one memo map is built
-/// once, and its services are shared by every layer that needs them.
+/// Memoization cache tracking layers already constructed within a build.
+///
+/// Every layer built through the same `MemoMap` is constructed once and its
+/// outputs are shared by all layers depending on it, unless wrapped in
+/// `Layer.fresh`.
 type MemoMap
 
 @lang layer_succeed
-/// The service of `tag` implemented by `impl`.
+/// Creates a layer providing the service identified by `tag` with the given
+/// implementation record `impl`.
+///
+/// Any ambient effects used by `impl`'s operations remain in the layer's input
+/// row `ri`.
+///
+/// ```flick
+/// service Config =
+///   port : Unit -> Int
+///
+/// let cfg : Layer none none {Config} = Layer.succeed Config { port = fun () -> 8080 }
+/// let port = provide cfg { Config.port () }
+/// ```
 succeed : ServiceTag r -> ServiceImplIn ri r -> Layer ri none r
 foreign pure succeed from "flick:rt" "layerSucceed"
 
 @lang layer_merge
-/// Both layers' services; they must not build the same service.
+/// Combines two layers side by side, exposing the outputs of both.
+///
+/// The output service rows `o1` and `o2` must be disjoint; use `override`
+/// when the second layer should replace a service built by the first.
+///
+/// ```flick
+/// service HostName =
+///   name : Unit -> String
+///
+/// service Port =
+///   number : Unit -> Int
+///
+/// let combined : Layer none none {HostName, Port} =
+///   Layer.merge
+///     (Layer.succeed HostName { name = fun () -> "localhost" })
+///     (Layer.succeed Port { number = fun () -> 8080 })
+///
+/// let endpoint = provide combined { HostName.name () ++ ":" ++ show (Port.number ()) }
+/// ```
 merge : Layer i1 e1 o1 -> Layer i2 e2 o2 -> Layer (i1 + i2) (e1 + e2) (o1 + o2)
 foreign pure merge from "flick:rt" "layerMerge"
 
-/// Both layers' services; the second replaces what the first builds too.
+/// Combines two layers side by side, with the second layer replacing any
+/// service also provided by the first.
 override : Layer i1 e1 o1 -> Layer i2 e2 o2 -> Layer (i1 + i2) (e1 + e2) (o1 + o2)
 foreign pure override from "flick:rt" "layerOverride"
 
-/// A layer that builds nothing.
+/// A layer that requires no inputs, cannot fail, and provides no services.
 empty : Layer none none none
 foreign pure empty from "flick:Layer" "empty"
 
-/// The services of a `Context`, as they are.
+/// Wraps an already-built `Context r` as a pure layer providing `r`.
 succeed_context : Context r -> Layer none none r
 foreign pure succeed_context from "flick:Layer" "succeedContext"
 
-/// The service `make` returns, called when the layer is built.
+/// Creates a layer that calls `make ()` each time the layer is built to
+/// produce the implementation of `tag`.
 sync : ServiceTag r -> (Unit -> ServiceImplIn ri r) -> Layer ri none r
 foreign pure sync from "flick:Layer" "sync"
   arity 1
 
-/// The services of the `Context` that `make` returns when the layer is built.
+/// Creates a layer that calls `make ()` when built to produce a `Context r`.
 sync_context : (Unit -> Context r) -> Layer none none r
 foreign pure sync_context from "flick:Layer" "syncContext"
 
-/// The service `make` computes when the layer is built; what it acquires
-/// is released with the owner of the `provide`.
+/// Creates a layer that runs the `Eff` task `make` when built to construct
+/// the service implementation for `tag`.
+///
+/// Any scoped resources acquired by `make` are tied to the `provide` scope
+/// and released automatically when it closes.
 effect : ServiceTag r -> Eff ri e (ServiceImplIn ri2 r) -> Layer (ri + ri2) e r
 foreign pure effect from "flick:Layer" "effect"
   arity 1
 
-/// The services of the `Context` that `make` computes when the layer is built.
+/// Creates a layer that runs an `Eff` task when built to produce a
+/// `Context r`.
 effect_context : Eff ri e (Context r) -> Layer ri e r
 foreign pure effect_context from "flick:Layer" "effectContext"
 
-/// Runs `task` when the layer is built, and builds no service.
+/// Creates a layer that runs `task` for its initialization side effects or
+/// scoped resources when built, providing no services (`none`).
 effect_discard : Eff ri e a -> Layer ri e none
 foreign pure effect_discard from "flick:Layer" "effectDiscard"
 
-/// The layer `make` returns, made when it is built.
+/// Defers constructing the `Layer` description itself until the layer is
+/// built.
 suspend : (Unit -> Layer ri e ro) -> Layer ri e ro
 foreign pure suspend from "flick:Layer" "suspend"
 
-/// The layer `task` computes when it is built.
+/// Runs `task` when built and immediately builds the `Layer` it returns.
 unwrap : Eff r e (Layer ri e2 ro) -> Layer (r + ri) (e + e2) ro
 foreign pure unwrap from "flick:Layer" "unwrap"
 
-/// The services of `first` and every layer of `rest`; a later one replaces
-/// what an earlier one builds too.
+/// Combines `first` and every layer in `rest`, with later layers overriding
+/// earlier ones on overlapping services.
 merge_all : Layer ri e ro -> List (Layer ri e ro) -> Layer ri e ro
 foreign pure merge_all from "flick:Layer" "flickMergeAll"
 
 @lang layer_run
-/// Runs `body` with the services `layer` builds, which last until it ends;
-/// `provide layer { body }` stands for it. `layer` is built once for the run.
+/// Builds `layer` once, runs `body` with its provided services, and releases
+/// any resources acquired by `layer` when `body` finishes.
+///
+/// This is the underlying function for `provide layer { body }`.
 run : Layer ri e ro -> (Unit ->{ro + r; e2} a) ->{ri + r; e + e2} a
 foreign effect run from "flick:rt" "layerRun"
 
-/// `layer` with the services `deps` builds given to it: `layer` needs all
-/// of them, and the result needs the rest of its inputs and those of `deps`.
+/// Feeds the outputs of `deps` into `layer`'s required inputs
+/// (`layer |> Layer.provide_ deps`).
+///
+/// `deps`'s outputs are consumed by `layer` and do not appear in the final
+/// output row `ro`; use `provide_merge` to expose both.
+///
+/// ```flick
+/// import Flick.Defect
+///
+/// service Prefix =
+///   text : Unit -> String
+///
+/// service Label =
+///   tag : String -> String
+///
+/// let prefix_layer : Layer none none {Prefix} =
+///   Layer.succeed Prefix { text = fun () -> "v1:" }
+///
+/// let label_layer : Layer {Prefix} none {Label} =
+///   Layer.effect Label (task {
+///     let p = Prefix.text ()
+///     { tag = (p ++) }
+///   })
+///
+/// let wired : Layer none none {Label} = label_layer |> Layer.provide_ prefix_layer
+///
+/// main : Unit -> Unit
+/// let main () =
+///   let out = provide wired { Label.tag "ok" }
+///   if out == "v1:ok" then () else Flick.Defect.defect "unexpected label"
+/// ```
 provide_ : Layer ri2 e2 ro2 -> Layer (ro2 + ri) e ro -> Layer (ri + ri2) (e + e2) ro
 foreign pure provide_ from "flick:Layer" "provide"
   arity 1
 
-/// `provide_`, keeping the services of `deps` in the output too.
+/// Feeds the outputs of `deps` into `layer`'s required inputs while also
+/// keeping `deps`'s services in the output row (`ro + ro2`).
 provide_merge : Layer ri2 e2 ro2 -> Layer (ro2 + ri) e ro -> Layer (ri + ri2) (e + e2) (ro + ro2)
 foreign pure provide_merge from "flick:Layer" "provideMerge"
   arity 1
 
-/// The layer `f` makes from the services `layer` built.
+/// Builds `layer` and passes its constructed `Context ro` to `f` to determine
+/// the next layer to build.
 flat_map : (Context ro -> Layer ri2 e2 ro2) -> Layer ri e ro -> Layer (ri + ri2) (e + e2) ro2
 foreign pure flat_map from "flick:Layer" "flatMap"
   arity 1
 
-/// Runs `f` on the services once `layer` built them.
+/// Runs an effectful observer `f` on the built `Context ro` after `layer`
+/// succeeds, leaving the layer's outputs unchanged.
 tap : (Context ro ->{ri2; e2} a) -> Layer ri e ro -> Layer (ri + ri2) (e + e2) ro
 foreign pure tap from "flick:Layer" "tap"
   arity 1
 
-/// Runs `f` on the error when the build of `layer` fails, which still fails.
+/// Runs an effectful observer `f` if building `layer` fails with a typed
+/// error; the layer still fails with the original error.
 tap_error : (Errors e ->{ri2; e2} a) -> Layer ri e ro -> Layer (ri + ri2) (e + e2) ro
 foreign pure tap_error from "flick:Layer" "tapError"
   arity 1
 
-/// Runs `f` on how the build of `layer` failed, defects included.
+/// Runs an effectful observer `f` on the full `Failure e` (including defects
+/// and interruptions) if building `layer` fails; the layer still fails.
 tap_cause : (Failure e ->{ri2; e2} a) -> Layer ri e ro -> Layer (ri + ri2) (e + e2) ro
 foreign pure tap_cause from "flick:Layer" "flickTapCause"
   arity 1
 
-/// The failures of `layer`'s build as defects.
+/// Converts any typed build errors of `layer` into unrecoverable defects,
+/// clearing the layer's error row to `none`.
 or_die : Layer ri e ro -> Layer ri none ro
 foreign pure or_die from "flick:Layer" "orDie"
 
-/// When the build of `layer` fails, the layer `f` makes from the error.
+/// Recovers from a typed build error of `layer` by switching to the fallback
+/// layer returned by `f`.
 catch : (Errors e -> Layer ri2 e2 ro) -> Layer ri e ro -> Layer (ri + ri2) e2 ro
 foreign pure catch from "flick:Layer" "catch"
   arity 1
 
-/// When the build of `layer` fails or dies, the layer `f` makes from how.
+/// Recovers from any build failure of `layer` (typed errors, defects, or
+/// interruptions) by switching to the fallback layer returned by `f`.
 catch_cause : (Failure e -> Layer ri2 e2 ro) -> Layer ri e ro -> Layer (ri + ri2) e2 ro
 foreign pure catch_cause from "flick:Layer" "flickCatchCause"
   arity 1
 
-/// `layer` built with the service of `tag` changed by `f`, which the result
-/// needs.
+/// Transforms the implementation of an input service `tag` via `f` before
+/// passing it to `layer`.
 update_service :
   ServiceTag r -> (ServiceImpl r -> ServiceImpl r) -> Layer ri e ro -> Layer (r + ri) e ro
 foreign pure update_service from "flick:Layer" "updateService"
   arity 2
 
-/// `layer`, built anew each time instead of shared with other uses.
+/// Disables memoization for `layer` so every dependent builds a fresh,
+/// unshared instance instead of reusing one from the `MemoMap`.
 fresh : Layer ri e ro -> Layer ri e ro
 foreign pure fresh from "flick:Layer" "fresh"
 
-/// Builds `layer` and keeps its services until the call is interrupted:
-/// an application made of layers, such as a server.
+/// Builds `layer` and keeps its services alive until interrupted, then
+/// releases all acquired resources.
+///
+/// Typical entry point for long-lived server applications composed as a layer.
 launch : Layer ri e ro ->{Async | ri; e} Never
 foreign effect launch from "flick:Layer" "launch"
 
-/// Builds `layer` into the owner of region `s`, which releases what it
-/// acquired when it closes. The providers of its inputs `ri` must outlive
-/// `s`: what it acquired may use them when it is released.
+/// Builds `layer` inside the enclosing scope of region `s` and returns its
+/// constructed `Context ro`.
+///
+/// Requires `Fiber.Provided ri s` so that every provider of `layer`'s inputs
+/// outlives `s` and remains available when `layer`'s resources are released.
 build : Fiber.Provided ri s => Layer ri e ro ->{Scope s | ri; e} Context ro
 foreign effect build from "flick:Layer" "build"
 
-/// `build` sharing what `memo` already built.
+/// Builds `layer` into region `s` like `build`, reusing and recording built
+/// dependencies in `memo`.
 build_with_memo_map : Fiber.Provided ri s => MemoMap -> Layer ri e ro ->{Scope s | ri; e} Context ro
 foreign effect build_with_memo_map from "flick:Layer" "flickBuildWithMemoMap"
   arity 1
 
-/// A new, empty memo map.
+/// Allocates a new, empty `MemoMap`.
 make_memo_map : Unit ->{Alloc} MemoMap
 foreign effect make_memo_map from "flick:Layer" "flickMakeMemoMap"
 
-/// A memo map that sees what `parent` built; what it builds itself stays
-/// its own.
+/// Creates a child `MemoMap` that inherits everything already cached in
+/// `parent` while isolating newly built entries from `parent`.
 fork_memo_map : MemoMap ->{Alloc} MemoMap
 foreign effect fork_memo_map from "flick:Layer" "forkMemoMap"
 
-/// The memo map of the layer being built, forked, or a new one.
+/// Returns a fork of the `MemoMap` belonging to the currently executing layer
+/// build, or a fresh empty `MemoMap` if called outside a build.
 current_memo_map : Unit ->{State} MemoMap
 foreign effect current_memo_map from "flick:Layer" "flickCurrentMemoMap"
 
-/// A layer whose build is `f`: it gets the memo map of the build and runs
-/// in the owner the services are built into. Its inputs `ri` outlive that
-/// owner, so what it acquires may use them when it is released.
+/// Constructs a custom `Layer` directly from a scoped build function taking a
+/// `MemoMap`.
+///
+/// Unlike `from_build_memo`, each build invokes `f` without automatic layer
+/// memoization.
 from_build :
   (forall s. Fiber.Provided ri s => MemoMap ->{Scope s | ri; e} Context ro) -> Layer ri e ro
 foreign pure from_build from "flick:Layer" "flickFromBuild"
 
-/// `from_build`, built once per memo map like any other layer.
+/// Constructs a custom `Layer` like `from_build`, memoized once per
+/// `MemoMap` like standard layers.
 from_build_memo :
   (forall s. Fiber.Provided ri s => MemoMap ->{Scope s | ri; e} Context ro) -> Layer ri e ro
 foreign pure from_build_memo from "flick:Layer" "flickFromBuildMemo"

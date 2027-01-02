@@ -1,6 +1,61 @@
-/// Lists: dense immutable arrays. Traversals are index loops, so none of
-/// them is quadratic; prepending, `tail` and concatenation copy. The
-/// functions on lists known to be non-empty are in `NonEmpty`.
+/// Dense immutable arrays with `O(1)` random access, unified pure/effectful
+/// traversals, and a companion type-level list library.
+///
+/// Unlike cons-cell linked lists, Flick lists are dense immutable arrays:
+///
+/// - `length`, `is_empty`, `at`, `get`, `head`, and `last` take `O(1)`.
+/// - Traversals (`map`, `fold_left`, `filter`, `flat_map`, `for`) run as index
+///   loops in `O(n)` with no quadratic blow-up.
+/// - Structural edits (`append`, `tail`, `init`, `set`, `slice`, `insert_at`)
+///   allocate a new copy in `O(n)`.
+///
+/// ## Choosing `List` vs sibling collections
+///
+/// - Use `List` by default for finite sequences and random-access data.
+/// - Use [NonEmpty](NonEmpty.md) when a list must have at least one element
+///   (total `head`, `last`, `min`, `max`).
+/// - Use [Seq](Seq.md) for lazy pipelines without intermediate allocations or
+///   for infinite sequences.
+/// - Use [Chunk](Chunk.md) when building sequences through repeated immutable
+///   concatenation.
+///
+/// ## Pure and effectful traversals
+///
+/// `map`, `each`, `fold_left`, `filter`, `filter_map`, and `flat_map` accept
+/// both pure and effectful callbacks. Pure calls specialize with zero effect
+/// overhead; effectful calls run sequentially left-to-right and short-circuit
+/// on the first typed failure.
+///
+/// ## Proven indexing
+///
+/// `List.at i xs` (and unproved `xs[i]`) returns `Option a`. Where the
+/// surrounding branch or loop invariant proves `i >= 0 && i < List.length xs`,
+/// `List.get i xs` (and proved `xs[i]`) returns `a` directly without an
+/// `Option` wrapper.
+///
+/// ## Grouping
+///
+/// - `group`, `group_on`, and `group_with` split **adjacent** runs into
+///   `List (NonEmpty a)` without reordering.
+/// - `group_by` collects all elements sharing a string key (even non-adjacent)
+///   into a `Record.ReadonlyRecord (NonEmpty a)`.
+///
+/// ## Type-level lists
+///
+/// This module also exports type-level `type let` functions (`Map`, `FoldLeft`,
+/// `FoldRight`, `Filter`, `Find`, `Any`, `All`, `ZipWith`, `Chunks`,
+/// `Rectangular`, `Transpose`, `Contains`, `Dedup`, `Union`, `Intersection`,
+/// `Difference`, `Chars`, `ParseNat`, `SplitOn`, `ParseLines`) that reduce
+/// directly inside type expressions.
+///
+/// ```flick
+/// let nums = [3, 1, 4, 1, 5]
+///
+/// List.sort nums // => [1, 1, 3, 4, 5]
+/// List.filter (> 2) nums // => [3, 4, 5]
+/// List.fold_left (+) 0 nums // => 14
+/// List.at 2 nums // => Some 4
+/// ```
 module List exposing (
   map,
   map_effect,
@@ -149,8 +204,17 @@ import List.Transform exposing (..)
 import Row exposing (Truth(..), Some, None)
 import Result exposing (Outcome(..))
 
-/// Applies `f` to each element, one after another from the first; pure
-/// when `f` is pure, and short-circuits on typed errors when `f` is effectful.
+/// Applies `f` to each element from index `0` to `length xs - 1`, preserving
+/// length and order.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on the first
+/// typed failure when `f` is effectful. Because `map` preserves length, a
+/// bounds proof on `xs` also proves indexing into `List.map f xs`.
+///
+/// ```flick
+/// List.map (* 2) [1, 2, 3] // => [2, 4, 6]
+/// List.map (+ 1) ([] : List Int) // => []
+/// ```
 map :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b
@@ -175,7 +239,8 @@ let map f xs =
     arity 2
     retention call
 
-/// Deprecated alias for `List.map`.
+/// Deprecated alias for `List.map`. Use `List.map` directly; it accepts both
+/// pure and effectful callbacks.
 map_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b
@@ -188,39 +253,39 @@ foreign effect map_effect from "flick:rt" "listMapEffect"
 // Type-level functions on lists of indices. Each recursion takes the tail
 // of its list, or the predecessor of its count, at every call.
 
-/// `f` applied to each item.
+/// Type-level map: applies `f` to each item of a type-level list in order.
 type Map : forall k l. (k -> l) -> List k -> List l
 type let rec Map f xs =
   match xs with
   | [] -> []
   | [x, ...rest] -> Cons (f x) (Map f rest)
 
-/// The items combined from the left, starting with `acc`.
+/// Type-level left fold: combines items from the left starting with `acc`.
 type FoldLeft : forall a b. (b -> a -> b) -> b -> List a -> b
 type let rec FoldLeft step acc xs =
   match xs with
   | [] -> acc
   | [x, ...rest] -> FoldLeft step (step acc x) rest
 
-/// The items combined from the right, ending with `acc`.
+/// Type-level right fold: combines items from the right ending with `acc`.
 type FoldRight : forall a b. (a -> b -> b) -> List a -> b -> b
 type let rec FoldRight step xs acc =
   match xs with
   | [] -> acc
   | [x, ...rest] -> step x (FoldRight step rest acc)
 
-/// The items in the other order.
+/// Type-level reverse: yields the items in reverse order.
 type Reverse : forall k. List k -> List k
 type let Reverse xs = FoldLeft (fun acc -> fun x -> Cons x acc) [] xs
 
-/// `n` copies of `x`.
+/// Type-level repeat: produces `n` copies of `x`.
 type Repeat : forall k. Nat -> k -> List k
 type let rec Repeat n x =
   match n with
   | 0 -> []
   | Succ m -> Cons x (Repeat m x)
 
-/// The items after the first `n`; none when there are fewer.
+/// Type-level drop: skips the first `n` items, returning `[]` when fewer remain.
 type Drop : forall k. Nat -> List k -> List k
 type let rec Drop n xs =
   match n with
@@ -230,7 +295,8 @@ type let rec Drop n xs =
     | [] -> []
     | [_, ...rest] -> Drop m rest
 
-/// `f` of the items at the same place, as long as the shorter list.
+/// Type-level `ZipWith`: combines corresponding items with `f`, stopping at
+/// the shorter list.
 type ZipWith : forall a b c. (a -> b -> c) -> List a -> List b -> List c
 type let rec ZipWith f xs ys =
   match xs with
@@ -240,18 +306,18 @@ type let rec ZipWith f xs ys =
     | [] -> []
     | [y, ...yr] -> Cons (f x y) (ZipWith f xr yr)
 
-/// The items of `xs`, then those of `ys`.
+/// Type-level list concatenation: all items of `xs`, followed by `ys`.
 type Append : forall k. List k -> List k -> List k
 type let rec Append xs ys =
   match xs with
   | [] -> ys
   | [x, ...rest] -> Cons x (Append rest ys)
 
-/// The items of each list, in order.
+/// Type-level flatten: concatenates a list of lists in order.
 type Concat : forall k. List (List k) -> List k
 type let Concat xss = FoldRight Append xss []
 
-/// The lists `f` gives for each item, joined.
+/// Type-level `FlatMap`: maps each item to a list and concatenates the results.
 type FlatMap : forall k l. (k -> List l) -> List k -> List l
 type let FlatMap f xs = Concat (Map f xs)
 
@@ -262,36 +328,39 @@ type let rec MapIndexedFrom f i xs =
   | [] -> []
   | [x, ...rest] -> Cons (f i x) (MapIndexedFrom f (i + 1) rest)
 
-/// `f` applied to the place of each item, from `0`, and the item.
+/// Type-level indexed map: applies `f` to each zero-based `Nat` index and item.
 type MapIndexed : forall k l. (Nat -> k -> l) -> List k -> List l
 type let MapIndexed f xs = MapIndexedFrom f 0 xs
 
-/// `Yes` when `p` holds of an item; the items after it are not tested.
+/// Type-level existential predicate: returns `Yes` on the first item satisfying
+/// `p`, stopping without evaluating the rest.
 type Any : forall k. (k -> Truth) -> List k -> Truth
 type let rec Any p xs =
   match xs with
   | [] -> No
   | [x, ...rest] -> if p x then Yes else Any p rest
 
-/// `Yes` when `p` holds of every item; the items after a `No` are not tested.
+/// Type-level universal predicate: returns `Yes` when `p` holds for every item,
+/// short-circuiting on the first `No`.
 type All : forall k. (k -> Truth) -> List k -> Truth
 type let rec All p xs =
   match xs with
   | [] -> Yes
   | [x, ...rest] -> if p x then All p rest else No
 
-/// The first item `p` holds of.
+/// Type-level search: returns `Some x` for the first item satisfying `p`, or
+/// `None`.
 type Find : forall k. (k -> Truth) -> List k -> Option k
 type let rec Find p xs =
   match xs with
   | [] -> None
   | [x, ...rest] -> if p x then Some x else Find p rest
 
-/// How many items there are.
+/// Type-level length: returns the number of items as a `Nat`.
 type Length : forall k. List k -> Nat
 type let Length xs = FoldLeft (fun n -> fun _ -> n + 1) 0 xs
 
-/// The items `p` holds of, in order.
+/// Type-level filter: keeps items for which `p` returns `Yes`, preserving order.
 type Filter : forall k. (k -> Truth) -> List k -> List k
 type let rec Filter p xs =
   match xs with
@@ -313,24 +382,28 @@ type let rec ChunksFrom size left group xs =
     | Succ m -> ChunksFrom size m (Cons x group) rest
     | 0 -> ChunksFrom size size [] rest
 
-/// The items in groups of `n`, in order; the last group keeps what is left,
-/// and `n` of `0` gives no groups.
+/// Type-level chunking: splits items into groups of `n` in order.
+///
+/// The final group keeps any remaining items; `Chunks 0 xs` yields `[]`.
 type Chunks : forall k. Nat -> List k -> List (List k)
 type let Chunks n xs =
   match n with
   | 0 -> []
   | _ -> ChunksFrom n n [] xs
 
-/// Whether every row has as many items as the first: the shape a grid must
-/// have before `Transpose` takes it apart.
+/// Type-level grid check: `Yes` when every row has the same length as the
+/// first (vacuously `Yes` for `[]`). Check with `Rectangular` before calling
+/// `Transpose` when ragged grids must be rejected.
 type Rectangular : forall k. List (List k) -> Truth
 type let Rectangular rows =
   match rows with
   | [] -> Yes
   | [first, ..._] -> All (fun row -> Length row == Length first) rows
 
-/// The columns of a grid, as rows. A grid whose rows differ in length is
-/// cut to its shortest row, as `ZipWith` is: test it with `Rectangular`.
+/// Type-level matrix transpose: turns columns of a grid into rows.
+///
+/// A ragged grid is truncated to its shortest row (via `ZipWith`); test with
+/// `Rectangular` first if equal row lengths are required.
 type Transpose : forall k. List (List k) -> List (List k)
 type let Transpose rows =
   match rows with
@@ -340,42 +413,47 @@ type let Transpose rows =
 // Lists as finite sets, compared by structure: a comparison the checker
 // cannot tell yet, as of an unknown, waits.
 
-/// Whether `x` is an item.
+/// Type-level structural membership check (`Yes` if `x` occurs in `xs`).
+/// Comparing against an unknown type waits until it is known.
 type Contains : forall k. k -> List k -> Truth
 type let Contains x xs = Any (fun y -> y == x) xs
 
-/// The items without their repeats, in the order they first appear.
+/// Type-level deduplication by structural equality, keeping the first
+/// occurrence of each item in order.
 type Dedup : forall k. List k -> List k
 type let Dedup xs =
   Reverse (FoldLeft (fun seen -> fun x -> if Contains x seen then seen else Cons x seen) [] xs)
 
-/// The items of either list, each once.
+/// Type-level set union by structural equality: items of `xs` then `ys`,
+/// deduplicated while preserving first-seen order.
 type Union : forall k. List k -> List k -> List k
 type let Union xs ys = Dedup (Append xs ys)
 
-/// The items of `xs` that are in `ys`, each once.
+/// Type-level set intersection by structural equality: unique items of `xs`
+/// that also appear in `ys`.
 type Intersection : forall k. List k -> List k -> List k
 type let Intersection xs ys = Dedup (Filter (fun x -> Contains x ys) xs)
 
-/// The items of `xs` that are not in `ys`, each once.
+/// Type-level set difference by structural equality: unique items of `xs` that
+/// do not appear in `ys`.
 type Difference : forall k. List k -> List k -> List k
 type let Difference xs ys = Dedup (Filter (fun x -> if Contains x ys then No else Yes) xs)
 
 // Parsing text given as a list of characters, as `Chars` gives it.
 
-/// The Unicode scalars of a symbol, in order: `Chars "🙂ё"` is
-/// `['🙂', 'ё']`. Each call takes the rest `Symbol.Uncons` gives, one
-/// scalar shorter.
+/// Type-level scalar splitting: splits a `Symbol` into its Unicode scalar
+/// `Char`s in order (for example, `Chars "🙂ё"` reduces to `['🙂', 'ё']`).
 type Chars : Symbol -> List Char
 type let rec Chars s =
   match Symbol.Uncons s with
   | None -> []
   | Some (c, rest) -> Cons c (Chars rest)
 
-/// Why a line is not a natural number.
+/// Error kind reported by type-level `ParseNat` for an empty line (`EmptyLine`)
+/// or a non-digit character (`NotADigit c`).
 kind NatError = EmptyLine | NotADigit Char
 
-/// The value of an ASCII decimal digit.
+/// Type-level ASCII decimal digit parser (`'0'` through `'9'` to `Some 0` .. `Some 9`).
 type Digit : Char -> Option Nat
 type let Digit c =
   match c with
@@ -401,8 +479,19 @@ type let rec ParseNatFrom acc cs =
     | None -> Err (NotADigit c)
     | Some d -> ParseNatFrom (10 * acc + d) rest
 
-/// A line of ASCII digits as its exact value, past 64 bits too; an empty
-/// line, or one with another character, is an `Err`.
+/// Type-level decimal parser: parses a list of ASCII digits into its exact
+/// `Nat` value (with arbitrary precision), or returns `Err EmptyLine` /
+/// `Err (NotADigit c)`.
+///
+/// ```flick
+/// import Result exposing (Outcome(..))
+/// import List exposing (NatError(..))
+///
+/// type Parsed (r : Outcome NatError (List Nat)) = Parsed
+///
+/// first_error : Parsed (Result.Traverse List.ParseNat [['1'], [], ['2']]) -> Parsed (Err EmptyLine)
+/// let first_error p = p
+/// ```
 type ParseNat : List Char -> Outcome NatError Nat
 type let ParseNat cs =
   match cs with
@@ -420,13 +509,13 @@ type let rec SplitFrom sep current cs =
     else
       SplitFrom sep (Cons c current) rest
 
-/// The segments between the separators, each kept: a separator at the end
-/// gives a last, empty segment, and no characters give one empty segment.
+/// Type-level split on a separator character, preserving every segment
+/// (including empty segments at boundaries; `[]` yields `[[]]`).
 type SplitOn : Char -> List Char -> List (List Char)
 type let SplitOn sep cs = SplitFrom sep [] cs
 
-/// The lines of a report: an empty line inside is kept, and the empty
-/// line after a final line feed is not a line.
+/// Type-level line splitter: splits on `'\n'`, keeping internal empty lines
+/// and dropping the trailing empty line after a final line feed.
 type ParseLines : List Char -> List (List Char)
 type let ParseLines cs =
   match Reverse (SplitOn '\n' cs) with

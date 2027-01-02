@@ -1,6 +1,24 @@
-/// Instants with an optional time zone. A date-time is UTC or zoned;
-/// constructors and zone changes are checked and fail with `DateTimeError`,
-/// never with a raw error of the runtime.
+/// Instants in UTC or an explicit time zone, with checked constructors and calendar arithmetic.
+///
+/// A `DateTime` is an exact Unix instant in UTC or attached to an IANA/offset
+/// `TimeZone`; parsing, construction, zone lookup, and formatting return
+/// `Result DateTimeError ...`. `now`/`is_past`/`is_future` read `Host.Clock`
+/// ([Host](Host.md), virtualized by `Test.clock_test` in [Test](Test.md));
+/// `now_in_current_zone` and `set_zone_current` also read `CurrentTimeZone`.
+///
+/// Alternatives: [Clock](Clock.md) for raw epoch/monotonic time,
+/// [Duration](Duration.md) for spans, [Cron](Cron.md) for recurring schedules,
+/// and [Schedule](Schedule.md) for retry policies.
+///
+/// ```flick
+/// import DateTime
+///
+/// let zoned =
+///   Result.bind
+///     (DateTime.set_zone_named { adjustForTimeZone = None; disambiguation = None } "Europe/Paris")
+///     (DateTime.make "2024-03-10T08:00:00Z")
+/// Result.map DateTime.format_iso_offset zoned // => Ok "2024-03-10T09:00:00.000+01:00"
+/// ```
 module DateTime exposing (..)
 
 import Duration
@@ -11,27 +29,29 @@ import Result
 // Immutable on every target: Go keeps epoch milliseconds and its zone, JS
 // Effect's immutable date-times, the VM a heap value.
 @capability DeepImmutable
-/// An instant, in UTC or in a time zone.
+/// Immutable instant in UTC or a `TimeZone` (`Eq`/`Ord` compare by instant).
 type DateTime
 
 // Immutable on every target: Go keeps a name or an offset with a
 // time.Location, which is safe for concurrent use; JS keeps Effect's zones,
 // the VM a heap value.
 @capability DeepImmutable
-/// A named zone (`Europe/Paris`) or a fixed offset from UTC.
+/// Named IANA time zone (`"Europe/Paris"`) or fixed offset from UTC.
 type TimeZone
 
-/// Why a date-time or a zone could not be made, placed or formatted.
+/// Error returned on invalid date-time, time zone, or formatting inputs.
 type error DateTimeError = DateTimeError String
   deriving Eq, Show
 
-/// Which instant a wall-clock time means when a zone skips or repeats it.
+/// DST transition policy when `adjustForTimeZone = Some true`: `Compatible`
+/// (RFC 9557 default), `Earlier`, `Later`, or `Reject` (fail on gap/repeat).
 type Disambiguation = Compatible | Earlier | Later | Reject
 
-/// The units of `add`, `start_of` and the others.
+/// Clock (`Millisecond`–`Hour`, shifts instant) or calendar (`Day`–`Year`,
+/// shifts wall clock in zone) unit for arithmetic and rounding.
 type TimeUnit = Millisecond | Second | Minute | Hour | Day | Week | Month | Year
 
-/// The parts of a date-time; `weekDay` counts from Sunday, 0.
+/// Calendar and clock fields (`month` `1..12`, `day` `1..31`, `weekDay` `0` Sun..`6` Sat).
 type alias Parts = {
   millisecond : Int
   second : Int
@@ -43,7 +63,7 @@ type alias Parts = {
   year : Int
 }
 
-/// Some of the parts; `None` keeps a part as it is.
+/// Optional fields for `from_parts`/`set_parts`; update from `no_parts`.
 type alias PartialParts = {
   millisecond : Option Int
   second : Option Int
@@ -55,19 +75,19 @@ type alias PartialParts = {
   year : Option Int
 }
 
-/// How to place a date-time in a zone: keep the instant (the default) or,
-/// with `adjustForTimeZone`, keep the wall-clock time.
+/// Zone options: `adjustForTimeZone = Some true` preserves wall clock instead
+/// of instant, resolving DST gaps/repeats via `disambiguation`.
 type alias ZoneOptions = { adjustForTimeZone : Option Bool; disambiguation : Option Disambiguation }
 
-/// `Intl.DateTimeFormat` options: a locale, and `"full"`, `"long"`,
-/// `"medium"` or `"short"` styles.
+/// Locale formatting options: optional BCP 47 `locale`, and `"full"`, `"long"`,
+/// `"medium"`, or `"short"` `dateStyle`/`timeStyle`.
 type alias FormatOptions = {
   locale : Option String
   dateStyle : Option String
   timeStyle : Option String
 }
 
-/// No part at all, to update: `{ ...DateTime.no_parts; hour = Some 9 }`.
+/// All-`None` `PartialParts` base for record updates (`{ ...DateTime.no_parts; year = Some 2024 }`).
 no_parts : PartialParts
 let no_parts = {
   millisecond = None
@@ -80,75 +100,87 @@ let no_parts = {
   year = None
 }
 
-/// The time zone a program runs in; `layer_current_zone` provides it.
+/// Service supplying the active `TimeZone` (`layer_current_zone*`).
 service CurrentTimeZone =
-  /// Reads the time zone supplied by the current service.
+  /// Reads the active time zone.
   current_zone : Unit -> TimeZone
 
-/// Parses an ISO date-time; a string without an offset is read as UTC.
+/// Parses an ISO 8601 string into UTC (missing offset treated as UTC).
+///
+/// ```flick
+/// import DateTime
+///
+/// Result.map DateTime.format_iso (DateTime.make "2024-03-10T09:00:00+01:00") // => Ok "2024-03-10T08:00:00.000Z"
+/// Result.is_err (DateTime.make "not-a-date") // => true
+/// ```
 make : String -> Result DateTimeError DateTime
 foreign pure make from "flick:DateTime" "flickMake"
 
-/// The UTC date-time of the given parts, the others from 1970-01-01.
+/// Builds a UTC `DateTime` from `PartialParts` (defaults to `1970-01-01T00:00:00.000Z`).
+///
+/// ```flick
+/// import DateTime
+///
+/// let dt = DateTime.from_parts { ...DateTime.no_parts; year = Some 2025; month = Some 1; day = Some 2 }
+/// Result.map DateTime.format_iso dt // => Ok "2025-01-02T00:00:00.000Z"
+/// ```
 from_parts : PartialParts -> Result DateTimeError DateTime
 foreign pure from_parts from "flick:DateTime" "flickFromParts"
 
-/// The UTC date-time `n` seconds after 1970-01-01.
+/// Builds a UTC `DateTime` from seconds since 1970-01-01T00:00:00Z.
 from_epoch_seconds : Float -> Result DateTimeError DateTime
 foreign pure from_epoch_seconds from "flick:DateTime" "flickFromEpochSeconds"
 
-/// The date-time placed in the zone.
+/// Places a `DateTime` into `zone` using `options`.
 make_zoned : ZoneOptions -> TimeZone -> DateTime -> Result DateTimeError DateTime
 foreign pure make_zoned from "flick:DateTime" "flickMakeZoned"
 
-/// Parses `2024-03-10T09:00:00.000+01:00[Europe/Paris]` or an ISO string
-/// with an offset.
+/// Parses an ISO 8601 string with offset or bracketed IANA zone (`"...+01:00[Europe/Paris]"`).
 make_zoned_from_string : String -> Result DateTimeError DateTime
 foreign pure make_zoned_from_string from "flick:DateTime" "flickMakeZonedFromString"
 
-/// The UTC date-time `millis` milliseconds after 1970-01-01. Unchecked:
-/// `millis` must be a time a date-time can hold, as a clock reads.
+/// Unchecked UTC `DateTime` from epoch milliseconds (use only with trusted clocks).
 unsafe_from_epoch_millis : Float -> DateTime
 foreign pure unsafe_from_epoch_millis from "flick:DateTime" "flickUnsafeFromEpochMillis"
 
-/// The current instant, in UTC, from `Host.Clock`.
+/// Current UTC instant from `Host.Clock` (virtualized under `Test.clock_test`).
 now : Unit ->{Host.Clock} DateTime
 let now () = unsafe_from_epoch_millis (Host.Clock.current_time_millis ())
 
-/// The current instant in the current time zone.
+/// Current instant from `Host.Clock` in the active `CurrentTimeZone`.
 now_in_current_zone : Unit ->{CurrentTimeZone, Host.Clock} DateTime
 let now_in_current_zone () = set_zone_current (now ())
 
-/// Whether the date-time is UTC.
+/// Returns `true` when unzoned (UTC).
 is_utc : DateTime -> Bool
 foreign pure is_utc from "flick:DateTime" "isUtc"
 
-/// Whether the date-time has a zone.
+/// Returns `true` when carrying an attached `TimeZone`.
 is_zoned : DateTime -> Bool
 foreign pure is_zoned from "flick:DateTime" "isZoned"
 
-/// By kind: `onUtc` for a UTC date-time, `onZoned` for a zoned one.
+/// Branches on UTC (`onUtc`) vs zoned (`onZoned`).
 match_ : { onUtc : DateTime -> a; onZoned : DateTime -> a } -> DateTime -> a
 foreign pure match_ from "flick:DateTime" "match"
   arity 1
 
-/// The same instant in UTC.
+/// Drops any attached `TimeZone`, keeping the exact UTC instant.
 to_utc : DateTime -> DateTime
 foreign pure to_utc from "flick:DateTime" "toUtc"
 
-/// The date-time in the zone.
+/// Places a `DateTime` into `TimeZone` per `ZoneOptions`.
 set_zone : ZoneOptions -> TimeZone -> DateTime -> Result DateTimeError DateTime
 foreign pure set_zone from "flick:DateTime" "flickSetZone"
 
-/// The date-time at the offset, in milliseconds.
+/// Places a `DateTime` into a fixed-offset zone (milliseconds east of UTC).
 set_zone_offset : ZoneOptions -> Float -> DateTime -> Result DateTimeError DateTime
 foreign pure set_zone_offset from "flick:DateTime" "flickSetZoneOffset"
 
-/// The date-time in the zone of that IANA id.
+/// Places a `DateTime` into a named IANA zone (`"Europe/Paris"`); fails on unknown names.
 set_zone_named : ZoneOptions -> String -> DateTime -> Result DateTimeError DateTime
 foreign pure set_zone_named from "flick:DateTime" "flickSetZoneNamed"
 
-/// The date-time in the current time zone, keeping the instant.
+/// Places `t` into the active `CurrentTimeZone`, preserving its instant.
 set_zone_current : DateTime ->{CurrentTimeZone} DateTime
 let set_zone_current t =
   let zone = CurrentTimeZone.current_zone ()
@@ -157,209 +189,224 @@ let set_zone_current t =
   // unreachable: without adjustForTimeZone the instant is kept, which never fails
   | Err _ -> t
 
-/// The zone at a fixed offset from UTC, in milliseconds.
+/// Fixed-offset `TimeZone` from `offset` ms east of UTC (negative = west).
 zone_make_offset : Float -> TimeZone
 foreign pure zone_make_offset from "flick:DateTime" "zoneMakeOffset"
 
-/// The zone of an IANA id such as `Europe/Paris`.
+/// Looks up a named IANA `TimeZone`, or returns `Err DateTimeError` if unknown.
 zone_make_named : String -> Result DateTimeError TimeZone
 foreign pure zone_make_named from "flick:DateTime" "flickZoneMakeNamed"
 
-/// `zone_make_named` raising `DateTimeError` directly rather than returning
-/// `Result DateTimeError TimeZone`; kept separate because of its return contract.
+/// Like `zone_make_named`, raising `DateTimeError` as a typed error.
 zone_make_named_effect : String ->{; DateTimeError} TimeZone
 let zone_make_named_effect id = from_result (zone_make_named id)
 
-/// The zone of the machine the program runs on.
+/// Reads the host machine's local `TimeZone`.
 zone_make_local : Unit ->{IO} TimeZone
 foreign zone_make_local from "flick:DateTime" "zoneMakeLocal"
   arity 0
 
-/// An IANA id or an offset such as `+01:00`.
+/// Parses an IANA zone ID (`"Asia/Tokyo"`) or ISO offset (`"+01:00"`).
 zone_from_string : String -> Result DateTimeError TimeZone
 foreign pure zone_from_string from "flick:DateTime" "flickZoneFromString"
 
-/// The IANA id, or the offset as `+01:00`.
+/// Formats a `TimeZone` as its IANA name or ISO offset (`"+01:00"`).
 zone_to_string : TimeZone -> String
 foreign pure zone_to_string from "flick:DateTime" "zoneToString"
 
-/// Provides the zone as the current time zone.
+/// `Layer` providing `zone` as `CurrentTimeZone`.
 layer_current_zone : TimeZone -> Layer none none {CurrentTimeZone}
 let layer_current_zone zone = Layer.succeed CurrentTimeZone { current_zone = fun () -> zone }
 
-/// Provides the zone at the offset, in milliseconds.
+/// `Layer` providing a fixed-offset `CurrentTimeZone` (ms east of UTC).
 layer_current_zone_offset : Float -> Layer none none {CurrentTimeZone}
 let layer_current_zone_offset offset = layer_current_zone (zone_make_offset offset)
 
-/// Provides the zone of the IANA id, when it is one.
+/// `Layer` providing a named IANA `CurrentTimeZone`, or `Err DateTimeError`.
 layer_current_zone_named : String -> Result DateTimeError (Layer none none {CurrentTimeZone})
 let layer_current_zone_named id = Result.map layer_current_zone (zone_make_named id)
 
-/// Provides the zone of the machine the program runs on.
+/// `Layer` providing the host local time zone as `CurrentTimeZone`.
 layer_current_zone_local : Layer {IO} none {CurrentTimeZone}
 let layer_current_zone_local = Layer.succeed CurrentTimeZone { current_zone = zone_make_local }
 
-/// The milliseconds since 1970-01-01 UTC.
+/// Milliseconds elapsed since `1970-01-01T00:00:00.000Z`.
 to_epoch_millis : DateTime -> Float
 foreign pure to_epoch_millis from "flick:DateTime" "toEpochMillis"
 
-/// The whole seconds since 1970-01-01 UTC.
+/// Whole seconds elapsed since `1970-01-01T00:00:00Z`.
 to_epoch_seconds : DateTime -> Float
 foreign pure to_epoch_seconds from "flick:DateTime" "toEpochSeconds"
 
-/// The epoch milliseconds mapped by `f`, keeping the zone.
+/// Applies `f` to epoch milliseconds while keeping any attached zone.
 map_epoch_millis : (Float -> Float) -> DateTime -> DateTime
 foreign pure map_epoch_millis from "flick:DateTime" "mapEpochMillis"
   arity 1
 
-/// The parts in the date-time's zone.
+/// Extracts calendar/clock `Parts` in the date-time's zone (or UTC).
 to_parts : DateTime -> Parts
 foreign pure to_parts from "flick:DateTime" "toParts"
 
-/// The parts in UTC.
+/// Extracts calendar/clock `Parts` in UTC regardless of attached zone.
 to_parts_utc : DateTime -> Parts
 foreign pure to_parts_utc from "flick:DateTime" "toPartsUtc"
 
-/// The given parts replaced, in the date-time's zone.
+/// Replaces the specified `PartialParts` in the date-time's own zone.
 set_parts : PartialParts -> DateTime -> DateTime
 foreign pure set_parts from "flick:DateTime" "flickSetParts"
 
-/// The given parts replaced, in UTC.
+/// Replaces the specified `PartialParts` in UTC while keeping any zone.
 set_parts_utc : PartialParts -> DateTime -> DateTime
 foreign pure set_parts_utc from "flick:DateTime" "flickSetPartsUtc"
 
-/// The UTC midnight of the date-time's UTC day.
+/// Truncates to UTC midnight (`00:00:00.000Z`) of its UTC date.
 remove_time : DateTime -> DateTime
 foreign pure remove_time from "flick:DateTime" "removeTime"
 
-/// The offset of a zoned date-time, in milliseconds; `None` for UTC.
+/// UTC offset in milliseconds for a zoned `DateTime`, or `None` for UTC.
 zoned_offset : DateTime -> Option Float
 foreign pure zoned_offset from "flick:DateTime" "flickZonedOffset"
 
-/// The offset of a zoned date-time as `+01:00`; `None` for UTC.
+/// ISO offset (`"+01:00"`) for a zoned `DateTime`, or `None` for UTC.
 zoned_offset_iso : DateTime -> Option String
 foreign pure zoned_offset_iso from "flick:DateTime" "flickZonedOffsetIso"
 
-/// `t |> add Day 3`: time units move the instant, calendar units the wall clock.
+/// Adds `amount` of `unit` (`t |> add Day 3`). Clock units shift instant;
+/// calendar units (`Day`–`Year`) shift wall clock in zone.
+///
+/// ```flick
+/// import DateTime
+///
+/// let dt = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-10T08:00:00Z")
+/// DateTime.format_iso (dt |> DateTime.add DateTime.Day 3) // => "2024-03-13T08:00:00.000Z"
+/// ```
 add : TimeUnit -> Float -> DateTime -> DateTime
 foreign pure add from "flick:DateTime" "flickAdd"
 
-/// `t |> subtract Month 1`, as `add` does.
+/// Subtracts `amount` of `unit` (`t |> subtract Month 1`), same rules as `add`.
 subtract : TimeUnit -> Float -> DateTime -> DateTime
 foreign pure subtract from "flick:DateTime" "flickSubtract"
 
-/// The date-time the duration later.
+/// Advances by a [Duration](Duration.md).
 add_duration : Duration.Duration -> DateTime -> DateTime
 foreign pure add_duration from "flick:DateTime" "addDuration"
   arity 1
 
-/// The date-time the duration earlier.
+/// Moves earlier by a [Duration](Duration.md).
 subtract_duration : Duration.Duration -> DateTime -> DateTime
 foreign pure subtract_duration from "flick:DateTime" "subtractDuration"
   arity 1
 
-/// The start of the unit the date-time is in; weeks start on
-/// `weekStartsOn` (0 for Sunday, the default).
+/// Rounds down to start of enclosing `TimeUnit` (`weekStartsOn` defaults to `0` Sun).
 start_of : { weekStartsOn : Option Int } -> TimeUnit -> DateTime -> DateTime
 foreign pure start_of from "flick:DateTime" "flickStartOf"
 
-/// The last millisecond of the unit the date-time is in.
+/// Moves to the last millisecond of the enclosing `TimeUnit`.
 end_of : { weekStartsOn : Option Int } -> TimeUnit -> DateTime -> DateTime
 foreign pure end_of from "flick:DateTime" "flickEndOf"
 
-/// The nearer of the start of the unit and the start of the next one.
+/// Rounds to nearer start of current or next `TimeUnit`.
 nearest : { weekStartsOn : Option Int } -> TimeUnit -> DateTime -> DateTime
 foreign pure nearest from "flick:DateTime" "flickNearest"
 
-/// The time between the two, whichever comes first.
+/// Non-negative [Duration](Duration.md) between two instants, regardless of order.
 distance : DateTime -> DateTime -> Duration.Duration
 foreign pure distance from "flick:DateTime" "flickDistance"
 
-/// The order of instants, earliest first; zones do not matter.
+/// Compares two instants chronologically, ignoring zones (`Eq`/`Ord` backend).
 compare_date_time : DateTime -> DateTime -> Ordering
 foreign pure compare_date_time from "flick:DateTime" "flickCompare"
 
-/// The earlier of the two.
+/// Earlier of two instants.
 min : DateTime -> DateTime -> DateTime
 foreign pure min from "flick:DateTime" "min"
   arity 1
 
-/// The later of the two.
+/// Later of two instants.
 max : DateTime -> DateTime -> DateTime
 foreign pure max from "flick:DateTime" "max"
   arity 1
 
-/// The date-time, moved into the bounds.
+/// Clamps into `[minimum, maximum]` inclusive.
 clamp : { minimum : DateTime; maximum : DateTime } -> DateTime -> DateTime
 foreign pure clamp from "flick:DateTime" "clamp"
   arity 1
 
-/// Whether the date-time lies within the bounds, both included.
+/// Returns `true` when within `[minimum, maximum]` inclusive.
 between : { minimum : DateTime; maximum : DateTime } -> DateTime -> Bool
 foreign pure between from "flick:DateTime" "between"
   arity 1
 
-/// `t |> is_less_than u`: `t` is earlier.
+/// Returns `true` when `t < u` (`t |> is_less_than u`).
 is_less_than : DateTime -> DateTime -> Bool
 foreign pure is_less_than from "flick:DateTime" "isLessThan"
   arity 1
 
-/// `t |> is_less_than_or_equal_to u`: `t` is not later.
+/// Returns `true` when `t <= u` (`t |> is_less_than_or_equal_to u`).
 is_less_than_or_equal_to : DateTime -> DateTime -> Bool
 foreign pure is_less_than_or_equal_to from "flick:DateTime" "isLessThanOrEqualTo"
   arity 1
 
-/// `t |> is_greater_than u`: `t` is later.
+/// Returns `true` when `t > u` (`t |> is_greater_than u`).
 is_greater_than : DateTime -> DateTime -> Bool
 foreign pure is_greater_than from "flick:DateTime" "isGreaterThan"
   arity 1
 
-/// `t |> is_greater_than_or_equal_to u`: `t` is not earlier.
+/// Returns `true` when `t >= u` (`t |> is_greater_than_or_equal_to u`).
 is_greater_than_or_equal_to : DateTime -> DateTime -> Bool
 foreign pure is_greater_than_or_equal_to from "flick:DateTime" "isGreaterThanOrEqualTo"
   arity 1
 
-/// Whether the date-time is after the clock's now.
+/// Returns `true` if `date` is strictly after `Host.Clock`'s current time.
 is_future : DateTime ->{Host.Clock} Bool
 let is_future date = is_greater_than (now ()) date
 
-/// Whether the date-time is before the clock's now.
+/// Returns `true` if `date` is strictly before `Host.Clock`'s current time.
 is_past : DateTime ->{Host.Clock} Bool
 let is_past date = is_less_than (now ()) date
 
-/// Formats in the date-time's zone (UTC for a UTC one).
+/// Formats in the date-time's own zone (or UTC) using `FormatOptions`.
 format : FormatOptions -> DateTime -> Result DateTimeError String
 foreign pure format from "flick:DateTime" "flickFormat"
 
-/// Formats in the zone of the machine the program runs on.
+/// Formats in the host local time zone using `FormatOptions`.
 format_local : FormatOptions -> DateTime -> Result DateTimeError String
 foreign pure format_local from "flick:DateTime" "flickFormatLocal"
 
-/// Formats in UTC.
+/// Formats in UTC using `FormatOptions`.
 format_utc : FormatOptions -> DateTime -> Result DateTimeError String
 foreign pure format_utc from "flick:DateTime" "flickFormatUtc"
 
-/// Formats with an `Intl.DateTimeFormat` made of the options.
+/// Formats using locale-aware formatting configured by `FormatOptions`.
 format_intl : FormatOptions -> DateTime -> Result DateTimeError String
 foreign pure format_intl from "flick:DateTime" "flickFormatIntl"
 
-/// ISO 8601 in UTC: `2024-03-10T08:00:00.000Z`.
+/// Formats as an ISO 8601 UTC string (`"2024-03-10T08:00:00.000Z"`).
 format_iso : DateTime -> String
 foreign pure format_iso from "flick:DateTime" "formatIso"
 
-/// The ISO date in the date-time's zone: `2024-03-10`.
+/// Formats the ISO 8601 date (`YYYY-MM-DD`) in the date-time's zone.
 format_iso_date : DateTime -> String
 foreign pure format_iso_date from "flick:DateTime" "formatIsoDate"
 
-/// The ISO date in UTC.
+/// Formats the ISO 8601 date (`YYYY-MM-DD`) in UTC.
 format_iso_date_utc : DateTime -> String
 foreign pure format_iso_date_utc from "flick:DateTime" "formatIsoDateUtc"
 
-/// ISO 8601 with the zone's offset: `2024-03-10T09:00:00.000+01:00`.
+/// Formats in ISO 8601 with numeric offset (`"+01:00"`, or `"Z"` for UTC).
 format_iso_offset : DateTime -> String
 foreign pure format_iso_offset from "flick:DateTime" "formatIsoOffset"
 
-/// ISO 8601 with the offset and a named zone's id in brackets; `None` for UTC.
+/// Formats a zoned `DateTime` in RFC 9557 extended ISO format including
+/// bracketed zone ID, or `None` for UTC.
+///
+/// ```flick
+/// import DateTime
+///
+/// DateTime.format_iso_zoned (DateTime.unsafe_from_epoch_millis 0) // => None
+/// let z = DateTime.make_zoned_from_string "2024-03-10T09:00:00.000+01:00[Europe/Paris]"
+/// Result.map DateTime.format_iso_zoned z // => Ok (Some "2024-03-10T09:00:00.000+01:00[Europe/Paris]")
+/// ```
 format_iso_zoned : DateTime -> Option String
 foreign pure format_iso_zoned from "flick:DateTime" "flickFormatIsoZoned"
 
@@ -369,26 +416,26 @@ instance Eq DateTime =
 instance Ord DateTime =
   let compare x y = compare_date_time x y
 
-/// A date-time as JSON ISO 8601 text, decoded to UTC; encodes only UTC ones.
+/// JSON ISO 8601 string codec for UTC `DateTime` (decoding normalizes to UTC).
 json_utc : PureCodec Json DateTime
 foreign pure json_utc from "flick:DateTime" "flickJsonUtc"
 
-/// A UTC date-time as a whole JSON number of milliseconds since the epoch.
+/// JSON whole epoch-millisecond codec for UTC `DateTime`.
 json_utc_millis : PureCodec Json DateTime
 foreign pure json_utc_millis from "flick:DateTime" "flickJsonUtcMillis"
 
-/// A zoned date-time as JSON text: `"2024-01-01T09:00:00.000+01:00[Europe/Paris]"`.
+/// JSON RFC 9557 string codec for zoned `DateTime` (`"...+01:00[Europe/Paris]"`).
 json_zoned : PureCodec Json DateTime
 foreign pure json_zoned from "flick:DateTime" "flickJsonZoned"
 
-/// A zone as JSON text: an IANA name or an offset such as `"+02:00"`.
+/// JSON codec for any `TimeZone` as IANA name or ISO offset string.
 json_zone : PureCodec Json TimeZone
 foreign pure json_zone from "flick:DateTime" "flickJsonZone"
 
-/// A named zone as JSON text; an offset or unknown name is a `SchemaError`.
+/// JSON codec for named IANA `TimeZone`; rejects offsets and unknown names.
 json_zone_named : PureCodec Json TimeZone
 foreign pure json_zone_named from "flick:DateTime" "flickJsonZoneNamed"
 
-/// A fixed-offset zone as a JSON number of milliseconds east of UTC.
+/// JSON codec for fixed-offset `TimeZone` as milliseconds east of UTC.
 json_zone_offset : PureCodec Json TimeZone
 foreign pure json_zone_offset from "flick:DateTime" "flickJsonZoneOffset"

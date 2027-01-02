@@ -1,5 +1,58 @@
-/// Messages published to every subscriber. A subscription belongs to a
-/// `scope` and ends when that scope closes.
+/// An asynchronous broadcast hub that delivers every published message to all
+/// active scoped subscribers.
+///
+/// Unlike [Queue](Queue.md) (where each message goes to a single consumer), a
+/// `PubSub` fans out every published value to every active `Subscription`. Each
+/// subscription belongs to a [Scope](Scope.md) (`{Scope s}`) and automatically
+/// unsubscribes when that scope closes—normally, on error, or on
+/// interruption—so departed subscribers never leak or block bounded publishers.
+///
+/// ## Backpressure and replay
+///
+/// - `bounded`: `publish` suspends when the hub reaches `capacity` unread
+///   messages.
+/// - `dropping`: `publish` drops the new message and returns `false` while
+///   full.
+/// - `sliding`: `publish` evicts the oldest unread message to make room.
+/// - `unbounded`: never blocks publishers.
+///
+/// Every constructor accepts an optional `replay` count (`Some n`) so late
+/// subscribers immediately receive the last `n` published messages upon
+/// subscribing.
+///
+/// ## Ending vs shutting down
+///
+/// - `end value`: refuses further publishes and delivers `value` as a final
+///   sentinel to all current and future subscribers after buffered items.
+/// - `shutdown`: terminates immediately, refusing publishes and interrupting
+///   waiting subscribers.
+///
+/// ## When to use `PubSub`
+///
+/// - Use `PubSub` for fan-out event broadcasting to multiple independent
+///   consumers.
+/// - Use [Queue](Queue.md) for point-to-point work queues where each message is
+///   processed once.
+/// - Use [SubscriptionRef](SubscriptionRef.md) when subscribers need the
+///   current state plus every future update.
+/// - Use [TxPubSub](TxPubSub.md) when publishing or consuming must compose
+///   inside [Tx.atomically](Tx.md) transactions.
+///
+/// ## Example
+///
+/// ```flick
+/// import PubSub
+///
+/// broadcast_example : Unit ->{Alloc, State, Async} (String, String)
+/// let broadcast_example () =
+///   let hub : PubSub.PubSub String = PubSub.bounded { capacity = 8; replay = None }
+///   scope {
+///     let a = PubSub.subscribe hub
+///     let b = PubSub.subscribe hub
+///     let _ = PubSub.publish "ping" hub
+///     (PubSub.take a, PubSub.take b)
+///   }
+/// ```
 module PubSub exposing (..)
 
 import NonEmpty
@@ -7,108 +60,146 @@ import NonEmpty
 // Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
 // run their fibers on one thread, so what tasks share is the payload.
 @capability Share when Share a
-/// A hub that hands each message of `a` to all its subscribers.
+/// A broadcast hub delivering messages of `a` to all active subscribers.
+///
+/// Carries `Share` when `a` is `Share`.
 type PubSub a
 
-/// A subscription of region `s` to the messages of `a` published after it.
+/// A scoped subscription of region `s` receiving messages of `a` published
+/// after subscribing (plus any configured replay window).
+///
+/// Automatically unsubscribes when the [Scope](Scope.md) owning region `s`
+/// closes.
 type Subscription (s : Region) a
 
-/// The bound of a hub: at most `capacity` messages not yet taken by every
-/// subscriber, and the last `replay` messages for a new subscriber
-/// (`None`: none).
+/// Capacity and replay settings for bounded hubs (`bounded`, `dropping`,
+/// `sliding`):
+/// - `capacity`: maximum number of unread messages buffered before applying
+///   the hub's backpressure policy.
+/// - `replay`: optional number of most recent messages replayed to each new
+///   subscriber (`None` for no replay).
 type alias Bounds = { capacity : Int; replay : Option Int }
 
-/// A hub whose `publish` waits while it is full.
+/// Allocates a bounded hub whose `publish` suspends while the hub holds
+/// `capacity` messages not yet taken by all subscribers.
 bounded : Bounds ->{Alloc} PubSub a
 foreign effect bounded from "flick:PubSub" "flickBounded"
 
-/// A hub that drops new messages while it is full.
+/// Allocates a bounded hub that drops newly published messages (returning
+/// `false`) while full.
 dropping : Bounds ->{Alloc} PubSub a
 foreign effect dropping from "flick:PubSub" "flickDropping"
 
-/// A hub that drops the oldest message to make room.
+/// Allocates a bounded hub that evicts the oldest unread message to make room
+/// when full.
 sliding : Bounds ->{Alloc} PubSub a
 foreign effect sliding from "flick:PubSub" "flickSliding"
 
-/// A hub without a bound, replaying the last `replay` messages to a new
-/// subscriber.
+/// Allocates an unbounded hub that optionally replays the last `replay`
+/// messages to each new subscriber.
+///
+/// ```flick
+/// import PubSub
+///
+/// replay_last_two : Unit ->{Alloc, State, Async} List Int
+/// let replay_last_two () =
+///   let hub : PubSub.PubSub Int = PubSub.unbounded { replay = Some 2 }
+///   let _ = PubSub.publish_all [1, 2, 3] hub
+///   scope { PubSub.take_up_to 5 (PubSub.subscribe hub) }
+/// ```
 unbounded : { replay : Option Int } ->{Alloc} PubSub a
 foreign effect unbounded from "flick:PubSub" "flickUnbounded"
 
-/// The capacity of the hub.
+/// Returns the configured capacity of the hub.
 capacity : PubSub a -> Int
 foreign pure capacity from "flick:PubSub" "capacity"
 
-/// The number of messages not yet taken by every subscriber.
+/// Returns the number of messages currently buffered (not yet taken by every
+/// active subscriber).
 size : PubSub a ->{State} Int
 foreign effect size from "flick:PubSub" "size"
 
-/// Whether the hub is at its capacity.
+/// Non-blocking check returning `true` if the hub is currently at capacity.
 is_full : PubSub a ->{State} Bool
 foreign effect is_full from "flick:PubSub" "isFull"
 
-/// Whether the hub holds no messages.
+/// Non-blocking check returning `true` if no unread messages are buffered.
 is_empty : PubSub a ->{State} Bool
 foreign effect is_empty from "flick:PubSub" "isEmpty"
 
-/// Shuts the hub down: publishing stops and waiting subscribers are
-/// interrupted.
+/// Shuts the hub down immediately: refuses further publishes and interrupts
+/// all waiting subscribers.
 shutdown : PubSub a ->{State} Unit
 foreign effect shutdown from "flick:PubSub" "shutdown"
 
-/// Ends the hub with the final message `value`: later publishes are
-/// refused, and every subscriber, also a later one, gets `value` after what
-/// is buffered. Whether this call ended the hub.
+/// Ends the hub with final sentinel message `value`: refuses later publishes
+/// and delivers `value` to every current and future subscriber after any
+/// buffered messages.
+///
+/// Returns `true` if this call ended the hub, or `false` if it was already
+/// ended or shut down.
 end : a -> PubSub a ->{State} Bool
 foreign effect end from "flick:PubSub" "end"
   arity 1
 
-/// Whether the hub was shut down.
+/// Non-blocking check returning `true` if the hub has been shut down.
 is_shutdown : PubSub a ->{State} Bool
 foreign effect is_shutdown from "flick:PubSub" "isShutdown"
 
-/// Waits until the hub is shut down.
+/// Suspends until `shutdown` has been called on the hub.
 await_shutdown : PubSub a ->{Async} Unit
 foreign effect await_shutdown from "flick:PubSub" "awaitShutdown"
 
-/// Publishes `value` to every subscriber; whether it was published.
+/// Publishes `value` to every active subscriber, suspending if the hub is
+/// bounded and full.
+///
+/// Returns `true` if published, or `false` if dropped by a `dropping` hub or
+/// if the hub is ended/shut down.
 publish : a -> PubSub a ->{Async} Bool
 foreign effect publish from "flick:PubSub" "publish"
   arity 1
 
-/// Publishes the messages in order; whether all were published.
+/// Publishes every message in the list in order; returns `true` if all were
+/// accepted and `false` if any were dropped or the hub closed.
 publish_all : List a -> PubSub a ->{Async} Bool
 foreign effect publish_all from "flick:PubSub" "publishAll"
   arity 1
 
-/// Subscribes in the innermost `scope` (or the one of region `s`), which
-/// unsubscribes when it closes.
+/// Creates a subscription owned by the enclosing `scope` of region `s`.
+///
+/// The subscription automatically unsubscribes when that scope exits, whether
+/// normally, with an error, or via interruption.
 subscribe : PubSub a ->{Scope s} Subscription s a
 foreign effect subscribe from "flick:PubSub" "subscribe"
 
-/// The next message, waiting for one.
+/// Takes the next message from the subscription, suspending until one is
+/// published.
 take : Subscription s a ->{State} a
 foreign effect take from "flick:PubSub" "take"
   retention call
 
-/// Every message there is, waiting for at least one.
+/// Takes all currently available messages from the subscription as a
+/// [NonEmpty](NonEmpty.md) list, suspending until at least one arrives.
 take_all : Subscription s a ->{State} NonEmpty.NonEmpty a
 foreign effect take_all from "flick:PubSub" "takeAll"
   retention call
 
-/// At most `max` of the messages there are, without waiting.
+/// Non-blocking batch take: returns up to `max` currently available messages
+/// (or `[]` immediately if none are waiting).
 take_up_to : Int -> Subscription s a ->{State} List a
 foreign effect take_up_to from "flick:PubSub" "takeUpTo"
   arity 1
   retention call
 
-/// At least `min` and at most `max` messages, waiting for `min`.
+/// Takes at least `min` and at most `max` messages, suspending until `min`
+/// messages have been published.
 take_between : Int -> Int -> Subscription s a ->{State} List a
 foreign effect take_between from "flick:PubSub" "takeBetween"
   arity 2
   retention call
 
-/// The number of messages waiting for the subscriber.
+/// Returns the number of unread messages currently queued for this
+/// subscription.
 remaining : Subscription s a ->{State} Int
 foreign effect remaining from "flick:PubSub" "remaining"
   retention call

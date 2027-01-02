@@ -1,11 +1,49 @@
-/// Versioned atomic reference publishing coherent `DeepImmutable` snapshots.
+/// Versioned atomic references publishing coherent `DeepImmutable` snapshots
+/// across fibers.
 ///
-/// Each publication mints a distinct `Snapshot a` carrying an immutable value
-/// and a publication identity (owning reference + monotonic version). Readers
-/// may hold an older `Snapshot a` indefinitely after newer publications.
-/// Compare-and-swap compares publication identity rather than payload equality,
-/// so `A -> B -> A` updates remain distinguishable and payloads require no `Eq`
-/// instance. Legacy value-based `Ref.compare_and_set` stays separate in `Ref`.
+/// Each write to an `AtomicRef` mints a distinct `Snapshot a` pairing an
+/// immutable payload with a unique publication identity (the owning cell plus a
+/// monotonic `Int64` version starting at `0i64`). Readers can hold an older
+/// `Snapshot a` indefinitely without blocking writers, and compare-and-swap
+/// compares publication identity rather than payload equality:
+///
+/// - **ABA-immune**: `A -> B -> A` updates produce distinct snapshots, so a
+///   concurrent writer returning the payload to `A` still causes CAS against
+///   the earlier snapshot to fail.
+/// - **No `Eq` required**: payloads only need `DeepImmutable`, never `Eq`.
+/// - **Controlled retry semantics**: `try_modify` / `try_update` run a `Once`
+///   closure at most once and return `Conflict` on contention, while
+///   `modify_retry` / `update_retry` require a pure reusable `^{}` callback so
+///   retries cannot duplicate side effects.
+///
+/// ## When to use `AtomicRef`
+///
+/// - Use `AtomicRef` to share immutable configuration, routing tables, or
+///   snapshotted state across fibers with wait-free reads (`load`/`get`) and
+///   optimistic CAS updates.
+/// - Use [Atomic](Atomic.md) for inline scalar fields (`Bool` and fixed-width
+///   integers).
+/// - Use [Ref](Ref.md) for lightweight cells that do not require
+///   `DeepImmutable` payloads or versioned snapshots.
+/// - Use [SynchronizedRef](SynchronizedRef.md) when updates must perform
+///   effectful or asynchronous work sequentially.
+/// - Use [TxRef](TxRef.md) inside [Tx.atomically](Tx.md) when updates across
+///   several cells must commit atomically together.
+///
+/// ## Example
+///
+/// ```flick
+/// import AtomicRef
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let config = AtomicRef.make 10
+///   let snap0 = AtomicRef.load config
+///   let outcome = AtomicRef.compare_exchange snap0 20 config
+///   let snap1 = AtomicRef.update_retry (+ 5) config
+///   let _ = (outcome, AtomicRef.value snap0, AtomicRef.value snap1, AtomicRef.version snap1)
+///   ()
+/// ```
 module AtomicRef exposing (
   AtomicRef,
   Snapshot,
@@ -29,13 +67,18 @@ module AtomicRef exposing (
   modify_retry_before_cas,
 )
 
-/// Shared atomic cell publishing whole `DeepImmutable` snapshots.
+/// Shared atomic reference publishing whole `DeepImmutable` snapshots.
+///
+/// Carries `Send` and `Share` whenever `a` is `DeepImmutable`.
 @capability Send when DeepImmutable a
 @capability Share when DeepImmutable a
 type AtomicRef a
 
 /// Coherent immutable snapshot observed from an `AtomicRef`.
-/// Carries the published payload together with its opaque publication identity.
+///
+/// Pairs the published payload with its opaque publication identity (owning
+/// cell and monotonic version). Safe to retain and share across fibers even
+/// after newer snapshots are published.
 @capability Send when DeepImmutable a
 @capability Share when DeepImmutable a
 @capability DeepImmutable when DeepImmutable a
@@ -43,9 +86,9 @@ type Snapshot a
 
 /// Result of a single-attempt `try_modify` or `try_update`:
 /// - `Committed result snapshot`: the candidate committed as `snapshot`,
-///   returning `result`.
-/// - `Conflict observed`: another writer published first; the unpublished
-///   candidate was discarded and `observed` is the newer snapshot.
+///   yielding `result`.
+/// - `Conflict observed`: another writer published first; the candidate was
+///   discarded and `observed` is the newer snapshot now stored in the cell.
 type ModifyOutcome b a = Committed b (Snapshot a) | Conflict (Snapshot a)
 
 raw_make : a ->{Alloc} AtomicRef a
@@ -85,41 +128,68 @@ foreign raw_compare_exchange from "flick:rt" "atomicRefCompareExchange"
   arity 3
   retention call
 
-/// Allocates a fresh `AtomicRef` initialized with the `DeepImmutable` snapshot `initial`
-/// at version `0i64`.
+/// Allocates a fresh `AtomicRef` initialized with `initial` at version `0i64`.
 make : DeepImmutable a => a ->{Alloc} AtomicRef a
 let make initial = raw_make initial
 
-/// Atomically loads the current published `Snapshot a` (`SeqCst`).
-/// The returned snapshot remains valid and readable after later publications.
+/// Atomically loads the current published `Snapshot a` with `SeqCst` ordering.
+///
+/// Never blocks writers; the returned snapshot remains valid and immutable
+/// even after newer snapshots are published.
 load : DeepImmutable a => AtomicRef a ->{State} Snapshot a
 let load ref = raw_load ref
 
-/// Atomically loads the current published value (`SeqCst`).
+/// Atomically loads the current published payload (`SeqCst`), discarding its
+/// `Snapshot` wrapper.
+///
+/// Use `load` instead when you need the snapshot for a subsequent
+/// `compare_and_set`, `compare_exchange`, `version`, or `same_publication`.
 get : DeepImmutable a => AtomicRef a ->{State} a
 let get ref = raw_value (raw_load ref)
 
 /// Extracts the immutable payload from a previously loaded `Snapshot a`.
+///
+/// Pure and wait-free: does not touch the originating `AtomicRef`.
 value : Snapshot a -> a
 let value snap = raw_value snap
 
-/// Returns the monotonic publication version of `snap` (`0i64` for initial).
+/// Returns the monotonic publication version of `snap` (`0i64` for the initial
+/// snapshot, incremented by `1i64` on every committed publication).
 version : Snapshot a -> Int64
 let version snap = raw_version snap
 
-/// Returns `true` iff `a` and `b` denote the exact same publication of the same
-/// `AtomicRef` (independent of payload equality).
+/// Returns `true` if and only if `a` and `b` represent the exact same
+/// publication of the same `AtomicRef`, independent of payload equality.
+///
+/// Two snapshots holding equal values written by separate `store` calls—or
+/// belonging to different `AtomicRef` instances—return `false`.
+///
+/// ```flick
+/// import AtomicRef
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let cell = AtomicRef.make 1
+///   let first = AtomicRef.load cell
+///   let second = AtomicRef.publish 1 cell
+///   let _ = (AtomicRef.same_publication first first, AtomicRef.same_publication first second)
+///   ()
+/// ```
 same_publication : Snapshot a -> Snapshot a -> Bool
 let same_publication a b = raw_same_publication a b
 
-/// Atomically publishes a fresh snapshot holding `next` (`SeqCst`).
+/// Atomically publishes a fresh snapshot holding `next` (`SeqCst`),
+/// discarding the newly minted `Snapshot`.
+///
+/// Use `publish` when you also want the committed `Snapshot`, or `swap` when
+/// you want the previous `Snapshot`.
 store : DeepImmutable a => a -> AtomicRef a ->{State} Unit
 let store next ref =
   let _ = raw_store next ref
   ()
 
 /// Atomically publishes a fresh snapshot holding `next` (`SeqCst`), returning
-/// the committed `Snapshot a`.
+/// the newly committed `Snapshot a`.
 publish : DeepImmutable a => a -> AtomicRef a ->{State} Snapshot a
 let publish next ref = raw_store next ref
 
@@ -128,27 +198,47 @@ let publish next ref = raw_store next ref
 swap : DeepImmutable a => a -> AtomicRef a ->{State} Snapshot a
 let swap next ref = raw_swap next ref
 
-/// Atomically publishes `desired` iff `expected` is still the current
-/// publication of `ref` (`SeqCst`), returning `true` on commit.
+/// Atomically publishes `desired` if and only if `expected` is still the
+/// current publication of `ref` (`SeqCst`), returning `true` on commit and
+/// `false` on conflict.
+///
+/// Compares publication identity (not payload equality), preventing ABA races.
 compare_and_set : DeepImmutable a => Snapshot a -> a -> AtomicRef a ->{State} Bool
 let compare_and_set expected desired ref =
   let (committed, _) = raw_compare_exchange expected desired ref
   committed
 
-/// Atomically publishes `desired` iff `expected` is still the current
-/// publication of `ref` (`SeqCst`), returning `Ok committed` with the new
-/// snapshot on success or `Err observed` with the current snapshot on conflict.
+/// Atomically publishes `desired` if and only if `expected` is still the
+/// current publication of `ref` (`SeqCst`), returning `Ok committed` with the
+/// new snapshot on success or `Err observed` with the current snapshot on
+/// conflict.
+///
+/// Compares publication identity (not payload equality), preventing ABA races.
+///
+/// ```flick
+/// import AtomicRef
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let cell = AtomicRef.make "v1"
+///   let s0 = AtomicRef.load cell
+///   let ok = AtomicRef.compare_exchange s0 "v2" cell
+///   let conflict = AtomicRef.compare_exchange s0 "v3" cell
+///   let _ = (ok, conflict)
+///   ()
+/// ```
 compare_exchange :
   DeepImmutable a => Snapshot a -> a -> AtomicRef a ->{State} Result (Snapshot a) (Snapshot a)
 let compare_exchange expected desired ref =
   let (committed, snap) = raw_compare_exchange expected desired ref
   if committed then Ok snap else Err snap
 
-/// Single-attempt candidate update with a deterministic hook invoked between
-/// candidate evaluation and CAS (so schedulers or tests can inject contention
-/// or count attempts while keeping `f` pure).
+/// Performs a single-attempt candidate update with a deterministic `before_cas`
+/// hook invoked between evaluating `f` and attempting CAS.
+///
+/// Useful for testing contention or counting attempts while keeping `f` pure.
 /// Evaluates `f` at most once (accepting a `Once` closure) and leaves the
-/// current publication intact if `f` defects before CAS.
+/// current publication untouched if `f` defects before CAS.
 try_modify_before_cas :
   forall (affine b) a c r e.
   DeepImmutable a =>
@@ -164,15 +254,32 @@ let try_modify_before_cas before_cas f ref =
   | Ok committed -> Committed out committed
   | Err observed -> Conflict observed
 
-/// Evaluates `f` at most once against the current snapshot and performs a
-/// single versioned CAS. On conflict, discards the unpublished candidate and
-/// returns `Conflict observed` without retrying.
+/// Evaluates `f` at most once against the current snapshot and attempts a
+/// single versioned CAS.
+///
+/// Accepts a `Once` closure (and an affine return value `b`). On conflict,
+/// discards the unpublished candidate and returns `Conflict observed` without
+/// retrying.
+///
+/// ```flick
+/// import AtomicRef
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let cell = AtomicRef.make 10
+///   let result = AtomicRef.try_modify (fun cur -> (cur, cur + 1)) cell
+///   let _ = result
+///   ()
+/// ```
 try_modify :
   forall (affine b) a c.
   DeepImmutable a => Once (a -> (b, a))^c -> AtomicRef a ->{State} ModifyOutcome b a
 let try_modify f ref = try_modify_before_cas (fun _ -> ()) f ref
 
-/// Single-attempt state-only update without retrying on conflict.
+/// Performs a single-attempt state-only update without retrying on conflict.
+///
+/// Accepts a `Once` closure and returns `Committed () snapshot` on success or
+/// `Conflict observed` if another writer published first.
 try_update : DeepImmutable a => Once (a -> a)^c -> AtomicRef a ->{State} ModifyOutcome Unit a
 let try_update f ref = try_modify (fun current -> ((), f current)) ref
 
@@ -188,22 +295,34 @@ let modify_retry_loop attempt before_cas f ref =
   | Err _ -> modify_retry_loop (attempt + 1) before_cas f ref
 
 /// Retrying pure update with a deterministic hook invoked before each CAS
-/// attempt (`1`-indexed attempt number and observed snapshot).
+/// attempt (receiving the 1-indexed attempt number and observed snapshot).
+///
 /// Requires a reusable pure `^{}` callback so retries cannot duplicate runtime
 /// effects, mutate external state, or reuse a one-shot capture. Only the result
-/// of the committing attempt escapes.
+/// of the committing attempt is returned.
 modify_retry_before_cas :
   DeepImmutable a =>
   (Int -> Snapshot a ->{r; e} Unit) -> (a -> (b, a))^{} -> AtomicRef a ->{State | r; e} b
 let modify_retry_before_cas before_cas f ref = modify_retry_loop 1 before_cas f ref
 
-/// Repeatedly evaluates pure reusable `f` against the latest snapshot until
+/// Repeatedly evaluates pure reusable `f` against the latest snapshot until a
 /// versioned CAS commits, returning only the committing attempt's result.
+///
+/// ```flick
+/// import AtomicRef
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let seq = AtomicRef.make 0
+///   let ticket = AtomicRef.modify_retry (fun n -> (n, n + 1)) seq
+///   let _ = (ticket, AtomicRef.get seq)
+///   ()
+/// ```
 modify_retry : DeepImmutable a => (a -> (b, a))^{} -> AtomicRef a ->{State} b
 let modify_retry f ref = modify_retry_before_cas (fun _ _ -> ()) f ref
 
-/// Repeatedly updates the snapshot using pure reusable `f` until versioned CAS
-/// commits, returning the committed snapshot.
+/// Repeatedly updates the snapshot using pure reusable `f` until a versioned
+/// CAS commits, returning the committed `Snapshot a`.
 update_retry : DeepImmutable a => (a -> a)^{} -> AtomicRef a ->{State} Snapshot a
 let update_retry f ref =
   let loop () =

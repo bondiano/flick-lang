@@ -1,4 +1,53 @@
-/// Packed, immutable bytes, with conversions for the APIs that use `List Int`.
+/// Packed, immutable byte sequences with UTF-8, URL-safe base64, and constant-time comparison.
+///
+/// `Bytes` stores one byte per element in the JS and Go runtimes and in an
+/// immutable byte buffer in the VM, with no public mutable view. Use `Bytes`
+/// for binary payloads, wire messages, cryptographic material, and UTF-8 /
+/// base64url encoding.
+///
+/// ## Indexing, slicing, and storage retention
+///
+/// - `at` takes a zero-based index and returns `None` outside `0 .. length - 1`;
+///   `get` omits the `Option` when surrounding guards prove the index in bounds.
+/// - `slice start end` takes a half-open byte range `[start, end)` and returns
+///   `None` for invalid bounds, or `Some Bytes.empty` for a valid empty range
+///   within bounds.
+/// - Slices may share private backing storage without copying. On JS and Go, a
+///   slice retains the entire backing storage in memory however short it is. On
+///   the VM, a slice shorter than half of the backing storage is copied so a
+///   short slice does not retain a long buffer.
+///
+/// ## Legacy `List Int` boundaries
+///
+/// `from_string`, `to_string`, `to_base64url`, `from_base64url`, and `equal`
+/// operate on `List Int` for compatibility with APIs such as [Crypto](Crypto.md)
+/// and [Jwt](Jwt.md). Prefer the packed `Bytes` operations (`encode_utf8`,
+/// `decode_utf8`, `encode_base64url`, `decode_base64url`, `equal_constant_time`)
+/// and convert at boundaries with `from_list` and `to_list`.
+///
+/// ## Choosing a byte or buffer module
+///
+/// - Use `Bytes` for general-purpose immutable binary data.
+/// - Use [Memory.Layout](Memory.Layout.md) for deterministic fixed-width binary
+///   wire structs (explicit endianness, padding, and alignment).
+/// - Use [Buffer](Buffer.md) and [Buffer.Local](Buffer.Local.md) for typed
+///   fixed-capacity views with `Nat` bounds and `mut`-scoped mutation.
+/// - Use [Buffer.Frame](Buffer.Frame.md), [Buffer.Stack](Buffer.Stack.md),
+///   [Arena](Arena.md), [BufferPool](BufferPool.md), or [Static](Static.md) for
+///   budgeted, region-owned, pooled, or statically placed buffers.
+///
+/// `Bytes` implements `Eq` (constant-time), `Semigroup`, `Monoid`, `Index`, and
+/// `Collections` (`ToSeq`, `Sized`, `Indexed`, `Member`).
+///
+/// ```flick
+/// import Bytes
+///
+/// let data = Bytes.encode_utf8 "flick"
+/// Bytes.length data // => 5
+/// Bytes.at 0 data // => Some 102
+/// Option.bind Bytes.decode_utf8 (Bytes.slice 1 4 data) // => Some "lic"
+/// Bytes.encode_base64url data // => "ZmxpY2s"
+/// ```
 module Bytes exposing (
   Bytes,
   ByteError(..),
@@ -35,31 +84,66 @@ import Seq
 // immutable byte buffer.
 @capability DeepImmutable
 @lang bytes
-/// An immutable sequence of bytes, with one byte of storage per element.
+/// An immutable packed sequence of bytes storing one byte per element in JS and
+/// Go and an immutable byte buffer in the VM.
 type Bytes
 
-/// The zero-based index and value of the first integer outside `0..255`.
+/// Error returned by `from_list`: `ByteOutOfRange index value` reports the
+/// zero-based `index` and offending `value` of the first integer outside `0..255`.
 type ByteError = ByteOutOfRange Int Int
   deriving Eq, Show
 
-/// The sequence without bytes.
+/// The empty byte sequence (`length empty == 0`).
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.length Bytes.empty // => 0
+/// Bytes.to_list Bytes.empty // => []
+/// ```
 empty : Bytes
 let empty = encode_utf8 ""
   @native "flick:rt" "bytesEmpty" when js || go || vm
 
 @lang bytes_length
-/// The number of bytes.
+/// Returns the number of bytes in the sequence.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.length (Bytes.encode_utf8 "abc") // => 3
+/// ```
 length : Bytes -> Int
 foreign pure length from "flick:rt" "bytesLength"
 
-/// The byte at the zero-based index, or `None` outside the sequence.
+/// Returns the byte (`0..255`) at zero-based `index`, or `None` when out of bounds.
+///
+/// ```flick
+/// import Bytes
+///
+/// let bs = Bytes.encode_utf8 "AB"
+/// Bytes.at 0 bs // => Some 65
+/// Bytes.at 1 bs // => Some 66
+/// Bytes.at 2 bs // => None
+/// Bytes.at (-1) bs // => None
+/// ```
 at : Int -> Bytes -> Option Int
 foreign pure at from "flick:rt" "bytesGet"
 
 @lang bytes_get_proven
-/// The byte at `index`, where the code around the call proves that `index`
-/// is within the sequence: `if i >= 0 && i < Bytes.length bytes then …`. Any other
-/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+/// Returns the byte at `index` when surrounding guards statically prove
+/// `0 <= index && index < Bytes.length bytes`.
+///
+/// Any call without a static bounds proof is rejected with `FLICK-T142`; use
+/// `at` when bounds are not statically proven.
+///
+/// ```flick
+/// import Bytes
+///
+/// let bs = Bytes.encode_utf8 "Z"
+/// let first = if 0 < Bytes.length bs then Bytes.get 0 bs else 0
+/// first // => 90
+/// ```
 get : Int -> Bytes -> Int
 let get index bytes =
   match at index bytes with
@@ -67,8 +151,22 @@ let get index bytes =
   | None -> Proven.out_of_reach ()
   @native "flick:rt" "bytesAt" when wasm || vm || (native && !go)
 
-/// The bytes in `[start, end)` when `0 <= start <= end <= length bytes`.
-/// A valid empty range yields `Some empty`.
+/// Returns the half-open sub-range `[start, end)` when `0 <= start <= end <= length bytes`,
+/// or `None` for out-of-bounds or inverted indices.
+///
+/// A valid empty range (such as `slice 2 2` on a 3-byte value) returns `Some Bytes.empty`.
+/// On JS and Go, slices retain the entire backing storage; on the VM, a slice
+/// shorter than half of the backing storage is copied to avoid retaining large buffers.
+///
+/// ```flick
+/// import Bytes
+///
+/// let bs = Bytes.encode_utf8 "abcdef"
+/// Option.bind Bytes.decode_utf8 (Bytes.slice 1 4 bs) // => Some "bcd"
+/// Bytes.slice 3 3 bs // => Some Bytes.empty
+/// Bytes.slice 4 2 bs // => None
+/// Bytes.slice 0 9 bs // => None
+/// ```
 slice : Int -> Int -> Bytes -> Option Bytes
 foreign pure slice from "flick:rt" "bytesSlice"
   arity 3
@@ -76,44 +174,119 @@ foreign pure slice from "flick:rt" "bytesSlice"
 pack_list : List Int -> Result (Int, Int) Bytes
 foreign pure pack_list from "flick:rt" "bytesFromList"
 
-/// Copies the list into packed storage, rejecting the first value outside `0..255`.
+/// Copies a `List Int` into packed `Bytes`, failing with
+/// `Err (ByteOutOfRange index value)` at the first integer outside `0..255`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Result.map Bytes.length (Bytes.from_list [0, 127, 255]) // => Ok 3
+/// Bytes.from_list [10, 256, 20] // => Err (Bytes.ByteOutOfRange 1 256)
+/// Bytes.from_list [-1] // => Err (Bytes.ByteOutOfRange 0 (-1))
+/// ```
 from_list : List Int -> Result ByteError Bytes
 let from_list values =
   Result.map_err (fun (index, value) -> ByteOutOfRange index value) (pack_list values)
 
-/// Copies the bytes into a list of integers in order.
+/// Copies packed `Bytes` into a fresh `List Int` of byte values in `0..255`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.to_list (Bytes.encode_utf8 "hi") // => [104, 105]
+/// ```
 to_list : Bytes -> List Int
 foreign pure to_list from "flick:rt" "bytesToList"
 
-/// Encodes text as UTF-8. A lone surrogate is encoded as U+FFFD.
+/// Encodes a `String` as UTF-8 packed `Bytes`.
+///
+/// Any lone UTF-16 surrogate (which has no valid UTF-8 encoding) is replaced
+/// with U+FFFD (`[239, 191, 189]`).
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.to_list (Bytes.encode_utf8 "OK") // => [79, 75]
+/// ```
 encode_utf8 : String -> Bytes
 foreign pure encode_utf8 from "flick:rt" "bytesEncodeUtf8"
 
-/// Decodes valid UTF-8 and preserves a byte order mark as U+FEFF.
-/// Invalid UTF-8 yields `None`.
+/// Decodes packed UTF-8 `Bytes` into a `String`, returning `None` for invalid UTF-8.
+///
+/// A leading UTF-8 byte order mark (`[239, 187, 191]`) is preserved as U+FEFF
+/// rather than stripped.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.decode_utf8 (Bytes.encode_utf8 "hello") // => Some "hello"
+/// Result.to_option (Bytes.from_list [255, 254]) |> Option.bind Bytes.decode_utf8 // => None
+/// ```
 decode_utf8 : Bytes -> Option String
 foreign pure decode_utf8 from "flick:rt" "bytesDecodeUtf8"
 
-/// Encodes bytes as URL-safe base64 without padding.
+/// Encodes packed `Bytes` as unpadded URL-safe base64 (`-` and `_`, RFC 4648 §5).
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.encode_base64url (Bytes.encode_utf8 "hi") // => "aGk"
+/// ```
 encode_base64url : Bytes -> String
 foreign pure encode_base64url from "flick:rt" "bytesEncodeBase64Url"
 
-/// Decodes URL-safe base64 with optional padding. Invalid input yields `None`.
+/// Decodes URL-safe base64 with optional valid `=` padding, returning `None` on invalid input.
+///
+/// ```flick
+/// import Bytes
+///
+/// Option.bind Bytes.decode_utf8 (Bytes.decode_base64url "aGk") // => Some "hi"
+/// Option.bind Bytes.decode_utf8 (Bytes.decode_base64url "aGk=") // => Some "hi"
+/// Bytes.decode_base64url "not base64!" // => None
+/// ```
 decode_base64url : String -> Option Bytes
 foreign pure decode_base64url from "flick:rt" "bytesDecodeBase64Url"
 
-/// Compares every byte when the lengths match, regardless of where they differ.
+/// Compares two `Bytes` values in constant time when their lengths match.
+///
+/// Every byte is visited regardless of where the first difference occurs,
+/// preventing timing side channels when comparing MACs, signatures, or tokens.
+/// Also backs `Eq Bytes`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.equal_constant_time (Bytes.encode_utf8 "sig") (Bytes.encode_utf8 "sig") // => true
+/// Bytes.equal_constant_time (Bytes.encode_utf8 "sig") (Bytes.encode_utf8 "bad") // => false
+/// ```
 equal_constant_time : Bytes -> Bytes -> Bool
 foreign pure equal_constant_time from "flick:rt" "bytesEqualConstantTime"
 
-/// The UTF-8 bytes of the text; a lone surrogate, which has no UTF-8 form,
-/// is written as U+FFFD, as `TextEncoder` writes it.
+/// Legacy `List Int` helper: encodes text as UTF-8 bytes in a `List Int`.
+///
+/// A lone surrogate is encoded as U+FFFD, matching `TextEncoder`. For new code
+/// prefer `encode_utf8` with packed `Bytes`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.from_string "hi" // => [104, 105]
+/// ```
 from_string : String -> List Int
 let from_string value = to_list (encode_utf8 value)
   @native "flick:Crypto" "flickUtf8Encode" when js || go || vm
 
-/// The text of UTF-8 bytes, or `None` when they are not UTF-8. A byte order
-/// mark is kept as U+FEFF.
+/// Legacy `List Int` helper: decodes UTF-8 bytes from a `List Int`, returning
+/// `None` for invalid UTF-8 or integers outside `0..255`. Preserves a BOM as U+FEFF.
+///
+/// For new code prefer `decode_utf8` with packed `Bytes`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.to_string [104, 105] // => Some "hi"
+/// Bytes.to_string [255] // => None
+/// ```
 to_string : List Int -> Option String
 let to_string values =
   match from_list values with
@@ -121,7 +294,15 @@ let to_string values =
   | Err _ -> None
   @native "flick:Crypto" "flickUtf8Decode" when js || go || vm
 
-/// The bytes in URL-safe base64, without padding.
+/// Legacy `List Int` helper: encodes a `List Int` of bytes as unpadded URL-safe base64.
+///
+/// For new code prefer `encode_base64url` with packed `Bytes`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.to_base64url [104, 105] // => "aGk"
+/// ```
 to_base64url : List Int -> String
 let to_base64url values =
   match from_list values with
@@ -129,14 +310,33 @@ let to_base64url values =
   | Err _ -> ""
   @native "flick:Crypto" "flickBase64UrlEncode" when js || go || vm
 
-/// The bytes of URL-safe base64, padded or not, or `None` when the text is
-/// not base64.
+/// Legacy `List Int` helper: decodes URL-safe base64 (padded or unpadded) into
+/// `Option (List Int)`.
+///
+/// For new code prefer `decode_base64url` with packed `Bytes`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.from_base64url "aGk" // => Some [104, 105]
+/// Bytes.from_base64url "???" // => None
+/// ```
 from_base64url : String -> Option (List Int)
 let from_base64url value = Option.map to_list (decode_base64url value)
   @native "flick:Crypto" "flickBase64UrlDecode" when js || go || vm
 
-/// Whether the bytes are equal, in a time that depends only on their
-/// lengths: for comparing secrets such as signatures.
+/// Legacy `List Int` helper: constant-time equality over two byte lists,
+/// visiting every byte when lengths match (suitable for comparing signatures
+/// and hashes from [Crypto](Crypto.md)).
+///
+/// For packed `Bytes` prefer `equal_constant_time`.
+///
+/// ```flick
+/// import Bytes
+///
+/// Bytes.equal [1, 2, 3] [1, 2, 3] // => true
+/// Bytes.equal [1, 2, 3] [1, 2, 4] // => false
+/// ```
 equal : List Int -> List Int -> Bool
 let equal a b =
   List.length a == List.length b && List.fold_left Int.bit_or 0 (List.zip_with b Int.bit_xor a) == 0

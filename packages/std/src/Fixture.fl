@@ -1,14 +1,57 @@
-/// How the value of a `fixture` of a suite, which its tests and hooks
-/// `await` (see `Test.fixture` and `Test.shared`), is released.
+/// Scope-bound cleanup registration for test fixtures.
+///
+/// Pipe a fixture's value into `Fixture.cleanup release` inside a
+/// `fixture name = ...` or [Test.fixture](Test.md#fixture) /
+/// [Test.shared](Test.md#shared) initializer to release it automatically when
+/// the fixture's scope closes:
+///
+/// - Per-test fixtures release after the test's `after_each` hooks.
+/// - Shared suite fixtures release after the suite's last selected test and
+///   its `after_all` hooks.
+/// - Multiple fixtures in the same scope release in reverse acquisition order,
+///   even if a later fixture fails to initialize or the test fails/times out.
+///
+/// When teardown needs to inspect whether the test succeeded or failed (for
+/// example committing vs rolling back a database transaction), implement
+/// `Close` and register the resource with [Resource.own](Resource.md#own)
+/// instead.
+///
+/// ```flick
+/// import Fixture
+/// import Host
+/// import Platform
+/// import Test
+///
+/// temp_session : Test.Fixture none String
+/// let temp_session =
+///   Test.fixture "session" (task {
+///     "sess-1" |> Fixture.cleanup (fun id -> Platform.stdout_line ("closed " ++ id))
+///   })
+/// ```
 module Fixture exposing (..)
 
 import Fiber
 import Scope
 
-/// `value`, which `release` releases when the scope that made it closes: a
-/// test's for a fixture, its suite's for a shared one. The fixtures of a
-/// scope are released in the reverse order they were made in, also when a
-/// later one failed to be made.
+/// Registers `release value` as a finalizer on the current `Scope s` and
+/// returns `value` unchanged.
+///
+/// Finalizers run in reverse order of registration when the fixture's scope
+/// closes — after `after_each` for a per-test fixture or after `after_all`
+/// for a shared fixture — even if a subsequent fixture or test body fails.
+///
+/// ```flick
+/// import Fixture
+/// import Host
+/// import Platform
+///
+/// scoped_resource : Unit ->{Host.Console} String
+/// let scoped_resource () =
+///   scope {
+///     let handle = "conn-1" |> Fixture.cleanup (fun name -> Platform.stdout_line ("release " ++ name))
+///     handle
+///   }
+/// ```
 cleanup :
   (Fiber.Outlives c s, Fiber.Provided r s, Detached r) => (a ->{r} Unit)^c -> a ->{Scope s | r} a
 let cleanup release value =

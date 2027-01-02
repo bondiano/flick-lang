@@ -1,65 +1,194 @@
-/// A request for an `a` that may fail with `e`, made of a payload `p` and
-/// answered by a `RequestResolver`, which batches the requests made at the
-/// same time and completes each one's `Entry`.
+/// Typed data requests automatically batched across concurrent fibers by a
+/// [RequestResolver](RequestResolver.md).
+///
+/// Model each external query as a plain payload value `p`, wrap it with `of`
+/// into a `Request p e a`, and execute it with `run resolver req`. When
+/// multiple fibers issue requests through the same resolver concurrently (for
+/// example with `parallel_all`, `parallel_results`, or
+/// [Effect.for_each](Effect.md)), the runtime gathers their pending `Entry`
+/// handles into a single batch and hands them to the resolver once—eliminating
+/// N+1 round-trips without changing call-site ergonomics.
+///
+/// Inside a [RequestResolver](RequestResolver.md) callback, read each entry's
+/// payload with `request` and settle it once using `succeed`, `fail`,
+/// `fail_cause`, `complete`, or `complete_effect`.
+///
+/// ```flick
+/// import NonEmpty
+/// import Request exposing (Entry, Request)
+/// import RequestResolver
+///
+/// type UserQuery = UserById Int
+///   deriving Eq, Show
+///
+/// type error NotFound = NotFound Int
+///
+/// resolver : RequestResolver.RequestResolver UserQuery {NotFound} String
+/// let resolver =
+///   RequestResolver.make (fun entries ->
+///     List.each_effect
+///       (fun entry ->
+///         match Request.request entry with
+///         | UserById id ->
+///           if id > 0 then Request.succeed ("user-" ++ show id) entry
+///           else Request.fail (NotFound id) entry
+///       )
+///       (NonEmpty.to_list entries)
+///   )
+///
+/// fetch_users : List Int ->{IO, Async} List (Result NotFound String)
+/// let fetch_users ids =
+///   parallel_results (List.map (fun id -> task { Request.run resolver (Request.of (UserById id)) }) ids)
+/// ```
 module Request exposing (..)
 
 // Immutable wrapper around the request payload `p`.
 @capability Send when Send p
 @capability Share when Share p
 @capability DeepImmutable when DeepImmutable p
-/// A request of payload `p` for an `a`, failing with `e`.
+/// A typed request carrying payload `p` that resolves to `a` or fails with
+/// typed error row `e`.
+///
+/// Construct with `of`, inspect with `payload`, and execute through a
+/// [RequestResolver](RequestResolver.md) via `run`.
 type Request p (e : ErrorRow) a
 
 // Synchronized entry completed at most once across fibers.
 @capability Share when Share p, Share a, Share e
-/// A request waiting for its resolver, which completes it once.
+/// An in-flight request handle passed to a [RequestResolver](RequestResolver.md)
+/// batch callback and completed at most once.
+///
+/// Read the underlying payload with `request` and settle the waiting caller
+/// with `succeed`, `fail`, `fail_cause`, `complete`, or `complete_effect`.
 type Entry p (e : ErrorRow) a
 
 // Shared batching resolver: all builder callbacks are qualified `^{}`.
 @capability Share when Share p, Share a, Share e
-/// Resolves requests of `p` in batches: see the module `RequestResolver`.
+/// Batched executor for requests of payload `p` returning `a` or failing with
+/// `e`.
+///
+/// Construct and transform resolvers in [RequestResolver](RequestResolver.md).
 type RequestResolver p (e : ErrorRow) a
 
-/// A request of `payload`.
+/// Wraps `payload` in a `Request p e a` ready to pass to `run`.
+///
+/// ```flick
+/// import Request
+///
+/// get_user : Int -> Request.Request Int none String
+/// let get_user id = Request.of id
+/// ```
 of : p -> Request p e a
 foreign pure of from "flick:Request" "flickOf"
 
-/// The payload of a request.
+/// Extracts the underlying payload value from a `Request`.
+///
+/// ```flick
+/// import Request
+///
+/// unwrap_id : Request.Request Int none String -> Int
+/// let unwrap_id req = Request.payload req
+/// ```
 payload : Request p e a -> p
 foreign pure payload from "flick:Request" "flickPayload"
 
-/// The payload of the request waiting in `entry`.
+/// Reads the request payload carried by a pending `Entry` inside a
+/// [RequestResolver](RequestResolver.md) callback.
+///
+/// ```flick
+/// import Request
+///
+/// entry_id : Request.Entry Int none String -> Int
+/// let entry_id entry = Request.request entry
+/// ```
 request : Entry p e a -> p
 foreign pure request from "flick:Request" "flickRequest"
 
-/// Runs `request` through `resolver`: the requests run at the same time
-/// (`parallel_all`, fibers) are batched into one call of the resolver.
+/// Submits `request` to `resolver` and awaits its answer, automatically
+/// batching requests issued concurrently across fibers into a single resolver
+/// invocation.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// lookup : RequestResolver.RequestResolver Int none String -> Int ->{IO, Async} String
+/// let lookup resolver id = Request.run resolver (Request.of id)
+/// ```
 run : RequestResolver p e a -> Request p e a ->{IO, Async; e} a
 foreign effect run from "flick:Request" "flickRun"
   arity 1
 
-/// Completes `entry` as `exit` ended.
+/// Completes `entry` with an already-settled [Exit](Exit.md), forwarding its
+/// success value or full [Failure](Failure.md) (typed errors, defects, or
+/// interruption) to the waiting caller.
+///
+/// For settling an entry directly from a cold `Eff` task, see `complete_effect`.
+///
+/// ```flick
+/// import Request
+///
+/// finish_entry : Request.Entry Int none String ->{State} Unit
+/// let finish_entry entry = Request.complete (Exit.succeed "ok") entry
+/// ```
 complete : (Share a, Share e) => Exit e a -> Entry p e a ->{State} Unit
 foreign effect complete from "flick:Request" "flickComplete"
   arity 1
 
-/// Completes `entry` by running an `Eff` task; kept separate from `complete`
-/// because it accepts an `Eff` rather than an already settled `Exit`.
+/// Runs `task` and completes `entry` with its resulting [Exit](Exit.md)
+/// (whether it succeeds, fails, dies, or is interrupted).
+///
+/// Unlike `complete` (which accepts an already-settled `Exit`), `complete_effect`
+/// evaluates the provided `Eff` task directly and forwards its outcome.
+///
+/// ```flick
+/// import Request
+///
+/// answer_with_task : Request.Entry Int none String ->{State} Unit
+/// let answer_with_task entry =
+///   Request.complete_effect (task { "id:" ++ show (Request.request entry) }) entry
+/// ```
 complete_effect : (Share a, Share e) => Eff r e a -> Entry p e a ->{State | r} Unit
 foreign effect complete_effect from "flick:Request" "completeEffect"
   arity 1
 
-/// Completes `entry` with the value.
+/// Completes `entry` successfully with `value`, unblocking the waiting caller.
+///
+/// ```flick
+/// import Request
+///
+/// ok_entry : Request.Entry Int none String ->{State} Unit
+/// let ok_entry entry = Request.succeed "found" entry
+/// ```
 succeed : Share a => a -> Entry p e a ->{State} Unit
 foreign effect succeed from "flick:Request" "succeed"
   arity 1
 
-/// Fails `entry` with the error.
+/// Fails `entry` with the typed error `error` from row `e`, propagating it to
+/// the waiting caller's `try ... with`.
+///
+/// ```flick
+/// import Request
+///
+/// type error Missing = Missing Int
+///
+/// fail_entry : Request.Entry Int {Missing} String ->{State} Unit
+/// let fail_entry entry = Request.fail (Missing (Request.request entry)) entry
+/// ```
 fail : Share e => Errors e -> Entry p e a ->{State} Unit
 foreign effect fail from "flick:Request" "fail"
   arity 1
 
-/// Fails `entry` as `failure` failed, defects included.
+/// Fails `entry` with the full [Failure](Failure.md) `failure`—preserving
+/// typed errors, defects, interruptions, and attached stack traces.
+///
+/// ```flick
+/// import Cause
+/// import Request
+///
+/// abort_entry : Request.Entry Int none String ->{State} Unit
+/// let abort_entry entry = Request.fail_cause (Cause.die "upstream corrupt") entry
+/// ```
 fail_cause : Share e => Failure e -> Entry p e a ->{State} Unit
 foreign effect fail_cause from "flick:Request" "flickFailCause"
   arity 1

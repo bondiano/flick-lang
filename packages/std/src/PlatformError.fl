@@ -1,27 +1,74 @@
-/// How the platform services (`FileSystem`, `Path`, `Terminal`, `Stdio`)
-/// fail, as a Flick error with its reason.
+/// Structured error types shared across platform services.
+///
+/// Services such as [FileSystem](FileSystem.md), [Path](Path.md),
+/// [Stdio](Stdio.md), [Terminal](Terminal.md), and `Host.Process` report
+/// failures as `PlatformError`. Each error carries a `Reason` distinguishing:
+///
+/// - `Bad BadArgument` — an invalid argument rejected before invoking the OS.
+/// - `System SystemError` — an operating-system failure tagged with a
+///   `SystemErrorTag` (such as `NotFound` or `PermissionDenied`), plus
+///   optional `syscall` and `pathOrDescriptor` diagnostics.
+///
+/// ```flick
+/// import PlatformError
+///
+/// is_not_found : PlatformError.PlatformError -> Bool
+/// let is_not_found err =
+///   match err with
+///   | PlatformError.PlatformError (PlatformError.System info) -> info.tag == PlatformError.NotFound
+///   | PlatformError.PlatformError (PlatformError.Bad _) -> false
+///
+/// let err =
+///   PlatformError.system_error {
+///     tag = PlatformError.NotFound
+///     module_ = "FileSystem"
+///     method = "read_file_string"
+///     description = Some "no such file"
+///     syscall = Some "open"
+///     pathOrDescriptor = Some "/missing.txt"
+///   }
+///
+/// is_not_found err // => true
+/// ```
 module PlatformError exposing (..)
 
-/// The kind of a failed system call.
+/// Broad classification of a failed operating-system call.
 type SystemErrorTag =
+  /// The target file, directory, or link already exists.
   | AlreadyExists
+  /// An invalid, closed, or incompatible handle or descriptor was used.
   | BadResource
+  /// The target resource is busy or locked by another operation.
   | Busy
+  /// Input or decoded data was malformed or invalid.
   | InvalidData
+  /// The requested path or resource does not exist.
   | NotFound
+  /// The process lacks permission to perform the requested operation.
   | PermissionDenied
+  /// The underlying system operation timed out.
   | TimedOut
+  /// Reached end-of-file before the expected data could be read.
   | UnexpectedEof
+  /// An uncategorized operating-system error.
   | UnknownError
+  /// A non-blocking operation could not proceed without blocking.
   | WouldBlock
+  /// A write completed with zero bytes written.
   | WriteZero
   deriving Eq, Show
 
-/// A call refused before it reached the system: the module and method
-/// that refused it, and why.
+/// Details of a call rejected before reaching the operating system.
+///
+/// Carries the originating `module_`, `method`, and an optional human-readable
+/// `description`.
 type alias BadArgument = { module_ : String; method : String; description : Option String }
 
-/// A system call that failed; `pathOrDescriptor` is the file it was about.
+/// Details of a failed operating-system call.
+///
+/// Carries the classified `tag`, originating `module_` and `method`, optional
+/// `description`, optional `syscall` name (for example `"open"`), and optional
+/// `pathOrDescriptor` naming the affected file or descriptor.
 type alias SystemError = {
   tag : SystemErrorTag
   module_ : String
@@ -31,18 +78,57 @@ type alias SystemError = {
   pathOrDescriptor : Option String
 }
 
-/// Why a platform call failed.
+/// Underlying cause of a `PlatformError`: either an invalid argument (`Bad`)
+/// or a failed system call (`System`).
 type Reason = Bad BadArgument | System SystemError
   deriving Eq, Show
 
-/// A failed platform call, with its reason.
+/// Typed failure emitted by platform services such as
+/// [FileSystem](FileSystem.md), [Path](Path.md), [Stdio](Stdio.md), and
+/// [Terminal](Terminal.md).
 type error PlatformError = PlatformError Reason
   deriving Eq, Show
 
-/// A `PlatformError` for an argument the method refused.
+/// Constructs a `PlatformError` for an invalid argument rejected before any
+/// system call.
+///
+/// ```flick
+/// import PlatformError
+///
+/// let err =
+///   PlatformError.bad_argument {
+///     module_ = "Path"
+///     method = "from_file_url"
+///     description = Some "expected file: URL"
+///   }
+///
+/// match err with
+/// | PlatformError.PlatformError (PlatformError.Bad info) -> info.method
+/// | _ -> ""
+/// // => "from_file_url"
+/// ```
 bad_argument : BadArgument -> PlatformError
 let bad_argument reason = PlatformError (Bad reason)
 
-/// A `PlatformError` for a failed system call.
+/// Constructs a `PlatformError` for a failed operating-system call.
+///
+/// ```flick
+/// import PlatformError
+///
+/// let err =
+///   PlatformError.system_error {
+///     tag = PlatformError.PermissionDenied
+///     module_ = "FileSystem"
+///     method = "open"
+///     description = None
+///     syscall = Some "open"
+///     pathOrDescriptor = Some "/etc/shadow"
+///   }
+///
+/// match err with
+/// | PlatformError.PlatformError (PlatformError.System info) -> info.tag
+/// | _ -> PlatformError.UnknownError
+/// // => PlatformError.PermissionDenied
+/// ```
 system_error : SystemError -> PlatformError
 let system_error reason = PlatformError (System reason)

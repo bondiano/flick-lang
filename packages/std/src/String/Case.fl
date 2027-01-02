@@ -1,8 +1,7 @@
-/// Upper and lower case by the default Unicode rules, and identifier case
-/// conversions as JS's `String` runtime computes them over the kernel's
-/// UTF-16 code units: each code point by the tables of `String.CaseData`, a
-/// lone surrogate as it is, and a capital sigma at the end of a word as a
-/// final one.
+/// Default Unicode upper/lower case mappings and ASCII identifier case
+/// conversions over UTF-16 code units: each code point follows `String.CaseData`,
+/// lone surrogates stay unchanged, and a capital sigma at the end of a word
+/// maps to final sigma `ς`.
 private module String.Case exposing (
   text_of,
   upper,
@@ -189,8 +188,8 @@ let lower s =
     if cp == 931 && cased_before text i && not (cased_after text (i + 1)) then Some "ς" else None
   cased_by String.CaseData.lower_runs String.CaseData.lower_special sigma s
 
-/// `snake_case` to `camelCase` (`false`) or `PascalCase` (`true`), on code
-/// units as JS's `snakeTo` runs it: an even run of `_` alone is `""`.
+/// Converts `snake_case` to `camelCase` (`false`) or `PascalCase` (`true`)
+/// over UTF-16 code units: an even run of `_` alone produces `""`.
 snake_to : Bool -> String -> String
 let snake_to pascal s =
   let n = length_of s
@@ -238,8 +237,8 @@ let is_ascii_alpha c = is_ascii_upper c || is_ascii_lower c
 is_ascii_alnum : Int -> Bool
 let is_ascii_alnum c = is_ascii_alpha c || is_ascii_digit c
 
-/// Splits `s` into ASCII `[A-Za-z0-9]+` words at camel, acronym and (when
-/// `split_digits`) letter-digit boundaries, matching JS `normalizeCase`.
+/// Splits `s` into ASCII `[A-Za-z0-9]+` words at camel, acronym, and (when
+/// `split_digits` is `true`) letter-digit boundaries.
 split_words : Bool -> String -> List String
 let split_words split_digits s =
   let n = length_of s

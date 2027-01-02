@@ -1,22 +1,68 @@
-/// A `Cache` whose lookups acquire resources. A value is used only inside
-/// `use`, which holds it: an entry's resources are released when it is
-/// dropped and no `use` holds its value, and all of them when the `scope`
-/// owning the cache's region closes. Keys are compared by `==`.
+/// A bounded key-value cache whose lookups acquire scoped resources released
+/// automatically on eviction, invalidation, or scope closure.
+///
+/// Unlike [Cache](Cache.md), entries in a `ScopedCache` own resources acquired
+/// in per-entry scopes (`Scope t`). Callers borrow a cached resource only
+/// inside `use`, `use_option`, or `use_success`, which keeps the entry alive
+/// while the callback runs and statically prevents the borrowed resource from
+/// escaping. Keys are compared structurally by `==`.
+///
+/// ## Scope ownership and graceful finalization
+///
+/// - Each `ScopedCache s k e a` belongs to the [Scope](Scope.md) owning region
+///   `s`. When that scope closes (normally, on error, or on interruption), all
+///   cached entries are released.
+/// - When an entry is evicted, refreshed, or invalidated while callers are
+///   still inside `use`, its finalizers wait until the last active `use`
+///   finishes before releasing the resource.
+/// - Services `r` used by `lookup` and its finalizers must outlive `s`
+///   (`Fiber.Provided r s`). A type that directly names its region (such as
+///   `FileSystem.File t`) cannot be cached because each entry owns an internal
+///   region `t`.
+///
+/// ## When to use `ScopedCache`
+///
+/// - Use `ScopedCache` for keyed caches of connections, clients, or handles
+///   that need capacity eviction and TTL expiration plus deterministic cleanup.
+/// - Use [Cache](Cache.md) when cached values require no finalizers.
+/// - Use [RcMap](RcMap.md) when keyed resources should be reference-counted by
+///   active holding scopes rather than retained until TTL/eviction.
+/// - Use [ScopedRef](ScopedRef.md) for a single unkeyed hot-swappable
+///   resource.
+///
+/// ## Example
+///
+/// ```flick
+/// import Resource
+/// import ScopedCache
+///
+/// cached_clients : Unit ->{State} String
+/// let cached_clients () = scope {
+///   let cache : ScopedCache.ScopedCache s String none String =
+///     ScopedCache.make {
+///       lookup = fun name -> Resource.acquire_release (task { "client:" ++ name }) (fun _ -> ())
+///       capacity = 16
+///       timeToLive = None
+///     }
+///   ScopedCache.use "auth" cache identity
+/// }
+/// ```
 module ScopedCache exposing (..)
 
 import Duration
 import Fiber
 
-/// A cache of region `s` from keys of `k` to values of `a`, whose lookup
-/// fails with `e`.
+/// A scoped cache of region `s` from keys of `k` to resource values of `a`,
+/// whose lookup may fail with typed error `e`.
 type ScopedCache (s : Region) k (e : ErrorRow) a
 
-/// A cache owned by the innermost `scope` (or the one of region `s`);
-/// `lookup` runs with the services of the call that made it, whose providers
-/// must outlive `s`, and what it acquires belongs to its entry, a region `t`
-/// of its own where releases may use those services: a value of a type that
-/// names its region, such as `File t`, cannot be cached. Entries live for
-/// `timeToLive` (`None`: until evicted).
+/// Allocates a scoped cache owned by the enclosing `scope` of region `s`.
+///
+/// `lookup` acquires each entry into a fresh per-entry region `t` using the
+/// services `r` active at this call (whose providers must outlive `s` via
+/// `Fiber.Provided r s`). Entries live for `timeToLive` (`None` keeps them
+/// until evicted, invalidated, or `s` closes). Types that name region `t`
+/// directly cannot be cached.
 make :
   Fiber.Provided r s =>
   {
@@ -27,8 +73,8 @@ make :
   ScopedCache s k e a
 foreign effect make from "flick:ScopedCache" "flickMake"
 
-/// `make`, the time to live of each entry computed from how its lookup
-/// ended and its key.
+/// Like `make`, computing each entry's time-to-live dynamically from its
+/// [Exit](Exit.md) outcome and key.
 make_with :
   Fiber.Provided r s =>
   {
@@ -39,69 +85,87 @@ make_with :
   ScopedCache s k e a
 foreign effect make_with from "flick:ScopedCache" "flickMakeWith"
 
-/// Runs `f` with the value of `key`, looking it up once if it is missing or
-/// expired; a failed lookup is cached too. The value stays acquired until
-/// `f` ends, and what `f` gives cannot hold it.
+/// Borrows the resource for `key` (looking it up once if missing or expired)
+/// and runs `f` with it, keeping the resource alive until `f` finishes.
+///
+/// The rank-2 region `t` (`a^{t}`) statically prevents `f`'s return value `b`
+/// from retaining the borrowed resource. Failed lookups are cached too unless
+/// configured otherwise via `make_with`.
 use : k -> ScopedCache s k e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use from "flick:ScopedCache" "flickUse"
   retention call
 
-/// `use` of the value of `key` if it is cached, waiting for a lookup under
-/// way, without a new one; fails as the cached lookup did.
+/// Borrows `Some resource` for `key` if cached (waiting for an in-flight
+/// lookup without starting a new one), or passes `None` to `f` if absent or
+/// expired; reproduces cached failures in `e`.
 use_option :
   k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use_option from "flick:ScopedCache" "flickUseOption"
   retention call
 
-/// `use` of the value of `key` if a lookup of it has succeeded and not
-/// expired.
+/// Borrows `Some resource` for `key` if an unexpired successful entry exists,
+/// or passes `None` to `f` if absent, expired, or cached as a failure.
+///
+/// Never starts a new lookup and never fails with `e`.
 use_success :
   k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e2} b
 foreign effect use_success from "flick:ScopedCache" "flickUseSuccess"
   retention call
 
-/// Caches `value` for `key`.
+/// Manually stores a plain value `value` (requiring no finalizer) for `key`,
+/// releasing any previous entry once its active `use` calls finish.
 set : k -> a -> ScopedCache s k e a ->{State} Unit
 foreign effect set from "flick:ScopedCache" "flickSet"
   arity 2
   retention call
 
-/// Whether `key` is cached.
+/// Non-blocking check returning `true` if `key` currently has an unexpired
+/// entry in the cache.
 has : k -> ScopedCache s k e a ->{State} Bool
 foreign effect has from "flick:ScopedCache" "has"
   arity 1
   retention call
 
-/// Drops `key`.
+/// Drops `key` from the cache, releasing its resources once all active `use`
+/// calls on that entry complete.
 invalidate : k -> ScopedCache s k e a ->{State} Unit
 foreign effect invalidate from "flick:ScopedCache" "invalidate"
   arity 1
   retention call
 
-/// Drops `key` if its value satisfies `f`; whether it did.
+/// Drops `key` if its cached successful value satisfies `f`, releasing its
+/// resources once active `use` calls finish; returns `true` if removed.
 invalidate_when : k -> (a -> Bool)^c -> (ScopedCache s k e a ->{State} Bool)^c
 foreign effect invalidate_when from "flick:ScopedCache" "flickInvalidateWhen"
   arity 2
   retention call
 
-/// Looks `key` up again, cached or not, starting its time to live anew; the
-/// previous value is released once no `use` holds it.
+/// Unconditionally re-runs `lookup key` with a fresh TTL, replacing the entry
+/// and releasing the previous resource once no `use` holds it.
+///
+/// ```flick
+/// import ScopedCache
+///
+/// rotate_entry : ScopedCache.ScopedCache s String none String -> String ->{Async} Unit
+/// let rotate_entry cache key = ScopedCache.refresh key cache
+/// ```
 refresh : k -> ScopedCache s k e a ->{Async; e} Unit
 foreign effect refresh from "flick:ScopedCache" "flickRefresh"
   arity 1
   retention call
 
-/// Drops every key.
+/// Drops every entry from the cache, releasing each entry's resources once no
+/// `use` holds it.
 invalidate_all : ScopedCache s k e a ->{State} Unit
 foreign effect invalidate_all from "flick:ScopedCache" "invalidateAll"
   retention call
 
-/// The number of cached keys.
+/// Returns the number of entries currently stored in the cache.
 size : ScopedCache s k e a ->{State} Int
 foreign effect size from "flick:ScopedCache" "size"
   retention call
 
-/// The cached keys.
+/// Returns a snapshot list of all keys currently present in the cache.
 keys : ScopedCache s k e a ->{State} List k
 foreign effect keys from "flick:ScopedCache" "keys"
   retention call

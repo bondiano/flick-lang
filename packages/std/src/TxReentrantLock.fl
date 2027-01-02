@@ -1,6 +1,36 @@
-/// A read/write lock over transactional state. Many fibers may hold the
-/// read lock, one the write lock, and a fiber may take a lock it already
-/// holds again.
+/// A reentrant read/write lock backed by STM supporting concurrent readers,
+/// an exclusive writer, and interruption-safe bracketed or scoped guards.
+///
+/// Multiple fibers may hold the read lock concurrently, while only one fiber
+/// may hold the write lock (and no other fiber may hold a read or write lock
+/// while a writer holds it). The lock is **reentrant per fiber**: a fiber that
+/// already holds a read or write lock may acquire it again (incrementing its
+/// hold count), and a fiber holding the write lock may also acquire the read
+/// lock without deadlocking.
+///
+/// ## Safe guards vs manual transactions
+///
+/// - **Prefer `with_read_lock`, `with_write_lock`, `with_lock`, `read_lock`,
+///   or `write_lock`**: bracketed and [Scope](Scope.md)-bound helpers
+///   guarantee the lock is released even when the protected computation fails,
+///   defects, or is interrupted.
+/// - Use `acquire_read`, `acquire_write`, `release_read`, and `release_write`
+///   inside [Tx.atomically](Tx.md) when lock acquisition must compose
+///   atomically with other STM invariants.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxReentrantLock
+///
+/// read_then_write : Unit ->{Alloc} (Bool, Bool)
+/// let read_then_write () =
+///   let lock = TxReentrantLock.make ()
+///   let r = TxReentrantLock.with_read_lock (task { Tx.atomically (task { TxReentrantLock.read_locked lock }) }) lock
+///   let w = TxReentrantLock.with_write_lock (task { Tx.atomically (task { TxReentrantLock.write_locked lock }) }) lock
+///   (r, w)
+/// ```
 module TxReentrantLock exposing (..)
 
 import Tx
@@ -8,74 +38,107 @@ import Tx
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share
-/// A transactional read/write lock.
+/// A shared STM-backed reentrant read/write lock.
 type TxReentrantLock
 
-/// A new lock, not held.
+/// Allocates a new unlocked `TxReentrantLock`.
 make : Unit ->{Alloc} TxReentrantLock
 foreign effect make from "flick:TxReentrantLock" "make"
   arity 0
 
-/// Takes the read lock once more, waiting while another fiber writes; the
-/// fiber's read count.
+/// Acquires one level of the read lock inside `Tx.Transaction`, calling
+/// `Tx.retry ()` while another fiber holds the write lock; returns the calling
+/// fiber's updated read hold count.
+///
+/// Prefer `with_read_lock` or `read_lock` unless composing with other STM
+/// operations; every manual `acquire_read` must be paired with `release_read`.
 acquire_read : TxReentrantLock ->{Async, Tx.Transaction} Int
 foreign effect acquire_read from "flick:TxReentrantLock" "acquireRead"
 
-/// Takes the write lock once more, waiting while another fiber holds the
-/// lock; the fiber's write count.
+/// Acquires one level of the write lock inside `Tx.Transaction`, calling
+/// `Tx.retry ()` while any other fiber holds a read or write lock; returns the
+/// calling fiber's updated write hold count.
+///
+/// Prefer `with_write_lock` or `write_lock` unless composing with other STM
+/// operations; every manual `acquire_write` must be paired with
+/// `release_write`.
 acquire_write : TxReentrantLock ->{Async, Tx.Transaction} Int
 foreign effect acquire_write from "flick:TxReentrantLock" "acquireWrite"
 
-/// Gives back one read of the fiber; its read count left.
+/// Releases one level of the calling fiber's read lock inside `Tx.Transaction`
+/// and returns its remaining read hold count.
 release_read : TxReentrantLock ->{Tx.Transaction} Int
 foreign effect release_read from "flick:TxReentrantLock" "releaseRead"
 
-/// Gives back one write of the fiber; its write count left.
+/// Releases one level of the calling fiber's write lock inside
+/// `Tx.Transaction` and returns its remaining write hold count.
 release_write : TxReentrantLock ->{Tx.Transaction} Int
 foreign effect release_write from "flick:TxReentrantLock" "releaseWrite"
 
-/// Holds the read lock until the scope of region `s` closes.
+/// Acquires the read lock and ties its release to the enclosing `scope` of
+/// region `s`, returning the fiber's read hold count.
+///
+/// Automatically releases when `s` closes normally, on error, or on
+/// interruption.
+///
+/// ```flick
+/// import Tx
+/// import TxReentrantLock
+///
+/// scoped_read : TxReentrantLock.TxReentrantLock ->{Async} Bool
+/// let scoped_read lock = scope {
+///   let _ = TxReentrantLock.read_lock lock
+///   Tx.atomically (task { TxReentrantLock.read_locked lock })
+/// }
+/// ```
 read_lock : TxReentrantLock ->{Async, Scope s} Int
 foreign effect read_lock from "flick:TxReentrantLock" "readLock"
 
-/// Holds the write lock until the scope of region `s` closes.
+/// Acquires the write lock and ties its release to the enclosing `scope` of
+/// region `s`, returning the fiber's write hold count.
+///
+/// Automatically releases when `s` closes normally, on error, or on
+/// interruption.
 write_lock : TxReentrantLock ->{Async, Scope s} Int
 foreign effect write_lock from "flick:TxReentrantLock" "writeLock"
 
-/// Runs `body` holding the read lock.
+/// Runs `body` while holding the read lock, guaranteeing release however
+/// `body` exits (success, error, defect, or interruption).
 with_read_lock : (Eff r e a)^c -> TxReentrantLock ->{r; e} a
 foreign effect with_read_lock from "flick:TxReentrantLock" "withReadLock"
   arity 1
   retention call
 
-/// Runs `body` holding the write lock.
+/// Runs `body` while holding the exclusive write lock, guaranteeing release
+/// however `body` exits (success, error, defect, or interruption).
 with_write_lock : (Eff r e a)^c -> TxReentrantLock ->{r; e} a
 foreign effect with_write_lock from "flick:TxReentrantLock" "withWriteLock"
   arity 1
   retention call
 
-/// Runs `body` holding the write lock, as `with_write_lock`.
+/// Alias for `with_write_lock`: runs `body` while holding the exclusive write
+/// lock.
 with_lock : (Eff r e a)^c -> TxReentrantLock ->{r; e} a
 foreign effect with_lock from "flick:TxReentrantLock" "withLock"
   arity 1
   retention call
 
-/// The number of reads held, by every fiber.
+/// Returns the total number of read locks currently held across all fibers.
 read_locks : TxReentrantLock ->{Tx.Transaction} Int
 foreign effect read_locks from "flick:TxReentrantLock" "readLocks"
 
-/// The number of writes held.
+/// Returns the total number of write lock holds currently held.
 write_locks : TxReentrantLock ->{Tx.Transaction} Int
 foreign effect write_locks from "flick:TxReentrantLock" "writeLocks"
 
-/// Whether a fiber holds the lock, to read or to write.
+/// Returns `true` if any fiber currently holds either a read or write lock.
 locked : TxReentrantLock ->{Tx.Transaction} Bool
 foreign effect locked from "flick:TxReentrantLock" "locked"
 
-/// Whether a fiber holds the read lock.
+/// Returns `true` if any fiber currently holds a read lock.
 read_locked : TxReentrantLock ->{Tx.Transaction} Bool
 foreign effect read_locked from "flick:TxReentrantLock" "readLocked"
 
-/// Whether a fiber holds the write lock.
+/// Returns `true` if a fiber currently holds the write lock.
 write_locked : TxReentrantLock ->{Tx.Transaction} Bool
 foreign effect write_locked from "flick:TxReentrantLock" "writeLocked"

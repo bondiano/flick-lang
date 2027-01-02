@@ -132,7 +132,7 @@ module AutoArenas exposing (
   parse_with_spike
 )
 
-import Effect.Concurrency
+import Effect
 import Ref
 import Scope
 import String
@@ -247,7 +247,7 @@ let run_suspend_and_scoped n =
         with
         | Tick.step d ->
           if d == 5 then 777 else resume (d + 1)
-      let raced = Effect.Concurrency.race_all [
+      let raced = Effect.race_all [
         task { parse_batch_rec 12 },
         task { parse_batch_rec 20 }
       ]

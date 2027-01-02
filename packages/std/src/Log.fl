@@ -1,32 +1,92 @@
-/// Logging as a service; `console` writes to the standard streams.
+/// Structured-level logging as an injectable service.
+///
+/// Functions declare `{Log.Log}` in their effect row and emit records via
+/// `info`, `warn`, `error`, and `debug`. At the application boundary, choose
+/// how log messages are delivered:
+///
+/// - `Log.console` (or `Log.from_console` over a custom `Host.Console` layer)
+///   prefixes each line with `"<level>: "` and routes `info` and `debug` to
+///   **stdout**, and `warn` and `error` to **stderr**.
+/// - [Logger.effect_log](Logger.md#effect_log) forwards `Log` calls to the
+///   runtime's installed [Logger](Logger.md) pipeline (for JSON/logfmt output,
+///   file logging, batching, [LogLevel](LogLevel.md) filtering, or OTLP export).
+/// - In tests, provide a fake `Log` record with `Layer.succeed Log.Log` to
+///   capture or silence log messages without performing `{IO}`.
+///
+/// ## Secrets in log messages
+///
+/// `show` renders a [Redacted](Redacted.md) value as `"<redacted>"`, so it
+/// can be interpolated safely into log messages. Passing a value produced by
+/// `Redacted.reveal` into a `Log` call triggers compiler warning `FLICK-T143`.
+///
+/// ```flick
+/// import Log
+///
+/// record_boot : String ->{Log.Log} String
+/// let record_boot app =
+///   Log.info ("booted " ++ app)
+///   app
+///
+/// let silent = Layer.succeed Log.Log { write = fun _ _ -> () }
+///
+/// provide silent { record_boot "shop" } // => "shop"
+/// ```
 module Log exposing (..)
 
 import Context
 import Host
 import Layer
 
+/// Injectable logging service accepting a severity label and message text.
+///
+/// Provide `Log.console`, `Log.from_console`, [Logger.effect_log](Logger.md#effect_log),
+/// or a test double built with `Layer.succeed Log.Log`.
 service Log =
-  /// Writes a message with the supplied log level.
+  /// Writes `message` at the given severity label (`"debug"`, `"info"`,
+  /// `"warn"`, or `"error"`).
   write : String -> String -> Unit
 
-/// Sends a message to the current log service at info level.
+/// Logs an informational message (`"info"`) through the current `Log` service.
+///
+/// Under `Log.console` / `Log.from_console`, this writes `"info: <message>"`
+/// to stdout.
 info : String ->{Log} Unit
 let info message = Log.write "info" message
 
-/// Sends a message to the current log service at warning level.
+/// Logs a warning message (`"warn"`) through the current `Log` service.
+///
+/// Under `Log.console` / `Log.from_console`, this writes `"warn: <message>"`
+/// to stderr.
 warn : String ->{Log} Unit
 let warn message = Log.write "warn" message
 
-/// Sends a message to the current log service at error level.
+/// Logs an error message (`"error"`) through the current `Log` service.
+///
+/// Under `Log.console` / `Log.from_console`, this writes `"error: <message>"`
+/// to stderr.
 error : String ->{Log} Unit
 let error message = Log.write "error" message
 
-/// Sends a message to the current log service at debug level.
+/// Logs a debug message (`"debug"`) through the current `Log` service.
+///
+/// Under `Log.console` / `Log.from_console`, this writes `"debug: <message>"`
+/// to stdout.
 debug : String ->{Log} Unit
 let debug message = Log.write "debug" message
 
-/// Adapts a `Host.Console` layer into a `Log` layer: info and debug to stdout,
-/// warnings and errors to stderr, prefixed with the level.
+/// Adapts any [Host.Console](Host.md#service-console) layer into a `Log` layer.
+///
+/// Formats each message as `"<level>: <message>"`, routing `"warn"` and
+/// `"error"` to `stderr_line` and all other levels (`"info"`, `"debug"`) to
+/// `stdout_line`.
+///
+/// ```flick
+/// import Host
+/// import Log
+///
+/// log_from_custom_console : Layer none none {Host.Console} -> Layer none none {Log.Log}
+/// let log_from_custom_console custom_console = Log.from_console custom_console
+/// ```
 from_console : Layer r e {Host.Console} -> Layer r e {Log}
 let from_console layer =
   Layer.flat_map
@@ -40,7 +100,21 @@ let from_console layer =
     )
     layer
 
-/// `from_console Host.console`: info and debug to stdout, warnings and errors
-/// to stderr, prefixed with the level.
+/// Ready-to-provide `Log` layer built from `from_console Host.console`.
+///
+/// Routes `"info"` and `"debug"` to stdout and `"warn"` and `"error"` to
+/// stderr, each prefixed with `"<level>: "`. Requires `{IO}` because it binds
+/// directly to the host console.
+///
+/// ```flick
+/// import Log
+///
+/// run_with_console_log : Unit ->{IO} Unit
+/// let run_with_console_log () =
+///   provide Log.console {
+///     Log.info "server listening"
+///     Log.warn "retrying connection"
+///   }
+/// ```
 console : Layer {IO} none {Log}
 let console = from_console Host.console

@@ -510,25 +510,38 @@ the proofs.
 
 ## Checked package documentation
 
-`flick doc --out-dir api --check-examples` writes Markdown from the checked
+`flick doc --out-dir api --check-examples` writes documentation from the checked
 public interface and its `///` comments, and checks their fenced Flick examples
-with the package imports available. Runnable examples compile in memory and
-execute through the project's selected backend (or `--target <name>`), using
-that target's own toolchain and runtime. Parse, type, undeclared-import
-(`FLICK-P062`), unsatisfied `fail` (`FLICK-P062`), and runtime (`FLICK-P061`)
-failures report diagnostics with source spans inside the original `///` comment
-and write no files. Private declarations are not separate API entries. A public
-re-export uses the original declaration's documentation.
+with the package imports available. By default it emits Markdown (`--format markdown`);
+pass `--format json` to emit a structured `api.json` catalog with tokenized
+signatures, member comments, effect summaries, and cross-module typeclass instances.
+
+Runnable examples compile in memory and execute through the project's selected
+backend (or `--target <name>`), using that target's own toolchain and runtime.
+Short pure examples may use `// => expected` assertion comments without writing
+`let main () = …`; `flick doc --check-examples` wraps, batches, and runs them in
+parallel. Pass `--examples-cache <path>` to reuse verified example hashes across
+runs. Parse, type, undeclared-import (`FLICK-P062`), unsatisfied `fail`
+(`FLICK-P062`), and runtime (`FLICK-P061`) failures report diagnostics with
+source spans inside the original `///` comment and write no files. Pass
+`--check-coverage` (optionally scoped with repeatable `--coverage-package <name>`)
+to fail when any non-hidden public module or declaration lacks a `///` comment.
+Private declarations are not separate API entries. A public re-export uses the
+original declaration's documentation.
 
 `--source-base-url https://host/repo/blob/REV/package` links declarations to
 paths relative to the project root and their original source lines. Choose a
 fixed revision for reproducible links. Without this option, no remote URL is
-guessed. `--std` documents the compiler's checked built-in modules instead of
-compiling the standard library as a user project. With `--std`, the source URL maps the repository root (`packages/core` and `packages/std`).
+guessed. `--std` documents the compiler's checked built-in modules and declared
+official source packages instead of compiling the standard library as a user
+project. With `--std`, the source URL maps the repository root (`packages/core`,
+`packages/std`, and sibling official packages).
 
-The site's [standard library API](../../api/) consumes this Markdown directly;
-there is no separate site-specific signature or doc JSON model. API declarations
-and source comments are shared between English and Russian navigation. See
+The site's [standard library API](../../api/) consumes the structured
+`flick doc --std --format json` catalog directly, providing package and category
+navigation, clickable signatures, typeclass instance tables, and instant symbol
+and type-signature search. API declarations and source comments are shared
+between English and Russian navigation. See
 [Your own typed DSL](../../handbook/typed-dsl/) for generated declarations and
 the boundary between compilation errors and domain errors.
 

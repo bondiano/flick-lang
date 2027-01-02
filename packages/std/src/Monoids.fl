@@ -1,14 +1,50 @@
-/// Wrappers that choose how values combine through `Semigroup` and
-/// `Monoid`: `Sum` adds, `Product` multiplies, `First` and `Last` keep the
-/// first or the last value present, `Min` and `Max` keep the least or the
-/// greatest. A `Float` has no instance of its own, since adding and
-/// multiplying would both claim it: `fold_map Sum xs` says which.
+/// Zero-cost `unboxed` wrappers that select a `Semigroup` or `Monoid` strategy
+/// for types without a single canonical combination.
+///
+/// A `Float` has no `Monoid` instance of its own because addition (`Sum`,
+/// identity `0.0`) and multiplication (`Product`, identity `1.0`) both claim
+/// it. Likewise, `Option a` can keep the first (`First`) or last (`Last`)
+/// `Some`, and any `Ord` type can keep its least (`Min`) or greatest (`Max`)
+/// element. Wrap values with these newtypes when calling `combine` or
+/// `fold_map` from [Std.Base](Std.Base.md).
+///
+/// | Wrapper | `combine` | `empty` (`Monoid`) |
+/// | - | - | - |
+/// | `Sum` | `a + b` | `Sum 0.0` |
+/// | `Product` | `a * b` | `Product 1.0` |
+/// | `First a` | first `Some` | `First None` |
+/// | `Last a` | last `Some` | `Last None` |
+/// | `Min a` | lesser by `Ord` | none (`Semigroup` only) |
+/// | `Max a` | greater by `Ord` | none (`Semigroup` only) |
+///
+/// All six wrappers are `unboxed`, so they incur no runtime allocation
+/// overhead. For dynamic or first-class combining strategies that do not go
+/// through type classes, see [Combiner](Combiner.md) and
+/// [Reducer](Reducer.md).
+///
+/// ```flick
+/// import Monoids exposing (Sum(..), Product(..), First(..), Last(..))
+///
+/// fold_map Sum [1.5, 2.5, 6.0] // => Sum 10.0
+/// fold_map Product [2.0, 3.0, 4.0] // => Product 24.0
+/// fold_map First [None, Some "a", Some "b"] // => First (Some "a")
+/// fold_map Last [None, Some "a", Some "b"] // => Last (Some "b")
+/// ```
 module Monoids exposing (..)
 
 import Schema
 import Std.Base exposing (Monoid, Semigroup)
 
-/// Numbers combined by `+`, from `0`.
+/// Additive `Monoid` wrapper over `Float`: combines with `+`, with identity
+/// `Sum 0.0`.
+///
+/// ```flick
+/// import Monoids exposing (Sum(..))
+///
+/// combine (Sum 2.5) (Sum 3.5) // => Sum 6.0
+/// fold_map Sum [1.0, 2.0, 3.0] // => Sum 6.0
+/// (empty : Sum) // => Sum 0.0
+/// ```
 unboxed type Sum = Sum Float
   deriving Eq, Ord, Hash, Show
 
@@ -21,7 +57,16 @@ instance Monoid Sum =
 instance Schema.Serializable Sum =
   let schema_of = Schema.unsafe_unboxed Schema.number
 
-/// Numbers combined by `*`, from `1`.
+/// Multiplicative `Monoid` wrapper over `Float`: combines with `*`, with
+/// identity `Product 1.0`.
+///
+/// ```flick
+/// import Monoids exposing (Product(..))
+///
+/// combine (Product 3.0) (Product 4.0) // => Product 12.0
+/// fold_map Product [2.0, 3.0, 5.0] // => Product 30.0
+/// (empty : Product) // => Product 1.0
+/// ```
 unboxed type Product = Product Float
   deriving Eq, Ord, Hash, Show
 
@@ -34,7 +79,16 @@ instance Monoid Product =
 instance Schema.Serializable Product =
   let schema_of = Schema.unsafe_unboxed Schema.number
 
-/// The first value present, from none.
+/// Left-biased `Monoid` wrapper over `Option a`: keeps the first `Some` value
+/// encountered, with identity `First None`.
+///
+/// ```flick
+/// import Monoids exposing (First(..))
+///
+/// combine (First None) (First (Some 1)) // => First (Some 1)
+/// combine (First (Some 1)) (First (Some 2)) // => First (Some 1)
+/// fold_map First [None, Some "first", Some "second"] // => First (Some "first")
+/// ```
 unboxed type First a = First (Option a)
   deriving Eq, Ord, Hash, Show
 
@@ -50,7 +104,16 @@ instance Monoid (First a) =
 instance Schema.Serializable a => Schema.Serializable (First a) =
   let schema_of = Schema.unsafe_unboxed (Schema.option (Schema.schema_of : Schema a))
 
-/// The last value present, from none.
+/// Right-biased `Monoid` wrapper over `Option a`: keeps the last `Some` value
+/// encountered, with identity `Last None`.
+///
+/// ```flick
+/// import Monoids exposing (Last(..))
+///
+/// combine (Last (Some 1)) (Last (Some 2)) // => Last (Some 2)
+/// combine (Last (Some 1)) (Last None) // => Last (Some 1)
+/// fold_map Last [Some "first", None, Some "last"] // => Last (Some "last")
+/// ```
 unboxed type Last a = Last (Option a)
   deriving Eq, Ord, Hash, Show
 
@@ -66,8 +129,19 @@ instance Monoid (Last a) =
 instance Schema.Serializable a => Schema.Serializable (Last a) =
   let schema_of = Schema.unsafe_unboxed (Schema.option (Schema.schema_of : Schema a))
 
-/// The least value; there is no empty one, so wrap a `First` or an
-/// `Option` around it to fold from nothing.
+/// `Semigroup` wrapper that keeps the lesser value under `Ord` (keeping the
+/// left operand on a tie).
+///
+/// Because an arbitrary `Ord` type has no greatest element, `Min` does not
+/// implement `Monoid`. Use it with a non-empty collection or wrap the result
+/// when folding possibly empty containers.
+///
+/// ```flick
+/// import Monoids exposing (Min(..))
+///
+/// combine (Min 10) (Min 3) // => Min 3
+/// combine (Min "b") (Min "a") // => Min "a"
+/// ```
 unboxed type Min a = Min a
   deriving Eq, Ord, Hash, Show
 
@@ -77,7 +151,19 @@ instance Ord a => Semigroup (Min a) =
 instance Schema.Serializable a => Schema.Serializable (Min a) =
   let schema_of = Schema.unsafe_unboxed (Schema.schema_of : Schema a)
 
-/// The greatest value; there is no empty one.
+/// `Semigroup` wrapper that keeps the greater value under `Ord` (keeping the
+/// left operand on a tie).
+///
+/// Because an arbitrary `Ord` type has no least element, `Max` does not
+/// implement `Monoid`. Use it with a non-empty collection or handle the empty
+/// case explicitly.
+///
+/// ```flick
+/// import Monoids exposing (Max(..))
+///
+/// combine (Max 10) (Max 3) // => Max 10
+/// combine (Max "a") (Max "z") // => Max "z"
+/// ```
 unboxed type Max a = Max a
   deriving Eq, Ord, Hash, Show
 

@@ -1,6 +1,12 @@
 //! Checking and running package documentation examples through the shared
-//! backend-neutral `run-flick` engine, remapping every diagnostic span back
-//! into the original `///` comment in the `.fl` source file.
+//! backend-neutral `run-flick` engine, with Gleam-style `// => expected`
+//! assertion rewriting, multi-module batched parallel execution, optional
+//! content-hash caching, and exact span remapping back into `.fl` `///` comments.
+
+#[path = "doc_run_arrows.rs"]
+mod arrows;
+#[path = "doc_run_batch.rs"]
+mod batch;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -14,6 +20,9 @@ use flick_core::project::{self, Compilation, Host as _, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::syntax;
 use flick_core::types::builtin_sources;
+
+use arrows::{TransformedOverlay, has_assertion_comments, transform_doctest_assertions};
+pub(super) use batch::check_doc_origins;
 
 use super::Checked;
 use crate::commands::run_flick::{self, PreparedTarget, RunStatus};
@@ -33,6 +42,7 @@ pub(super) struct DocOrigin {
 
 /// Checks every ```` ```flick ```` block in `origin.comment`, executing
 /// runnable `Mode::Check` examples through the selected backend.
+#[allow(dead_code)]
 pub(super) fn check_doc_examples(
     checked: &mut Checked,
     prepared: &PreparedTarget,
@@ -124,19 +134,35 @@ fn check_block(
         return check_ignored_block(origin, block);
     }
 
-    let has_module_header = block.text.lines().any(|line| line.starts_with("module "));
-    let declared = block.text.lines().find_map(|line| {
-        line.strip_prefix("module ")
-            .and_then(|s| s.split_whitespace().next())
-            .filter(|name| project::is_module_name(name))
-    });
-    let name = declared.unwrap_or("DocExample");
-    let (overlay_source, prefix_len) = if has_module_header {
-        (block.text.clone(), 0)
+    let name;
+    let transformed = if block.mode == Mode::Check && has_assertion_comments(&block.text) {
+        name = "DocExample";
+        let mut t = transform_doctest_assertions(&block.text);
+        let header = format!("module {name} exposing (..)\n");
+        t.source.insert_str(0, &header);
+        t.line_ranges.insert(0, None);
+        t
     } else {
-        let prefix = format!("module {name} exposing (..)\n");
-        let len = prefix.len();
-        (format!("{prefix}{}", block.text), len)
+        let has_module_header = block.text.lines().any(|line| line.starts_with("module "));
+        let declared = block.text.lines().find_map(|line| {
+            line.strip_prefix("module ")
+                .and_then(|s| s.split_whitespace().next())
+                .filter(|name| project::is_module_name(name))
+        });
+        name = declared.unwrap_or("DocExample");
+        let (overlay_source, prefix_len) = if has_module_header {
+            (block.text.clone(), 0)
+        } else {
+            let prefix = format!("module {name} exposing (..)\n");
+            let len = prefix.len();
+            (format!("{prefix}{}", block.text), len)
+        };
+        TransformedOverlay {
+            source: overlay_source,
+            line_ranges: Vec::new(),
+            prefix_len,
+            synthesized_assertions: false,
+        }
     };
 
     let root = checked
@@ -150,7 +176,7 @@ fn check_block(
         checked.project.as_ref(),
         prepared.stages_by_class,
         name,
-        &[(name.to_owned(), overlay_source.clone())],
+        &[(name.to_owned(), transformed.source.clone())],
     );
     let overlay_files: Vec<FileId> = overlay_paths
         .iter()
@@ -185,7 +211,7 @@ fn check_block(
             &overlay_files,
             origin,
             block,
-            prefix_len,
+            &transformed,
             errors,
         );
     }
@@ -210,8 +236,7 @@ fn check_block(
         &overlay_files,
         origin,
         block,
-        &overlay_source,
-        prefix_len,
+        &transformed,
         &entry_path,
         &module.name,
     )
@@ -226,8 +251,7 @@ fn execute_example(
     overlay_files: &[FileId],
     origin: &DocOrigin,
     block: &Block,
-    overlay_source: &str,
-    prefix_len: usize,
+    transformed: &TransformedOverlay,
     entry_path: &Path,
     entry_module: &str,
 ) -> Vec<Diagnostic> {
@@ -254,7 +278,7 @@ fn execute_example(
                 overlay_files,
                 origin,
                 block,
-                prefix_len,
+                transformed,
                 emit_errors,
             );
         }
@@ -263,14 +287,7 @@ fn execute_example(
     match output.status {
         RunStatus::Success => Vec::new(),
         status => {
-            let span = runtime_example_span(
-                origin,
-                block,
-                overlay_source,
-                prefix_len,
-                entry_path,
-                &output.stderr,
-            );
+            let span = runtime_example_span(origin, block, transformed, entry_path, &output.stderr);
             let subject = format!(
                 "documentation example of `{}` (line {})",
                 origin.owner, block.line
@@ -308,13 +325,39 @@ fn undeclared_diagnostic(
     diag
 }
 
+fn map_transformed_span(
+    origin: &DocOrigin,
+    block: &Block,
+    transformed: &TransformedOverlay,
+    compiled_start: usize,
+    compiled_end: usize,
+) -> Option<Span> {
+    if !transformed.synthesized_assertions {
+        return map_text_range(
+            origin,
+            block,
+            transformed.prefix_len,
+            compiled_start,
+            compiled_end,
+        );
+    }
+    let line_idx = transformed
+        .source
+        .get(..compiled_start.min(transformed.source.len()))?
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count();
+    let (start, end) = transformed.line_ranges.get(line_idx).copied().flatten()?;
+    map_text_range(origin, block, 0, start, end)
+}
+
 fn remap_or_merge_diagnostics(
     checked: &mut Checked,
     from_sources: &SourceMap,
     overlay_files: &[FileId],
     origin: &DocOrigin,
     block: &Block,
-    prefix_len: usize,
+    transformed: &TransformedOverlay,
     diagnostics: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
     let mut remapped = Vec::with_capacity(diagnostics.len());
@@ -327,7 +370,13 @@ fn remap_or_merge_diagnostics(
             let mapped = diag
                 .span
                 .and_then(|s| {
-                    map_text_range(origin, block, prefix_len, s.start as usize, s.end as usize)
+                    map_transformed_span(
+                        origin,
+                        block,
+                        transformed,
+                        s.start as usize,
+                        s.end as usize,
+                    )
                 })
                 .or_else(|| block_span(origin, block));
             diag.related
@@ -335,9 +384,7 @@ fn remap_or_merge_diagnostics(
             for fix in &mut diag.fixes {
                 fix.edits.retain(|e| !overlay_files.contains(&e.span.file));
             }
-            // Merge any remaining related spans that refer to real files in `from_sources`.
             if !diag.related.is_empty() || diag.fixes.iter().any(|f| !f.edits.is_empty()) {
-                // Clear `span` before merging: `mapped` already carries a `checked.sources` FileId.
                 diag.span = None;
                 let mut merged =
                     run_flick::merge_diagnostics(&mut checked.sources, from_sources, vec![diag]);
@@ -416,18 +463,25 @@ fn block_span(origin: &DocOrigin, block: &Block) -> Option<Span> {
 fn runtime_example_span(
     origin: &DocOrigin,
     block: &Block,
-    overlay_source: &str,
-    prefix_len: usize,
+    transformed: &TransformedOverlay,
     entry_path: &Path,
     stderr: &str,
 ) -> Option<Span> {
-    if let Some(line_no) = run_flick::extract_line_from_stderr(stderr, entry_path)
-        && let Some((start, end)) = line_byte_range(overlay_source, line_no)
-        && let Some(span) = map_text_range(origin, block, prefix_len, start, end)
-    {
-        return Some(span);
+    if let Some(line_no) = run_flick::extract_line_from_stderr(stderr, entry_path) {
+        if transformed.synthesized_assertions {
+            if let Some(Some((start, end))) = transformed.line_ranges.get(line_no.saturating_sub(1))
+                && let Some(span) = map_text_range(origin, block, 0, *start, *end)
+            {
+                return Some(span);
+            }
+        } else if let Some((start, end)) = line_byte_range(&transformed.source, line_no)
+            && let Some(span) = map_text_range(origin, block, transformed.prefix_len, start, end)
+        {
+            return Some(span);
+        }
     }
-    if let Some((start, end)) = find_main_line(&block.text)
+    if !transformed.synthesized_assertions
+        && let Some((start, end)) = find_main_line(&block.text)
         && let Some(span) = map_text_range(origin, block, 0, start, end)
     {
         return Some(span);
@@ -480,8 +534,6 @@ fn undeclared_import(checked: &Checked, text: &str) -> Option<(String, usize, us
             known.insert(root);
         }
     }
-    // A dependency provides the modules under its source directory: a
-    // `Foo.Bar` import needs the directory `Foo` there.
     let libraries: Vec<&Path> = checked
         .compilation
         .libraries

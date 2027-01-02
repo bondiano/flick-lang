@@ -1,10 +1,52 @@
-/// Region-owned storage. Closing the owning `scope` releases every slot
-/// after its work and finalizers have finished. Merely holding a view does
-/// not keep its region alive; reading it requires that region live.
+/// Region-owned bulk storage and byte-budgeted placed arenas tied to a `scope`.
 ///
-/// `make_in` reserves a byte budget from an explicit allocator. Each request
-/// on such an arena either fits what remains of the budget or fails, leaving
-/// every slot, every buffer and the remaining budget unchanged.
+/// Closing the owning `scope` releases every slot and buffer in an arena at
+/// once, after the scope's work and finalizers finish. Holding a `Value s a`
+/// view does not keep region `s` alive; reading it requires region `s` to be
+/// active.
+///
+/// ## Two arena tiers
+///
+/// 1. **Value arenas** (`make`, `alloc`, `get`): store arbitrary immutable
+///    values in strong slots owned by `Scope s`, returning nonowning `Value s a`
+///    handles.
+/// 2. **Byte-budgeted placed arenas** (`allocator`, `budget`, `make_in`,
+///    `place`, `buffer_in`): reserve a fixed byte `Budget` in an explicit
+///    `Location m` from [Memory.Placement](Memory.Placement.md). Every request
+///    either fits within `remaining` or fails cleanly (`Failure`) without
+///    modifying any existing slot, buffer, or remaining byte count.
+///
+/// For reusable leased slots carved from a placed arena, see
+/// [BufferPool](BufferPool.md). For program-lifetime static storage see
+/// [Static](Static.md). For zero-copy read slices over arena buffers see
+/// [Buffer.Range](Buffer.Range.md).
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+///
+/// main : Unit ->{State} Unit
+/// let main () = scope {
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   match (Arena.allocator Arena.managed_memory, Arena.budget 128) with
+///   | (Ok source, Some limit) ->
+///     match Arena.make_in source limit with
+///     | Ok arena ->
+///       let layout = { element = Arena.i32; align = 4; capacity = four }
+///       match Arena.buffer_in arena layout 0 with
+///       | Ok buf ->
+///         match Buffer.fin four 2 with
+///         | Some i -> Arena.write i 42 buf
+///         | None -> ()
+///         let items = Arena.copy_out buf
+/// #         if items == [0, 0, 42, 0] then () else Flick.Defect.defect "unexpected arena buffer"
+///         let _ = items
+///         ()
+///       | Err _ -> ()
+///     | Err _ -> ()
+///   | _ -> ()
+/// }
+/// ```
 module Arena exposing (
   Arena,
   Value,
@@ -56,7 +98,8 @@ import Buffer.Range.Core as Core
 import Int
 import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemory, ReadOnlyFlash)
 
-/// A collection of strong value slots owned by region `s`.
+/// Collection of strong value slots owned by region `s`. Released wholesale
+/// when the owning `scope` closes.
 type Arena (s : Region)
 
 // A nonowning read-only view into an immutable arena slot of region `s`:
@@ -64,49 +107,75 @@ type Arena (s : Region)
 // and region `s` keeps the arena alive while any fiber holding the view runs.
 @capability Send when Send a
 @capability Share when Share a
-/// A nonowning view of a slot. Dropping or ignoring a view never reads it.
+/// Nonowning read-only handle to a slot in region `s`.
+///
+/// Dropping or ignoring a `Value` never reads it and never frees its slot early;
+/// all slots live until region `s` closes. `Send`/`Share` when `a` is.
 type Value (s : Region) a
 
-/// Creates storage in the owner of region `s`, not necessarily the
-/// innermost scope. All its slots are released together at scope close.
+/// Creates an untagged value arena owned by `Scope s` (not necessarily the
+/// innermost scope). All allocated slots are released together at scope close.
+///
+/// ```flick
+/// import Arena
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () = scope {
+///   let arena = Arena.make ()
+///   let view = Arena.alloc arena "hello"
+///   let text = Arena.get view
+/// #   if text == "hello" then () else Flick.Defect.defect "arena get mismatch"
+///   let _ = text
+///   ()
+/// }
+/// ```
 make : Unit ->{Scope s} Arena s
 foreign effect make from "flick:rt" "arenaMake"
   retention call
 
-/// Keeps `value` strongly until the arena closes and returns a view.
-/// Dropping the last view does not release this slot early.
+/// Stores `value` strongly in `arena` until region `s` closes and returns a
+/// nonowning `Value` view. Dropping the last view does not reclaim the slot early.
 alloc : Arena s -> a^c ->{Alloc} Value s (a^c)
 foreign alloc from "flick:rt" "arenaAlloc"
   retention call
 
-/// Reads an ordinary immutable value. The returned value has its own
-/// lifetime; it is not a borrowed pointer into the arena's backing storage.
+/// Reads the immutable value stored in an arena slot.
+///
+/// The returned value has its own lifetime (it is not a borrowed pointer into
+/// the arena's backing storage).
 get : Value s (a^c) ->{State} a^c
 foreign get from "flick:rt" "arenaGet"
   retention call
 
-/// A memory location an allocator can draw from. A build for a target that
-/// cannot allocate in a location at all refuses a use of its witness.
+/// Witness identifying a memory location tag `m` that an `Allocator` or
+/// `Static` declaration can target. Targets that cannot allocate in a location
+/// refuse its witness without silent fallback.
 opaque type Location m = Location Int
 
-/// The target's ordinary memory. Every target with arenas supplies it.
+/// Ordinary target-managed memory (`Buffer.Managed`). Supported on every target
+/// that supports arenas.
 managed_memory : Location Managed
 let managed_memory = Location 0
 
-/// The guest's WebAssembly linear memory.
+/// Guest WebAssembly linear memory (`Memory.Placement.LinearMemory`).
 linear_memory : Location LinearMemory
 let linear_memory = Location 1
 
-/// Internal RAM, where the host supplies an allocator for it.
+/// Internal writable RAM (`Memory.Placement.InternalRam`) on hosts that expose
+/// an internal RAM allocator.
 internal_ram : Location InternalRam
 let internal_ram = Location 2
 
-/// External RAM, where the host supplies an allocator for it.
+/// External writable RAM (`Memory.Placement.ExternalRam`) on hosts that expose
+/// an external RAM allocator.
 external_ram : Location ExternalRam
 let external_ram = Location 3
 
-/// Read-only flash. No allocator draws from it: only a `Static.table` may
-/// name it, on a target that can place read-only data there.
+/// Read-only flash (`Memory.Placement.ReadOnlyFlash`).
+///
+/// No mutable `Allocator` draws from flash (`allocator read_only_flash` always
+/// returns `Err (Unsupported ...)`): only `Static.table` in [Static](Static.md)
+/// may place constant data here.
 read_only_flash : Location ReadOnlyFlash
 let read_only_flash = Location 4
 
@@ -114,12 +183,20 @@ let read_only_flash = Location 4
 support : Int -> String
 foreign pure support from "flick:rt" "arenaSupport"
 
-/// A source of memory in location `m`. It lives as long as the program, so
-/// it outlives every arena drawn from it and every finalizer of that arena.
+/// Program-lifetime memory allocator for location `m`, outliving every arena
+/// drawn from it and every finalizer of those arenas.
 opaque type Allocator m = Allocator (Location m)
 
-/// The allocator of `place` on this target, or the reason it has none. A
-/// refusal never falls back to another location.
+/// Obtains the `Allocator m` for `place` on the current target, or returns
+/// `Err (Unsupported reason)` if the target cannot allocate in `place` at run
+/// time. Targets that do not support `place` at all reject the use statically
+/// (`FLICK-T133`). Never silently falls back to another location.
+///
+/// ```flick
+/// import Arena
+///
+/// Result.is_ok (Arena.allocator Arena.managed_memory) // => true
+/// ```
 allocator : Location m -> Result Failure (Allocator m)
 let allocator place =
   match place with
@@ -127,61 +204,95 @@ let allocator place =
     let reason = support code
     if reason == "" then Ok (Allocator place) else Err (Unsupported reason)
 
-/// A number of bytes an arena may draw from its allocator.
+/// Validated positive byte limit for a placed arena (`>= 1` byte).
 opaque type Budget = Budget Int
 
-/// A budget of `n` bytes, for `n` of at least one.
+/// Creates a `Budget` of `n` bytes when `n >= 1`, or returns `None` for zero
+/// or negative values.
+///
+/// ```flick
+/// import Arena
+///
+/// Option.is_some (Arena.budget 256) // => true
+/// Option.is_none (Arena.budget 0) // => true
+/// Option.is_none (Arena.budget (-8)) // => true
+/// ```
 budget : Int -> Option Budget
 let budget n = if n >= 1 then Some (Budget n) else None
 
-/// A fixed-width element type, with its width and alignment in bytes.
+/// Fixed-width scalar element descriptor carrying its storage code, byte
+/// `width`, and natural `alignment`.
 opaque type Element a = Element Int Int
 
-/// One-byte unsigned elements.
+/// 1-byte unsigned integer element (`UInt8`, width 1, alignment 1).
 u8 : Element UInt8
 let u8 = Element 0 1
 
-/// Two-byte unsigned elements.
+/// 2-byte unsigned integer element (`UInt16`, width 2, alignment 2).
 u16 : Element UInt16
 let u16 = Element 1 2
 
-/// Four-byte unsigned elements.
+/// 4-byte unsigned integer element (`UInt32`, width 4, alignment 4).
 u32 : Element UInt32
 let u32 = Element 2 4
 
-/// Four-byte signed elements.
+/// 4-byte signed integer element (`Int`, width 4, alignment 4).
 i32 : Element Int
 let i32 = Element 3 4
 
-/// Eight-byte signed elements.
+/// 8-byte signed integer element (`Int64`, width 8, alignment 8).
 i64 : Element Int64
 let i64 = Element 4 8
 
-/// Four-byte floating-point elements.
+/// 4-byte IEEE-754 floating-point element (`Float32`, width 4, alignment 4).
 f32 : Element Float32
 let f32 = Element 5 4
 
-/// Eight-byte floating-point elements.
+/// 8-byte IEEE-754 floating-point element (`Float`, width 8, alignment 8).
 f64 : Element Float
 let f64 = Element 6 8
 
-/// The width of one element in bytes.
+/// Returns the storage width of one element in bytes.
+///
+/// ```flick
+/// import Arena
+///
+/// Arena.width Arena.i64 // => 8
+/// ```
 width : Element a -> Int
 let width element =
   match element with
   | Element _ w -> w
 
-/// The natural alignment of an element, equal to its width.
+/// Returns the natural alignment of one element in bytes (equal to `width`).
+///
+/// ```flick
+/// import Arena
+///
+/// Arena.alignment Arena.u32 // => 4
+/// ```
 alignment : Element a -> Int
 let alignment element = width element
 
-/// The number that names the element type in a buffer's storage.
+/// Returns the internal numeric element-type code stored in buffer metadata.
+///
+/// ```flick
+/// import Arena
+///
+/// Arena.code Arena.u8 // => 0
+/// Arena.code Arena.f64 // => 6
+/// ```
 code : Element a -> Int
 let code element =
   match element with
   | Element k _ -> k
 
-/// Why a request was refused. A refused request changes nothing.
+/// Reason an arena, frame buffer, or buffer pool request was refused (leaving
+/// all existing allocations and remaining budget unchanged):
+/// - `Unsupported reason`: the target or allocator cannot satisfy the location or reservation.
+/// - `InvalidLayout`: non-power-of-two alignment, alignment below element width, or invalid pool count.
+/// - `Overflow`: capacity, alignment, or byte total exceeds `Int.max_value`.
+/// - `Exhausted { requested; remaining }`: `requested` bytes exceed the `remaining` budget.
 type Failure =
   | Unsupported String
   | InvalidLayout
@@ -189,10 +300,11 @@ type Failure =
   | Exhausted { requested : Int; remaining : Int }
   deriving Show
 
-/// An arena of region `s` whose storage comes from a block of location `m`.
+/// Byte-budgeted arena owned by region `s` backed by a reserved block in location `m`.
 type Placed (s : Region) m
 
-/// The bytes each request charges for its slot record, on every target.
+/// Fixed metadata overhead (16 bytes) charged per `place`, `buffer_in`, or
+/// `BufferPool` record on every target.
 slot_bytes : Int
 let slot_bytes = 16
 
@@ -200,9 +312,22 @@ reserve_arena : Int -> Int ->{Scope s} Option (Placed s m)
 foreign effect reserve_arena from "flick:rt" "arenaMakeIn"
   retention call
 
-/// Reserves the whole budget from `source` in the owner of region `s`.
-/// The block returns to its allocator after the owner's finalizers, as the
-/// slots of `make` do. A refused reservation registers nothing.
+/// Reserves the entire byte `Budget` from `source` inside `Scope s`.
+///
+/// The reserved block returns to `source` after the scope's finalizers complete.
+/// A refused reservation registers nothing with the scope.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+///
+/// open_arena : Int ->{Scope s} Result Arena.Failure (Arena.Placed s Buffer.Managed)
+/// let open_arena bytes =
+///   match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+///   | (Ok src, Some lim) -> Arena.make_in src lim
+///   | (Err e, _) -> Err e
+///   | (_, None) -> Err Arena.InvalidLayout
+/// ```
 make_in : Allocator m -> Budget ->{Scope s} Result Failure (Placed s m)
 let make_in source limit =
   match (source, limit) with
@@ -211,12 +336,13 @@ let make_in source limit =
     | Some arena -> Ok arena
     | None -> Err (Unsupported ("the allocator cannot reserve " ++ show n ++ " bytes"))
 
-/// The bytes of the budget no request has taken.
+/// Returns the number of unallocated bytes remaining in the arena's budget.
 remaining : Placed s m ->{State} Int
 foreign remaining from "flick:rt" "arenaRemaining"
   retention call
 
-/// The end of the payload in the block, where the next request starts.
+/// Returns the current payload end offset in bytes within the arena's block,
+/// where alignment padding for the next allocation begins.
 offset : Placed s m ->{State} Int
 foreign offset from "flick:rt" "arenaOffset"
   retention call
@@ -225,8 +351,19 @@ place_slot : Placed s m -> a^c ->{State} Result (a^c) (Value s (a^c))
 foreign place_slot from "flick:rt" "arenaPlace"
   retention call
 
-/// Moves `value` into a slot, charging only `slot_bytes`. Data the value
-/// refers to stays where it is. A refused request returns the value.
+/// Moves `value` into a slot of a placed arena, charging `slot_bytes` (16 bytes).
+///
+/// Nested heap data referenced by `value` stays where it is. If fewer than
+/// `slot_bytes` remain, returns `Err (Exhausted ..., value)` giving ownership
+/// of `value` back to the caller.
+///
+/// ```flick
+/// import Arena
+///
+/// try_store :
+///   Arena.Placed s m -> a ->{State} Result (Arena.Failure, a) (Arena.Value s a)
+/// let try_store arena value = Arena.place arena value
+/// ```
 place : Placed s m -> a^c ->{State} Result (Failure, a^c) (Value s (a^c))
 let place arena value =
   match place_slot arena value with
@@ -236,12 +373,16 @@ let place arena value =
 // A buffer's storage in its arena's block.
 type Handle (s : Region) m a
 
-/// `n` elements of a fixed-width type in the block of a placed arena. Every
-/// element is initialized; writes replace elements in place.
+/// Fixed-capacity buffer of `n` initialized scalar elements inside a placed
+/// arena of region `s` and location `m`. Writes mutate slots in place without
+/// allocating or consuming additional budget.
 opaque type Buffer (s : Region) m (n : Nat) a = Buffer (Handle s m a)
 
-/// The shape of a buffer: its elements, the alignment of its start from the
-/// start of the block, and its capacity.
+/// Shape descriptor shared by `Arena.buffer_in`, `BufferPool.make_in`,
+/// `Buffer.Frame.with_frame`, `Buffer.Stack.with_buffer`, and `Static`:
+/// - `element`: fixed-width scalar `Element a`.
+/// - `align`: required byte alignment (power of two `>= alignment element`).
+/// - `capacity`: `Buffer.Size n` element count.
 type alias Layout a n = { element : Element a; align : Int; capacity : Size n }
 
 // `spec` is the alignment times eight plus the element code.
@@ -254,11 +395,23 @@ foreign reserve_buffer from "flick:rt" "arenaBufferIn"
 padding : Int -> Int -> Int
 let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align - 1)
 
-/// Builds `layout.capacity` elements equal to `fill` in the arena's block,
-/// at an offset that is a multiple of `layout.align` from the block's start.
-/// The request costs the padding, the capacity times the element width, and
-/// `slot_bytes`. The alignment must be a power of two no smaller than the
-/// element's alignment.
+/// Allocates a buffer of `layout.capacity` elements initialized to `fill` inside
+/// `arena`, aligned to a multiple of `layout.align` bytes from the block start.
+///
+/// Charges `alignment_padding + capacity * width + slot_bytes` against `arena`.
+/// Fails with `InvalidLayout`, `Overflow`, or `Exhausted` without altering the
+/// arena when validation or budget checks fail.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+///
+/// alloc_u8_buf :
+///   Arena.Placed s m ->{State, Scope s} Result Arena.Failure (Arena.Buffer s m 4 UInt8)
+/// let alloc_u8_buf arena =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   Arena.buffer_in arena { element = Arena.u8; align = 1; capacity = four } 0u8
+/// ```
 buffer_in : Placed s m -> Layout a n -> a ->{State, Scope s} Result Failure (Buffer s m n a)
 let buffer_in arena layout fill =
   let align = layout.align
@@ -281,7 +434,7 @@ capacity_of : Handle s m a -> Int
 foreign pure capacity_of from "flick:rt" "arenaCapacity"
   retention call
 
-/// The number of elements.
+/// Returns the fixed element count of an arena buffer.
 capacity : Buffer s m n a -> Int
 let capacity b =
   match b with
@@ -296,14 +449,15 @@ foreign write_at from "flick:rt" "arenaWrite"
   arity 3
   retention call
 
-/// The element at a bounded index.
+/// Reads the element at a statically bounded `Fin n` index.
 read : Fin n -> Buffer s m n a ->{State, Scope s} a
 let read i b =
   match b with
   | Buffer handle -> read_at handle (Buffer.index i)
 
-/// Replaces the element at a bounded index. A write never allocates and
-/// never changes the budget.
+/// Overwrites the element at a statically bounded `Fin n` index in place.
+///
+/// Never allocates and never changes the arena's remaining byte budget.
 write : Fin n -> a -> Buffer s m n a ->{State, Scope s} Unit
 let write i x b =
   match b with
@@ -314,8 +468,20 @@ lend_block :
 foreign effect lend_block from "flick:rt" "borrowOwned"
   retention call
 
-/// Lends `count` elements from `start` to `body`, to read in place. `body`
-/// cannot write the buffer.
+/// Lends `count` elements from `start` to `body` as a zero-copy read-only
+/// `Range u a` from [Buffer.Range](Buffer.Range.md).
+///
+/// Rank-2 region quantification prevents `body` from mutating the buffer or
+/// retaining the borrowed range after `body` returns.
+///
+/// ```flick
+/// import Arena
+/// import Buffer exposing (RangeError)
+/// import Buffer.Range as Range
+///
+/// read_slice : Arena.Buffer s m n a -> Int -> Int ->{State, Scope s} Result RangeError (List a)
+/// let read_slice b start count = Arena.lend b start count Range.to_list
+/// ```
 lend :
   Buffer s m n a ->
   Int ->
@@ -335,8 +501,9 @@ elements : Handle s m a ->{State, Scope s} List a
 foreign elements from "flick:rt" "arenaElements"
   retention call
 
-/// An explicit copy of the elements into an ordinary list, with its own
-/// lifetime. `Buffer.exact` turns it into a buffer of managed memory.
+/// Explicitly copies all elements of the arena buffer into an ordinary managed
+/// `List a` that may outlive region `s`. Pass to `Buffer.exact` in
+/// [Buffer](Buffer.md) to obtain an immutable managed `Buffer`.
 copy_out : Buffer s m n a ->{State, Scope s} List a
 let copy_out b =
   match b with
@@ -353,8 +520,18 @@ certify : Buffer s m n a -> Aligned b (Buffer s m n a)
 foreign pure certify from "flick:rt" "identity"
   retention call
 
-/// Evidence that the buffer starts on a multiple of `boundary` bytes, checked
-/// on the actual start.
+/// Checks at runtime that the buffer's backing start address is a multiple of
+/// `boundary` bytes (a power of two) and returns an `Aligned` witness from
+/// [Memory.Placement](Memory.Placement.md), or `None` if unaligned.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Memory.Placement exposing (Aligned)
+///
+/// check_align_4 : Arena.Buffer s m n a -> Option (Aligned 4 (Arena.Buffer s m n a))
+/// let check_align_4 b = Arena.aligned (Buffer.double (Buffer.double Buffer.one)) b
+/// ```
 aligned : Size b -> Buffer s m n a -> Option (Aligned b (Buffer s m n a))
 let aligned boundary b =
   match (Buffer.size boundary, b) with

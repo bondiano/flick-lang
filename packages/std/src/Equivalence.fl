@@ -1,41 +1,135 @@
-/// An equivalence relation as a Flick function, `eq` (`==`) for the types
-/// with an `Eq` instance. The combinators build equivalences from others.
+/// First-class equivalence relations (`Equivalence a = a -> a -> Bool`) and
+/// combinators for custom equality comparisons.
+///
+/// Every type with an `Eq` instance already has canonical equality via `==`.
+/// Use `Equivalence` when you need a domain-specific notion of equality — such
+/// as case-insensitive string matching or comparing records by a subset of
+/// fields — without defining a newtype.
+///
+/// A valid equivalence relation is reflexive (`eq x x`), symmetric
+/// (`eq x y == eq y x`), and transitive. If you also need hashing for hash
+/// collections, use [EqHash](EqHash.md); if you need an ordering, use
+/// [Order](Order.md).
+///
+/// ```flick
+/// import Equivalence
+///
+/// let ci = Equivalence.map_input String.to_lower (==)
+/// ci "Flick" "flick" // => true
+/// Equivalence.list ci ["Ada", "Grace"] ["ada", "GRACE"] // => true
+/// ```
 module Equivalence exposing (..)
 
 import Reducer
 import List
 
-/// An equivalence: `true` when `self` and `that` count as equal.
+/// An equivalence relation on `a`: returns `true` when both arguments count as
+/// equal.
 type alias Equivalence a = a -> a -> Bool
 
-/// The equivalence `is_equivalent` gives.
+/// Wraps a predicate `a -> a -> Bool` as an `Equivalence a` (an identity at
+/// runtime, useful for clarifying intent or fixing types).
+///
+/// ```flick
+/// import Equivalence
+///
+/// let mod3 = Equivalence.make (fun a b -> a % 3 == b % 3)
+/// mod3 1 7 // => true
+/// mod3 1 5 // => false
+/// ```
 make : (a -> a -> Bool) -> Equivalence a
 let make is_equivalent = is_equivalent
 
-/// Equal by both equivalences.
+/// Intersects two equivalences: values are equivalent only when both
+/// `equivalence` and `that` agree they are equal.
+///
+/// Designed for pipelines: `first |> Equivalence.combine second`.
+///
+/// ```flick
+/// import Equivalence
+///
+/// same_user : Equivalence.Equivalence { id : Int; role : String }
+/// let same_user =
+///   Equivalence.map_input .id (==)
+///   |> Equivalence.combine (Equivalence.map_input .role (==))
+///
+/// same_user { id = 1; role = "admin" } { id = 1; role = "admin" } // => true
+/// same_user { id = 1; role = "admin" } { id = 1; role = "guest" } // => false
+/// ```
 combine : Equivalence a -> Equivalence a -> Equivalence a
 let combine that equivalence = fun x y -> equivalence x y && that x y
 
-/// Equal by every equivalence of the list.
+/// Intersects a list of equivalences: returns `true` when every equivalence in
+/// the list holds (and always `true` for an empty list).
+///
+/// ```flick
+/// import Equivalence
+///
+/// eq : Equivalence.Equivalence { x : Int; y : Int; tag : String }
+/// let eq =
+///   Equivalence.combine_all [Equivalence.map_input .x (==), Equivalence.map_input .y (==)]
+/// eq { x = 1; y = 2; tag = "a" } { x = 1; y = 2; tag = "b" } // => true
+/// ```
 combine_all : List (Equivalence a) -> Equivalence a
 let combine_all equivalences = fun x y -> List.all (fun e -> e x y) equivalences
 
-/// Compares `b` by the `a` that `f` gives.
+/// Contramaps an equivalence through a projection `f`: compares `b` values by
+/// comparing `f x` and `f y`.
+///
+/// ```flick
+/// import Equivalence
+///
+/// let same_length = Equivalence.map_input String.length (==)
+/// same_length "cat" "dog" // => true
+/// same_length "cat" "bird" // => false
+/// ```
 map_input : (b -> a) -> Equivalence a -> Equivalence b
 let map_input f equivalence = fun x y -> equivalence (f x) (f y)
 
-/// Pairs equal part by part.
+/// Lifts two equivalences to pairs, comparing the first component with `first`
+/// and the second component with `second`.
+///
+/// ```flick
+/// import Equivalence
+///
+/// let eq = Equivalence.tuple (Equivalence.map_input String.to_lower (==)) (==)
+/// eq ("ADA", 1) ("ada", 1) // => true
+/// eq ("ADA", 1) ("ada", 2) // => false
+/// ```
 tuple : Equivalence a -> Equivalence b -> Equivalence (a, b)
 let tuple first second = fun x y ->
   let (a1, b1) = x
   let (a2, b2) = y
   first a1 a2 && second b1 b2
 
-/// Lists of the same length, equal element by element.
+/// Lifts an element equivalence to lists: two lists are equivalent when they
+/// have the same length and corresponding elements are equivalent.
+///
+/// ```flick
+/// import Equivalence
+///
+/// let eq = Equivalence.list (Equivalence.map_input String.to_lower (==))
+/// eq ["A", "B"] ["a", "b"] // => true
+/// eq ["A"] ["a", "b"] // => false
+/// ```
 list : Equivalence a -> Equivalence (List a)
 let list item = fun xs ys ->
   List.length xs == List.length ys && List.all (fun (x, y) -> item x y) (List.zip xs ys)
 
-/// Combines equivalences with `combine`, starting from "always equal".
+/// Returns a [Reducer](Reducer.md) that combines equivalences with `combine`,
+/// starting from the trivial "always equal" equivalence.
+///
+/// ```flick
+/// import Equivalence
+/// import Reducer
+///
+/// eq : Equivalence.Equivalence { x : Int; y : Int }
+/// let eq =
+///   Reducer.combine_all
+///     (Equivalence.make_reducer ())
+///     [Equivalence.map_input .x (==), Equivalence.map_input .y (==)]
+/// eq { x = 1; y = 2 } { x = 1; y = 2 } // => true
+/// eq { x = 1; y = 2 } { x = 1; y = 3 } // => false
+/// ```
 make_reducer : Unit -> Reducer.Reducer (Equivalence a)
 let make_reducer () = Reducer.make (fun first next -> combine next first) (fun _ _ -> true)

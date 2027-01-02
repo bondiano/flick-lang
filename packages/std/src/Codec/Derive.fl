@@ -1,3 +1,4 @@
+/// @doc hidden
 /// What a `codec` block is, as std's plugin writes it: its fields, each
 /// with the services it decodes with, gathered in the written order, then
 /// the codec of the record its schema describes.

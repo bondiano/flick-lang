@@ -1,10 +1,54 @@
-/// Runs `Sql` queries: `query` returns the rows, `execute` the number of
-/// rows changed. `pg` connects to PostgreSQL through a pool of `pg`
-/// connections, closed with the scope of the `provide`.
+/// PostgreSQL database service, connection pool layer, and transactional query
+/// execution for [Sql](Sql.md) queries.
+///
+/// `Database` executes bound PostgreSQL `Sql.Query` values while enforcing
+/// their compile-time statement contracts:
+///
+/// - [`read`](#read): runs read-only `SELECT` queries (`Sql.Read`, `Sql.HasRows`).
+/// - [`query`](#query): runs any row-returning query (`SELECT`, or writes with
+///   `returning`) and decodes each returned row.
+/// - [`execute`](#execute): runs write commands (`INSERT`, `UPDATE`, `DELETE`)
+///   and returns the affected row count.
+/// - [`transaction`](#transaction) and [`transaction_with`](#transaction_with):
+///   group queries on a single connection with automatic commit, rollback,
+///   nested savepoints, and configurable PostgreSQL isolation levels.
+///
+/// Provide the live connection pool once near your entry point with
+/// `provide (Database.pg (Database.config url)) { ... }`; the pool closes
+/// automatically when the `provide` scope exits. For schema migrations, see
+/// [Database.Migrate](Database.Migrate.md).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Database exposing (Database)
+/// import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+///
+/// sql table Users "users" {
+///   id : bigint primary key generated always as BigInt
+///   name : text not null as String
+/// }
+///
+/// list_users :
+///   Unit ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt; name : String }
+/// let list_users () =
+///   let q = Sql.bind (sql { from u in Users; select { id = u.id; name = u.name } }) {}
+///   Database.read q
+///
+/// run_with_pool :
+///   String ->{Async; EncodeError, DbError, DecodeError} List { id : BigInt; name : String }
+/// let run_with_pool url = provide (Database.pg (Database.config url)) { list_users () }
+/// ```
 module Database exposing (..)
 
 import Sql
 
+/// Effect service for executing typed PostgreSQL [Sql](Sql.md) queries and
+/// write commands.
+///
+/// Supply it with [`pg`](#pg) in production (or a custom handler in tests) and
+/// call [`query`](#query), [`read`](#read), [`execute`](#execute),
+/// [`transaction`](#transaction), or [`transaction_with`](#transaction_with).
 service Database =
   /// Runs a typed row-returning query (`SELECT`, or a write with `returning`)
   /// and decodes each returned row.
@@ -27,44 +71,65 @@ query :
   List a
 let query q = Database.run_query q
 
-/// Runs a read-only (`SELECT`) PostgreSQL query and decodes each returned row.
+/// Runs a read-only (`SELECT`) PostgreSQL query and decodes each returned row;
+/// write queries are rejected at compile time.
 read :
   Sql.Query Sql.Pg (Sql.Contract Sql.Read Sql.HasRows tags) a ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError}
   List a
 let read q = Database.run_query q
 
 /// Runs a typed PostgreSQL write command (`INSERT`, `UPDATE`, `DELETE`) and
-/// returns the affected row count.
+/// returns the affected row count; read-only `SELECT` queries are rejected at
+/// compile time.
 execute :
   forall (rows : Sql.Rows) tags a.
   Sql.Query Sql.Pg (Sql.Contract Sql.Write rows tags) a ->{Async, Database; Sql.EncodeError, Sql.DbError}
   Int
 let execute q = Database.run_execute q
 
-/// Transaction isolation level for `Database.transaction_with`.
+/// PostgreSQL transaction isolation level for [`transaction_with`](#transaction_with):
+/// - `ReadCommitted`: PostgreSQL's default (`READ COMMITTED`).
+/// - `RepeatableRead`: snapshot isolation across statements (`REPEATABLE READ`).
+/// - `Serializable`: strict serializable snapshot isolation (`SERIALIZABLE`).
 type Isolation = ReadCommitted | RepeatableRead | Serializable
   deriving Eq, Show
 
-/// Options for `Database.transaction_with`: PostgreSQL isolation level and
-/// whether the transaction is read-only.
+/// Options for [`transaction_with`](#transaction_with): PostgreSQL `isolation`
+/// level and whether writes are disallowed (`read_only`).
 type alias TransactionOptions = { isolation : Isolation; read_only : Bool }
 
-/// `body` as one transaction on one connection: committed when it
-/// succeeds, rolled back when it fails or is interrupted; what other
-/// callers run meanwhile takes other connections and sees none of it until
-/// the commit. Inside another transaction it is a savepoint: its failure
-/// undoes only its own writes, and the outer transaction goes on. A commit
-/// whose answer is lost, as when the connection breaks, fails with the code
-/// `"commit_unknown"`: the transaction may or may not have happened.
+/// Executes `body` inside a single PostgreSQL transaction on one dedicated
+/// connection.
+///
+/// Commits when `body` succeeds and rolls back on failure or interruption;
+/// concurrent callers use other pool connections and see none of the writes
+/// until commit. Nested calls open a `SAVEPOINT` so inner failures undo only
+/// the inner block without aborting the outer transaction. If the commit
+/// response is lost (for example due to a broken network connection), fails
+/// with `Sql.DbError` where `code == "commit_unknown"` because the transaction
+/// outcome on the server is uncertain.
 transaction : (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
 foreign effect transaction from "flick:sql" "pgTransaction"
   retention call
 
-/// Runs `body` in a PostgreSQL transaction with explicit isolation level and
-/// read-only mode. Nested `transaction_with` with the same isolation level
-/// and without relaxing `read_only` (`true` to `false`) opens a `SAVEPOINT`;
-/// an incompatible nested request fails immediately with `Sql.DbError`
-/// (`code = "25001"`).
+/// Executes `body` in a PostgreSQL transaction with an explicit [`Isolation`](#isolation)
+/// level and `read_only` mode.
+///
+/// Nested `transaction_with` calls using the same isolation level and without
+/// relaxing `read_only` (`true` to `false`) open a `SAVEPOINT`; incompatible
+/// nested options fail immediately with `Sql.DbError` (`code == "25001"`).
+///
+/// ```flick
+/// import Database exposing (Database)
+/// import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+///
+/// snapshot_read :
+///   Sql.Query Pg Sql.ReadOnly a ->{Async, Database; EncodeError, DbError, DecodeError} List a
+/// let snapshot_read q =
+///   Database.transaction_with
+///     { isolation = Database.RepeatableRead; read_only = true }
+///     (task { Database.read q })
+/// ```
 transaction_with :
   TransactionOptions -> (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
 let transaction_with opts body =
@@ -75,14 +140,21 @@ let transaction_with opts body =
     | Serializable -> "SERIALIZABLE"
   pg_transaction_with level opts.read_only body
 
+/// Low-level PostgreSQL transaction primitive taking the raw SQL isolation
+/// clause (`"READ COMMITTED"`, `"REPEATABLE READ"`, or `"SERIALIZABLE"`) and
+/// `read_only` flag; prefer [`transaction_with`](#transaction_with).
 pg_transaction_with :
   String -> Bool -> (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
 foreign effect pg_transaction_with from "flick:sql" "pgTransactionWith"
   retention call
 
-/// Where, how many connections at most, how long a statement may run
-/// before the server ends it (`57014`), and how long a query waits for a
-/// connection of the pool before it fails.
+/// PostgreSQL connection pool configuration:
+/// - `connection_string`: libpq/PostgreSQL connection URI.
+/// - `max_connections`: upper bound on concurrent pool connections.
+/// - `statement_timeout_ms`: optional per-statement server timeout (SQLSTATE
+///   `"57014"` when exceeded).
+/// - `acquire_timeout_ms`: optional wait timeout for acquiring a pool
+///   connection before failing.
 type alias PgConfig = {
   connection_string : String
   max_connections : Int
@@ -90,7 +162,16 @@ type alias PgConfig = {
   acquire_timeout_ms : Option Float
 }
 
-/// A pool of 10 connections to `url`, without timeouts.
+/// Builds a default [`PgConfig`](#pgconfig) with a pool of `10` connections to
+/// `url` and no statement or acquire timeouts.
+///
+/// ```flick
+/// import Database
+///
+/// let cfg = Database.config "postgres://localhost/app"
+/// (cfg.max_connections, cfg.statement_timeout_ms)
+/// // => (10, None)
+/// ```
 config : String -> PgConfig
 let config url = {
   connection_string = url
@@ -99,14 +180,17 @@ let config url = {
   acquire_timeout_ms = None
 }
 
-/// Provides a PostgreSQL database service with the supplied configuration and
-/// tag.
+/// Low-level constructor creating a `Layer` for the supplied `Database` service
+/// tag and [`PgConfig`](#pgconfig); prefer [`pg`](#pg).
 pg_layer : ServiceTag {Database} -> PgConfig -> Layer none none {Database}
 foreign pure pg_layer from "flick:sql" "pgLayer"
 
-/// A pool of PostgreSQL connections. An interrupted query is cancelled on
-/// the server and its connection closed, never returned to the pool, so
-/// its backend is free when the interruption completes; outside a
-/// transaction, what it wrote is not rolled back.
+/// Creates a scoped `Layer` providing a PostgreSQL connection pool for the
+/// [`Database`](#database) service.
+///
+/// The pool is drained and closed automatically when the enclosing `provide`
+/// scope exits. An interrupted query is cancelled on the PostgreSQL backend and
+/// its connection is closed rather than returned to the pool; writes executed
+/// outside a transaction are not rolled back on interruption.
 pg : PgConfig -> Layer none none {Database}
 let pg config = pg_layer Database config

@@ -1,7 +1,45 @@
-/// Resources owned by a `scope`: values of `Close` it owns through `own`,
-/// what `acquire_release` registers, and `Resource`, a value acquired again on
-/// `refresh`, released when its `scope` closes. `make` acquires a value its
-/// scope releases seeing how the body ended.
+/// Region-scoped resource ownership, deterministic release, and refreshable
+/// resources.
+///
+/// Resources acquired inside a `scope { ... }` are tagged with that scope's
+/// region `s` (`a^{s}`), so the type system prevents handles from escaping the
+/// block that releases them. When a `scope` ends—whether by normal return,
+/// typed failure, defect, or fiber interruption—every registered release runs
+/// **once**, **uninterruptibly**, in **reverse acquisition order (LIFO)**, and
+/// **after** all child fibers spawned in that scope have finished.
+///
+/// ## Choosing a resource API
+///
+/// - `own` + `Close`: for domain types that define their own cleanup once
+///   through the `Close` class. Only `own` can mint the `Closing` capability
+///   token, so external code cannot double-close an owned handle.
+/// - `make`: atomic (uninterruptible acquire + finalizer registration) scoped
+///   acquisition whose release callback inspects the scope's [Exit](Exit.md)
+///   (`Exit.is_success`, `Exit.has_interrupts`).
+/// - `acquire_release`: lightweight scoped acquisition when `release` is
+///   infallible (`a ->{r} Unit`) and does not need the `Exit` outcome.
+/// - `bracket`: single-call acquire/use/release without an enclosing `scope`,
+///   allowing `release` to fail with a typed error in `e`.
+/// - [Scope.defer](Scope.md): registers an `Exit`-aware cleanup action on the
+///   enclosing `scope` without returning a region-tagged handle.
+/// - `manual` (`use` / `refresh`) and [Effect.resource_auto](Effect.md):
+///   refreshable scoped resources that lease the current value during `use`
+///   and release replaced instances once all active leases end.
+///
+/// ```flick
+/// import Resource
+/// import Ref
+///
+/// with_connection : Unit ->{State} (String, Bool)
+/// let with_connection () =
+///   let closed = Ref.make false
+///   let result =
+///     scope {
+///       let conn = Resource.acquire_release (task { "conn-1" }) (fun _ -> Ref.set closed true)
+///       conn
+///     }
+///   (result, Ref.get closed)
+/// ```
 module Resource exposing (
   Close(..),
   Closing,
@@ -17,28 +55,74 @@ module Resource exposing (
 
 import Fiber
 
-/// The right to close a value of `Close`. Only `own` makes one, for the
-/// close it runs when the `scope` that owns the value ends: no other code
-/// can close an owned value. It names a region that only that close keeps
-/// live, so a close cannot keep it for later.
+/// Capability token authorizing a `Close` implementation to release a resource.
+///
+/// `Closing` is opaque and only minted internally by `own` for the finalizer
+/// that runs when the owning `scope` ends, guaranteeing that callers cannot
+/// invoke `close` manually or double-close an owned resource. Its region
+/// parameter `t` is bound solely to that close invocation so the token cannot
+/// be stored for later use.
 opaque type Closing (t : Region) = Closing
 
-/// Values a `scope` closes when it ends, once, after what was acquired into
-/// it later is released: `own` makes the scope their owner.
+/// Types whose values can be handed to a `scope` via `own` for guaranteed,
+/// uninterruptible LIFO cleanup when that scope ends.
+///
+/// Implement `close` for standard teardown, and optionally override
+/// `close_exit` when teardown depends on whether the scope succeeded, failed,
+/// or was interrupted (for example, committing vs rolling back a transaction).
+///
+/// ```flick
+/// import Resource exposing (Close(..))
+/// import Effect
+///
+/// type Handle = Handle String
+///
+/// instance Close Handle =
+///   let close _ (Handle name) = Effect.log_info ("closed " ++ name)
+///
+/// open_handle : Unit ->{Async, IO} Unit
+/// let open_handle () =
+///   scope {
+///     let _h = Resource.own (Handle "socket")
+///     ()
+///   }
+/// ```
 class Close a =
-  /// Releases `value`.
+  /// Releases `value` using the scope-minted `Closing` token.
   close : forall t. Closing t -> a ->{Async, IO} Unit
-  /// `close`, seeing how the body of the `scope` ended: succeeded, failed
-  /// or was interrupted (`Exit.is_success`, `Exit.has_interrupts`). The
-  /// value and the errors of the body stay opaque.
+  /// Releases `value` with visibility into how the enclosing `scope` ended
+  /// ([Exit.is_success](Exit.md), [Exit.has_interrupts](Exit.md)).
+  ///
+  /// Defaults to calling `close`, ignoring the `Exit`. The scope's return
+  /// value and typed error row stay opaque (`forall e b`).
   close_exit : forall t e b. Closing t -> Exit e b -> a ->{Async, IO} Unit
   let close_exit token _ value = close token value
 
-/// Makes the innermost `scope` (or the one of region `s`) the owner of
-/// `value`, which holds no region: when that scope ends, `close_exit` of its
-/// `Close` runs once with how the body ended, after what was acquired into
-/// the scope later is released and its children ended. The value holds
-/// region `s`, so it cannot leave that scope, nor be owned again.
+/// Transfers ownership of an unregioned `Close` value (`a^{}`) to the
+/// enclosing `scope` (region `s`) and returns it tagged with region `s`.
+///
+/// When that scope closes—on normal exit, failure, defect, or interruption—
+/// `close_exit` runs **once**, **uninterruptibly**, after child fibers finish
+/// and resources acquired later are released. Because the returned value holds
+/// region `s`, the type checker rejects returning it out of the scope or
+/// calling `own` on it a second time.
+///
+/// ```flick
+/// import Resource exposing (Close(..))
+/// import Effect
+///
+/// type TempFile = TempFile String
+///
+/// instance Close TempFile =
+///   let close _ (TempFile path) = Effect.log_info ("remove " ++ path)
+///
+/// with_temp : Unit ->{Async, IO} Unit
+/// let with_temp () =
+///   scope {
+///     let _f = Resource.own (TempFile "/tmp/work")
+///     ()
+///   }
+/// ```
 own : Close a => a^{} ->{Async, IO, Scope s} a^{s}
 let own value =
   let token : Closing s = Closing
@@ -52,12 +136,32 @@ add_close : (forall e b. Exit e b ->{r} Unit)^c ->{Scope s | r} Unit
 foreign effect add_close from "flick:Scope" "flickAddClose"
   retention owner
 
-/// Acquires a value with `acquire` and makes the innermost `scope` (or the
-/// one of region `s`) its owner: when that scope ends, `release` runs once
-/// with the value and how the body ended, as a `Scope.defer` registered
-/// here does. An interruption does not come between the acquisition and
-/// that registration, and an acquisition that fails registers nothing. The
-/// value holds region `s`, so it cannot leave that scope.
+/// Atomically acquires a value with `acquire` and registers an [Exit](Exit.md)-
+/// aware `release` callback with the enclosing `scope` (region `s`).
+///
+/// Acquisition and registration run uninterruptibly together so an external
+/// interruption can never leak an acquired resource before its release is
+/// registered; if `acquire` fails, `release` is not registered. When the scope
+/// closes, `release` runs once, uninterruptibly, in LIFO order with the value
+/// and opaque scope `Exit`. The returned value carries region `s` (`a^{s}`) so
+/// it cannot escape the scope.
+///
+/// ```flick
+/// import Resource
+/// import Ref
+///
+/// run_tx : Unit ->{State} String
+/// let run_tx () =
+///   let status = Ref.make ""
+///   scope {
+///     let _tx =
+///       Resource.make (task { "tx-1" }) (fun _ exit ->
+///         Ref.set status (if Exit.is_success exit then "commit" else "rollback")
+///       )
+///     ()
+///   }
+///   Ref.get status
+/// ```
 make :
   (Detached r, Fiber.Outlives c s, Fiber.Provided r s) =>
   (Eff r e a)^c -> (forall e2 b. a -> Exit e2 b ->{r} Unit)^c ->{Scope s | r; e} a^{s}
@@ -75,41 +179,115 @@ masked : (Eff r e a)^c ->{r; e} a
 foreign effect masked from "flick:Effect" "uninterruptible"
   retention call
 
-/// A value of `a` of region `s` that its acquisition, failing with `e`,
-/// may give anew.
+/// A refreshable, region-scoped container holding a value of type `a` owned by
+/// region `s`, whose acquisition may fail with `e`.
+///
+/// Created by `manual` (for on-demand `refresh`) or
+/// [Effect.resource_auto](Effect.md) (for scheduled background refresh), and
+/// accessed safely through `use`.
 type Resource (s : Region) (e : ErrorRow) a
 
-/// Runs `acquire` and registers `release` with the owner of region `s`,
-/// which runs it when that scope closes; `release` has no typed errors.
-/// The value holds region `s`, so it cannot leave that scope.
+/// Runs `acquire` and registers an infallible `release` callback with the
+/// enclosing `scope` (region `s`), returning the handle tagged with region `s`.
+///
+/// When the scope closes—on success, failure, or interruption—`release` runs
+/// once, uninterruptibly, in LIFO order. Use `make` if `release` needs to
+/// inspect the scope's [Exit](Exit.md), or `bracket` when no `scope` is needed.
+///
+/// ```flick
+/// import Resource
+/// import Ref
+///
+/// with_lock : Unit ->{State} Bool
+/// let with_lock () =
+///   let released = Ref.make false
+///   scope {
+///     let _lock = Resource.acquire_release (task { "lock" }) (fun _ -> Ref.set released true)
+///     ()
+///   }
+///   Ref.get released
+/// ```
 acquire_release : (Eff r e a)^c -> (a ->{r} Unit)^c ->{Scope s | r; e} a^{s}
 foreign effect acquire_release from "flick:rt" "acquireRelease"
   retention owner
 
-/// Runs `acquire`, `use` and then `release`, even when `use` fails;
-/// `release` may fail with a typed error of its own.
+/// Acquires a resource, passes it to `use`, and guarantees `release` runs
+/// afterward—even if `use` fails, dies, or is interrupted.
+///
+/// Unlike `make` and `acquire_release`, `bracket` requires no enclosing
+/// `scope` and permits `release` to fail with typed errors in `e`. If
+/// `acquire` fails, neither `use` nor `release` runs.
+///
+/// ```flick
+/// import Resource
+/// import Ref
+///
+/// read_scoped : Unit ->{State} (Int, Bool)
+/// let read_scoped () =
+///   let freed = Ref.make false
+///   let value = Resource.bracket (task { 42 }) (+ 1) (fun _ -> Ref.set freed true)
+///   (value, Ref.get freed)
+/// ```
 bracket : (Eff r e a)^c -> (a ->{r; e} b)^c -> (a ->{r; e} Unit)^c ->{r; e} b
 foreign effect bracket from "flick:rt" "bracket"
   retention call
 
-/// A resource owned by the innermost `scope` (or the one of region `s`),
-/// acquired now by `acquire`, which runs with the services of this call and
-/// acquires into a region `t` of its own; `refresh` acquires it again. What
-/// `acquire` registers there may use those services: their providers
-/// outlive `t` as they outlive `s`.
+/// Creates a refreshable `Resource s e a` owned by the enclosing `scope`
+/// (region `s`), running `acquire` immediately and again whenever `refresh` is
+/// called.
+///
+/// Each acquisition runs in its own nested region `t` with the caller's
+/// services (`Fiber.Provided r t`). Any resources registered inside `acquire`
+/// are released when a replacement succeeds and all active `use` leases finish,
+/// or when region `s` closes. For automatic periodic refresh on a
+/// [Schedule](Schedule.md), see [Effect.resource_auto](Effect.md).
+///
+/// ```flick
+/// import Resource
+///
+/// reloadable_secret : Unit ->{Async, State} String
+/// let reloadable_secret () =
+///   scope {
+///     let res = Resource.manual (task { "secret-v1" })
+///     let s = Resource.use res identity
+///     Resource.refresh res
+///     s
+///   }
+/// ```
 manual :
   (forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c ->{Scope s | r} Resource s e a
 foreign effect manual from "flick:Resource" "flickManual"
   retention owner
 
-/// Runs `f` with the current value, which stays acquired until `f` ends;
-/// fails as the acquisition did if it never succeeded.
+/// Borrows the current value of `resource` for the duration of `f`, holding a
+/// lease so a concurrent `refresh` will not release that value until `f` ends.
+///
+/// The borrowed value carries an existential region `t` (`a^{t}`), preventing
+/// it from escaping `f`. Fails with `e` if the initial acquisition failed and
+/// no later `refresh` succeeded.
+///
+/// ```flick
+/// import Resource
+///
+/// read_current : Resource.Resource s none String ->{State} String
+/// let read_current res = Resource.use res (++ "!")
+/// ```
 use : Resource s e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use from "flick:Resource" "flickUse"
   retention call
 
-/// Acquires the value again; the previous one is released once no `use`
-/// holds it. If the acquisition fails, the previous value stays.
+/// Re-runs the acquisition of `resource` and swaps in the new value on success,
+/// releasing the previous value once all active `use` leases finish.
+///
+/// If the new acquisition fails with `e`, `refresh` fails with `e` and the
+/// previous value remains active for future `use` calls.
+///
+/// ```flick
+/// import Resource
+///
+/// reload : Resource.Resource s none String ->{Async, State} Unit
+/// let reload res = Resource.refresh res
+/// ```
 refresh : Resource s e a ->{Async, State; e} Unit
 foreign effect refresh from "flick:Resource" "flickRefresh"
   retention call

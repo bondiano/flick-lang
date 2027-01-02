@@ -1,25 +1,60 @@
-/// Messages by level, through the `Host.Console` service: `log`, `info` and
-/// `debug` write a line to stdout, `warn` and `error` to stderr.
+/// Leveled console output routed to standard output or standard error through
+/// [Host.Console](Host.md#service-console).
+///
+/// ## Stream routing
+///
+/// - `log`, `info`, and `debug` write a line to **stdout**.
+/// - `warn` and `error` write a line to **stderr**.
+///
+/// Unlike [Logger](Logger.md) (which filters by [LogLevel](LogLevel.md) and
+/// formats structured records) or [Log](Log.md) (which injects a pluggable
+/// logging service), `Console` writes plain lines straight to `Host.Console`
+/// with no formatting prefix. For unprefixed writes without a newline or
+/// direct access to arguments and environment variables, see
+/// [Platform](Platform.md).
+///
+/// ```flick
+/// import Console
+/// import Host
+///
+/// announce : String ->{Host.Console} Unit
+/// let announce name =
+///   Console.info ("starting " ++ name)
+///   Console.warn ("using default config")
+/// ```
 module Console exposing (log, info, debug, warn, error)
 
 import Host
 
-/// Writes the message to stdout.
+/// Writes `message` followed by a newline to standard output via
+/// `Host.Console.stdout_line`.
+///
+/// ```flick
+/// import Console
+/// import Host
+///
+/// greet : Unit ->{Host.Console} Unit
+/// let greet () = Console.log "ready"
+/// ```
 log : String ->{Host.Console} Unit
 let log message = Host.Console.stdout_line message
 
-/// Writes the message to stdout.
+/// Writes an informational `message` followed by a newline to standard output
+/// via `Host.Console.stdout_line`.
 info : String ->{Host.Console} Unit
 let info message = Host.Console.stdout_line message
 
-/// Writes the message to stdout.
+/// Writes a diagnostic `message` followed by a newline to standard output via
+/// `Host.Console.stdout_line`.
 debug : String ->{Host.Console} Unit
 let debug message = Host.Console.stdout_line message
 
-/// Writes the message to stderr.
+/// Writes a warning `message` followed by a newline to standard error via
+/// `Host.Console.stderr_line`.
 warn : String ->{Host.Console} Unit
 let warn message = Host.Console.stderr_line message
 
-/// Writes the message to stderr.
+/// Writes an error `message` followed by a newline to standard error via
+/// `Host.Console.stderr_line`.
 error : String ->{Host.Console} Unit
 let error message = Host.Console.stderr_line message

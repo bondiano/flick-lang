@@ -1,69 +1,214 @@
-/// Settings every fiber carries, read by the current task or set around a
-/// task (`with_*`), which keeps them for the fibers it starts.
+/// Built-in fiber-scoped runtime settings for logging, tracing, and stack
+/// frames.
+///
+/// Every Flick fiber carries ambient references that govern how [Effect](Effect.md),
+/// [Logger](Logger.md), and [Tracer](Tracer.md) behave. Read the current
+/// fiber's settings directly (`current_*`, `span_annotations`) or override
+/// them lexically around a cold `task { ... }` with the `with_*` combinators;
+/// child fibers spawned inside a `with_*` block inherit the overridden values,
+/// and outer fibers see their prior values restored automatically on exit.
+///
+/// To define custom application-level fiber references, see
+/// [Context.reference](Context.md).
+///
+/// ```flick
+/// import Effect
+/// import LogLevel
+/// import References
+///
+/// debug_section : Unit ->{IO} LogLevel.LogLevel
+/// let debug_section () =
+///   References.with_minimum_log_level
+///     LogLevel.Debug
+///     (task {
+///       Effect.log_debug "verbose diagnostics enabled"
+///       References.current_log_level ()
+///     })
+/// ```
 module References exposing (..)
 
 import Cause
 import LogLevel
 
-/// The level `Effect.log` writes at.
+/// Returns the [LogLevel](LogLevel.md) used by [Effect.log](Effect.md) on the
+/// current fiber.
+///
+/// ```flick
+/// import LogLevel
+/// import References
+///
+/// active_level : Unit ->{IO} String
+/// let active_level () = LogLevel.value (References.current_log_level ())
+/// ```
 current_log_level : Unit ->{IO} LogLevel.LogLevel
 foreign effect current_log_level from "flick:References" "flickCurrentLogLevel"
   arity 0
 
-/// Runs `task` with `Effect.log` writing at the level.
+/// Runs `task` with [Effect.log](Effect.md) emitting messages at `level` by
+/// default, restoring the prior level when `task` finishes.
+///
+/// Explicit helpers such as `Effect.log_error` and `Effect.log_debug` ignore
+/// this default and keep their own severity.
+///
+/// ```flick
+/// import Effect
+/// import LogLevel
+/// import References
+///
+/// warn_by_default : Unit ->{IO} Unit
+/// let warn_by_default () =
+///   References.with_current_log_level LogLevel.Warn (task { Effect.log "elevated notice" })
+/// ```
 with_current_log_level : LogLevel.LogLevel -> (Eff r e a)^c ->{r; e} a
 foreign effect with_current_log_level from "flick:References" "flickWithCurrentLogLevel"
   arity 1
   retention call
 
-/// Runs `task` dropping log messages below the level.
+/// Runs `task` filtering out all log messages whose severity is below `level`.
+///
+/// Use [LogLevel.Off](LogLevel.md) to silence logging or [LogLevel.Trace](LogLevel.md)
+/// to allow every severity inside a diagnostic block.
+///
+/// ```flick
+/// import Effect
+/// import LogLevel
+/// import References
+///
+/// verbose : Unit ->{IO} Unit
+/// let verbose () =
+///   References.with_minimum_log_level LogLevel.Trace (task { Effect.log_trace "details" })
+/// ```
 with_minimum_log_level : LogLevel.LogLevel -> (Eff r e a)^c ->{r; e} a
 foreign effect with_minimum_log_level from "flick:References" "flickWithMinimumLogLevel"
   arity 1
   retention call
 
-/// Runs `task` logging a failure no one handled at the level, or not at
-/// all with `None`.
+/// Runs `task` configuring the [LogLevel](LogLevel.md) used to log unhandled
+/// fiber failures, or passing `None` to suppress unhandled failure logs.
+///
+/// ```flick
+/// import LogLevel
+/// import References
+///
+/// quiet_unhandled : Eff {IO} none Unit ->{IO} Unit
+/// let quiet_unhandled work =
+///   References.with_unhandled_log_level None work
+///
+/// warn_unhandled : Eff {IO} none Unit ->{IO} Unit
+/// let warn_unhandled work =
+///   References.with_unhandled_log_level (Some LogLevel.Warn) work
+/// ```
 with_unhandled_log_level : Option LogLevel.LogLevel -> (Eff r e a)^c ->{r; e} a
 foreign effect with_unhandled_log_level from "flick:References" "flickWithUnhandledLogLevel"
   arity 1
   retention call
 
-/// The annotations log messages of the current task get, as text.
+/// Returns the key-value log annotations currently attached to this fiber (set
+/// via [Effect.annotate_logs](Effect.md) or
+/// [Effect.annotate_logs_scoped](Effect.md)), rendered as text pairs.
+///
+/// ```flick
+/// import Effect
+/// import References
+///
+/// read_annotations : Unit ->{IO} List (String, String)
+/// let read_annotations () =
+///   Effect.annotate_logs "tenant" "acme" (task { References.current_log_annotations () })
+/// ```
 current_log_annotations : Unit ->{IO} List (String, String)
 foreign effect current_log_annotations from "flick:References" "flickCurrentLogAnnotations"
   arity 0
 
-/// The labels of the log spans around the current task, innermost first.
+/// Returns the labels of active log spans enclosing this fiber (entered via
+/// [Effect.with_log_span](Effect.md)), ordered innermost first.
+///
+/// ```flick
+/// import Effect
+/// import References
+///
+/// active_log_spans : Unit ->{IO} List String
+/// let active_log_spans () =
+///   Effect.with_log_span "http" (task { References.current_log_spans () })
+/// ```
 current_log_spans : Unit ->{IO} List String
 foreign effect current_log_spans from "flick:References" "flickCurrentLogSpans"
   arity 0
 
-/// The stack frame of the traced function the current task runs in.
+/// Returns the [Cause.StackFrame](Cause.md) of the traced function currently
+/// executing on this fiber, or `None` when none is active.
+///
+/// ```flick
+/// import Cause
+/// import Option
+/// import References
+///
+/// frame_label : Unit ->{IO} Option String
+/// let frame_label () = Option.map Cause.frame_name (References.current_stack_frame ())
+/// ```
 current_stack_frame : Unit ->{IO} Option Cause.StackFrame
 foreign effect current_stack_frame from "flick:References" "flickCurrentStackFrame"
   arity 0
 
-/// Runs `task` with spans that, if `disabled`, are not traced and that
-/// the spans inside skip when they look for their parent.
+/// Runs `task` with span propagation disabled when `disabled` is `true`:
+/// spans created inside are not traced and inner spans skip them when looking
+/// up their parent span.
+///
+/// ```flick
+/// import Effect
+/// import References
+///
+/// hide_internal_spans : Eff {IO} none Int ->{IO} Int
+/// let hide_internal_spans work =
+///   References.with_disable_propagation true work
+/// ```
 with_disable_propagation : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_disable_propagation from "flick:References" "flickWithDisablePropagation"
   arity 1
   retention call
 
-/// Runs `task` with tracing on or off: off, its spans are not traced.
+/// Enables or disables span tracing for `task` and its spawned child fibers.
+///
+/// When `false`, spans created inside `task` are no-op placeholders that are
+/// not recorded by the [Tracer](Tracer.md).
+///
+/// ```flick
+/// import References
+///
+/// untraced : Eff {IO} none Int ->{IO} Int
+/// let untraced work = References.with_tracer_enabled false work
+/// ```
 with_tracer_enabled : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_tracer_enabled from "flick:References" "flickWithTracerEnabled"
   arity 1
   retention call
 
-/// Runs `task` with span timing on or off: off, spans take no clock time.
+/// Enables or disables clock timing for spans created inside `task`.
+///
+/// Setting `false` avoids reading the clock for every span in hot paths or
+/// deterministic tests.
+///
+/// ```flick
+/// import References
+///
+/// without_timing : Eff {IO} none Int ->{IO} Int
+/// let without_timing work = References.with_tracer_timing false work
+/// ```
 with_tracer_timing : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_tracer_timing from "flick:References" "flickWithTracerTimingEnabled"
   arity 1
   retention call
 
-/// The annotations the spans of the current task get, as text.
+/// Returns the key-value span annotations currently active on this fiber (set
+/// via [Effect.annotate_spans](Effect.md)), rendered as text pairs.
+///
+/// ```flick
+/// import Effect
+/// import References
+///
+/// active_span_tags : Unit ->{IO} List (String, String)
+/// let active_span_tags () =
+///   Effect.annotate_spans "region" "eu" (task { References.span_annotations () })
+/// ```
 span_annotations : Unit ->{IO} List (String, String)
 foreign effect span_annotations from "flick:References" "flickTracerSpanAnnotations"
   arity 0

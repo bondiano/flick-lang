@@ -1,4 +1,47 @@
-/// An immutable sequence for repeated concatenation.
+/// Persistent balanced-tree sequences optimized for repeated immutable concatenation.
+///
+/// Use `Chunk` when you build or combine sequences incrementally with repeated
+/// `append`, `prepend`, or `concat` (for example while buffering stream batches
+/// or assembling output pieces), where [List](List.md) would copy on every
+/// concatenation.
+///
+/// ## Complexity
+///
+/// - `size` and `is_empty`: `O(1)`.
+/// - `concat`, `append`, and `prepend`: `O(1)` to `O(log n)` via balanced tree
+///   nodes sharing existing subtrees.
+/// - `at`, `get`, `head`, `last`, and `take`/`drop`/`split_at`: `O(log n)`.
+/// - Full traversals (`map`, `filter`, `reduce`, `to_list`): `O(n)`.
+///
+/// ## Choosing `Chunk` vs sibling collections
+///
+/// - Use [List](List.md) when you mainly index in `O(1)` and do not concatenate
+///   repeatedly.
+/// - Use [Seq](Seq.md) for lazy pipelines or infinite sequences.
+/// - Use `NonEmptyChunk` (in this module) or [NonEmpty](NonEmpty.md) when at
+///   least one element must be guaranteed at the type level.
+///
+/// ## Type classes and proven indexing
+///
+/// `Chunk` implements `Eq`, `Ord`, `Hash`, `Show`, `Functor`, `Foldable`,
+/// `Traversable`, `Applicative`, `Monad`, `Alternative`, `Semigroup`, `Monoid`,
+/// `Index`, and [Collections](Collections.md) (`ToSeq`, `Sized`, `Indexed`,
+/// `Member`). `NonEmptyChunk` implements the same except `Monoid`, `Applicative`,
+/// `Monad`, and `Alternative`. Where the surrounding branch or loop invariant
+/// proves `i >= 0 && i < Chunk.size c`, `Chunk.get i c` (and proved `c[i]`)
+/// returns `a` directly without `Option`.
+///
+/// ```flick
+/// import Chunk
+///
+/// let a = Chunk.from_list [1, 2]
+/// let b = Chunk.from_list [3, 4]
+/// let combined = Chunk.concat a b |> Chunk.append 5
+///
+/// Chunk.size combined // => 5
+/// Chunk.at 2 combined // => Some 3
+/// Chunk.to_list combined // => [1, 2, 3, 4, 5]
+/// ```
 module Chunk exposing (
   Chunk,
   NonEmptyChunk,
@@ -82,7 +125,16 @@ import Chunk.Core exposing (..)
 import Chunk.Ops exposing (..)
 import Codec
 
-/// A chunk as a JSON array of its items.
+/// Codec that encodes and decodes a `Chunk a` as a JSON array of its items.
+///
+/// ```flick
+/// import Chunk
+/// import Codec
+/// import Json
+///
+/// let codec = Chunk.json Int.json
+/// Json.parse "[1,2,3]" |> Result.bind (Codec.decode_result codec) // => Ok (Chunk.from_list [1, 2, 3])
+/// ```
 json : PureCodec Json a -> PureCodec Json (Chunk a)
 let json item = Codec.transform from_list to_list (Codec.list item)
   @native "flick:Schema" "flickChunkJson" when js || go || vm

@@ -3,17 +3,22 @@
 mod captured;
 mod checker;
 mod index;
+mod rows;
+mod tokens;
+
+use tokens::TypeSink;
+pub use tokens::{TypeToken, show_kind_tokens, show_signature_tokens, show_type_tokens};
 
 use crate::numeric::NumLang;
 use crate::syntax::fields::FieldMode;
 use crate::types::Elem;
-use std::fmt::Write;
 
 use super::Checker;
-use super::lang::Lang;
 use super::regions::{has_live, strip_elided, strip_live};
 use super::shown::short_form;
-use super::ty::{Binder, Effects, Ownership, Row, Type};
+#[cfg(test)]
+use super::ty::Row;
+use super::ty::{Binder, Effects, Ownership, Type};
 use super::unify::Store;
 use crate::numeric::default_num;
 
@@ -132,51 +137,52 @@ impl Printer<'_, '_> {
         Printer { naming, ..*self }
     }
 
-    fn print_con(&self, module: &str, name: &str, out: &mut String) {
+    fn print_con<S: TypeSink>(&self, module: &str, name: &str, out: &mut S) {
         match self.naming {
             Naming::Qualified if !module.is_empty() => {
-                let _ = write!(out, "{module}.{name}");
+                out.push_ref(&format!("{module}.{name}"), module, name);
             }
             Naming::ExternalQualified
                 if !module.is_empty() && module != "Prelude" && !module.starts_with("Repl.") =>
             {
-                let _ = write!(out, "{module}.{name}");
+                out.push_ref(&format!("{module}.{name}"), module, name);
             }
             Naming::InScope(checker) => {
-                out.push_str(&checker.written_type_name(module, name));
+                let written = checker.written_type_name(module, name);
+                out.push_ref(&written, module, name);
             }
             Naming::Short
             | Naming::Qualified
             | Naming::ExternalQualified
-            | Naming::RowInScope(_) => out.push_str(name),
+            | Naming::RowInScope(_) => out.push_ref(name, module, name),
         }
     }
 
-    fn print(&self, t: &Type, prec: Prec, out: &mut String) {
-        let parens = |needed: bool, out: &mut String, f: &mut dyn FnMut(&mut String)| {
+    fn print<S: TypeSink>(&self, t: &Type, prec: Prec, out: &mut S) {
+        let parens = |needed: bool, out: &mut S, f: &mut dyn FnMut(&mut S)| {
             if needed {
-                out.push('(');
+                out.push_char('(');
             }
             f(out);
             if needed {
-                out.push(')');
+                out.push_char(')');
             }
         };
         match t {
             Type::Con { module, name } if let Some(binder) = module.strip_prefix("$exists:") => {
-                let _ = write!(out, "{binder}.{name}");
+                out.push_var(binder);
+                out.push_punct(".");
+                out.push_str(name);
             }
             Type::Con { module, name } if name.ends_with("$Dict") => {
                 self.print_dictionary_name(module, name, out);
             }
             Type::Con { module, name } => self.print_con(module, name, out),
             Type::Var(name) if name.ends_with("$Dict") => self.print_dictionary_name("", name, out),
-            Type::Var(name) => out.push_str(name),
-            Type::Symbol(label) => {
-                let _ = write!(out, "{label:?}");
-            }
+            Type::Var(name) => out.push_var(name),
+            Type::Symbol(label) => out.push_literal(&format!("{label:?}")),
             Type::Index(index) => self.print_index(index, prec, out),
-            Type::Skolem(s) => out.push_str(self.store.skolem_name(*s)),
+            Type::Skolem(s) => out.push_var(self.store.skolem_name(*s)),
             // a number literal's type is `Int`, or `Float` with a fraction,
             // unless something says otherwise
             Type::Meta(meta)
@@ -184,10 +190,11 @@ impl Printer<'_, '_> {
                     .inference_type_root()
                     .is_some_and(|m| self.store.is_numeric(m)) =>
             {
-                out.push_str(default_num(self.store.is_fractional(meta.root())).name());
+                let name = default_num(self.store.is_fractional(meta.root())).name();
+                out.push_ref(name, "Prelude", name);
             }
-            Type::Meta(_) => out.push('_'),
-            Type::Error => out.push('?'),
+            Type::Meta(_) => out.push_punct("_"),
+            Type::Error => out.push_punct("?"),
             Type::App { .. } => self.print_slot_or_app(t, prec, out),
             Type::Fun {
                 param_name,
@@ -216,16 +223,16 @@ impl Printer<'_, '_> {
             Type::Record(row) | Type::Row(row) => self.print_fields(row, out),
             Type::Union(a, b) => parens(prec >= Prec::Arg, out, &mut |out| {
                 self.print(a, Prec::App, out);
-                out.push_str(" + ");
+                out.push_punct(" + ");
                 self.print(b, Prec::App, out);
             }),
             Type::Without { row, gone } => {
                 if gone.iter().all(Elem::is_provided_exclusion) {
                     self.print(row, prec, out);
                 } else {
-                    out.push('{');
+                    out.push_char('{');
                     self.print_row_items(t, out);
-                    out.push('}');
+                    out.push_char('}');
                 }
             }
             Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
@@ -247,291 +254,192 @@ impl Printer<'_, '_> {
         }
     }
 
-    fn print_slot_or_app(&self, t: &Type, prec: Prec, out: &mut String) {
+    fn print_slot_or_app<S: TypeSink>(&self, t: &Type, prec: Prec, out: &mut S) {
         let (mode, inner) = super::local_storage::slot_parts(t);
         match mode {
             FieldMode::Plain if let Some(region) = super::local_storage::state_region(t) => {
-                out.push_str("mut ");
+                out.push_keyword("mut");
+                out.push_str(" ");
                 self.print(region, Prec::Arg, out);
             }
             FieldMode::Plain => self.print_app(t, prec, out),
             FieldMode::Mutable => {
-                out.push_str("mut ");
+                out.push_keyword("mut");
+                out.push_str(" ");
                 self.print(inner, Prec::Arg, out);
             }
             FieldMode::Atomic => {
-                out.push_str("atomic ");
+                out.push_keyword("atomic");
+                out.push_str(" ");
                 self.print(inner, Prec::Arg, out);
             }
         }
     }
 
-    fn print_tuple(&self, items: &[Type], out: &mut String) {
-        out.push('(');
+    fn print_tuple<S: TypeSink>(&self, items: &[Type], out: &mut S) {
+        out.push_char('(');
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                out.push_str(", ");
+                out.push_punct(", ");
             }
             self.print(item, Prec::Top, out);
         }
-        out.push(')');
+        out.push_char(')');
     }
 
-    fn print_effect_row(&self, t: &Type, row: &Row, out: &mut String) {
-        if row.entries.is_empty() && row.tail.is_none() {
-            out.push_str("none");
-        } else {
-            out.push('{');
-            self.print_row_items(t, out);
-            out.push('}');
-        }
-    }
-
-    fn print_fun(
+    fn print_fun<S: TypeSink>(
         &self,
         param_name: Option<&str>,
         param: &Type,
         effects: Option<&Effects>,
         result: &Type,
         prec: Prec,
-        out: &mut String,
+        out: &mut S,
     ) {
         let needs_parens = prec >= Prec::App;
         if needs_parens {
-            out.push('(');
+            out.push_char('(');
         }
         if let Some(name) = param_name {
             if let Type::Erased(inner) = param {
-                out.push_str("erased (");
-                out.push_str(name);
-                out.push_str(" : ");
+                out.push_keyword("erased");
+                out.push_str(" ");
+                out.push_punct("(");
+                out.push_var(name);
+                out.push_punct(" : ");
                 self.print(inner, Prec::Top, out);
-                out.push(')');
+                out.push_char(')');
             } else {
-                out.push('(');
-                out.push_str(name);
-                out.push_str(" : ");
+                out.push_char('(');
+                out.push_var(name);
+                out.push_punct(" : ");
                 self.print(param, Prec::Top, out);
-                out.push(')');
+                out.push_char(')');
             }
         } else {
             self.print(param, Prec::App, out);
         }
         match effects {
-            None => out.push_str(" -> "),
-            Some(e) if is_empty(&e.services) && is_empty(&e.errors) => out.push_str(" -> "),
+            None => out.push_punct(" -> "),
+            Some(e) if is_empty(&e.services) && is_empty(&e.errors) => out.push_punct(" -> "),
             Some(e) => {
-                out.push_str(" ->{");
+                out.push_punct(" ->{");
                 if !is_empty(&e.services) {
                     self.print_row_items(&e.services, out);
                 }
                 if !is_empty(&e.errors) {
-                    out.push_str("; ");
+                    out.push_punct("; ");
                     self.print_row_items(&e.errors, out);
                 }
-                out.push_str("} ");
+                out.push_punct("} ");
             }
         }
         self.print_result(result, out);
         if needs_parens {
-            out.push(')');
+            out.push_char(')');
         }
     }
 
-    fn print_app(&self, t: &Type, prec: Prec, out: &mut String) {
+    fn print_app<S: TypeSink>(&self, t: &Type, prec: Prec, out: &mut S) {
         let (head, args) = t.spine();
         let needs_parens = prec >= Prec::Arg;
         if needs_parens {
-            out.push('(');
+            out.push_char('(');
         }
         self.print(head, Prec::App, out);
         for arg in &args {
-            out.push(' ');
+            out.push_char(' ');
             self.print(arg, Prec::Arg, out);
         }
         if needs_parens {
-            out.push(')');
+            out.push_char(')');
         }
     }
 
-    fn print_dictionary_name(&self, module: &str, name: &str, out: &mut String) {
+    fn print_dictionary_name<S: TypeSink>(&self, module: &str, name: &str, out: &mut S) {
+        let Some(class) = name.strip_suffix("$Dict") else {
+            return;
+        };
         match self.naming {
             Naming::InScope(checker) if !module.is_empty() => {
-                out.push_str(&checker.written_type_name(module, name));
+                let written = checker.written_type_name(module, name);
+                out.push_ref(&written, module, class);
             }
             Naming::Qualified if !module.is_empty() => {
-                if let Some(class) = name.strip_suffix("$Dict") {
-                    let _ = write!(out, "{module}.{class}.Dict");
-                }
+                out.push_ref(&format!("{module}.{class}.Dict"), module, class);
             }
             _ => {
-                if let Some(class) = name.strip_suffix("$Dict") {
-                    let _ = write!(out, "{class}.Dict");
-                }
+                out.push_ref(&format!("{class}.Dict"), module, class);
             }
         }
     }
 
     /// What an arrow gives, which may be a later stage that holds nothing.
-    fn print_result(&self, result: &Type, out: &mut String) {
+    fn print_result<S: TypeSink>(&self, result: &Type, out: &mut S) {
         match result {
             Type::Captured { ty, captures, .. }
                 if self.zero && is_empty(captures) && matches!(**ty, Type::Fun { .. }) =>
             {
                 self.print(ty, Prec::Arg, out);
-                out.push_str("^{}");
+                out.push_punct("^{}");
             }
             _ => self.print(result, Prec::Top, out),
         }
     }
 
-    fn print_forall(&self, vars: &[Binder], constraints: &[Type], body: &Type, out: &mut String) {
+    fn print_forall<S: TypeSink>(
+        &self,
+        vars: &[Binder],
+        constraints: &[Type],
+        body: &Type,
+        out: &mut S,
+    ) {
         if !vars.is_empty() {
-            out.push_str("forall");
+            out.push_keyword("forall");
             for v in vars {
-                let _ = match v.ownership {
-                    Ownership::Unrestricted => write!(out, " {}", v.name),
-                    Ownership::Affine => write!(out, " (affine {})", v.name),
-                    Ownership::Linear => write!(out, " (linear {})", v.name),
-                };
+                match v.ownership {
+                    Ownership::Unrestricted => {
+                        out.push_char(' ');
+                        out.push_var(&v.name);
+                    }
+                    Ownership::Affine => {
+                        out.push_str(" ");
+                        out.push_char('(');
+                        out.push_keyword("affine");
+                        out.push_char(' ');
+                        out.push_var(&v.name);
+                        out.push_char(')');
+                    }
+                    Ownership::Linear => {
+                        out.push_str(" ");
+                        out.push_char('(');
+                        out.push_keyword("linear");
+                        out.push_char(' ');
+                        out.push_var(&v.name);
+                        out.push_char(')');
+                    }
+                }
             }
-            out.push_str(". ");
+            out.push_punct(". ");
         }
         match constraints {
             [] => {}
             [one] => {
                 self.print(one, Prec::App, out);
-                out.push_str(" => ");
+                out.push_punct(" => ");
             }
             many => {
-                out.push('(');
+                out.push_char('(');
                 for (i, c) in many.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        out.push_punct(", ");
                     }
                     self.print(c, Prec::Top, out);
                 }
-                out.push_str(") => ");
+                out.push_punct(") => ");
             }
         }
         self.print(body, Prec::Top, out);
-    }
-
-    /// The items of a service or error row without braces: `Users, Log | r`.
-    fn print_row_items(&self, t: &Type, out: &mut String) {
-        let printer = self.row_printer();
-        let row = match t {
-            Type::Row(row) => row,
-            // `-S` before the `|`, as it is written
-            Type::Without { row, gone } => {
-                let visible: Vec<Elem> = gone
-                    .iter()
-                    .filter(|l| !l.is_provided_exclusion())
-                    .cloned()
-                    .collect();
-                if !visible.is_empty() {
-                    printer.print_gone(&visible, true, out);
-                    out.push_str(" | ");
-                }
-                printer.print(row, Prec::App, out);
-                return;
-            }
-            _ => {
-                printer.print(t, Prec::App, out);
-                return;
-            }
-        };
-        if row.entries.is_empty() && row.tail.is_none() {
-            out.push_str("none");
-            return;
-        }
-        // a set holds its errors in `Fail`; it reads as it is written, `{A; E}`
-        let is_fail = |item: &Type| item.spine().0.is_lang(Lang::Fail);
-        let items = row.entries.iter().map(|(_, item)| item);
-        for (i, item) in items.clone().filter(|item| !is_fail(item)).enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            printer.print(item, Prec::App, out);
-        }
-        let services = items.clone().any(|item| !is_fail(item));
-        let tail = match row.tail.as_deref() {
-            Some(Type::Without { row, gone }) => {
-                let visible: Vec<Elem> = gone
-                    .iter()
-                    .filter(|l| !l.is_provided_exclusion())
-                    .cloned()
-                    .collect();
-                if visible.is_empty() {
-                    out.push_str(if services { " | " } else { "" });
-                } else {
-                    printer.print_gone(&visible, !services, out);
-                    out.push_str(" | ");
-                }
-                Some(&**row)
-            }
-            Some(tail) => {
-                out.push_str(if services { " | " } else { "" });
-                Some(tail)
-            }
-            None => None,
-        };
-        if let Some(tail) = tail {
-            printer.print(tail, Prec::App, out);
-        }
-        for item in items.filter(|item| is_fail(item)) {
-            if let [errors] = item.spine().1[..] {
-                out.push_str("; ");
-                printer.print_row_items(errors, out);
-            }
-        }
-    }
-
-    /// `-A, -B`: the names a row variable is taken without, after the items
-    /// before them unless they are the `first`.
-    fn print_gone(&self, gone: &[Elem], first: bool, out: &mut String) {
-        for (i, label) in gone.iter().enumerate() {
-            out.push_str(if i == 0 && first { "-" } else { ", -" });
-            match (self.naming, label.name().and_then(|n| n.rsplit_once('.'))) {
-                (Naming::InScope(checker), Some((module, name))) => {
-                    out.push_str(&checker.written_type_name(module, name));
-                }
-                (Naming::Qualified, Some((module, name))) if !module.is_empty() => {
-                    let _ = write!(out, "{module}.{name}");
-                }
-                _ => out.push_str(&label.short()),
-            }
-        }
-    }
-
-    fn print_fields(&self, row: &Row, out: &mut String) {
-        if row.entries.is_empty() && row.tail.is_none() {
-            out.push_str("{}");
-            return;
-        }
-        out.push_str("{ ");
-        for (i, (label, ty)) in row.entries.iter().enumerate() {
-            if i > 0 {
-                out.push_str("; ");
-            }
-            let (mode, ty) = super::local_storage::slot_parts(ty);
-            match mode {
-                FieldMode::Mutable => out.push_str("mut "),
-                FieldMode::Atomic => out.push_str("atomic "),
-                FieldMode::Plain => {}
-            }
-            let (sep, inner) = row
-                .optional_payload(label, ty)
-                .filter(|_| mode == FieldMode::Plain)
-                .map_or((" : ", ty), |inner| ("? : ", inner));
-            let _ = write!(out, "{label}{sep}");
-            self.print(inner, Prec::Top, out);
-        }
-        if let Some(tail) = &row.tail {
-            out.push_str(if row.entries.is_empty() { "| " } else { " | " });
-            self.print(tail, Prec::App, out);
-        }
-        out.push_str(" }");
     }
 }
 

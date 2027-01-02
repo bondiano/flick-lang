@@ -1,0 +1,609 @@
+---
+import ApiLayout, { type TocItem } from "./ApiLayout.astro";
+import SignatureTokens from "./SignatureTokens.astro";
+import {
+  type DocModule,
+  type IndexedCatalog,
+  moduleHref,
+  packageHref,
+  packageMeta,
+  resolveTypeHref,
+  summarizeDoc,
+} from "../../api/catalog.ts";
+import { renderApiMarkdown } from "../../api/render.ts";
+
+interface Props {
+  locale: "en" | "ru";
+  catalog: IndexedCatalog;
+  mod: DocModule;
+}
+
+const { locale, catalog, mod } = Astro.props;
+const ru = locale === "ru";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const anchors = catalog.anchorsByModule.get(mod.name)!;
+const pkgMeta = packageMeta(mod.package);
+
+const visibleTypes = mod.types.filter((t) => !t.hidden);
+const visibleClasses = mod.classes.filter((c) => !c.hidden);
+const visibleServices = mod.services.filter((s) => !s.hidden);
+const visibleValues = mod.values.filter((v) => !v.hidden);
+
+const overviewHtml = await renderApiMarkdown(mod.doc, {
+  catalog,
+  base,
+  ru,
+  mode: "overview",
+});
+
+const itemOpts = { catalog, base, ru, mode: "item" as const };
+
+const renderedTypes = await Promise.all(
+  visibleTypes.map(async (ty) => ({
+    ty,
+    anchor: anchors.types.get(ty.name)!,
+    docHtml: await renderApiMarkdown(ty.doc, itemOpts),
+    ctors: await Promise.all(
+      (ty.constructors ?? []).map(async (c) => ({
+        c,
+        docHtml: await renderApiMarkdown(c.doc, itemOpts),
+      })),
+    ),
+    fields: await Promise.all(
+      (ty.fields ?? []).map(async (f) => ({
+        f,
+        docHtml: await renderApiMarkdown(f.doc, itemOpts),
+      })),
+    ),
+    kindMembers: await Promise.all(
+      (ty.kind_members ?? []).map(async (km) => ({
+        km,
+        docHtml: await renderApiMarkdown(km.doc, itemOpts),
+      })),
+    ),
+  })),
+);
+
+const renderedClasses = await Promise.all(
+  visibleClasses.map(async (cls) => ({
+    cls,
+    anchor: anchors.classes.get(cls.name)!,
+    docHtml: await renderApiMarkdown(cls.doc, itemOpts),
+    methods: await Promise.all(
+      cls.methods.map(async (m) => ({
+        m,
+        docHtml: await renderApiMarkdown(m.doc, itemOpts),
+      })),
+    ),
+  })),
+);
+
+const renderedServices = await Promise.all(
+  visibleServices.map(async (svc) => ({
+    svc,
+    anchor: anchors.services.get(svc.name)!,
+    docHtml: await renderApiMarkdown(svc.doc, itemOpts),
+    operations: await Promise.all(
+      svc.operations.map(async (op) => ({
+        op,
+        docHtml: await renderApiMarkdown(op.doc, itemOpts),
+      })),
+    ),
+  })),
+);
+
+const renderedValues = await Promise.all(
+  visibleValues.map(async (val) => ({
+    val,
+    anchor: anchors.values.get(val.name)!,
+    docHtml: await renderApiMarkdown(val.doc, itemOpts),
+  })),
+);
+
+const tocItems: TocItem[] = [
+  { text: mod.name, slug: "_top" },
+  ...(renderedTypes.length > 0
+    ? [
+        {
+          text: ru ? "Типы" : "Types",
+          slug: "types",
+          children: renderedTypes.map(({ ty, anchor }) => ({ text: ty.name, slug: anchor })),
+        },
+      ]
+    : []),
+  ...(renderedClasses.length > 0
+    ? [
+        {
+          text: ru ? "Классы" : "Classes",
+          slug: "classes",
+          children: renderedClasses.map(({ cls, anchor }) => ({ text: cls.name, slug: anchor })),
+        },
+      ]
+    : []),
+  ...(renderedServices.length > 0
+    ? [
+        {
+          text: ru ? "Сервисы и эффекты" : "Services & Effects",
+          slug: "services",
+          children: renderedServices.map(({ svc, anchor }) => ({ text: svc.name, slug: anchor })),
+        },
+      ]
+    : []),
+  ...(renderedValues.length > 0
+    ? [
+        {
+          text: ru ? "Функции и значения" : "Values",
+          slug: "values",
+          children: renderedValues.map(({ val, anchor }) => ({ text: val.name, slug: anchor })),
+        },
+      ]
+    : []),
+];
+
+const formBadge = (form: string): string => {
+  switch (form) {
+    case "adt": return "type";
+    case "error": return "type error";
+    case "alias": return "type alias";
+    case "opaque": return "opaque type";
+    case "kind": return "kind";
+    case "type_let": return "type let";
+    case "module_contract":
+    case "module_signature": return "type module";
+    default: return "type";
+  }
+};
+
+const description =
+  summarizeDoc(mod.doc) ||
+  (ru ? `Справочник API модуля ${mod.name} (пакет ${mod.package}).` : `API reference for module ${mod.name} in package ${mod.package}.`);
+---
+<ApiLayout
+  locale={locale}
+  title={mod.name}
+  description={description}
+  canonicalPath={`/api/${mod.name.toLowerCase()}/`}
+  catalog={catalog}
+  activePackage={mod.package}
+  activeModule={mod.name}
+  tocItems={tocItems}
+>
+  <header class="api-page-header">
+    <div class="api-title-row">
+      <h1 id="_top">{mod.name}</h1>
+      <div class="api-header-badges">
+        <a class={`api-badge api-badge-${pkgMeta.line}`} href={packageHref(base, ru, mod.package)}>
+          {mod.package}
+        </a>
+        {mod.prelude && <span class="api-badge api-badge-neutral">Prelude</span>}
+        {mod.std_prelude && <span class="api-badge api-badge-neutral">Std.Prelude</span>}
+        {mod.when && <span class="api-badge api-badge-neutral">@when {mod.when}</span>}
+        {mod.source_url && (
+          <a class="api-source-link" href={mod.source_url} rel="noopener">
+            {ru ? "Исходник" : "Source"}
+          </a>
+        )}
+      </div>
+    </div>
+
+    {overviewHtml && <div class="api-prose api-overview-prose" set:html={overviewHtml} />}
+  </header>
+
+  {renderedTypes.length > 0 && (
+    <section class="api-section" aria-labelledby="types">
+      <h2 id="types">{ru ? "Типы" : "Types"}</h2>
+      <div class="api-items">
+        {renderedTypes.map(({ ty, anchor, docHtml, ctors, fields, kindMembers }) => (
+          <article class="api-item" id={anchor}>
+            <header class="api-item-header">
+              <div class="api-item-title">
+                <a class="api-anchor-hash" href={`#${anchor}`} aria-label={ty.name}>#</a>
+                <h3><code>{ty.name}</code></h3>
+                <span class:list={["api-badge", ty.form === "error" ? "api-badge-coral" : "api-badge-violet"]}>
+                  {formBadge(ty.form)}
+                </span>
+                {ty.ownership !== "unrestricted" && (
+                  <span class="api-badge api-badge-amber">{ty.ownership}</span>
+                )}
+                {ty.reexport && (
+                  <span class="api-origin-note">
+                    {ru ? "из " : "from "}
+                    {catalog.byName.has(ty.origin_module) && !catalog.byName.get(ty.origin_module)?.hidden ? (
+                      <a href={moduleHref(base, ru, ty.origin_module)}>{ty.origin_module}</a>
+                    ) : (
+                      <code>{ty.origin_module}</code>
+                    )}
+                  </span>
+                )}
+              </div>
+              {ty.source_url && (
+                <a class="api-source-link" href={ty.source_url} rel="noopener">
+                  {ru ? "Исходник" : "Source"}
+                </a>
+              )}
+            </header>
+
+            <div class="api-sig-bar">
+              <pre class="api-sig-pre"><code>{ty.form === "alias" && ty.alias_body ? (
+                <><span class="api-tok-kw">type alias</span> {ty.name}{ty.params?.length ? ` ${ty.params.join(" ")}` : ""} <span class="api-tok-punct">=</span> <SignatureTokens tokens={ty.alias_body.tokens} catalog={catalog} base={base} ru={ru} /></>
+              ) : ty.kind_declaration ? (
+                ty.kind_declaration
+              ) : (
+                <>{ty.name} <span class="api-tok-punct">:</span> <SignatureTokens tokens={ty.kind.tokens} catalog={catalog} base={base} ru={ru} /></>
+              )}</code></pre>
+            </div>
+
+            <div class="api-item-meta">
+              <span>{ru ? "Кинд:" : "Kind:"} <code><SignatureTokens tokens={ty.kind.tokens} catalog={catalog} base={base} ru={ru} /></code></span>
+              {ty.variance && <span>{ru ? "Вариантность:" : "Variance:"} {ty.variance}</span>}
+              {ty.form === "opaque" && <span>{ru ? "Непрозрачный тип (конструкторы скрыты)." : "Opaque type: constructors are not exported."}</span>}
+            </div>
+
+            {docHtml && <div class="api-prose" set:html={docHtml} />}
+
+            {ctors.length > 0 && (
+              <div class="api-subblock">
+                <h4 class="api-subblock-title">{ru ? "Конструкторы" : "Constructors"}</h4>
+                <ul class="api-member-list">
+                  {ctors.map(({ c, docHtml: cDoc }) => (
+                    <li class="api-member-item">
+                      <div class="api-member-sig">
+                        <code>
+                          <strong class="api-member-name">{c.name}</strong>
+                          <span class="api-tok-punct"> : </span>
+                          <SignatureTokens tokens={c.signature.tokens} catalog={catalog} base={base} ru={ru} />
+                        </code>
+                        {c.source_url && <a class="api-source-link api-source-small" href={c.source_url} rel="noopener">{ru ? "Исходник" : "Source"}</a>}
+                      </div>
+                      {cDoc && <div class="api-prose api-member-prose" set:html={cDoc} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {fields.length > 0 && (
+              <div class="api-subblock">
+                <h4 class="api-subblock-title">{ru ? "Поля записи" : "Record fields"}</h4>
+                <ul class="api-member-list">
+                  {fields.map(({ f, docHtml: fDoc }) => (
+                    <li class="api-member-item">
+                      <div class="api-member-sig">
+                        <code>
+                          {f.mode !== "plain" && <span class="api-tok-kw">{f.mode === "mutable" ? "mut " : "atomic "}</span>}
+                          <strong class="api-member-name">{f.name}</strong>
+                          <span class="api-tok-punct">{f.optional ? "? : " : " : "}</span>
+                          <SignatureTokens tokens={f.signature.tokens} catalog={catalog} base={base} ru={ru} />
+                        </code>
+                      </div>
+                      {fDoc && <div class="api-prose api-member-prose" set:html={fDoc} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {kindMembers.length > 0 && (
+              <div class="api-subblock">
+                <h4 class="api-subblock-title">{ru ? "Конструкторы кинда" : "Kind constructors"}</h4>
+                <ul class="api-member-list">
+                  {kindMembers.map(({ km, docHtml: kmDoc }) => (
+                    <li class="api-member-item">
+                      <div class="api-member-sig">
+                        <code>
+                          <strong class="api-member-name">{km.name}</strong>
+                          <span class="api-tok-punct"> : </span>
+                          <SignatureTokens tokens={km.kind.tokens} catalog={catalog} base={base} ru={ru} />
+                        </code>
+                      </div>
+                      {kmDoc && <div class="api-prose api-member-prose" set:html={kmDoc} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {ty.contract_code && (
+              <div class="api-subblock">
+                <pre class="api-sig-pre"><code>{ty.contract_code}</code></pre>
+              </div>
+            )}
+
+            {ty.expanded_signature && (
+              <details class="api-collapsible">
+                <summary>{ru ? "Развёрнутая сигнатура модуля" : "Expanded module signature"}</summary>
+                <pre class="api-sig-pre"><code>{ty.expanded_signature}</code></pre>
+              </details>
+            )}
+
+            {ty.instances && ty.instances.length > 0 && (
+              <details class="api-collapsible api-instances">
+                <summary>
+                  <span>{ru ? "Экземпляры классов (Instances)" : "Instances"}</span>
+                  <span class="api-count">{ty.instances.length}</span>
+                </summary>
+                <ul class="api-instance-list">
+                  {ty.instances.map((inst) => (
+                    <li>
+                      <code>
+                        <span class="api-tok-kw">instance </span>
+                        {inst.context && inst.context.length === 1 && (
+                          <><SignatureTokens tokens={inst.context[0].tokens} catalog={catalog} base={base} ru={ru} /><span class="api-tok-punct"> =&gt; </span></>
+                        )}
+                        {inst.context && inst.context.length > 1 && (
+                          <>
+                            <span class="api-tok-punct">(</span>
+                            {inst.context.map((c, idx) => (
+                              <>{idx > 0 && <span class="api-tok-punct">, </span>}<SignatureTokens tokens={c.tokens} catalog={catalog} base={base} ru={ru} /></>
+                            ))}
+                            <span class="api-tok-punct">) =&gt; </span>
+                          </>
+                        )}
+                        <SignatureTokens tokens={inst.head.tokens} catalog={catalog} base={base} ru={ru} />
+                      </code>
+                      <span class="api-instance-mod">{inst.module}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {renderedClasses.length > 0 && (
+    <section class="api-section" aria-labelledby="classes">
+      <h2 id="classes">{ru ? "Классы типов" : "Classes"}</h2>
+      <div class="api-items">
+        {renderedClasses.map(({ cls, anchor, docHtml, methods }) => (
+          <article class="api-item" id={anchor}>
+            <header class="api-item-header">
+              <div class="api-item-title">
+                <a class="api-anchor-hash" href={`#${anchor}`} aria-label={cls.name}>#</a>
+                <h3><code>{cls.name}</code></h3>
+                <span class="api-badge api-badge-violet">class</span>
+                {cls.derive && <span class="api-badge api-badge-green">@derive</span>}
+              </div>
+              {cls.source_url && (
+                <a class="api-source-link" href={cls.source_url} rel="noopener">
+                  {ru ? "Исходник" : "Source"}
+                </a>
+              )}
+            </header>
+
+            <div class="api-sig-bar">
+              <pre class="api-sig-pre"><code>
+                <span class="api-tok-kw">class </span>
+                {cls.supers && cls.supers.length === 1 && (
+                  <><SignatureTokens tokens={cls.supers[0].tokens} catalog={catalog} base={base} ru={ru} /><span class="api-tok-punct"> =&gt; </span></>
+                )}
+                {cls.supers && cls.supers.length > 1 && (
+                  <>
+                    <span class="api-tok-punct">(</span>
+                    {cls.supers.map((s, idx) => (
+                      <>{idx > 0 && <span class="api-tok-punct">, </span>}<SignatureTokens tokens={s.tokens} catalog={catalog} base={base} ru={ru} /></>
+                    ))}
+                    <span class="api-tok-punct">) =&gt; </span>
+                  </>
+                )}
+                {cls.name}{cls.params?.length ? ` ${cls.params.join(" ")}` : ""}
+                {cls.fundeps?.length ? <><span class="api-tok-punct"> | </span>{cls.fundeps.join(", ")}</> : null}
+              </code></pre>
+            </div>
+
+            {cls.variance && (
+              <div class="api-item-meta">
+                <span>{ru ? "Вариантность:" : "Variance:"} {cls.variance}</span>
+              </div>
+            )}
+
+            {docHtml && <div class="api-prose" set:html={docHtml} />}
+
+            {methods.length > 0 && (
+              <div class="api-subblock">
+                <h4 class="api-subblock-title">{ru ? "Методы" : "Methods"}</h4>
+                <ul class="api-member-list">
+                  {methods.map(({ m, docHtml: mDoc }) => (
+                    <li class="api-member-item">
+                      <div class="api-member-sig">
+                        <code>
+                          <strong class="api-member-name">{m.name}</strong>
+                          <span class="api-tok-punct"> : </span>
+                          <SignatureTokens tokens={m.signature.tokens} catalog={catalog} base={base} ru={ru} />
+                        </code>
+                        {m.has_default && <span class="api-badge api-badge-neutral">{ru ? "по умолчанию" : "default"}</span>}
+                      </div>
+                      {mDoc && <div class="api-prose api-member-prose" set:html={mDoc} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {cls.implementors && cls.implementors.length > 0 && (
+              <details class="api-collapsible api-instances">
+                <summary>
+                  <span>{ru ? "Реализации (Implementors)" : "Implementors"}</span>
+                  <span class="api-count">{cls.implementors.length}</span>
+                </summary>
+                <ul class="api-instance-list">
+                  {cls.implementors.map((inst) => (
+                    <li>
+                      <code>
+                        <span class="api-tok-kw">instance </span>
+                        {inst.context && inst.context.length === 1 && (
+                          <><SignatureTokens tokens={inst.context[0].tokens} catalog={catalog} base={base} ru={ru} /><span class="api-tok-punct"> =&gt; </span></>
+                        )}
+                        {inst.context && inst.context.length > 1 && (
+                          <>
+                            <span class="api-tok-punct">(</span>
+                            {inst.context.map((c, idx) => (
+                              <>{idx > 0 && <span class="api-tok-punct">, </span>}<SignatureTokens tokens={c.tokens} catalog={catalog} base={base} ru={ru} /></>
+                            ))}
+                            <span class="api-tok-punct">) =&gt; </span>
+                          </>
+                        )}
+                        <SignatureTokens tokens={inst.head.tokens} catalog={catalog} base={base} ru={ru} />
+                      </code>
+                      <span class="api-instance-mod">{inst.module}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {renderedServices.length > 0 && (
+    <section class="api-section" aria-labelledby="services">
+      <h2 id="services">{ru ? "Сервисы и эффекты" : "Services & Effects"}</h2>
+      <div class="api-items">
+        {renderedServices.map(({ svc, anchor, docHtml, operations }) => (
+          <article class="api-item" id={anchor}>
+            <header class="api-item-header">
+              <div class="api-item-title">
+                <a class="api-anchor-hash" href={`#${anchor}`} aria-label={svc.name}>#</a>
+                <h3><code>{svc.name}</code></h3>
+                <span class="api-badge api-badge-cobalt">{svc.effect ? "effect" : "service"}</span>
+              </div>
+              {svc.source_url && (
+                <a class="api-source-link" href={svc.source_url} rel="noopener">
+                  {ru ? "Исходник" : "Source"}
+                </a>
+              )}
+            </header>
+
+            <div class="api-sig-bar">
+              <pre class="api-sig-pre"><code>
+                <span class="api-tok-kw">{svc.effect ? "effect " : "service "}</span>
+                {svc.name}{svc.params?.length ? ` ${svc.params.join(" ")}` : ""}
+              </code></pre>
+            </div>
+
+            {docHtml && <div class="api-prose" set:html={docHtml} />}
+
+            {operations.length > 0 && (
+              <div class="api-subblock">
+                <h4 class="api-subblock-title">{ru ? "Операции" : "Operations"}</h4>
+                <ul class="api-member-list">
+                  {operations.map(({ op, docHtml: opDoc }) => (
+                    <li class="api-member-item">
+                      <div class="api-member-sig">
+                        <code>
+                          {op.op_class !== "tail" && <span class="api-tok-kw">{op.op_class} </span>}
+                          <strong class="api-member-name">{op.name}</strong>
+                          <span class="api-tok-punct"> : </span>
+                          <SignatureTokens tokens={op.signature.tokens} catalog={catalog} base={base} ru={ru} />
+                        </code>
+                      </div>
+                      {opDoc && <div class="api-prose api-member-prose" set:html={opDoc} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {renderedValues.length > 0 && (
+    <section class="api-section" aria-labelledby="values">
+      <h2 id="values">{ru ? "Функции и значения" : "Values"}</h2>
+      <div class="api-items">
+        {renderedValues.map(({ val, anchor, docHtml }) => {
+          const sigCopy = `${val.name} : ${val.signature.text}`;
+          return (
+            <article class="api-item" id={anchor}>
+              <header class="api-item-header">
+                <div class="api-item-title">
+                  <a class="api-anchor-hash" href={`#${anchor}`} aria-label={val.name}>#</a>
+                  <h3><code>{val.name}</code></h3>
+                  {val.effects.pure ? (
+                    <span class="api-badge api-badge-green">{ru ? "чистая" : "pure"}</span>
+                  ) : (
+                    <>
+                      {(val.effects.services ?? []).map((s) => {
+                        const href = resolveTypeHref(catalog, base, ru, s.module, s.name);
+                        return href ? (
+                          <a class="api-badge api-badge-cobalt" href={href}>{s.name}</a>
+                        ) : (
+                          <span class="api-badge api-badge-cobalt">{s.name}</span>
+                        );
+                      })}
+                      {(val.effects.errors ?? []).map((e) => {
+                        const href = resolveTypeHref(catalog, base, ru, e.module, e.name);
+                        return href ? (
+                          <a class="api-badge api-badge-coral" href={href}>{e.name}</a>
+                        ) : (
+                          <span class="api-badge api-badge-coral">{e.name}</span>
+                        );
+                      })}
+                      {(val.effects.polymorphic_services || val.effects.polymorphic_errors) && (
+                        <span class="api-badge api-badge-neutral">{ru ? "эффектно-полиморфная" : "effect-polymorphic"}</span>
+                      )}
+                    </>
+                  )}
+                  {val.reexport && (
+                    <span class="api-origin-note">
+                      {ru ? "из " : "from "}
+                      {catalog.byName.has(val.origin_module) && !catalog.byName.get(val.origin_module)?.hidden ? (
+                        <a href={moduleHref(base, ru, val.origin_module)}>{val.origin_module}</a>
+                      ) : (
+                        <code>{val.origin_module}</code>
+                      )}
+                    </span>
+                  )}
+                </div>
+                {val.source_url && (
+                  <a class="api-source-link" href={val.source_url} rel="noopener">
+                    {ru ? "Исходник" : "Source"}
+                  </a>
+                )}
+              </header>
+
+              <div class="api-sig-bar">
+                <pre class="api-sig-pre"><code><span class="api-sig-name">{val.name}</span> <span class="api-tok-punct">:</span> <SignatureTokens tokens={val.signature.tokens} catalog={catalog} base={base} ru={ru} /></code></pre>
+                <button
+                  type="button"
+                  class="api-sig-copy"
+                  data-api-copy={sigCopy}
+                  aria-label={ru ? "Копировать сигнатуру" : "Copy signature"}
+                  title={ru ? "Копировать сигнатуру" : "Copy signature"}
+                  data-pagefind-ignore
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="10" height="10" rx="1.5"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/></svg>
+                  <span class="sr-only">{ru ? "Копировать" : "Copy"}</span>
+                </button>
+              </div>
+
+              {val.blocked && (
+                <p class="api-callout api-callout-warn">
+                  <strong>{ru ? "Заблокировано:" : "Blocked:"}</strong> {val.blocked}
+                </p>
+              )}
+
+              {val.server_fn && (
+                <p class="api-callout api-callout-info">
+                  {ru ? (
+                    <>Серверная функция: публичный эндпоинт <code>POST /_flick/fn</code>. Проверяйте права вызывающего внутри.</>
+                  ) : (
+                    <>Server function: a public endpoint (<code>POST /_flick/fn</code>). Validate caller authorization explicitly.</>
+                  )}
+                </p>
+              )}
+
+              {docHtml && <div class="api-prose" set:html={docHtml} />}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  )}
+</ApiLayout>

@@ -1,9 +1,39 @@
-/// Fixed-length arrays that outlive a `mut` block. Every binding of an array
-/// sees each write to it, so an array stays with the code that made it: it
-/// is not `Send`, and no fiber may capture one. Use `Local.Array` for state
-/// of one pure function, and `OwnedArray` for storage that moves to another
-/// owner. Elements are unrestricted values, and `make` shares one value, a
-/// mutable handle included, across every slot.
+/// Fixed-length shared mutable arrays that outlive a `mut` block on a single fiber.
+///
+/// Every binding referencing a `MutableArray a` observes writes made through
+/// any alias. Because of shared aliasing, `MutableArray` is not `Send` and
+/// cannot be captured by or moved to another fiber.
+///
+/// ## Choosing an array module
+///
+/// - Use [Local.Array](Local.Array.md) for local mutable scratch arrays inside
+///   a single pure function (`mut { ... }` block).
+/// - Use `MutableArray` for shared fiber-local mutable state that must outlive
+///   a `mut` block (for example inside stateful services or imperative helpers).
+/// - Use [OwnedArray](OwnedArray.md) for exclusively owned contiguous storage
+///   that is `Send`, supports zero-copy `split_at`/`join` and freezing, or runs
+///   structured parallel work via `OwnedArray.parallel_chunks`.
+///
+/// Elements are unrestricted values: `make n x` evaluates `x` once and shares
+/// that value (including any nested mutable handle) across all `n` slots. Use
+/// `snapshot` and `thaw` when you want `DeepImmutable` guarantees.
+///
+/// ```flick
+/// import Local.Array exposing (IndexError(..))
+/// import MutableArray
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let arr = MutableArray.from_list [10, 20, 30]
+///   try
+///     MutableArray.set arr 1 99
+///     let out = MutableArray.snapshot arr
+/// #     if out == [10, 99, 30] then () else Flick.Defect.defect "unexpected mutable array"
+///     let _ = out
+///     ()
+///   with
+///   | IndexError _ -> ()
+/// ```
 module MutableArray exposing (
   MutableArray,
   make,
@@ -22,7 +52,9 @@ import Local.Array exposing (IndexError(..))
 
 type Slots a
 
-/// A fixed-length array of `a` that its bindings share.
+/// A fixed-length mutable array of `a` shared across all bindings that hold it.
+///
+/// Not `Send`: remains confined to the fiber that allocated it.
 opaque type MutableArray a = MutableArray Int (Slots a)
 
 raw_make : Int -> a ->{Alloc} Slots a
@@ -50,21 +82,52 @@ foreign raw_to_list from "flick:rt" "ownedArraySliceToList"
   arity 1
   retention call
 
-/// `n` elements, each `x`, evaluated once; none for `n` below 1.
+/// Allocates a fixed-length array of `n` slots initialized to `x` (or `0` slots
+/// when `n < 0`). `x` is evaluated once and shared across every slot.
+///
+/// ```flick
+/// import MutableArray
+///
+/// zeros : Int ->{Alloc} MutableArray.MutableArray Int
+/// let zeros n = MutableArray.make n 0
+/// ```
 make : Int -> a ->{Alloc} MutableArray a
 let make n x =
   let size = if n < 0 then 0 else n
   MutableArray size (raw_make size x)
 
-/// An array of the elements of `xs`, independent of it.
+/// Allocates a `MutableArray` containing the elements of `xs` in order.
+///
+/// ```flick
+/// import MutableArray
+///
+/// from_seed : Unit ->{Alloc, State} List Int
+/// let from_seed () = MutableArray.to_list (MutableArray.from_list [1, 2, 3])
+/// ```
 from_list : List a ->{Alloc} MutableArray a
 let from_list xs = MutableArray (List.length xs) (raw_from_list xs)
 
-/// How many elements the array has, fixed when it is made.
+/// Returns the fixed number of elements in the array.
+///
+/// ```flick
+/// import MutableArray
+///
+/// count_items : MutableArray.MutableArray a -> Int
+/// let count_items arr = MutableArray.length arr
+/// ```
 length : MutableArray a -> Int
 let length (MutableArray size _) = size
 
-/// The element at `index`, or `IndexError` outside the array.
+/// Reads the element at zero-based `index`, raising `Local.Array.IndexError`
+/// when `index < 0 || index >= length arr`.
+///
+/// ```flick
+/// import Local.Array exposing (IndexError)
+/// import MutableArray
+///
+/// read_first : MutableArray.MutableArray a ->{State; IndexError} a
+/// let read_first arr = MutableArray.get arr 0
+/// ```
 get : MutableArray a -> Int ->{State; IndexError} a
 let get (MutableArray size slots) index =
   if index >= 0 && index < size then
@@ -72,8 +135,16 @@ let get (MutableArray size slots) index =
   else
     Fail.fail (IndexError { index; length = size })
 
-/// Replaces the element at `index`, or fails with `IndexError` outside the
-/// array and leaves every element as it was.
+/// Overwrites the element at zero-based `index`, or raises `Local.Array.IndexError`
+/// without mutating any slot when out of bounds.
+///
+/// ```flick
+/// import Local.Array exposing (IndexError)
+/// import MutableArray
+///
+/// write_first : MutableArray.MutableArray a -> a ->{State; IndexError} Unit
+/// let write_first arr x = MutableArray.set arr 0 x
+/// ```
 set : MutableArray a -> Int -> a ->{State; IndexError} Unit
 let set (MutableArray size slots) index x =
   if index >= 0 && index < size then
@@ -81,23 +152,54 @@ let set (MutableArray size slots) index x =
   else
     Fail.fail (IndexError { index; length = size })
 
-/// A list of the current elements, independent of later writes. A mutable
-/// value among them stays the one in the array; `snapshot` admits none.
+/// Copies the current elements into a `List a` unaffected by subsequent writes
+/// to the array.
+///
+/// Any nested mutable value inside an element stays shared with the array; use
+/// `snapshot` to guarantee `DeepImmutable` elements.
+///
+/// ```flick
+/// import MutableArray
+///
+/// dump : MutableArray.MutableArray a ->{State} List a
+/// let dump arr = MutableArray.to_list arr
+/// ```
 to_list : MutableArray a ->{State} List a
 let to_list (MutableArray _ slots) = raw_to_list slots
 
-/// The current contents, which nothing changes any more: the list is a copy
-/// and its elements are immutable.
+/// Copies the current contents of a `DeepImmutable` array into an immutable `List a`.
+///
+/// ```flick
+/// import MutableArray
+///
+/// freeze_copy : MutableArray.MutableArray Int ->{State} List Int
+/// let freeze_copy arr = MutableArray.snapshot arr
+/// ```
 snapshot : DeepImmutable a => MutableArray a ->{State} List a
 let snapshot a = to_list a
 
-/// Another array with the elements `a` has now. A write to one of the two does
-/// not show in the other, but both hold the same elements, a mutable value
-/// included.
+/// Allocates a new `MutableArray` with the current elements of `a`.
+///
+/// Writes to either array do not affect the other's slots, though any nested
+/// mutable handles stored as elements remain shared between both copies.
+///
+/// ```flick
+/// import MutableArray
+///
+/// duplicate : MutableArray.MutableArray a ->{State} MutableArray.MutableArray a
+/// let duplicate arr = MutableArray.clone arr
+/// ```
 clone : MutableArray a ->{State} MutableArray a
 let clone (MutableArray size slots) = MutableArray size (raw_from_list (raw_to_list slots))
 
-/// A mutable copy of `xs`. No write through it can reach `xs`, because the
-/// elements are immutable.
+/// Creates a fresh `MutableArray` from an immutable `List a` of `DeepImmutable`
+/// elements. Writes to the returned array can never mutate `xs`.
+///
+/// ```flick
+/// import MutableArray
+///
+/// editable_copy : List Int ->{Alloc} MutableArray.MutableArray Int
+/// let editable_copy xs = MutableArray.thaw xs
+/// ```
 thaw : DeepImmutable a => List a ->{Alloc} MutableArray a
 let thaw xs = from_list xs

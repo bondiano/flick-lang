@@ -1,11 +1,25 @@
-/// The `FileSystem` service provides access to files, directories and links.
-/// `read_file` and `write_file` work with bytes. `stat` returns metadata for a path.
+/// Full POSIX-style filesystem service for files, directories, metadata,
+/// links, temporary paths, and scoped random-access handles.
+///
+/// ## Choosing between `FileSystem` and [File](File.md)
+///
+/// - Use **`FileSystem`** for full filesystem operations: directories,
+///   binary bytes, `.fln` files, metadata (`stat`), `glob`, `copy`, `rename`,
+///   `remove`, permissions (`chmod`, `chown`, `access`), hard and symbolic
+///   links, scoped temporary files and directories, and random-access handles
+///   (`open`, `seek`, `read_alloc`, `write_all`, `sync`), all reporting
+///   structured [PlatformError.PlatformError](PlatformError.md). Pair it with
+///   [Path](Path.md) to build and normalize paths portably.
+/// - Use **[File](File.md)** when you only need minimal scoped read handles
+///   and UTF-8 text reads/writes with separate `OpenError`, `ReadError`, and
+///   `WriteError` error types and a small 4-operation service interface.
 ///
 /// ## How to provide the filesystem in `main`
 ///
-/// By default, `main` receives the services in `Host.Live`: `Host.Console`,
-/// `Host.Clock`, `Host.Random`, `Host.Environment`, `Host.Arguments`, and
-/// `Host.Process`. `Host.Live` does not include `FileSystem.FileSystem`.
+/// By default, `main` receives the services in [Host.Live](Host.md#type-live):
+/// `Host.Console`, `Host.Clock`, `Host.Random`, `Host.Environment`,
+/// `Host.Arguments`, and `Host.Process`. `Host.Live` does not include
+/// `FileSystem.FileSystem`.
 ///
 /// List `FileSystem.FileSystem` in the effect row of functions that need it.
 /// In this example, `save_greeting` needs the service to write and read a file.
@@ -105,50 +119,73 @@
 /// - Use `Stream.read_file` to stream file contents and `Stream.watch` to
 ///   watch for changes.
 ///
-/// For text files, the `File` module also provides `File.read_text`,
-/// `File.write_text`, and `File.node`. It distinguishes `OpenError`,
-/// `ReadError`, and `WriteError`.
+/// For minimal text file I/O with separate `OpenError`, `ReadError`, and
+/// `WriteError` types, see [File](File.md) (`File.open_scoped`,
+/// `File.read_text`, `File.write_text`, and `File.node`).
 module FileSystem exposing (..)
 
 import Codec
 import Fln
 import PlatformError
 
-/// An open file of region `s`, closed when that scope ends.
+/// An open random-access file handle bound to region `s` and closed
+/// automatically when its owning `scope` ends.
 type File (s : Region)
 
-/// How `open` and the writes open a file: `r`, `r+`, `w`, `wx`, `w+`,
-/// `wx+`, `a`, `ax`, `a+`, `ax+` in Node.js terms.
+/// File open mode corresponding to standard POSIX flags (`r`, `r+`, `w`,
+/// `wx`, `w+`, `wx+`, `a`, `ax`, `a+`, `ax+`).
 type OpenFlag =
+  /// Open for reading (`r`); fails if the file does not exist.
   | Read
+  /// Open for reading and writing (`r+`); fails if the file does not exist.
   | ReadWrite
+  /// Open for writing (`w`), creating the file or truncating it if it exists.
   | Write
+  /// Create and open for writing (`wx`); fails with `AlreadyExists` if present.
   | WriteExclusive
+  /// Open for reading and writing (`w+`), creating or truncating the file.
   | WriteRead
+  /// Create and open for reading and writing (`wx+`); fails if already present.
   | WriteReadExclusive
+  /// Open for appending (`a`), creating the file if it does not exist.
   | Append
+  /// Create and open for appending (`ax`); fails if the file already exists.
   | AppendExclusive
+  /// Open for reading and appending (`a+`), creating the file if absent.
   | AppendRead
+  /// Create and open for reading and appending (`ax+`); fails if present.
   | AppendReadExclusive
   deriving Eq, Show
 
-/// Where `seek` counts from.
+/// Reference point for `seek`: `Start` measures from byte 0 of the file, and
+/// `Current` measures relative to the current handle offset.
 type SeekMode = Start | Current
   deriving Eq, Show
 
-/// What a path names.
+/// Kind of filesystem entry reported in `Info.type_`.
 type FileType =
+  /// An ordinary data file.
   | RegularFile
+  /// A directory containing named entries.
   | Directory
+  /// A symbolic link pointing to another path.
   | SymbolicLink
+  /// A block special device file.
   | BlockDevice
+  /// A character special device file.
   | CharacterDevice
+  /// A named pipe (FIFO).
   | Fifo
+  /// A Unix domain socket entry.
   | Socket
+  /// A filesystem entry whose type could not be classified.
   | UnknownType
   deriving Eq, Show
 
-/// What `stat` tells of a file; times are milliseconds since the epoch.
+/// Metadata returned by `stat` and `file_stat`.
+///
+/// Timestamps (`mtime`, `atime`, `birthtime`) are milliseconds since the Unix
+/// epoch when reported by the host platform; `size` is the byte length.
 type alias Info = {
   type_ : FileType
   mtime : Option Float

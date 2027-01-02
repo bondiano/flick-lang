@@ -4,104 +4,209 @@ private module Graph.Build exposing (..)
 
 import Graph.Types exposing (..)
 
-/// The empty graph of the kind.
+/// Creates an empty graph of the specified `Kind` (`directed_kind` or
+/// `undirected_kind`).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let count = Graph.node_count (Graph.make Graph.directed_kind : Graph.DirectedGraph String Int) // => 0
+/// ```
 make : Kind k -> Graph n e k
 foreign pure make from "flick:Graph" "flickMake"
 
-/// The empty directed graph.
+/// Creates an empty directed graph (`Graph n e Directed`).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let count = Graph.node_count (Graph.directed () : Graph.DirectedGraph String Int) // => 0
+/// ```
 directed : Unit -> Graph n e Directed
 foreign pure directed from "flick:Graph" "directed"
   arity 0
 
-/// The empty undirected graph.
+/// Creates an empty undirected graph (`Graph n e Undirected`).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let count = Graph.node_count (Graph.undirected () : Graph.UndirectedGraph String Int) // => 0
+/// ```
 undirected : Unit -> Graph n e Undirected
 foreign pure undirected from "flick:Graph" "undirected"
   arity 0
 
-/// The graph of a snapshot, keeping its indices; an edge to a missing node or
-/// a repeated index is an error.
+/// Rebuilds a graph from a `Snapshot`, preserving its exact `NodeIndex` and
+/// `EdgeIndex` values.
+///
+/// Returns `Err (GraphError ...)` if any edge references a missing node or if
+/// duplicate node/edge indices appear.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let snap = Graph.to_snapshot g1
+/// let restored = Result.map (Graph.get_node a) (Graph.from_snapshot snap) // => Ok (Some "A")
+/// ```
 from_snapshot : Snapshot n e k -> Result GraphError (Graph n e k)
 foreign pure from_snapshot from "flick:Graph" "flickFromSnapshot"
 
-/// Every node and edge of the graph with its index.
+/// Captures every node and edge with its stable index together with the graph
+/// kind. Round-trips with `from_snapshot`.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g1) = Graph.add_node "A" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let count = List.length (Graph.to_snapshot g1).nodes // => 1
+/// ```
 to_snapshot : Graph n e k -> Snapshot n e k
 foreign pure to_snapshot from "flick:Graph" "flickToSnapshot"
 
-/// The graph with a new node, and the node's index.
+/// Adds a node carrying `data` and returns `(node_index, updated_graph)`.
+///
+/// The returned `NodeIndex` is unique and never reused even if the node is
+/// later removed.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (n, g) = Graph.add_node "start" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let info = (Graph.node_count g, Graph.get_node n g) // => (1, Some "start")
+/// ```
 add_node : n -> Graph n e k -> (NodeIndex, Graph n e k)
 foreign pure add_node from "flick:Graph" "flickAddNode"
 
-/// The graph with a new edge from `source` to `target`, and the edge's
-/// index; a missing node is an error.
+/// Adds an edge carrying `data` from `source` to `target` and returns
+/// `Ok (edge_index, updated_graph)`.
+///
+/// Returns `Err (GraphError ...)` if either `source` or `target` does not
+/// exist in the graph. Parallel edges and self-loops are permitted.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "B" g1
+/// let connected = Result.map (fun (_, g) -> Graph.has_edge a b g) (Graph.add_edge a b 1 g2) // => Ok true
+/// let invalid = Result.is_err (Graph.add_edge a 999 1 g2) // => true
+/// ```
 add_edge : NodeIndex -> NodeIndex -> e -> Graph n e k -> Result GraphError (EdgeIndex, Graph n e k)
 foreign pure add_edge from "flick:Graph" "flickAddEdge"
 
-/// The graph without the node and its edges.
+/// Removes the node at `index` along with all edges incident to it. Leaves
+/// the graph unchanged if `index` is absent.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let count = Graph.node_count (Graph.remove_node a g1) // => 0
+/// ```
 remove_node : NodeIndex -> Graph n e k -> Graph n e k
 foreign pure remove_node from "flick:Graph" "flickRemoveNode"
 
-/// The graph without the nodes and their edges.
+/// Removes every node in `indices` along with all edges touching them; absent
+/// indices are ignored.
 remove_nodes : List NodeIndex -> Graph n e k -> Graph n e k
 foreign pure remove_nodes from "flick:Graph" "flickRemoveNodes"
 
-/// The graph without the edge.
+/// Removes the edge at `index`; leaves the graph unchanged if absent.
 remove_edge : EdgeIndex -> Graph n e k -> Graph n e k
 foreign pure remove_edge from "flick:Graph" "flickRemoveEdge"
 
-/// The graph without the edges.
+/// Removes every edge in `indices`; absent indices are ignored.
 remove_edges : List EdgeIndex -> Graph n e k -> Graph n e k
 foreign pure remove_edges from "flick:Graph" "flickRemoveEdges"
 
-/// The graph with the node's data replaced by `f data`, if it has the node.
+/// Replaces the payload of node `index` with `f data` when present; leaves
+/// the graph unchanged if absent.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node 10 (Graph.directed () : Graph.DirectedGraph Int Int)
+/// let updated = Graph.get_node a (Graph.update_node a (* 2) g1) // => Some 20
+/// ```
 update_node : NodeIndex -> (n -> n)^c -> Graph n e k -> Graph n e k
 foreign pure update_node from "flick:Graph" "flickUpdateNode"
   arity 3
   retention call
 
-/// The graph with the edge's data replaced by `f data`, if it has the edge.
+/// Replaces the payload of edge `index` with `f data` when present; leaves
+/// the graph unchanged if absent.
 update_edge : EdgeIndex -> (e -> e)^c -> Graph n e k -> Graph n e k
 foreign pure update_edge from "flick:Graph" "flickUpdateEdge"
   arity 3
   retention call
 
-/// Each node's data replaced by `f data`.
+/// Transforms every node's payload in place with `f`, preserving all indices
+/// and edges.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node 1 (Graph.directed () : Graph.DirectedGraph Int Int)
+/// let (_, g2) = Graph.add_node 2 g1
+/// let mapped = Graph.values (Graph.nodes (Graph.map_nodes (+ 10) g2)) // => [11, 12]
+/// ```
 map_nodes : (n -> n)^c -> Graph n e k -> Graph n e k
 foreign pure map_nodes from "flick:Graph" "flickMapNodes"
   arity 2
   retention call
 
-/// Each edge's data replaced by `f data`.
+/// Transforms every edge's payload with `f`, preserving all nodes and indices.
 map_edges : (e -> e)^c -> Graph n e k -> Graph n e k
 foreign pure map_edges from "flick:Graph" "flickMapEdges"
   arity 2
   retention call
 
-/// The nodes `f` keeps with `Some`, with that data; the others and their
-/// edges removed.
+/// Keeps nodes where `f` returns `Some next_data` (updating their data) and
+/// removes nodes where `f` returns `None` together with their incident edges.
 filter_map_nodes : (n -> Option n)^c -> Graph n e k -> Graph n e k
 foreign pure filter_map_nodes from "flick:Graph" "flickFilterMapNodes"
   arity 2
   retention call
 
-/// The edges `f` keeps with `Some`, with that data.
+/// Keeps edges where `f` returns `Some next_data` (updating their data) and
+/// drops edges where `f` returns `None`.
 filter_map_edges : (e -> Option e)^c -> Graph n e k -> Graph n e k
 foreign pure filter_map_edges from "flick:Graph" "flickFilterMapEdges"
   arity 2
   retention call
 
-/// The nodes whose data satisfies `f`, with the edges between them.
+/// Keeps only nodes whose data satisfies `f` and the edges between kept nodes.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g1) = Graph.add_node 1 (Graph.directed () : Graph.DirectedGraph Int Int)
+/// let (_, g2) = Graph.add_node 5 g1
+/// let kept = Graph.values (Graph.nodes (Graph.filter_nodes (> 2) g2)) // => [5]
+/// ```
 filter_nodes : (n -> Bool)^c -> Graph n e k -> Graph n e k
 foreign pure filter_nodes from "flick:Graph" "flickFilterNodes"
   arity 2
   retention call
 
-/// The edges whose data satisfies `f`.
+/// Keeps only edges whose data satisfies `f`, keeping all nodes intact.
 filter_edges : (e -> Bool)^c -> Graph n e k -> Graph n e k
 foreign pure filter_edges from "flick:Graph" "flickFilterEdges"
   arity 2
   retention call
 
-/// Every edge turned around.
+/// Reverses the direction of every edge while preserving all node and edge
+/// indices.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "A" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "B" g1
+/// let reversed = Result.map (fun (_, g) -> Graph.has_edge b a (Graph.reverse g)) (Graph.add_edge a b () g2) // => Ok true
+/// ```
 reverse : Graph n e k -> Graph n e k
 foreign pure reverse from "flick:Graph" "flickReverse"
 

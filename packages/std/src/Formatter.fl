@@ -1,12 +1,44 @@
-/// Text for inert data (`Unknown`), as the runtime writes it in its
-/// messages. A formatter of a Flick type is a function `a -> String`, as
-/// `show`.
+/// Text and JSON formatting for inert `Unknown` data, as the runtime renders
+/// values in diagnostics and logs.
+///
+/// Use `Formatter` when you hold untyped inert data (`Unknown`, such as parsed
+/// JSON from [Json.parse](Json.md#parse)) and need a readable string or
+/// indented JSON text without decoding it into a specific type. For typed Flick
+/// values, use `show` (`Show`) or string interpolation (`Display`); for
+/// structured debug inspection and log-safe JSON projection, see
+/// [Inspectable](Inspectable.md).
+///
+/// ```flick
+/// import Formatter
+/// import Json
+///
+/// Result.map Formatter.format (Json.parse "\"hello\"") // => Ok "\"hello\""
+/// Result.map (Formatter.format_json 0) (Json.parse "{\"a\":1}") // => Ok "{\"a\":1}"
+/// ```
 module Formatter exposing (..)
 
-/// The data as text: strings quoted, `BigInt`s with `n`.
+/// Formats an inert `Unknown` value as human-readable text: strings are quoted
+/// and `BigInt` values carry a trailing `n`.
+///
+/// ```flick
+/// import Formatter
+/// import Json
+///
+/// Result.map Formatter.format (Json.parse "42") // => Ok "42"
+/// Result.map Formatter.format (Json.parse "\"hi\"") // => Ok "\"hi\""
+/// ```
 format : Unknown -> String
 foreign pure format from "flick:Formatter" "format"
 
-/// The data as JSON text, indented by `indent` spaces (0 for one line).
+/// Formats an inert `Unknown` value as JSON text indented by `indent` spaces
+/// (`0` produces compact single-line JSON).
+///
+/// ```flick
+/// import Formatter
+/// import Json
+///
+/// Result.map (Formatter.format_json 0) (Json.parse "[1, 2, 3]") // => Ok "[1,2,3]"
+/// Result.map (Formatter.format_json 2) (Json.parse "{\"x\":1}") // => Ok "{\n  \"x\": 1\n}"
+/// ```
 format_json : Int -> Unknown -> String
 foreign pure format_json from "flick:Formatter" "flickFormatJson"

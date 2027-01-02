@@ -1,22 +1,57 @@
-/// Generators of values with shrinking, made from a schema or combined, and
-/// property checks over them. The seed of the options makes a run
-/// reproducible; a failed check carries a replay.
+/// Shrinking value generators derived from [Schema](Schema.md) and
+/// reproducible property checking with failure replay.
+///
+/// Build an `Arbitrary a` directly from any `Schema a` (`from_schema` or
+/// `from_schema_with`) or compose generators with `constant`, `list`, `all`,
+/// `zip2`–`zip4`, `map`, `filter`, `filter_map`, and `flat_map`. Run
+/// properties with `check`, which shrinks counterexamples to a minimal
+/// `shrunkInput` and records a `Replay` token that reproduces the exact
+/// failing input deterministically.
+///
+/// For lightweight seed-driven property tests integrated into `flick test`,
+/// see [Gen](Gen.md) and [Test.property](Test.md#property).
+///
+/// ```flick
+/// import Arbitrary
+/// import Schema
+///
+/// let opts : Arbitrary.CheckOptions =
+///   {
+///     runs = Some 20
+///     size = Some 10
+///     maxDiscards = None
+///     maxShrinks = Some 20
+///     seed = Some 42.0
+///     replay = None
+///   }
+///
+/// let result =
+///   Arbitrary.check
+///     opts
+///     (fun xs -> List.reverse (List.reverse xs) == xs)
+///     (Arbitrary.from_schema (Schema.list Schema.bool))
+///
+/// Arbitrary.format_check_failure result // => None
+/// ```
 module Arbitrary exposing (..)
 
-/// A generator of values of type `a`.
+/// A generator of values of type `a` with built-in counterexample shrinking.
 type Arbitrary a
 
-/// The text that replays a failed check exactly.
+/// Opaque token recorded on a `Falsified` check result that replays the exact
+/// failing input when passed back via `CheckOptions.replay`.
 type alias Replay = String
 
-/// The bounds of a generated list; `None` leaves one out.
+/// Optional length bounds (`minLength`, `maxLength`) for generated lists in
+/// `Arbitrary.list`.
 type alias ArrayOptions = { minLength : Option Int; maxLength : Option Int }
 
-/// How a value of a schema shrinks; `None` uses the default shrinking.
+/// Custom shrinking override for `from_schema_with`; `None` uses the schema's
+/// default shrinker.
 type alias SchemaOptions a = { shrink : Option (a -> List a) }
 
-/// How many values to draw, how large, how many discards to allow, and
-/// the seed.
+/// Sampling controls for `Arbitrary.sample`: number of values (`count`),
+/// size scale (`size`), discard limit (`maxDiscards`), and optional `seed`.
 type alias SampleOptions = {
   count : Option Int
   size : Option Int
@@ -24,8 +59,9 @@ type alias SampleOptions = {
   seed : Option Float
 }
 
-/// The runs of a check, the sizes, the limits of discards and shrinks, the
-/// seed, and a replay of an earlier failure.
+/// Execution controls for `Arbitrary.check`: trial count (`runs`), size scale
+/// (`size`), discard and shrink budgets (`maxDiscards`, `maxShrinks`),
+/// deterministic `seed`, and optional `replay` token from a prior failure.
 type alias CheckOptions = {
   runs : Option Int
   size : Option Int
@@ -35,16 +71,22 @@ type alias CheckOptions = {
   replay : Option Replay
 }
 
-/// Sampling stopped: the filters discarded too many values.
+/// Raised by `sample` when filters discard too many candidates before `count`
+/// values can be collected.
 type error SampleError = SampleError { generated : Int; discards : Int; seed : String }
   deriving Eq, Show
 
-/// Why a property failed: it returned `false`, or it failed with an error.
+/// Reason a single property trial failed: either the predicate returned
+/// `false` (`ReturnedFalse`) or it failed with a typed error
+/// (`PropertyError`).
 type PropertyFailure (e : ErrorRow) = ReturnedFalse | PropertyError (Errors e)
 
-/// The outcome of a check.
+/// Outcome returned by `Arbitrary.check`.
 type CheckResult (e : ErrorRow) a =
+  /// Every generated input satisfied the property.
   | Passed { runs : Int; discards : Int }
+  /// A counterexample failed the property and was shrunk to `shrunkInput`,
+  /// with a `replay` token to reproduce the exact failure.
   | Falsified {
     initialInput : a
     shrunkInput : a
@@ -54,71 +96,122 @@ type CheckResult (e : ErrorRow) a =
     shrinks : Int
     replay : Replay
   }
+  /// Generation exceeded `maxDiscards` before completing the requested `runs`.
   | Exhausted { runs : Int; discards : Int; seed : String }
+  /// The supplied `CheckOptions.replay` token did not match the generator.
   | ReplayMismatch String
 
-/// Values of the schema.
+/// Derives an `Arbitrary a` generator and default shrinker from a
+/// [Schema](Schema.md).
 from_schema : Schema a -> Arbitrary a
 foreign pure from_schema from "flick:Arbitrary" "schema"
 
-/// Values of the schema, shrinking by the options.
+/// Derives an `Arbitrary a` from a [Schema](Schema.md) with a custom shrinker
+/// configured via `SchemaOptions`.
 from_schema_with : SchemaOptions a -> Schema a -> Arbitrary a
 foreign pure from_schema_with from "flick:Arbitrary" "flickSchema"
 
-/// Always `value`.
+/// Always generates `value` with no shrinking.
+///
+/// ```flick
+/// import Arbitrary
+///
+/// let opts : Arbitrary.CheckOptions =
+///   {
+///     runs = Some 5
+///     size = None
+///     maxDiscards = None
+///     maxShrinks = None
+///     seed = Some 1.0
+///     replay = None
+///   }
+///
+/// Arbitrary.format_check_failure (Arbitrary.check opts (== 7) (Arbitrary.constant 7)) // => None
+/// ```
 constant : a -> Arbitrary a
 foreign pure constant from "flick:Arbitrary" "Constant"
 
-/// Lists of the item's values, within the bounds.
+/// Generates lists of elements drawn from the inner generator within the
+/// bounds specified by `ArrayOptions`.
 list : ArrayOptions -> Arbitrary a -> Arbitrary (List a)
 foreign pure list from "flick:Arbitrary" "flickArray"
 
-/// One value of each generator, in order.
+/// Combines a list of generators into a generator producing one value from
+/// each generator in order.
 all : List (Arbitrary a) -> Arbitrary (List a)
 foreign pure all from "flick:Arbitrary" "all"
 
-/// Two values, one of each generator, drawn and shrunk independently.
+/// Combines two generators into a pair `(a, b)`, drawn and shrunk
+/// independently.
 zip2 : Arbitrary a -> Arbitrary b -> Arbitrary (a, b)
 foreign pure zip2 from "flick:Arbitrary" "flickZip2"
 
-/// Three values, one of each generator, drawn and shrunk independently.
+/// Combines three generators into a 3-tuple `(a, b, c)`, drawn and shrunk
+/// independently.
 zip3 : Arbitrary a -> Arbitrary b -> Arbitrary c -> Arbitrary (a, b, c)
 foreign pure zip3 from "flick:Arbitrary" "flickZip3"
 
-/// Four values, one of each generator, drawn and shrunk independently.
+/// Combines four generators into a 4-tuple `(a, b, c, d)`, drawn and shrunk
+/// independently.
 zip4 : Arbitrary a -> Arbitrary b -> Arbitrary c -> Arbitrary d -> Arbitrary (a, b, c, d)
 foreign pure zip4 from "flick:Arbitrary" "flickZip4"
 
-/// Each value mapped by `f`.
+/// Transforms every generated value with `f`, preserving shrinking of the
+/// underlying generator.
 map : (a -> b) -> Arbitrary a -> Arbitrary b
 foreign pure map from "flick:Arbitrary" "map"
   arity 1
 
-/// The values for which `f` holds; the others are discarded.
+/// Keeps only generated values satisfying `f`, discarding others (counting
+/// toward `maxDiscards`).
+///
+/// ```flick
+/// import Arbitrary
+/// import Schema
+///
+/// let opts : Arbitrary.CheckOptions =
+///   {
+///     runs = Some 10
+///     size = None
+///     maxDiscards = None
+///     maxShrinks = None
+///     seed = Some 7.0
+///     replay = None
+///   }
+///
+/// let only_true = Arbitrary.filter identity (Arbitrary.from_schema Schema.bool)
+///
+/// Arbitrary.format_check_failure (Arbitrary.check opts identity only_true) // => None
+/// ```
 filter : (a -> Bool) -> Arbitrary a -> Arbitrary a
 foreign pure filter from "flick:Arbitrary" "filter"
   arity 1
 
-/// The `Ok` values of `f`; an `Err` discards the value.
+/// Keeps the `Ok` outputs of `f` and discards inputs where `f` returns `Err`.
 filter_map : (a -> Result x b) -> Arbitrary a -> Arbitrary b
 foreign pure filter_map from "flick:Arbitrary" "filterMap"
   arity 1
 
-/// A value of the generator `f` gives for each value.
+/// Chains a dependent generator `f` for each value drawn from the first
+/// generator.
 flat_map : (a -> Arbitrary b) -> Arbitrary a -> Arbitrary b
 foreign pure flat_map from "flick:Arbitrary" "flatMap"
   arity 1
 
-/// Draws values; drawing from the system's randomness without a seed.
+/// Draws a list of sample values according to `SampleOptions` (using system
+/// randomness when `seed` is `None`), failing with `SampleError` if too many
+/// candidates are discarded.
 sample : SampleOptions -> Arbitrary a ->{; SampleError} List a
 foreign effect sample from "flick:Arbitrary" "flickSampleEffect"
 
-/// Runs the property on generated values and shrinks the first failure.
+/// Runs `property` (which may use effects `r` and fail with errors `e`) over
+/// values generated by `arbitrary`, shrinking the first counterexample.
 check : CheckOptions -> (a ->{r; e} Bool)^c -> Arbitrary a ->{r} CheckResult e a
 foreign effect check from "flick:Arbitrary" "flickCheckEffect"
   retention call
 
-/// The report of a failed check: inputs, failure and replay; `None` when
-/// it passed.
+/// Formats a human-readable diagnostic report for a non-passing `CheckResult`
+/// (including initial/shrunk inputs, failure cause, and `Replay` token), or
+/// returns `None` when the check `Passed`.
 format_check_failure : CheckResult e a -> Option String
 foreign pure format_check_failure from "flick:Arbitrary" "flickFormatCheckFailure"

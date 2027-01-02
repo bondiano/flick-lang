@@ -1,4 +1,6 @@
-/// What a range is made of, for the modules that lend one.
+/// Internal storage representation for [Buffer.Range](Buffer.Range.md) shared
+/// by [Buffer.Local](Buffer.Local.md), [Arena](Arena.md), and
+/// [BufferPool](BufferPool.md).
 private module Buffer.Range.Core exposing (..)
 
 import Buffer exposing (RangeError(..))
@@ -8,13 +10,19 @@ type Block (u : Region) a
 
 type Cells (u : Region) a = InBlock (Block u a) | InArray (Local.Array.Array u a)
 
-/// Elements of a buffer that can be read in place during the loan of region
-/// `u`. Nothing can write them meanwhile, except the `Writer` they are a view
-/// of.
+/// Zero-copy read-only window of elements lent for the duration of region `u`.
+///
+/// Obtained from `Buffer.Local.lend`, `Arena.lend`, `BufferPool.lend`, or
+/// `Buffer.Range.view`. Because `u` is rank-2 quantified on the lending call,
+/// the `Range` cannot escape its callback and nothing outside the loan can
+/// mutate its backing elements (except a `Writer u a` it was viewed from).
 type Range (u : Region) a = Range { cells : Cells u a; offset : Int; length : Int }
 
-/// Elements of a leased slot that can be written in place during the loan of
-/// region `u`. Nothing outside the loan can read or write them meanwhile.
+/// Zero-copy exclusive writable window of elements lent for the duration of region `u`.
+///
+/// Obtained from `BufferPool.lend_writer` or by dividing an existing writer
+/// into disjoint halves via `Buffer.Range.split`. Nothing outside the loan can
+/// read or write the borrowed slots until the callback completes.
 type Writer (u : Region) a = Writer { block : Block u a; offset : Int; length : Int }
 
 load_block : Block s a -> Int ->{mut s} a
@@ -25,7 +33,8 @@ store_block : Block s a -> Int -> a ->{mut s} Unit
 foreign store_block from "flick:storage" "slotStore"
   retention call
 
-/// Why `count` elements from `start` are no part of `length` elements.
+/// Validates `count` elements from `start` within a buffer of `length` elements,
+/// returning `Some RangeError` if negative or out of bounds.
 refusal : Int -> Int -> Int -> Option RangeError
 let refusal start count length =
   if start < 0 || count < 0 then
@@ -38,7 +47,8 @@ let refusal start count length =
 in_array : Local.Array.Array u a -> Cells u a
 let in_array slots = InArray slots
 
-/// `count` of the `length` elements of `cells`, from `offset`.
+/// Constructs a checked `Range` covering `count` elements from `offset` within
+/// `length` initialized elements.
 part : Cells u a -> Int -> Int -> Int -> Result RangeError (Range u a)
 let part cells offset count length =
   match refusal offset count length with

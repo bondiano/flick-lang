@@ -1,30 +1,89 @@
-/// A value, or the errors found while computing it. Where `Result` stops
-/// at the first error, `map2` of a `Validation` combines both errors with
-/// their `Semigroup`, so an `and` group of `do` reports every one; it is an
-/// `Applicative` and no `Monad`, since a later step could not run without
-/// the value of an earlier one.
+/// Error-accumulating applicative validation over a `Semigroup` of errors.
+///
+/// Where [Result](Result.md) short-circuits at the first `Err`, `Validation e a`
+/// combines errors from independent checks using the `Semigroup` instance for `e`
+/// (commonly `List String` or [NonEmpty](NonEmpty.md)). Use an `and` group in a
+/// `do` block—or `map2` directly—to run every check and collect all failures at
+/// once.
+///
+/// `Validation` implements `Functor`, `Foldable`, `Traversable`, and
+/// `Semigroup e => Applicative`, and intentionally omits `Monad`: a dependent
+/// step cannot execute without the value of an earlier step, so sequential
+/// dependencies should convert back with `to_result` and use [Result](Result.md)
+/// (or run independent `Validation` checks in stages).
+///
+/// ```flick
+/// import Validation exposing (Validation)
+///
+/// let check_name name =
+///   if name == "" then Validation.invalid ["name is empty"] else Validation.valid name
+///
+/// let check_age age =
+///   if age < 18 then Validation.invalid ["must be 18+"] else Validation.valid age
+///
+/// let validate_user name age =
+///   do {
+///     n <- check_name name and a <- check_age age
+///     pure (n, a)
+///   }
+///
+/// Validation.to_result (validate_user "Ada" 30) // => Ok ("Ada", 30)
+/// Validation.to_result (validate_user "" 12) // => Err ["name is empty", "must be 18+"]
+/// ```
 module Validation exposing (..)
 
 import Std.Base exposing (Foldable, Semigroup, Traversable, combine)
 import Result
 
-/// A `Result` whose `map2` collects errors.
+/// Zero-overhead wrapper around `Result e a` whose `Applicative` combines
+/// errors instead of short-circuiting.
+///
+/// The single constructor `Validation (Result e a)` wraps an underlying
+/// [Result](Result.md); prefer `valid`, `invalid`, `from_result`, and
+/// `to_result` at module boundaries.
 unboxed type Validation e a = Validation (Result e a)
   deriving Eq, Ord, Hash, Show
 
-/// The value `x`.
+/// Constructs a succeeding `Validation` carrying `x`.
+///
+/// ```flick
+/// import Validation
+///
+/// Validation.to_result (Validation.valid 42 : Validation.Validation (List String) Int) // => Ok 42
+/// ```
 valid : a -> Validation e a
 let valid x = Validation (Ok x)
 
-/// The errors `e`.
+/// Constructs a failing `Validation` carrying the error value `e`.
+///
+/// ```flick
+/// import Validation
+///
+/// Validation.to_result (Validation.invalid ["missing"] : Validation.Validation (List String) Int) // => Err ["missing"]
+/// ```
 invalid : e -> Validation e a
 let invalid e = Validation (Err e)
 
-/// Wraps a result for applicative validation that can accumulate errors.
+/// Lifts a [Result](Result.md) into `Validation` so independent failures can
+/// accumulate across `map2` or `do { ... and ... }`.
+///
+/// ```flick
+/// import Validation
+///
+/// Validation.from_result (Ok 7 : Result (List String) Int) |> Validation.to_result // => Ok 7
+/// Validation.from_result (Err ["bad"] : Result (List String) Int) |> Validation.to_result // => Err ["bad"]
+/// ```
 from_result : Result e a -> Validation e a
 let from_result result = Validation result
 
-/// Extracts the underlying success or accumulated failure.
+/// Unwraps a `Validation` into its underlying [Result](Result.md), exposing
+/// either `Ok value` or `Err errors`.
+///
+/// ```flick
+/// import Validation
+///
+/// Validation.to_result (Validation.valid "ok" : Validation.Validation (List String) String) // => Ok "ok"
+/// ```
 to_result : Validation e a -> Result e a
 let to_result (Validation result) = result
 
@@ -47,8 +106,23 @@ instance Semigroup e => Applicative (Validation e) =
   let pure x = Validation (Ok x)
   let map2 f = map2_validation combine f
 
-/// Applies the success function when both inputs succeed. Combines two errors
-/// with the supplied function.
+/// Combines two `Validation` values with `f` when both succeed, or merges both
+/// errors with the supplied combiner when both fail.
+///
+/// If only one input is invalid, its error is returned as-is without calling
+/// the error combiner. Prefer `map2` from `Applicative` (or `do { ... and ... }`)
+/// when `e` already has a `Semigroup` instance; use `map2_validation` when you
+/// need a custom error-combining function.
+///
+/// ```flick
+/// import Validation
+///
+/// let combine_errs a b = a ++ "; " ++ b
+/// let pair = Validation.map2_validation combine_errs (fun a b -> (a, b))
+///
+/// Validation.to_result (pair (Validation.valid 1) (Validation.valid 2)) // => Ok (1, 2)
+/// Validation.to_result (pair (Validation.invalid "a") (Validation.invalid "b")) // => Err "a; b"
+/// ```
 map2_validation :
   (e -> e -> e) ->
   (a^u -> (b^v -> x)^(c + u))^c ->

@@ -1,38 +1,110 @@
-/// Operations on `Byte`, an alias for `UInt8` (`0..=255`).
+/// Convenience operations on `Byte`, a type alias for [UInt8](UInt8.md)
+/// (unsigned 8-bit integers `0..=255`).
+///
+/// Use `Byte` for readable single-octet conversions and bounds. For full
+/// checked arithmetic, bitwise operations, and cross-width conversions, use
+/// [UInt8](UInt8.md) directly; for packed immutable byte buffers and UTF-8 /
+/// Base64URL encoding, see [Bytes](Bytes.md).
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.from_int 255 // => Some 255u8
+/// Byte.from_int 256 // => None
+/// Byte.saturating_from_int 300 // => 255u8
+/// Byte.wrapping_from_int 256 // => 0u8
+/// ```
 module Byte exposing (..)
 
 import UInt8
 
-/// The smallest byte, 0.
+/// Smallest `Byte` value (`0u8`).
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.min_value // => 0u8
+/// ```
 min_value : Byte
 let min_value = UInt8.min_value
 
-/// The largest byte, 255.
+/// Largest `Byte` value (`255u8`).
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.max_value // => 255u8
+/// ```
 max_value : Byte
 let max_value = UInt8.max_value
 
-/// Writes the unsigned byte in decimal.
+/// Formats the unsigned byte in base 10 without a type suffix.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.to_string 255u8 // => "255"
+/// ```
 to_string : Byte -> String
 let to_string b = UInt8.to_string b
 
-/// Reads an unsigned byte from a decimal string, or returns `None` on invalid
-/// or out-of-range input.
+/// Parses an unsigned decimal byte in `0..=255`, returning `None` on invalid
+/// text or out-of-range values.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.parse "42" // => Some 42u8
+/// Byte.parse "256" // => None
+/// Byte.parse "-1" // => None
+/// ```
 parse : String -> Option Byte
 let parse s = UInt8.parse s
 
-/// Widens the byte to an `Int` without changing its value.
+/// Losslessly widens a `Byte` (`0..=255`) to an `Int`. Equivalent to
+/// `into b : Int`.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.to_int 200u8 // => 200
+/// ```
 to_int : Byte -> Int
 let to_int b = UInt8.to_int b
 
-/// Converts an integer to a byte when its value is between 0 and 255
-/// inclusive.
+/// Checked narrowing from `Int`: returns `Some` when `n` lies in `0..=255`,
+/// or `None` otherwise.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.from_int 0 // => Some 0u8
+/// Byte.from_int 255 // => Some 255u8
+/// Byte.from_int (-1) // => None
+/// Byte.from_int 256 // => None
+/// ```
 from_int : Int -> Option Byte
 let from_int n = UInt8.from_int n
 
-/// Converts an integer modulo 256 to a byte.
+/// Converts an `Int` modulo `256`, keeping its low 8 bits as an unsigned
+/// `Byte`.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.wrapping_from_int 257 // => 1u8
+/// Byte.wrapping_from_int (-1) // => 255u8
+/// ```
 wrapping_from_int : Int -> Byte
 let wrapping_from_int n = UInt8.wrapping_from_int n
 
-/// Clamps an integer to 0 through 255 and returns the resulting byte.
+/// Clamps an `Int` into `0..=255` and returns the resulting `Byte`.
+///
+/// ```flick
+/// import Byte
+///
+/// Byte.saturating_from_int (-5) // => 0u8
+/// Byte.saturating_from_int 300 // => 255u8
+/// ```
 saturating_from_int : Int -> Byte
 let saturating_from_int n = UInt8.saturating_from_int n

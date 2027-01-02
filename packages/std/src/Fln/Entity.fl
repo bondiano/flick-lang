@@ -1,5 +1,62 @@
 /// Open, extensible runtime serialization and deserialization for heterogeneous
-/// entities, component bags, and hierarchical scenes over `.fln`.
+/// entities, component bags, and versioned hierarchical scenes over `.fln`.
+///
+/// Built on [Fln](Fln.md), [Fln.Codec](Fln.Codec.md), and [Schema](Schema.md),
+/// `Fln.Entity` lets independent modules define typed components without a
+/// closed sum type:
+///
+/// 1. Declare a [`ComponentDef`](#componentdef) with [`component`](#component)
+///    and optionally attach a schema version ([`with_version`](#with_version)),
+///    field defaults ([`with_default_value`](#with_default_value)), per-component
+///    unknown-field rules ([`with_unknown_fields`](#with_unknown_fields)), and
+///    migration hooks ([`with_migration`](#with_migration)).
+/// 2. Register definitions into a [`Registry`](#registry) using
+///    [`empty_registry`](#empty_registry), [`register`](#register), and
+///    [`merge_registries`](#merge_registries).
+/// 3. Store heterogeneous component instances in a [`ComponentBag`](#componentbag),
+///    attach them to hierarchical [`Entity`](#entity) trees, and organize
+///    versioned documents as a [`Scene`](#scene).
+/// 4. Round-trip bags, entities, and scenes through canonical `.fln` text with
+///    exact source-span diagnostics (`decode_scene`, `encode_scene_pretty`,
+///    etc.). Set `unknown_components = PreserveUnknown` and
+///    `unknown_fields = Fln.Codec.Preserve` in `SceneOptions` for lossless
+///    read-modify-write workflows across schema versions.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Fln.Entity as E
+/// import Option
+/// import Result
+/// import Schema
+///
+/// type alias Position = { x : Int; y : Int }
+///   deriving Schema
+///
+/// type alias Health = { hp : Int }
+///   deriving Schema
+///
+/// let pos = E.component "Position" Position.schema
+/// let health = E.component "Health" Health.schema
+/// let reg = E.empty_registry |> E.register pos |> E.register health
+///
+/// let hero =
+///   E.entity "hero-1"
+///   |> E.with_name "Ada"
+///   |> E.with_tags ["player"]
+///   |> E.with_component pos { x = 10; y = 20 }
+///   |> E.with_component health { hp = 100 }
+///
+/// let scene = { version = 1; entities = [hero]; extras = [] }
+///
+/// let loaded =
+///   match E.encode_scene scene with
+///   | Ok text -> E.decode_scene reg text
+///   | Err _ -> E.decode_scene reg ""
+///
+/// Result.map (fun s -> Option.bind (E.entity_get health) (E.find_entity "hero-1" s)) loaded
+/// // => Ok (Some { hp = 100 })
+/// ```
 module Fln.Entity exposing (
   UnknownComponents(..),
   SceneOptions,

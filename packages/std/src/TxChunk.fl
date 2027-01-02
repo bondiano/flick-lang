@@ -1,5 +1,36 @@
-/// A `Chunk` in a transactional cell; each operation takes part in the
-/// enclosing `Tx.atomically` transaction.
+/// A transactional [Chunk](Chunk.md) cell whose sequence operations
+/// participate in [Tx.atomically](Tx.md) transactions.
+///
+/// `TxChunk a` stores an immutable [Chunk](Chunk.md) inside STM so appends,
+/// prepends, slices, maps, filters, and cross-chunk concatenations compose
+/// atomically with any other transactional values without external locks.
+///
+/// ## When to use `TxChunk`
+///
+/// - Use `TxChunk` for shared transactional sequences that need random-access
+///   slicing, bulk transforms (`map`, `filter`), or atomic snapshots (`get`)
+///   alongside other STM state.
+/// - Use [TxQueue](TxQueue.md) for blocking producer-consumer FIFO queues with
+///   backpressure and shutdown lifecycles.
+/// - Use [TxRef](TxRef.md) for arbitrary single values.
+///
+/// ## Example
+///
+/// ```flick
+/// import Chunk
+/// import Tx
+/// import TxChunk
+///
+/// batch_update : Unit ->{Alloc} List Int
+/// let batch_update () =
+///   let buf = TxChunk.from_iterable [1, 2, 3]
+///   Tx.atomically
+///     (task {
+///       TxChunk.append 4 buf
+///       TxChunk.filter (fun n -> n % 2 == 0) buf
+///       Chunk.to_list (TxChunk.get buf)
+///     })
+/// ```
 module TxChunk exposing (..)
 
 import Chunk
@@ -8,103 +39,122 @@ import Tx
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share when Share a
-/// A transactional chunk of `a`.
+/// A transactional cell holding a [Chunk](Chunk.md) of `a`.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxChunk a
 
-/// A new transactional chunk holding `initial`.
+/// Allocates a new `TxChunk` initialized with `initial`.
 make : Chunk.Chunk a ->{Alloc} TxChunk a
 foreign effect make from "flick:TxChunk" "make"
 
-/// A new empty transactional chunk.
+/// Allocates a new empty `TxChunk`.
 empty : Unit ->{Alloc} TxChunk a
 foreign effect empty from "flick:TxChunk" "empty"
   arity 0
 
-/// A new transactional chunk of the elements of the list.
+/// Allocates a new `TxChunk` containing the elements of the given list in
+/// order.
 from_iterable : List a ->{Alloc} TxChunk a
 foreign effect from_iterable from "flick:TxChunk" "fromIterable"
 
-/// Replaces the chunk with the second of `f` of it; returns the first.
+/// Applies `f` to the transactional chunk to compute `(result, next)`, stages
+/// `next`, and returns `result`.
 modify : (Chunk.Chunk a -> (b, Chunk.Chunk a))^c -> TxChunk a ->{Tx.Transaction} b
 foreign effect modify from "flick:TxChunk" "modify"
   arity 1
   retention call
 
-/// Replaces the chunk with `f` of it.
+/// Applies `f` to the transactional chunk and stages the resulting chunk.
 update : (Chunk.Chunk a -> Chunk.Chunk a)^c -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect update from "flick:TxChunk" "update"
   arity 1
   retention call
 
-/// The chunk the transaction sees.
+/// Returns the immutable [Chunk](Chunk.md) snapshot seen by the current
+/// transaction.
 get : TxChunk a ->{Tx.Transaction} Chunk.Chunk a
 foreign effect get from "flick:TxChunk" "get"
 
-/// Replaces the chunk.
+/// Replaces the transactional chunk with the given [Chunk](Chunk.md).
 set : Chunk.Chunk a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect set from "flick:TxChunk" "set"
   arity 1
 
-/// Adds the element at the end.
+/// Appends one element to the end of the chunk within the current transaction.
 append : a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect append from "flick:TxChunk" "append"
   arity 1
 
-/// Adds the element at the start.
+/// Prepends one element to the start of the chunk within the current
+/// transaction.
 prepend : a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect prepend from "flick:TxChunk" "prepend"
   arity 1
 
-/// The number of elements.
+/// Returns the number of elements currently in the chunk.
 size : TxChunk a ->{Tx.Transaction} Int
 foreign effect size from "flick:TxChunk" "size"
 
-/// Whether it has no elements.
+/// Returns `true` if the chunk currently holds no elements.
 is_empty : TxChunk a ->{Tx.Transaction} Bool
 foreign effect is_empty from "flick:TxChunk" "isEmpty"
 
-/// Whether it has an element.
+/// Returns `true` if the chunk currently holds at least one element.
 is_non_empty : TxChunk a ->{Tx.Transaction} Bool
 foreign effect is_non_empty from "flick:TxChunk" "isNonEmpty"
 
-/// Keeps the first `n` elements.
+/// Mutates the transactional chunk to keep only its first `n` elements.
 take : Int -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect take from "flick:TxChunk" "take"
   arity 1
 
-/// Removes the first `n` elements.
+/// Mutates the transactional chunk by removing its first `n` elements.
 drop : Int -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect drop from "flick:TxChunk" "drop"
   arity 1
 
-/// Keeps the elements from index `start` up to, not including, `end`.
+/// Mutates the transactional chunk to keep only the elements from index
+/// `start` (inclusive) up to `end` (exclusive).
 slice : Int -> Int -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect slice from "flick:TxChunk" "slice"
   arity 2
 
-/// Replaces each element with `f` of it.
+/// Replaces every element of the transactional chunk in place with `f elem`.
 map : (a -> a)^c -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect map from "flick:TxChunk" "map"
   arity 1
   retention call
 
-/// Keeps the elements the predicate accepts.
+/// Mutates the transactional chunk in place to keep only elements for which
+/// the predicate returns `true`.
 filter : (a -> Bool)^c -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect filter from "flick:TxChunk" "filter"
   arity 1
   retention call
 
-/// Adds the elements of the chunk at the end.
+/// Appends every element of the immutable [Chunk](Chunk.md) to the end of the
+/// transactional chunk.
 append_all : Chunk.Chunk a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect append_all from "flick:TxChunk" "appendAll"
   arity 1
 
-/// Adds the elements of the chunk at the start.
+/// Prepends every element of the immutable [Chunk](Chunk.md) to the start of
+/// the transactional chunk.
 prepend_all : Chunk.Chunk a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect prepend_all from "flick:TxChunk" "prependAll"
   arity 1
 
-/// Adds the elements `other` holds, in the same transaction, at the end.
+/// Atomically appends all elements currently held by `other` to the end of the
+/// target `TxChunk` within the same transaction (`target |> TxChunk.concat other`).
+///
+/// ```flick
+/// import Tx
+/// import TxChunk
+///
+/// merge_chunks : TxChunk.TxChunk a -> TxChunk.TxChunk a -> Unit
+/// let merge_chunks dst src = Tx.atomically (task { TxChunk.concat src dst })
+/// ```
 concat : TxChunk a -> TxChunk a ->{Tx.Transaction} Unit
 foreign effect concat from "flick:TxChunk" "concat"
   arity 1

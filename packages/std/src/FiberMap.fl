@@ -1,33 +1,88 @@
-/// A map of children, at most one per key, owned by a `scope` and
-/// interrupted when it closes; running a key again interrupts its child.
-/// `join` waits for the first failure, so the map supervises its children.
+/// A scoped map of supervised child fibers with at most one running fiber per
+/// key.
+///
+/// A `FiberMap s k e a` belongs to the [Scope](Scope.md) owning region `s`.
+/// Keys are compared structurally by `==`. Starting or installing a child for
+/// an active key interrupts that key's previous fiber (unless
+/// `onlyIfMissing = true`), completed children are removed automatically, and
+/// closing `s` interrupts every still-running child.
+///
+/// ## When to use `FiberMap`
+///
+/// - Use `FiberMap` to manage keyed background workers where each key has at
+///   most one active task at a time (such as per-session sync loops, per-key
+///   debounced jobs, or per-connection readers).
+/// - Use [FiberHandle](FiberHandle.md) when you need only a single unkeyed
+///   replaceable slot.
+/// - Use [FiberSet](FiberSet.md) when you want to supervise many unkeyed
+///   concurrent children without per-key replacement.
+///
+/// ## Supervision (`join` vs `await_empty`)
+///
+/// - `join` suspends until `s` closes or any child fails, reproducing the
+///   first failure (and child interruption when `propagateInterruption = true`).
+/// - `await_empty` returns as soon as no children remain running, or fails
+///   with the first child failure if one fails first.
+///
+/// ## Example
+///
+/// ```flick
+/// import FiberMap
+///
+/// keyed_jobs : Unit ->{State, Async} Int
+/// let keyed_jobs () = scope s {
+///   let workers : FiberMap.FiberMap s String none Int = FiberMap.make ()
+///   let opts = { onlyIfMissing = false; propagateInterruption = false; startImmediately = false }
+///   let _ = FiberMap.run opts "sync" (task { 1 }) workers
+///   let _ = FiberMap.run opts "index" (task { 2 }) workers
+///   let active = FiberMap.size workers
+///   FiberMap.await_empty workers
+///   active
+/// }
+/// ```
 module FiberMap exposing (..)
 
 import Fiber
 
 @capability Share when Share k, Share a, Share e
-/// Children of region `s` by keys of `k`, failing with `e` or giving `a`.
+/// A scoped supervisor map of region `s` mapping keys of `k` to child fibers
+/// that fail with typed error `e` or succeed with `a`.
+///
+/// Carries `Share` when `k`, `a`, and `e` are all `Share`.
 type FiberMap (s : Region) k (e : ErrorRow) a
 
-/// How `set` keeps a child: `onlyIfMissing` leaves a running one of the
-/// key; `propagateInterruption` makes an interruption fail `join`.
+/// Policy controlling how `set` installs a fiber under a key:
+/// - `onlyIfMissing`: when `true`, keeps an existing running fiber for that
+///   key instead of interrupting and replacing it.
+/// - `propagateInterruption`: when `true`, interruption of the child fails
+///   `join`.
 type alias SetOptions = { onlyIfMissing : Bool; propagateInterruption : Bool }
 
-/// `SetOptions` for `run`; `startImmediately` runs the child before `run`
-/// returns.
+/// Policy controlling how `run` spawns and installs a fiber under a key:
+/// - `onlyIfMissing`: when `true`, keeps an existing running fiber for that
+///   key.
+/// - `propagateInterruption`: when `true`, child interruption fails `join`.
+/// - `startImmediately`: when `true`, begins running the child fiber eagerly
+///   before `run` returns.
 type alias RunOptions = {
   onlyIfMissing : Bool
   propagateInterruption : Bool
   startImmediately : Bool
 }
 
-/// An empty map owned by the innermost `scope` (or the one of region `s`).
+/// Allocates an empty `FiberMap` owned by the enclosing `scope` of region `s`.
+///
+/// Every child still running when `s` closes is automatically interrupted.
 make : Unit ->{Scope s} FiberMap s k e a
 foreign effect make from "flick:FiberMap" "flickMake"
   arity 0
 
-/// Runs `task` as the child of `key`; it may hold only what outlives the
-/// map's region and carries no owner-local storage.
+/// Spawns `task` as the child for `key`, interrupting any existing child under
+/// `key` unless `onlyIfMissing` is `true`, and returns the resulting
+/// [Fiber](Fiber.md).
+///
+/// Requires `(Send c, Send a, Send e, Fiber.Outlives c s)` so `task` holds no
+/// owner-local storage and only references values outliving `s`.
 run :
   (Send c, Send a, Send e, Fiber.Outlives c s) =>
   RunOptions -> k -> (Eff {Scope s | r} e a)^c -> FiberMap s k e a ->{State | r} Fiber.Fiber e a
@@ -35,46 +90,59 @@ foreign effect run from "flick:FiberMap" "flickRun"
   arity 1
   retention owner
 
-/// Keeps a child spawned elsewhere as the one of `key`.
+/// Installs an already-spawned [Fiber](Fiber.md) under `key`, interrupting any
+/// existing child for `key` unless `onlyIfMissing` is `true`.
 set : SetOptions -> k -> Fiber.Fiber e a -> FiberMap s k e a ->{Async} Unit
 foreign effect set from "flick:FiberMap" "flickSet"
   arity 1
   retention call
 
-/// The child of `key`, if one is running.
+/// Non-blocking lookup returning `Some fiber` if a child is currently running
+/// under `key`, or `None` otherwise.
 get : k -> FiberMap s k e a ->{State} Option (Fiber.Fiber e a)
 foreign effect get from "flick:FiberMap" "flickGet"
   arity 1
   retention call
 
-/// Whether a child of `key` is running.
+/// Non-blocking check returning `true` if a child is currently running under
+/// `key`.
 has : k -> FiberMap s k e a ->{State} Bool
 foreign effect has from "flick:FiberMap" "has"
   arity 1
   retention call
 
-/// Interrupts the child of `key` and removes it.
+/// Interrupts the child running under `key` (if any) and removes `key` from
+/// the map.
+///
+/// ```flick
+/// import FiberMap
+///
+/// cancel_job : FiberMap.FiberMap s String e a -> String ->{Async} Unit
+/// let cancel_job workers key = FiberMap.remove key workers
+/// ```
 remove : k -> FiberMap s k e a ->{Async} Unit
 foreign effect remove from "flick:FiberMap" "remove"
   arity 1
   retention call
 
-/// Interrupts every child and empties the map.
+/// Interrupts every currently running child and empties the map.
 clear : FiberMap s k e a ->{Async} Unit
 foreign effect clear from "flick:FiberMap" "clear"
   retention call
 
-/// How many children are running.
+/// Returns the number of child fibers currently running in the map.
 size : FiberMap s k e a ->{State} Int
 foreign effect size from "flick:FiberMap" "size"
   retention call
 
-/// Waits until the scope closes or a child fails, and fails as it did.
+/// Supervises the map: suspends until the owning `scope` closes or any child
+/// fails, reproducing the first child failure.
 join : FiberMap s k e a ->{Async; e} Unit
 foreign effect join from "flick:FiberMap" "join"
   retention call
 
-/// Waits until no child is running, or fails as the first failed one did.
+/// Suspends until no children remain running in the map, or fails with the
+/// first child failure encountered while waiting.
 await_empty : FiberMap s k e a ->{Async; e} Unit
 foreign effect await_empty from "flick:FiberMap" "awaitEmpty"
   retention call

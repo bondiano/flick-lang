@@ -1,7 +1,50 @@
-/// Lazy sequences: every iteration starts over, so a `Seq` is a value like a
-/// list. The infinite ones (`from`, `iterate`, `repeat`, `cycle`) end under
-/// `take`, `take_while`, `find`, `first`, `any` or `all`; `to_list` and `fold`
-/// of one never return.
+/// Restartable lazy sequences for on-demand pipelines and infinite generators.
+///
+/// Unlike one-shot iterators, a `Seq a` is a pure, reusable value: every
+/// traversal starts over from the beginning without mutating or exhausting the
+/// sequence. Combinators such as `map`, `filter`, `flat_map`, `take`, `drop`,
+/// `zip`, and `scan` do `O(1)` work up front and pull elements only as a
+/// consumer demands them.
+///
+/// ## Infinite sequences and termination
+///
+/// Generators such as `from`, `iterate`, `repeat`, `cycle`, and unbounded
+/// `unfold` produce infinite sequences. Bound or short-circuit them with
+/// `take`, `take_while`, `find`, `first`, `any`, or `all`; calling `to_list`,
+/// `fold`, or `each` on an infinite sequence never returns (unless an effectful
+/// callback fails early).
+///
+/// Because a `Seq` may be infinite, it intentionally does **not** implement
+/// [Collections.Sized](Collections.md#sized) — generic code that calls
+/// `Collections.size` or `Collections.to_list` rejects `Seq` at compile time.
+///
+/// ## Choosing `Seq` vs `List`, `Chunk`, and `Stream`
+///
+/// - Use `Seq` for pure lazy pipelines, infinite producers, and avoiding
+///   intermediate lists between chained transformations.
+/// - Use [List](List.md) when you need `O(1)` random access, `length`, or a
+///   materialized array.
+/// - Use [Chunk](Chunk.md) for repeated immutable concatenation.
+/// - For effectful, resource-scoped, or concurrent streaming, pass a `Seq` to
+///   `Stream.from_seq` from the `stream` package.
+///
+/// ## `for` loops and `Monad`
+///
+/// `Seq` implements `Iterable` (so `for x <- seq do ...` iterates it directly),
+/// `Functor`, `Applicative`, `Monad` (usable in `do` blocks), `Alternative`,
+/// `Foldable` (for finite sequences), `Semigroup`, `Monoid`, and
+/// [Collections.ToSeq](Collections.md#toseq).
+///
+/// ```flick
+/// let evens =
+///   Seq.from 1
+///   |> Seq.filter (fun n -> n % 2 == 0)
+///   |> Seq.map (fun n -> n * n)
+///
+/// Seq.to_list (Seq.take 4 evens) // => [4, 16, 36, 64]
+/// // Restartable: iterating `evens` again starts from the beginning.
+/// Seq.first evens // => Some 4
+/// ```
 module Seq exposing (
   of_list,
   from,
@@ -40,157 +83,316 @@ module Seq exposing (
   singleton,
 )
 
-/// The elements of a list, which is a sequence already.
+/// Wraps a [List](List.md) as a lazy, restartable sequence in `O(1)` without
+/// copying.
+///
+/// ```flick
+/// Seq.to_list (Seq.of_list [1, 2, 3]) // => [1, 2, 3]
+/// ```
 of_list : List a -> Seq a
 foreign pure of_list from "flick:rt" "seqOfList"
 
-/// `n`, `n + 1`, … without end.
+/// Produces the infinite ascending sequence `n, n + 1, n + 2, ...`.
+///
+/// Must be bounded (for example with `take` or `take_while`) before calling
+/// `to_list` or `fold`.
+///
+/// ```flick
+/// Seq.to_list (Seq.take 4 (Seq.from 10)) // => [10, 11, 12, 13]
+/// ```
 from : Int -> Seq Int
 foreign pure from from "flick:rt" "seqFrom"
 
-/// `[from, from + 1, …]` below `until`, as `List.range`.
+/// Produces the half-open ascending range `[start, until)` (matching
+/// [List.range](List.md#range)).
+///
+/// Yields an empty sequence when `until <= start`.
+///
+/// ```flick
+/// Seq.to_list (Seq.range 2 6) // => [2, 3, 4, 5]
+/// Seq.to_list (Seq.range 5 5) // => []
+/// ```
 range : Int -> Int -> Seq Int
 foreign pure range from "flick:rt" "seqRange"
   arity 2
 
-/// The numbers from `start` up to `end`, `end` too: what `start..end` is.
+/// Produces the inclusive ascending range `[start, end]`, the backing function
+/// of `start..end`.
+///
+/// Yields an empty sequence when `end < start`.
+///
+/// ```flick
+/// Seq.to_list (Seq.range_to 2 5) // => [2, 3, 4, 5]
+/// Seq.to_list (Seq.range_to 5 2) // => []
+/// ```
 range_to : Int -> Int -> Seq Int
 foreign pure range_to from "flick:rt" "seqRangeTo"
   arity 2
 
-/// From `from` by `step` while short of `until`; nothing when `step` is 0.
+/// Produces `start, start + step, ...` stopping before `until` (exclusive).
+///
+/// Supports both positive steps (`< until`) and negative steps (`> until`).
+/// Yields an empty sequence when `step == 0` or the direction cannot reach
+/// `until`.
+///
+/// ```flick
+/// Seq.to_list (Seq.range_by 0 10 3) // => [0, 3, 6, 9]
+/// Seq.to_list (Seq.range_by 5 0 (-2)) // => [5, 3, 1]
+/// Seq.to_list (Seq.range_by 0 5 0) // => []
+/// ```
 range_by : Int -> Int -> Int -> Seq Int
 foreign pure range_by from "flick:rt" "seqRangeBy"
   arity 3
 
-/// `x`, `f x`, `f (f x)`, … without end.
+/// Produces the infinite sequence `x, f x, f (f x), ...`.
+///
+/// ```flick
+/// Seq.to_list (Seq.take 5 (Seq.iterate (* 2) 1)) // => [1, 2, 4, 8, 16]
+/// ```
 iterate : (a -> a)^c -> a -> (Seq a)^c
 foreign pure iterate from "flick:rt" "seqIterate"
   arity 2
   retention call
 
-/// `x` without end.
+/// Produces an infinite sequence that yields `x` forever.
+///
+/// ```flick
+/// Seq.to_list (Seq.take 3 (Seq.repeat "a")) // => ["a", "a", "a"]
+/// ```
 repeat : a -> Seq a
 foreign pure repeat from "flick:rt" "seqRepeat"
 
-/// The elements of the list over and over; nothing for an empty list.
+/// Repeats the elements of `xs` endlessly in order; yields an empty sequence
+/// when `xs` is empty.
+///
+/// ```flick
+/// Seq.to_list (Seq.take 5 (Seq.cycle [1, 2])) // => [1, 2, 1, 2, 1]
+/// Seq.to_list (Seq.take 3 (Seq.cycle ([] : List Int))) // => []
+/// ```
 cycle : List a -> Seq a
 foreign pure cycle from "flick:rt" "seqCycle"
 
-/// The values of `f` from the seed until it gives `None`.
+/// Generates a lazy sequence by repeatedly stepping `f` from `seed` until it
+/// returns `None`.
+///
+/// Each `Some (value, next_seed)` yields `value` and continues from
+/// `next_seed`.
+///
+/// ```flick
+/// let countdown = Seq.unfold (fun n -> if n <= 0 then None else Some (n, n - 1)) 3
+/// Seq.to_list countdown // => [3, 2, 1]
+/// ```
 unfold : (s -> Option (a, s))^c -> s -> (Seq a)^c
 foreign pure unfold from "flick:rt" "seqUnfold"
   arity 2
   retention call
 
-/// The elements of the first, then those of the second.
+/// Lazily concatenates two sequences: yields every element of the first, then
+/// every element of the second.
+///
+/// If the first sequence is infinite, the second is never reached.
+///
+/// ```flick
+/// Seq.to_list (Seq.append (Seq.of_list [1, 2]) (Seq.of_list [3, 4])) // => [1, 2, 3, 4]
+/// ```
 append : (Seq a)^d -> (Seq a)^d -> (Seq a)^d
 foreign pure append from "flick:rt" "seqAppend"
   arity 2
   retention call
 
 @lang seq_map
-/// Lazily applies the function to each element, preserving order.
+/// Lazily applies `f` to each element in order without allocating an
+/// intermediate list.
+///
+/// ```flick
+/// Seq.to_list (Seq.map (* 2) (Seq.range 1 4)) // => [2, 4, 6]
+/// ```
 map : (a^v -> b)^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure map from "flick:rt" "seqMap"
   arity 2
   retention call
 
 @lang seq_filter
-/// Lazily yields the elements that satisfy the predicate, in their original
-/// order.
+/// Lazily yields only elements that satisfy `p`, preserving order.
+///
+/// ```flick
+/// Seq.to_list (Seq.filter (fun x -> x % 2 == 1) (Seq.range 1 6)) // => [1, 3, 5]
+/// ```
 filter : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure filter from "flick:rt" "seqFilter"
   arity 2
   retention call
 
-/// Lazily applies the function, yielding the payload of each `Some` in order.
+/// Lazily applies `f` and yields the value inside each `Some`, skipping
+/// `None` results.
+///
+/// ```flick
+/// let parsed = Seq.filter_map Int.parse (Seq.of_list ["10", "bad", "20"])
+/// Seq.to_list parsed // => [10, 20]
+/// ```
 filter_map : (a -> Option b)^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure filter_map from "flick:rt" "seqFilterMap"
   arity 2
   retention call
 
 @lang seq_flat_map
-/// Lazily concatenates the sequences produced by the function, in input
+/// Lazily maps each element to a sequence and concatenates the results in
 /// order.
+///
+/// ```flick
+/// Seq.to_list (Seq.flat_map (Seq.range 0) (Seq.of_list [1, 2, 3])) // => [0, 0, 1, 0, 1, 2]
+/// ```
 flat_map : (a^v -> (Seq b)^(c + v))^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure flat_map from "flick:rt" "seqFlatMap"
   arity 2
   retention call
 
 @lang seq_take
-/// At most `n` elements, `n` truncated as by `List.take`; pulls none
-/// after the last, so it ends an infinite sequence.
+/// Lazily yields at most the first `n` elements.
+///
+/// Clamps negative `n` to `0`. Pulls no elements past the `n`-th, so it
+/// safely bounds infinite sequences.
+///
+/// ```flick
+/// Seq.to_list (Seq.take 3 (Seq.from 1)) // => [1, 2, 3]
+/// Seq.to_list (Seq.take (-1) (Seq.from 1)) // => []
+/// ```
 take : Int -> ((Seq a)^d -> (Seq a)^d)
 foreign pure take from "flick:rt" "seqTake"
   arity 2
   retention call
 
-/// Yields the initial elements that satisfy the predicate and stops at the
-/// first failure.
+/// Lazily yields elements while `p` holds and stops at the first element for
+/// which `p` returns `false`.
+///
+/// ```flick
+/// Seq.to_list (Seq.take_while (< 4) (Seq.from 1)) // => [1, 2, 3]
+/// ```
 take_while : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure take_while from "flick:rt" "seqTakeWhile"
   arity 2
   retention call
 
-/// Without the first `n` elements, `n` truncated as by `List.drop`.
+/// Lazily skips the first `n` elements and yields the rest.
+///
+/// Non-positive `n` drops nothing; `n` greater than the sequence length yields
+/// an empty sequence.
+///
+/// ```flick
+/// Seq.to_list (Seq.drop 2 (Seq.range 1 6)) // => [3, 4, 5]
+/// Seq.to_list (Seq.drop 10 (Seq.range 1 4)) // => []
+/// ```
 drop : Int -> ((Seq a)^d -> (Seq a)^d)
 foreign pure drop from "flick:rt" "seqDrop"
   arity 2
   retention call
 
-/// Skips the initial elements that satisfy the predicate, then yields the
-/// rest.
+/// Lazily discards leading elements while `p` holds, then yields the first
+/// non-matching element and everything after it.
+///
+/// ```flick
+/// Seq.to_list (Seq.drop_while (< 3) (Seq.of_list [1, 2, 3, 1, 4])) // => [3, 1, 4]
+/// ```
 drop_while : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure drop_while from "flick:rt" "seqDropWhile"
   arity 2
   retention call
 
-/// Pairs in order, as long as the shorter one.
+/// Lazily pairs corresponding elements from two sequences, stopping as soon as
+/// the shorter sequence ends.
+///
+/// ```flick
+/// Seq.to_list (Seq.zip (Seq.of_list ["a", "b"]) (Seq.from 10)) // => [("a", 10), ("b", 11)]
+/// ```
 zip : (Seq a)^d -> (Seq b)^d -> (Seq (a, b))^d
 foreign pure zip from "flick:rt" "seqZip"
   arity 2
   retention call
 
-/// Combines corresponding elements of two sequences, stopping at the shorter
-/// input.
+/// Lazily combines corresponding elements of two sequences with `f`, stopping
+/// when the shorter sequence ends.
+///
+/// ```flick
+/// Seq.to_list (Seq.zip_with (+) (Seq.of_list [1, 2, 3]) (Seq.of_list [10, 20])) // => [11, 22]
+/// ```
 zip_with : (a -> b -> x)^c -> (Seq a)^d -> (Seq b)^d -> (Seq x)^(c + d)
 foreign pure zip_with from "flick:rt" "seqZipWith"
   arity 3
   retention call
 
-/// Each element with its index from 0.
+/// Lazily pairs each element with its zero-based index `(0, x0), (1, x1), ...`.
+///
+/// ```flick
+/// Seq.to_list (Seq.enumerate (Seq.of_list ["x", "y"])) // => [(0, "x"), (1, "y")]
+/// ```
 enumerate : (Seq a)^d -> (Seq (Int, a))^d
 foreign pure enumerate from "flick:rt" "seqEnumerate"
   retention call
 
-/// `init`, then each running fold: `scan (+) 0 [1, 2]` is `0, 1, 3`.
+/// Lazily yields `init` followed by every running accumulator step of a left
+/// fold.
+///
+/// Always emits `init` first, even for an empty sequence.
+///
+/// ```flick
+/// Seq.to_list (Seq.scan (+) 0 (Seq.of_list [1, 2, 3])) // => [0, 1, 3, 6]
+/// Seq.to_list (Seq.scan (+) 5 (Seq.empty : Seq Int)) // => [5]
+/// ```
 scan : (b -> a -> b)^c -> b -> ((Seq a)^d -> (Seq b)^(c + d))^c
 foreign pure scan from "flick:rt" "seqScan"
   arity 3
   retention call
 
-/// Lists of `n` elements, the last one shorter; nothing when `n` is not positive.
+/// Lazily groups consecutive elements into lists of length `n`.
+///
+/// The final chunk may be shorter than `n`. Yields an empty sequence when
+/// `n <= 0`.
+///
+/// ```flick
+/// Seq.to_list (Seq.chunks 2 (Seq.range 1 6)) // => [[1, 2], [3, 4], [5]]
+/// Seq.to_list (Seq.chunks 0 (Seq.range 1 4)) // => []
+/// ```
 chunks : Int -> ((Seq a)^d -> (Seq (List a))^d)
 foreign pure chunks from "flick:rt" "seqChunks"
   arity 2
   retention call
 
-/// Every run of `n` neighbouring elements, from the first.
+/// Lazily yields every contiguous sliding window of `n` elements.
+///
+/// Yields an empty sequence when `n <= 0` or the sequence has fewer than `n`
+/// elements.
+///
+/// ```flick
+/// Seq.to_list (Seq.windows 3 (Seq.range 1 6)) // => [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+/// Seq.to_list (Seq.windows 4 (Seq.range 1 3)) // => []
+/// ```
 windows : Int -> ((Seq a)^d -> (Seq (List a))^d)
 foreign pure windows from "flick:rt" "seqWindows"
   arity 2
   retention call
 
 @lang seq_collect
-/// All the elements: never ends on an infinite sequence.
+/// Materializes every element into a [List](List.md) in `O(n)`.
+///
+/// Never returns on an infinite sequence; bound infinite sequences with `take`
+/// or `take_while` first.
+///
+/// ```flick
+/// Seq.to_list (Seq.range 1 4) // => [1, 2, 3]
+/// ```
 to_list : (Seq a)^d -> List a
 foreign pure to_list from "flick:rt" "seqToList"
   retention call
 
-/// Folds from the first element; never ends on an infinite sequence.
-/// Pure when `f` is pure; runs sequentially and short-circuits on typed errors
-/// when `f` is effectful.
+/// Folds the sequence from left to right starting at `init`.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on the first
+/// typed failure when `f` is effectful. Never returns on an infinite sequence
+/// unless `f` fails early.
+///
+/// ```flick
+/// Seq.fold (+) 0 (Seq.range 1 5) // => 10
+/// ```
 fold : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
 foreign effect fold from "flick:rt" "seqFoldEffect"
   retention call
@@ -200,50 +402,93 @@ foreign pure fold from "flick:rt" "seqFold"
   arity 3
   retention call
 
-/// Stops at the first element that satisfies `p`.
+/// Returns `true` as soon as an element satisfies `p`, or `false` if the
+/// sequence ends without a match.
+///
+/// Short-circuits on the first match.
+///
+/// ```flick
+/// Seq.any (> 10) (Seq.from 1) // => true
+/// Seq.any (> 10) (Seq.range 1 5) // => false
+/// ```
 any : (a -> Bool)^c -> (Seq a)^d -> Bool
 foreign pure any from "flick:rt" "seqAny"
   arity 2
   retention call
 
-/// Stops at the first element that does not satisfy `p`.
+/// Returns `true` if every element satisfies `p`, stopping at the first
+/// mismatch.
+///
+/// Vacuously returns `true` on an empty sequence.
+///
+/// ```flick
+/// Seq.all (< 5) (Seq.from 1) // => false
+/// Seq.all (> 0) (Seq.range 1 5) // => true
+/// ```
 all : (a -> Bool)^c -> (Seq a)^d -> Bool
 foreign pure all from "flick:rt" "seqAll"
   arity 2
   retention call
 
-/// The first element that satisfies `p`.
+/// Returns the first element satisfying `p`, or `None` if the sequence ends
+/// without a match.
+///
+/// Short-circuits on the first match.
+///
+/// ```flick
+/// Seq.find (fun x -> x * x > 50) (Seq.from 1) // => Some 8
+/// Seq.find (> 10) (Seq.range 1 5) // => None
+/// ```
 find : (a -> Bool)^c -> (Seq a)^d -> Option a
 foreign pure find from "flick:rt" "seqFind"
   arity 2
   retention call
 
-/// Pulls the first element, or returns `None` if the sequence is empty.
+/// Pulls at most one element, returning `Some x` or `None` when empty.
+///
+/// Safe on infinite sequences.
+///
+/// ```flick
+/// Seq.first (Seq.from 42) // => Some 42
+/// Seq.first (Seq.empty : Seq Int) // => None
+/// ```
 first : (Seq a)^d -> Option a
 foreign pure first from "flick:rt" "seqFirst"
   retention call
 
-/// Runs `f` on each element in order, for what it does.
+/// Runs `f` on each element in order, short-circuiting on typed failure.
+///
+/// Never returns on an infinite sequence unless `f` fails early.
 each : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
 foreign effect each from "flick:rt" "seqEachEffect"
   retention call
 
-/// Deprecated alias for `Seq.each`.
+/// Deprecated alias for `Seq.each`. Use `Seq.each` directly; it accepts both
+/// pure and effectful callbacks.
 each_effect : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
 // stays a foreign binding beside `each`: an alias is not local code inside a `mut` block
 foreign effect each_effect from "flick:rt" "seqEachEffect"
   retention call
 
-/// Deprecated alias for `Seq.fold`.
+/// Deprecated alias for `Seq.fold`. Use `Seq.fold` directly; it accepts both
+/// pure and effectful callbacks.
 fold_effect : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
 // stays a foreign binding beside `fold`: an alias is not local code inside a `mut` block
 foreign effect fold_effect from "flick:rt" "seqFoldEffect"
   retention call
 
-/// A sequence with no elements.
+/// A sequence that yields no elements.
+///
+/// ```flick
+/// Seq.to_list (Seq.empty : Seq Int) // => []
+/// ```
 empty : Seq a
 let empty = of_list []
 
-/// A sequence that yields the given value once.
+/// A sequence that yields `x` once.
+///
+/// ```flick
+/// Seq.to_list (Seq.singleton "hi") // => ["hi"]
+/// ```
 singleton : a -> Seq a
 let singleton x = of_list [x]

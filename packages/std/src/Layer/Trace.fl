@@ -1,31 +1,128 @@
-/// Layers and spans: a layer that opens a span for the body of its
-/// `provide`, or builds another layer inside one.
+/// Integrating [Tracer](Tracer.md) spans with [Layer](Layer.md) lifecycles.
+///
+/// Two complementary patterns are supported:
+///
+/// - **Scope-wide body spans** (`span`, `parent_span`): layers producing `none`
+///   services that attach a tracing span or parent span around the entire body
+///   of `provide layer { ... }`, ending the span when `provide` releases its
+///   services.
+/// - **Layer-build spans** (`with_span`, `with_parent_span`): combinators that
+///   wrap an existing `Layer ri e ro` so its *construction* (and any nested
+///   spans created during build) runs inside a named span or under a chosen
+///   parent span.
+///
+/// ```flick
+/// import Layer.Trace
+/// import Tracer
+///
+/// default_opts : Layer.Trace.SpanOptions
+/// let default_opts = {
+///   span = {
+///     attributes = []
+///     links = []
+///     parent = None
+///     root = false
+///     kind_ = Tracer.internal
+///     sampled = None
+///     level = None
+///     captureStackTrace = false
+///     disablePropagation = false
+///   }
+///   onEnd = None
+/// }
+///
+/// traced_boot : Unit ->{IO} Option String
+/// let traced_boot () =
+///   provide Layer.Trace.span "app.boot" default_opts {
+///     Option.bind Tracer.span_name (Tracer.parent_span ())
+///   }
+/// ```
 module Layer.Trace exposing (..)
 
 import Tracer
 
-/// How `span` and `with_span` make their span; `onEnd` runs when it ends,
-/// with how the body ended (`None`: it succeeded).
+/// Configuration for spans created by `span` and `with_span`.
 type alias SpanOptions = {
+  /// Underlying [Tracer.SpanOptions](Tracer.md) controlling attributes, kind,
+  /// links, sampling, and parent propagation.
   span : Tracer.SpanOptions
+  /// Optional hook invoked when the span ends, receiving the span and either
+  /// `None` (clean exit) or `Some raw_cause` ([RawCause](RawCause.md)) on
+  /// failure.
   onEnd : Option (Tracer.Span -> Option RawCause ->{IO} Unit)
 }
 
-/// A span of the name around the body of a `provide`, which ends when the
-/// `provide` releases its services; the spans inside are its children.
+/// Returns a `Layer none none none` that opens a tracing span named `name` for
+/// the entire body of `provide`, making it the parent of all spans created
+/// inside and ending it when `provide` releases its services.
+///
+/// ```flick
+/// import Layer.Trace
+/// import Tracer
+///
+/// run_under_span : Layer.Trace.SpanOptions ->{IO} Option Tracer.Span
+/// let run_under_span opts =
+///   provide Layer.Trace.span "request" opts { Tracer.parent_span () }
+/// ```
 span : String -> SpanOptions -> Layer none none none
 foreign pure span from "flick:Layer" "flickSpan"
 
-/// `parent` as the parent of the spans in the body of a `provide`.
+/// Returns a `Layer none none none` that sets `parent` as the ambient parent
+/// span for all spans created inside the body of `provide`.
+///
+/// Useful for propagating a remote [Tracer.external_span](Tracer.md) across a
+/// `provide` boundary without opening an extra local span.
+///
+/// ```flick
+/// import Layer.Trace
+/// import Tracer
+///
+/// run_under_remote : Unit ->{IO} Option String
+/// let run_under_remote () =
+///   let remote = Tracer.external_span { spanId = "s1"; traceId = "t1"; sampled = true }
+///   provide Layer.Trace.parent_span remote {
+///     Option.map Tracer.span_id (Tracer.parent_span ())
+///   }
+/// ```
 parent_span : Tracer.Span -> Layer none none none
 foreign pure parent_span from "flick:Layer" "parentSpan"
 
-/// Builds `layer` inside a new span of the name.
+/// Wraps `layer` so that building it executes inside a new tracing span named
+/// `name`.
+///
+/// Unlike `span` (which spans the `provide` body), `with_span` specifically
+/// traces the build phase of `layer`.
+///
+/// ```flick
+/// import Layer.Trace
+///
+/// service Db =
+///   ping : Unit -> Bool
+///
+/// traced_db : Layer.Trace.SpanOptions -> Layer none none {Db}
+/// let traced_db opts =
+///   Layer.succeed Db { ping = fun () -> true }
+///   |> Layer.Trace.with_span "db.connect" opts
+/// ```
 with_span : String -> SpanOptions -> Layer ri e ro -> Layer ri e ro
 foreign pure with_span from "flick:Layer" "flickWithSpan"
   arity 2
 
-/// Builds `layer` with `parent` as the parent of its spans.
+/// Wraps `layer` so that spans created while building it use `parent` as their
+/// parent span.
+///
+/// ```flick
+/// import Layer.Trace
+/// import Tracer
+///
+/// service Db =
+///   ping : Unit -> Bool
+///
+/// child_db : Tracer.Span -> Layer none none {Db}
+/// let child_db parent =
+///   Layer.succeed Db { ping = fun () -> true }
+///   |> Layer.Trace.with_parent_span parent
+/// ```
 with_parent_span : Tracer.Span -> Layer ri e ro -> Layer ri e ro
 foreign pure with_parent_span from "flick:Layer" "withParentSpan"
   arity 1

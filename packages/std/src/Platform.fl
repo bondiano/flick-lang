@@ -1,25 +1,100 @@
-/// The process the program runs in: its arguments, environment and
-/// standard streams, through the `Host` services.
+/// Convenience operations for standard streams, command-line arguments, and
+/// environment variables backed by [Host](Host.md).
+///
+/// Every function here delegates directly to a `Host` service so your effect
+/// row stays explicit and easy to substitute in tests:
+///
+/// - `stdout_line`, `stderr_line`, and `stdout_write` use `Host.Console`.
+/// - `args` uses `Host.Arguments`.
+/// - `env` uses `Host.Environment`.
+///
+/// For leveled console output, see [Console](Console.md). For structured
+/// logging see [Log](Log.md) and [Logger](Logger.md); for TTY detection and
+/// error-checked writes see [Stdio](Stdio.md); for path-based configuration
+/// see [ConfigProvider](ConfigProvider.md).
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// summary : Unit ->{Host.Arguments, Host.Environment} String
+/// let summary () =
+///   let mode = Option.with_default "dev" (Platform.env "APP_ENV")
+///   mode ++ ":" ++ String.join "," (Platform.args ())
+///
+/// let args_layer = Layer.succeed Host.Arguments { args = fun () -> ["--fast"] }
+/// let env_layer =
+///   Layer.succeed Host.Environment { env = fun k -> if k == "APP_ENV" then Some "prod" else None; vars = fun () -> [] }
+///
+/// provide args_layer, env_layer { summary () } // => "prod:--fast"
+/// ```
 module Platform exposing (stdout_line, stderr_line, stdout_write, args, env)
 
 import Host
 
-/// Writes `text` and a line break to stdout.
+/// Writes `text` followed by a newline to standard output via `Host.Console`.
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// say_hello : String ->{Host.Console} Unit
+/// let say_hello name = Platform.stdout_line ("Hello, " ++ name)
+/// ```
 stdout_line : String ->{Host.Console} Unit
 let stdout_line text = Host.Console.stdout_line text
 
-/// Writes `text` and a line break to stderr.
+/// Writes `text` followed by a newline to standard error via `Host.Console`.
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// report_warning : String ->{Host.Console} Unit
+/// let report_warning msg = Platform.stderr_line ("warning: " ++ msg)
+/// ```
 stderr_line : String ->{Host.Console} Unit
 let stderr_line text = Host.Console.stderr_line text
 
-/// Writes `text` to stdout without a line break.
+/// Writes `text` to standard output without appending a newline via
+/// `Host.Console`.
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// prompt : String ->{Host.Console} Unit
+/// let prompt label = Platform.stdout_write (label ++ ": ")
+/// ```
 stdout_write : String ->{Host.Console} Unit
 let stdout_write text = Host.Console.stdout_write text
 
-/// The arguments after `--` of `flick run`, or after the script name.
+/// Returns the command-line arguments passed after `--` to `flick run`, or
+/// after the executable/script name, via `Host.Arguments`.
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// let layer = Layer.succeed Host.Arguments { args = fun () -> ["build", "--release"] }
+///
+/// provide layer { Platform.args () } // => ["build", "--release"]
+/// ```
 args : Unit ->{Host.Arguments} List String
 let args () = Host.Arguments.args ()
 
-/// The environment variable `name`, if set.
+/// Reads the environment variable `name` via `Host.Environment`, returning
+/// `None` when it is not set.
+///
+/// ```flick
+/// import Host
+/// import Platform
+///
+/// let layer =
+///   Layer.succeed Host.Environment { env = fun k -> if k == "PORT" then Some "8080" else None; vars = fun () -> [] }
+///
+/// provide layer { Platform.env "PORT" } // => Some "8080"
+/// provide layer { Platform.env "MISSING" } // => None
+/// ```
 env : String ->{Host.Environment} Option String
 let env name = Host.Environment.env name

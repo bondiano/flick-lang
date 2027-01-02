@@ -1,116 +1,242 @@
-/// How a computation ended, as `parallel_exits` and `Effect.exit` give it:
-/// its value or a `Failure`. A typed failure, a defect and an interruption
-/// stay apart; a defect is read only as inert text.
+/// Reified outcomes of a computation: either a success value `a` or a
+/// structured [Failure](Failure.md) `e`.
+///
+/// Unlike [Result](Result.md), which distinguishes only a value from a typed
+/// error, `Exit e a` keeps three failure kinds distinct inside its
+/// `Failure e`:
+///
+/// - **Typed failures** raised with [Fail](Fail.md) (`Exit.fail`,
+///   `Exit.has_fails`, `Exit.find_error_option`).
+/// - **Defects** raised with [Flick.Defect](Flick.Defect.md) or uncaught host
+///   errors (`Exit.die`, `Exit.has_dies`, `Exit.find_defect`), always exposed
+///   as inert diagnostic text.
+/// - **Interruptions** from fiber cancellation (`Exit.interrupt`,
+///   `Exit.has_interrupts`).
+///
+/// Operations such as `Effect.exit` ([Effect](Effect.md)), `Fiber.await_`
+/// ([Fiber](Fiber.md)), `parallel_exits`, and `Scope.defer` ([Scope](Scope.md))
+/// return or pass an `Exit`. For inspecting the underlying failure tree in
+/// detail, see [Failure](Failure.md) and [Cause](Cause.md).
+///
+/// ```flick
+/// let ok : Exit none Int = Exit.succeed 42
+/// Exit.value ok // => Some 42
+/// Exit.is_success ok // => true
+///
+/// let crashed : Exit none Int = Exit.die "boom"
+/// Exit.has_dies crashed // => true
+/// Exit.find_defect crashed // => Ok "boom"
+/// ```
 module Exit exposing (..)
 
-/// The value of a success.
+/// Extracts `Some value` if the exit succeeded, or `None` if it failed.
+///
+/// ```flick
+/// Exit.value (Exit.succeed 7 : Exit none Int) // => Some 7
+/// Exit.value (Exit.die "boom" : Exit none Int) // => None
+/// ```
 value : Exit e a -> Option a
 foreign pure value from "flick:rt" "exitValue"
 
-/// The failure of an exit that did not succeed.
+/// Extracts `Some failure` if the exit failed, or `None` if it succeeded.
+///
+/// ```flick
+/// Option.is_some (Exit.failure (Exit.die "boom" : Exit none Int)) // => true
+/// Option.is_none (Exit.failure (Exit.succeed 1 : Exit none Int)) // => true
+/// ```
 failure : Exit e a -> Option (Failure e)
 foreign pure failure from "flick:rt" "exitFailure"
 
-/// A success with the value.
+/// Constructs a successful exit carrying `value`.
+///
+/// ```flick
+/// Exit.value (Exit.succeed "ok" : Exit none String) // => Some "ok"
+/// ```
 succeed : a -> Exit e a
 foreign pure succeed from "flick:Exit" "flickSucceed"
 
-/// A typed failure with `error`.
+/// Constructs a failed exit carrying a typed error in `e`.
+///
+/// ```flick
+/// type error Missing = Missing
+///
+/// let ex : Exit {; Missing} Int = Exit.fail Missing
+/// Exit.has_fails ex // => true
+/// Exit.has_dies ex // => false
+/// ```
 fail : Errors e -> Exit e a
 foreign pure fail from "flick:Exit" "flickFail"
 
-/// A failure with the whole cause of `failure`.
+/// Constructs a failed exit preserving the full structured cause in `failure`.
 fail_cause : Failure e -> Exit e a
 foreign pure fail_cause from "flick:Exit" "flickFailCause"
 
-/// A defect with the message.
+/// Constructs a failed exit carrying an unrecoverable defect message.
+///
+/// ```flick
+/// let ex : Exit none Int = Exit.die "invariant violated"
+/// Exit.has_dies ex // => true
+/// Exit.find_defect ex // => Ok "invariant violated"
+/// ```
 die : String -> Exit e a
 foreign pure die from "flick:Exit" "flickDie"
 
-/// An interruption, by the fiber of the id if one is given.
+/// Constructs an interrupted exit, optionally tagged with the interrupting
+/// fiber's numeric ID.
+///
+/// ```flick
+/// let ex : Exit none Int = Exit.interrupt None
+/// Exit.has_interrupts ex // => true
+/// Exit.is_failure ex // => true
+/// ```
 interrupt : Option Float -> Exit e a
 foreign pure interrupt from "flick:Exit" "flickInterrupt"
 
-/// A success with `()`.
+/// A successful exit carrying `()`.
+///
+/// ```flick
+/// Exit.value (Exit.void : Exit none Unit) // => Some ()
+/// ```
 void : Exit e Unit
 foreign pure void from "flick:Exit" "flickVoid"
 
-/// Whether it succeeded.
+/// Returns `true` if the exit succeeded.
+///
+/// ```flick
+/// Exit.is_success (Exit.succeed 1 : Exit none Int) // => true
+/// Exit.is_success (Exit.die "x" : Exit none Int) // => false
+/// ```
 is_success : Exit e a -> Bool
 foreign pure is_success from "flick:Exit" "flickIsSuccess"
 
-/// Whether it failed, however.
+/// Returns `true` if the exit failed for any reason (typed error, defect, or
+/// interruption).
+///
+/// ```flick
+/// Exit.is_failure (Exit.interrupt None : Exit none Int) // => true
+/// Exit.is_failure (Exit.succeed 1 : Exit none Int) // => false
+/// ```
 is_failure : Exit e a -> Bool
 foreign pure is_failure from "flick:Exit" "flickIsFailure"
 
-/// Whether its failure holds a typed failure.
+/// Returns `true` if the exit failed with at least one typed error.
 has_fails : Exit e a -> Bool
 foreign pure has_fails from "flick:Exit" "flickHasFails"
 
-/// Whether its failure holds a defect.
+/// Returns `true` if the exit's failure cause contains a defect.
 has_dies : Exit e a -> Bool
 foreign pure has_dies from "flick:Exit" "flickHasDies"
 
-/// Whether its failure holds an interruption.
+/// Returns `true` if the exit's failure cause contains an interruption.
 has_interrupts : Exit e a -> Bool
 foreign pure has_interrupts from "flick:Exit" "flickHasInterrupts"
 
-/// `Ok` of a success, `Err` of a failed exit.
+/// Returns `Ok exit` when `exit` succeeded, or `Err exit` when it failed.
 filter_success : Exit e a -> Result (Exit e a) (Exit e a)
 foreign pure filter_success from "flick:Exit" "flickFilterSuccess"
 
-/// The value of a success, or the failed exit.
+/// Returns `Ok value` when the exit succeeded, or `Err exit` when it failed.
+///
+/// ```flick
+/// Exit.filter_value (Exit.succeed 10 : Exit none Int) |> Result.to_option // => Some 10
+/// Exit.filter_value (Exit.die "x" : Exit none Int) |> Result.is_err // => true
+/// ```
 filter_value : Exit e a -> Result (Exit e a) a
 foreign pure filter_value from "flick:Exit" "flickFilterValue"
 
-/// `Ok` of a failed exit, `Err` of a success.
+/// Returns `Ok exit` when `exit` failed, or `Err exit` when it succeeded.
 filter_failure : Exit e a -> Result (Exit e a) (Exit e a)
 foreign pure filter_failure from "flick:Exit" "flickFilterFailure"
 
-/// The failure of a failed exit, or the success.
+/// Returns `Ok failure` when the exit failed, or `Err exit` when it succeeded.
 filter_cause : Exit e a -> Result (Exit e a) (Failure e)
 foreign pure filter_cause from "flick:Exit" "flickFilterCause"
 
-/// The first typed error, or the exit without one.
+/// Returns `Ok error` for the first typed error in a failed exit, or
+/// `Err exit` if the exit succeeded or failed only with defects or
+/// interruptions.
 find_error : Exit e a -> Result (Exit e a) (Errors e)
 foreign pure find_error from "flick:Exit" "flickFindError"
 
-/// The first typed error, if any.
+/// Returns `Some error` for the first typed error in a failed exit, or `None`
+/// if it succeeded or failed without a typed error.
+///
+/// ```flick
+/// type error Timeout = Timeout
+///
+/// Option.is_some (Exit.find_error_option (Exit.fail Timeout : Exit {; Timeout} Int)) // => true
+/// Option.is_none (Exit.find_error_option (Exit.die "x" : Exit {; Timeout} Int)) // => true
+/// ```
 find_error_option : Exit e a -> Option (Errors e)
 foreign pure find_error_option from "flick:Exit" "flickFindErrorOption"
 
-/// The first defect as inert text, or the exit without one.
+/// Returns `Ok message` for the first defect rendered as inert text, or
+/// `Err exit` if the exit contains no defect.
+///
+/// ```flick
+/// Exit.find_defect (Exit.die "bad state" : Exit none Int) |> Result.to_option
+/// // => Some "bad state"
+/// ```
 find_defect : Exit e a -> Result (Exit e a) String
 foreign pure find_defect from "flick:Exit" "flickFindDefect"
 
-/// `on_success` of the value or `on_failure` of the failure.
+/// Folds an exit by calling `on_success` on its value or `on_failure` on its
+/// `Failure`.
+///
+/// ```flick
+/// Exit.match_ (* 2) (fun _ -> 0) (Exit.succeed 21 : Exit none Int) // => 42
+/// Exit.match_ (* 2) (fun _ -> 0) (Exit.die "x" : Exit none Int) // => 0
+/// ```
 match_ : (a -> b)^c -> (Failure e -> b)^c -> (Exit e a -> b)^c
 foreign pure match_ from "flick:Exit" "flickMatch"
   arity 2
   retention call
 
-/// The value of a success changed by `f`.
+/// Transforms the value inside a successful exit with `f`, leaving failures
+/// untouched.
+///
+/// ```flick
+/// Exit.succeed 5 |> Exit.map (+ 1) |> Exit.value // => Some 6
+/// ```
 map : (a -> b)^c -> Exit e a -> Exit e b
 foreign pure map from "flick:Exit" "flickMap"
   arity 1
   retention call
 
-/// The typed errors changed by `f`.
+/// Transforms any typed errors in a failed exit with `f`, leaving successes,
+/// defects, and interruptions unchanged.
 map_error : (Errors e -> Errors e2)^c -> Exit e a -> Exit e2 a
 foreign pure map_error from "flick:Exit" "flickMapError"
   arity 1
   retention call
 
-/// The typed errors changed by `on_failure`, the value by `on_success`.
+/// Transforms typed errors with `on_failure` and success values with
+/// `on_success`; defects and interruptions remain unchanged.
 map_both : (Errors e -> Errors e2)^c -> (a -> b)^c -> (Exit e a -> Exit e2 b)^c
 foreign pure map_both from "flick:Exit" "flickMapBoth"
   arity 2
   retention call
 
-/// The exit with `()` for its value.
+/// Replaces the value of a successful exit with `()`, keeping any failure
+/// unchanged.
+///
+/// ```flick
+/// Exit.succeed 42 |> Exit.as_void |> Exit.value // => Some ()
+/// ```
 as_void : Exit e a -> Exit e Unit
 foreign pure as_void from "flick:Exit" "flickAsVoid"
 
-/// A success if every exit succeeded, else the failures of all of them.
+/// Combines a list of exits into `Exit.void` if every exit succeeded, or a
+/// single failed exit accumulating all failure causes.
+///
+/// Returns `Exit.void` for an empty list.
+///
+/// ```flick
+/// let ok_all = Exit.as_void_all ([Exit.succeed 1, Exit.succeed 2] : List (Exit none Int))
+/// Exit.is_success ok_all // => true
+///
+/// let with_die = Exit.as_void_all ([Exit.succeed 1, Exit.die "boom"] : List (Exit none Int))
+/// Exit.has_dies with_die // => true
+/// ```
 as_void_all : List (Exit e a) -> Exit e Unit
 foreign pure as_void_all from "flick:Exit" "flickAsVoidAll"

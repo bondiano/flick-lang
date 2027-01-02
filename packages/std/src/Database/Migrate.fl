@@ -1,8 +1,46 @@
-/// Migrations of a PostgreSQL schema: an ordered list of steps, each run
-/// once and recorded in the table `flick_migrations`. `run` applies the
-/// steps the database has not recorded, in one transaction under an
-/// advisory lock, so servers that start together run each step once and a
-/// failing step leaves the schema as it was.
+/// Transactional, advisory-locked PostgreSQL schema migrations tracked in the
+/// `flick_migrations` table.
+///
+/// Pass an ordered list of [`Migration`](#migration) steps to [`run`](#run)
+/// inside a [Database](Database.md) service scope. `run` executes inside a
+/// single PostgreSQL transaction under a transaction-scoped advisory lock
+/// (`pg_advisory_xact_lock`), ensuring that:
+///
+/// - Concurrent application instances starting together serialize safely and
+///   apply each version at most once.
+/// - Any SQL failure rolls back the entire migration transaction, leaving the
+///   schema untouched.
+/// - Out-of-order version lists or databases already migrated ahead of the
+///   supplied steps fail cleanly with [`MigrationError`](#migrationerror).
+///
+/// See [Sql](Sql.md) for typed queries against the migrated tables and
+/// [Database](Database.md) for pool and transaction management.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Database exposing (Database)
+/// import Database.Migrate exposing (Migration, MigrationError)
+/// import Sql exposing (EncodeError, DbError, DecodeError)
+///
+/// migrations : List Migration
+/// let migrations = [
+///   {
+///     version = 1
+///     name = "create_users"
+///     statements = ["create table users (id bigint primary key, name text not null)"]
+///   },
+///   {
+///     version = 2
+///     name = "add_email"
+///     statements = ["alter table users add column email text"]
+///   },
+/// ]
+///
+/// migrate_db :
+///   Unit ->{Async, Database; MigrationError, EncodeError, DbError, DecodeError} List Int
+/// let migrate_db () = Database.Migrate.run migrations
+/// ```
 module Database.Migrate exposing (Migration, MigrationError(..), run)
 
 import Codec
@@ -14,12 +52,15 @@ import List
 import Option
 import String
 
-/// A step: its version, above that of the step before it, a name for the
-/// record, and its statements, run in order.
+/// One schema migration step: a strictly increasing `version`, a human-readable
+/// `name` recorded in `flick_migrations`, and ordered SQL `statements` executed
+/// sequentially inside the migration transaction.
 type alias Migration = { version : Int; name : String; statements : List String }
 
-/// The steps are not in increasing order of their versions, or the database
-/// records a version past the last step: a newer program migrated it.
+/// Error raised by [`run`](#run) when the supplied `Migration` versions are not
+/// strictly increasing, or when `flick_migrations` already records a version
+/// higher than the last supplied step (indicating a newer deployment migrated
+/// the database).
 type error MigrationError = MigrationError String
   deriving Eq, Show
 
@@ -69,8 +110,28 @@ let apply step =
   ignore (Database.execute (record step))
   step.version
 
-/// Applies the steps above the latest version the database records, in
-/// order, and gives their versions: none when the schema is current.
+/// Applies every migration step whose `version` exceeds the highest version
+/// recorded in `flick_migrations`, in order, and returns the list of newly
+/// applied version numbers (`[]` when already up to date).
+///
+/// Runs inside a single `Database.transaction` guarded by a PostgreSQL advisory
+/// lock. Fails with [`MigrationError`](#migrationerror) before executing SQL if
+/// `steps` are not in strictly increasing version order, or inside the
+/// transaction if the database is ahead of `steps`; SQL failures surface as
+/// `Sql.DbError` and roll back all pending statements.
+///
+/// ```flick
+/// import Database exposing (Database)
+/// import Database.Migrate exposing (Migration, MigrationError(..))
+/// import Sql exposing (EncodeError, DbError(..), DecodeError)
+///
+/// apply_or_report :
+///   List Migration ->{Async, Database; EncodeError, DecodeError} String
+/// let apply_or_report steps =
+///   try "applied " ++ show (Database.Migrate.run steps) with
+///   | MigrationError msg -> "invalid migration sequence: " ++ msg
+///   | DbError err -> "database error " ++ err.code ++ ": " ++ err.message
+/// ```
 run : List Migration ->{Async, Database; MigrationError, EncodeError, DbError, DecodeError} List Int
 let run steps =
   match out_of_order steps with

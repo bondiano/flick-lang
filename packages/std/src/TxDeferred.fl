@@ -1,5 +1,37 @@
-/// A value completed at most once, read inside `Tx.atomically`
-/// transactions; awaiting it retries the transaction until it is completed.
+/// A single-assignment transactional variable completed at most once and
+/// awaited inside [Tx.atomically](Tx.md) transactions.
+///
+/// Like [Deferred](Deferred.md), the first call to `succeed`, `fail`, or `done`
+/// permanently fixes the outcome and returns `true`; later completions do
+/// nothing and return `false`. Unlike `Deferred`, every completion and await
+/// participates in STM—so completing a `TxDeferred` and updating a
+/// [TxRef](TxRef.md) commit together atomically, and `await_` composes via
+/// `Tx.retry ()` while incomplete.
+///
+/// Note the type parameter order: `TxDeferred a e` places the value type `a`
+/// first and the error row `e` second (the opposite of
+/// [Deferred](Deferred.md)'s `Deferred e a`).
+///
+/// ## When to use `TxDeferred`
+///
+/// - Use `TxDeferred` when a one-time handoff or completion signal must
+///   compose atomically with other STM primitives inside `Tx.atomically`.
+/// - Use [Deferred](Deferred.md) for standalone asynchronous one-shot
+///   variables outside transactions.
+/// - Use [TxQueue](TxQueue.md) for multi-message transactional queues.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxDeferred
+///
+/// complete_and_read : Unit ->{Alloc, Async} String
+/// let complete_and_read () =
+///   let ready : TxDeferred.TxDeferred String none = TxDeferred.make ()
+///   let _ = Tx.atomically (task { TxDeferred.succeed "go" ready })
+///   Tx.atomically (task { TxDeferred.await_ ready })
+/// ```
 module TxDeferred exposing (..)
 
 import Tx
@@ -8,34 +40,54 @@ import Tx
 // transactions, so both its value and any failed error it hands out must be
 // `Share`.
 @capability Share when Share a, Share e
-/// A transactional deferred that completes with an `a` or an error of `e`.
+/// A transactional one-shot variable that completes with a value of `a` or a
+/// typed error of `e`.
+///
+/// Carries `Share` when both `a` and `e` are `Share`.
 type TxDeferred a (e : ErrorRow)
 
-/// A new deferred, not completed.
+/// Allocates a new, incomplete `TxDeferred`.
 make : Unit ->{Alloc} TxDeferred a e
 foreign effect make from "flick:TxDeferred" "make"
   arity 0
 
-/// Its value, or its error as a typed failure; retries the transaction
-/// while it is not completed (`await` is a keyword).
+/// Returns the completed value or raises the completed typed error `e`; if the
+/// deferred is not yet completed, calls `Tx.retry ()` so the enclosing
+/// transaction suspends until it completes.
+///
+/// Named `await_` because `await` is a language keyword.
 await_ : TxDeferred a e ->{Async, Tx.Transaction; e} a
 foreign effect await_ from "flick:TxDeferred" "await"
 
-/// Its outcome, if it is completed.
+/// Non-blocking transactional inspection returning `Some (Ok value)` or
+/// `Some (Err error)` if completed, or `None` immediately without retrying if
+/// still incomplete.
+///
+/// ```flick
+/// import Tx
+/// import TxDeferred
+///
+/// is_ready : TxDeferred.TxDeferred a e -> Bool
+/// let is_ready d = Tx.atomically (task { Option.is_some (TxDeferred.poll d) })
+/// ```
 poll : TxDeferred a e ->{Tx.Transaction} Option (Result (Errors e) a)
 foreign effect poll from "flick:TxDeferred" "poll"
 
-/// Completes it with the outcome; false when it was already completed.
+/// Completes the deferred with `Ok value` or `Err error` within the current
+/// transaction; returns `true` if this call completed it or `false` if it was
+/// already completed.
 done : Result (Errors e) a -> TxDeferred a e ->{Tx.Transaction} Bool
 foreign effect done from "flick:TxDeferred" "done"
   arity 1
 
-/// Completes it with the value; false when it was already completed.
+/// Completes the deferred with a success value within the current transaction;
+/// returns `true` if this call completed it or `false` if already completed.
 succeed : a -> TxDeferred a e ->{Tx.Transaction} Bool
 foreign effect succeed from "flick:TxDeferred" "succeed"
   arity 1
 
-/// Completes it with the error; false when it was already completed.
+/// Completes the deferred with a typed error within the current transaction;
+/// returns `true` if this call completed it or `false` if already completed.
 fail : Errors e -> TxDeferred a e ->{Tx.Transaction} Bool
 foreign effect fail from "flick:TxDeferred" "fail"
   arity 1

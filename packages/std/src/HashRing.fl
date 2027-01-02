@@ -1,5 +1,34 @@
-/// Consistent hashing of string inputs onto weighted nodes. The ring is
-/// persistent, and identifies a node by the string its key function gives.
+/// Persistent consistent hashing rings that distribute string keys and shards
+/// across weighted nodes with minimal remapping on topology changes.
+///
+/// Each node is identified by the string returned by the ring's `key` function
+/// and placed onto the ring as `round(weight * baseWeight)` virtual points
+/// (default `baseWeight = 128`, `weight = 1.0`). Adding or removing a node
+/// reassigns only keys closest to that node's points rather than reshuffling
+/// the entire keyspace.
+///
+/// ## Complexity
+///
+/// - `get`: `O(log P)` binary search over `P` total virtual points.
+/// - `has`: `O(N)` over the number of nodes `N`.
+/// - `add`, `add_many`, `remove`: persistent copy rebuilding the sorted point
+///   table in `O(P log P)`.
+/// - `get_shards`: spreads `count` shards proportionally by weight across the
+///   ring's nodes.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring =
+///   HashRing.make { baseWeight = Some 32 } identity
+///   |> HashRing.add { weight = Some 1.0 } "node-a"
+///   |> HashRing.add { weight = Some 2.0 } "node-b"
+///
+/// HashRing.has "node-a" ring // => true
+/// HashRing.has "node-c" ring // => false
+/// Option.is_some (HashRing.get "user:42" ring) // => true
+/// Option.map List.length (HashRing.get_shards 6 ring) // => Some 6
+/// ```
 module HashRing exposing (HashRing, make, add, add_many, remove, has, get, get_shards)
 
 import EqHash
@@ -14,7 +43,7 @@ import Option
 /// A point of a node on the ring: its hash, the node's key, the node and its weight.
 type alias Point a = (Int, String, a, Float)
 
-/// A ring of nodes `a`.
+/// A persistent consistent-hashing ring holding weighted nodes of type `a`.
 type HashRing a =
   | HashRing {
     key : a -> String
@@ -198,8 +227,18 @@ let given plan spread shard { at; allow_full } =
 with_node : List (Int, Option a) -> List (Int, a)
 let with_node = List.filter_map (fun (shard, node) -> Option.map (shard, _) node) _
 
-/// An empty ring identifying nodes by `key`; `baseWeight` (default 128) is
-/// the number of points a node of weight 1 takes on the ring.
+/// Creates an empty ring identifying nodes by `key`.
+///
+/// `baseWeight` sets the number of virtual ring points per unit of node weight
+/// (default `128`, clamped to at least `1`). Higher values yield smoother load
+/// balance at the cost of more virtual points.
+///
+/// ```flick
+/// import HashRing
+///
+/// let empty_ring = HashRing.make { baseWeight = None } identity
+/// HashRing.get "any-key" empty_ring // => None
+/// ```
 make : { baseWeight : Option Int } -> (a -> String) -> HashRing a
 let make options key =
   HashRing {
@@ -211,7 +250,17 @@ let make options key =
   }
   @native "flick:rt" "hashRingMake" when go
 
-/// The ring with the node added, or its weight replaced (default 1).
+/// Returns a new ring with `node` inserted (or updated in place if a node with
+/// the same key already exists).
+///
+/// `weight` defaults to `1.0` and is clamped to at least `0.1`.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring = HashRing.make { baseWeight = Some 16 } identity |> HashRing.add { weight = Some 2.0 } "n1"
+/// HashRing.get "session-1" ring // => Some "n1"
+/// ```
 add : { weight : Option Float } -> a -> HashRing a -> HashRing a
 let add options node (HashRing self) =
   let weight = fmax (Option.with_default 1 options.weight) 0.1
@@ -239,7 +288,15 @@ let add options node (HashRing self) =
   }
   @native "flick:rt" "hashRingAdd" when go
 
-/// `add` of each node, all with the same weight.
+/// Adds every node in `nodes` with the same `weight` (default `1.0`, clamped
+/// to `>= 0.1`). If two nodes share a key, the later one wins.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring = HashRing.make { baseWeight = Some 16 } identity |> HashRing.add_many { weight = None } ["a", "b", "c"]
+/// (HashRing.has "a" ring, HashRing.has "c" ring) // => (true, true)
+/// ```
 add_many : { weight : Option Float } -> List a -> HashRing a -> HashRing a
 let add_many options nodes (HashRing self) =
   let weight = fmax (Option.with_default 1 options.weight) 0.1
@@ -262,7 +319,20 @@ let add_many options nodes (HashRing self) =
   }
   @native "flick:rt" "hashRingAddMany" when go
 
-/// The ring without the node of that key.
+/// Returns a new ring with the node matching `key node` removed; leaves the
+/// ring unchanged if no such node is present.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring =
+///   HashRing.make { baseWeight = Some 16 } identity
+///   |> HashRing.add_many { weight = None } ["a", "b"]
+///   |> HashRing.remove "a"
+///
+/// HashRing.has "a" ring // => false
+/// HashRing.get "any-key" ring // => Some "b"
+/// ```
 remove : a -> HashRing a -> HashRing a
 let remove node (HashRing self) =
   let gone = self.key node
@@ -276,14 +346,31 @@ let remove node (HashRing self) =
   }
   @native "flick:rt" "hashRingRemove" when go
 
-/// Whether the ring has a node of that key.
+/// Returns `true` if the ring contains a node with the same key as `node`.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring = HashRing.make { baseWeight = Some 16 } identity |> HashRing.add { weight = None } "n1"
+/// HashRing.has "n1" ring // => true
+/// HashRing.has "n2" ring // => false
+/// ```
 has : a -> HashRing a -> Bool
 let has node (HashRing self) =
   let wanted = self.key node
   List.any (fun (name, _, _) -> name == wanted) self.nodes
   @native "flick:rt" "hashRingHas" when go
 
-/// The node the input hashes to; `None` for an empty ring.
+/// Routes `input` to the node owning the nearest virtual point on the ring in
+/// `O(log P)`, returning `None` for an empty ring.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring = HashRing.make { baseWeight = Some 16 } identity |> HashRing.add { weight = None } "only"
+/// HashRing.get "request-1" ring // => Some "only"
+/// HashRing.get "request-1" (HashRing.make { baseWeight = None } identity) // => None
+/// ```
 get : String -> HashRing a -> Option a
 let get input (HashRing self) =
   if List.is_empty self.points then
@@ -294,8 +381,18 @@ let get input (HashRing self) =
     | None -> None
   @native "flick:rt" "hashRingGet" when go
 
-/// The node of each of `count` shards, spread by weight; `None` for an
-/// empty ring.
+/// Assigns `requested` shards (clamped to `>= 0`) across the ring's nodes in
+/// proportion to their weights, returning `None` for an empty ring.
+///
+/// Index `i` of the returned list is the node assigned to shard `i`.
+///
+/// ```flick
+/// import HashRing
+///
+/// let ring = HashRing.make { baseWeight = Some 16 } identity |> HashRing.add { weight = None } "n1"
+/// HashRing.get_shards 3 ring // => Some ["n1", "n1", "n1"]
+/// HashRing.get_shards 3 (HashRing.make { baseWeight = None } identity) // => None
+/// ```
 get_shards : Int -> HashRing a -> Option (List a)
 let get_shards requested (HashRing self) =
   if List.is_empty self.points then

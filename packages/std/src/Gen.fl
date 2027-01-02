@@ -1,48 +1,138 @@
-/// Generators of random values for property tests, driven by the seed of
-/// the test run.
+/// Seed-driven random value generators for property-based tests in
+/// [Test.property](Test.md#property).
+///
+/// Each generator draws deterministic values from the test run's seed
+/// (`flick test --seed <n>`), making failing property runs reproducible.
+/// Compose primitive generators (`int`, `number`, `bool`, `string`,
+/// `constant`) with `list`, `one_of`, `pair`, `map`, and `function` (which
+/// produces pure deterministic functions over `Hash` arguments for testing
+/// algebraic laws).
+///
+/// For schema-derived generators with automatic shrinking and replay strings,
+/// see [Arbitrary](Arbitrary.md).
+///
+/// ```flick
+/// import Gen
+/// import Test
+///
+/// type alias Point = { x : Int; y : Int }
+///
+/// gen_point : Gen.Gen Point
+/// let gen_point =
+///   Gen.pair (Gen.int (-50) 50) (Gen.int (-50) 50) |> Gen.map (fun (x, y) -> { x = x; y = y })
+///
+/// point_symmetry : Test.Test
+/// let point_symmetry =
+///   Test.property "reflection twice is identity" gen_point (fun p ->
+///     Test.equal p { x = -(-p.x); y = -(-p.y) })
+/// ```
 module Gen exposing (..)
 
+/// A reproducible generator producing values of type `a` for
+/// [Test.property](Test.md#property).
 type Gen a
 
-/// Always generates the given value.
+/// Always produces the fixed value `value`.
+///
+/// ```flick
+/// import Gen
+///
+/// always_zero : Gen.Gen Int
+/// let always_zero = Gen.constant 0
+/// ```
 constant : a -> Gen a
 foreign pure constant from "flick:rt" "genConstant"
 
-/// A number in `[low, high)`.
+/// Generates floating-point numbers in the half-open interval `[low, high)`.
+///
+/// ```flick
+/// import Gen
+///
+/// unit_interval : Gen.Gen Float
+/// let unit_interval = Gen.number 0.0 1.0
+/// ```
 number : Float -> Float -> Gen Float
 foreign pure number from "flick:rt" "genNumber"
 
-/// An integer in `[low, high]`.
+/// Generates integers in the closed interval `[low, high]`.
+///
+/// ```flick
+/// import Gen
+///
+/// byte_gen : Gen.Gen Int
+/// let byte_gen = Gen.int 0 255
+/// ```
 int : Int -> Int -> Gen Int
 foreign pure int from "flick:rt" "genInt"
 
-/// Generates Boolean values.
+/// Generates `true` and `false` values.
 bool : Gen Bool
 foreign pure bool from "flick:rt" "genBool"
 
-/// A string of printable ASCII, at most `max` long.
+/// Generates printable ASCII strings of length `0` through `max` inclusive.
 string : Int -> Gen String
 foreign pure string from "flick:rt" "genString"
 
-/// A list at most `max` long.
+/// Generates lists of length `0` through `max` inclusive with elements drawn
+/// from the element generator.
+///
+/// ```flick
+/// import Gen
+///
+/// small_ints : Gen.Gen (List Int)
+/// let small_ints = Gen.list 8 (Gen.int 0 10)
+/// ```
 list : Int -> Gen a -> Gen (List a)
 foreign pure list from "flick:rt" "genList"
 
-/// One of the values; the list must not be empty.
+/// Chooses uniformly among the elements of a non-empty list.
+///
+/// ```flick
+/// import Gen
+///
+/// method_gen : Gen.Gen String
+/// let method_gen = Gen.one_of ["GET", "POST", "PUT", "DELETE"]
+/// ```
 one_of : List a -> Gen a
 foreign pure one_of from "flick:rt" "genOneOf"
 
-/// Generates a pair using the supplied generator for each component.
+/// Generates 2-tuples `(a, b)` by drawing independently from each component
+/// generator.
 pair : Gen a -> Gen b -> Gen (a, b)
 foreign pure pair from "flick:rt" "genPair"
 
-/// A pure function whose result for each argument is drawn from `result`,
-/// the same on every call: what a law over functions takes.
+/// Generates pure functions `a -> b` whose output for each `Hash` input is
+/// drawn from `result` and memoized so repeated calls with equal arguments
+/// return the same result.
+///
+/// Essential for testing higher-order laws such as functor composition
+/// (`List.map (f >> g) xs == List.map g (List.map f xs)`).
+///
+/// ```flick
+/// import Gen
+/// import Test
+///
+/// functor_law : Test.Test
+/// let functor_law =
+///   let gen =
+///     Gen.pair
+///       (Gen.list 8 (Gen.int 0 9))
+///       (Gen.pair (Gen.function (Gen.int 0 9)) (Gen.function (Gen.int 0 9)))
+///   Test.property "List.map composes" gen (fun (xs, (f, g)) ->
+///     Test.equal (List.map (f >> g) xs) (List.map g (List.map f xs)))
+/// ```
 function : Hash a => Gen b -> Gen (a -> b)
 foreign pure function from "flick:rt" "genFunction"
   arity 1
 
-/// Transforms each value produced by a generator.
+/// Transforms every value produced by a generator using `f`.
+///
+/// ```flick
+/// import Gen
+///
+/// even_int : Gen.Gen Int
+/// let even_int = Gen.map (* 2) (Gen.int 0 50)
+/// ```
 map : (a -> b)^c -> Gen a -> Gen b
 foreign pure map from "flick:rt" "genMap"
   arity 2

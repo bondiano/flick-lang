@@ -1,41 +1,127 @@
-/// Transactions over transactional values (`TxRef`, `TxQueue`, …): an
-/// operation on one needs `Transaction`, which only `atomically` provides,
-/// so it always runs inside a transaction.
+/// Composable Software Transactional Memory (STM) over transactional cells and
+/// collections.
+///
+/// Every STM operation on [TxRef](TxRef.md), [TxQueue](TxQueue.md),
+/// [TxHashMap](TxHashMap.md), [TxHashSet](TxHashSet.md),
+/// [TxChunk](TxChunk.md), [TxPriorityQueue](TxPriorityQueue.md),
+/// [TxPubSub](TxPubSub.md), [TxDeferred](TxDeferred.md),
+/// [TxSemaphore](TxSemaphore.md), [TxReentrantLock](TxReentrantLock.md), and
+/// [TxSubscriptionRef](TxSubscriptionRef.md) requires the `Transaction`
+/// service, which only `atomically` provides. Attempting to touch
+/// transactional storage outside `atomically` is caught at compile time.
+///
+/// ## Atomicity, composability, and retries
+///
+/// - **All-or-nothing commits**: all writes performed inside `atomically`
+///   become visible to other fibers together on commit, or roll back
+///   completely if the body fails with a typed error, defects, conflicts, or
+///   calls `retry`.
+/// - **Lock-free composability**: calling `atomically` inside an enclosing
+///   transaction joins it rather than deadlocking, so small transactional
+///   helpers compose arbitrarily into larger atomic operations.
+/// - **Optimistic conflicts & reactive `retry`**: if another fiber commits a
+///   change to any transactional value read by the current attempt before it
+///   commits, the runtime automatically re-runs the body (`Conflict`).
+///   Calling `retry ()` abandons the attempt, suspends until at least one value
+///   read so far changes, and then re-runs (`Retry`).
+/// - **Avoid irreversible side effects**: because a transaction body may
+///   execute multiple times before committing, keep external `IO` out of
+///   `atomically` blocks and return values to perform I/O after commit.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxRef
+///
+/// type error InsufficientFunds = InsufficientFunds
+///
+/// transfer : Int -> TxRef.TxRef Int -> TxRef.TxRef Int ->{Tx.Transaction; InsufficientFunds} Unit
+/// let transfer amount src dst =
+///   let balance = TxRef.get src
+///   if balance < amount then
+///     Fail.fail InsufficientFunds
+///   else
+///     TxRef.set (balance - amount) src
+///     TxRef.update (+ amount) dst
+///
+/// run_transfer : TxRef.TxRef Int -> TxRef.TxRef Int ->{; InsufficientFunds} Unit
+/// let run_transfer a b = Tx.atomically (task { transfer 50 a b })
+/// ```
 module Tx exposing (..)
 
-/// Being inside a transaction: `atomically` provides it. It has no
-/// operations of its own.
+/// Service witness proving execution is currently inside a `Tx.atomically`
+/// transaction.
+///
+/// `Transaction` has no operations of its own; it acts as a compile-time
+/// capability required by every STM primitive and provided exclusively by
+/// `atomically`.
 service Transaction
 
-/// Why an attempt of a transaction runs again: its body called `retry`,
-/// or a value it read changed before it committed.
+/// Reason why the current transaction attempt was re-executed:
+/// - `Retry`: the previous attempt explicitly called `Tx.retry ()` and waited
+///   until a read value changed.
+/// - `Conflict`: another fiber committed a conflicting write to a value read
+///   by the previous attempt before it could commit.
 type RetryReason = Retry | Conflict
   deriving Eq, Show
 
-/// What a transaction knows of its current attempt; times in milliseconds.
+/// Metadata describing the currently executing transaction attempt; timestamps
+/// and elapsed durations are in milliseconds.
 type alias Meta = {
+  /// 1-based attempt counter (`1` on the initial run, incremented on each
+  /// retry or conflict).
   attempt : Int
+  /// Why this attempt is retrying (`None` on the first attempt, `Some Retry`
+  /// or `Some Conflict` on subsequent attempts).
   retryReason : Option RetryReason
+  /// Timestamp (ms) when the transaction first started.
   start : Float
+  /// Timestamp (ms) when the current attempt started.
   now : Float
+  /// Total elapsed time (ms) since `start`.
   elapsed : Float
+  /// Elapsed time (ms) since the previous attempt started.
   elapsedSincePrevious : Float
 }
 
-/// Runs `body` as one transaction: its changes to transactional values
-/// commit together or not at all, and it runs again when a value it read
-/// changes before it commits. Inside another transaction it joins it.
+/// Runs `body` as a single atomic STM transaction, providing the `Transaction`
+/// service.
+///
+/// All changes to transactional values commit together or roll back
+/// completely on error, conflict, or `retry`. If called inside an already
+/// running transaction, `body` joins the enclosing transaction so helpers
+/// compose seamlessly.
 atomically : (Eff {Transaction | r} e a)^c ->{r; e} a
 foreign effect atomically from "flick:Effect" "tx"
   retention call
 
-/// Abandons this attempt and runs the transaction again once a value it
-/// read changes.
+/// Abandons the current transaction attempt, rolling back all writes performed
+/// so far, and suspends until at least one transactional value read by this
+/// attempt changes before re-running the transaction.
+///
+/// ```flick
+/// import Tx
+/// import TxRef
+///
+/// await_positive : TxRef.TxRef Int ->{Async, Tx.Transaction} Int
+/// let await_positive cell =
+///   let value = TxRef.get cell
+///   if value > 0 then value else Tx.retry ()
+/// ```
 retry : Unit ->{Async, Transaction} a
 foreign effect retry from "flick:Tx" "flickRetry"
   arity 0
 
-/// The metadata of the current attempt.
+/// Returns the `Meta` snapshot for the current transaction attempt (attempt
+/// count, retry reason, and timing).
+///
+/// ```flick
+/// import Tx
+///
+/// attempt_number : Unit -> Int
+/// let attempt_number () = Tx.atomically (task { (Tx.current ()).attempt })
+/// ```
 current : Unit ->{Transaction} Meta
 foreign effect current from "flick:Tx" "flickCurrent"
   arity 0

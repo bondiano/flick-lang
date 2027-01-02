@@ -1,6 +1,48 @@
-/// Schemas: runtime witnesses of the values of a type. `deriving Schema`
-/// writes them from a declaration and `T.schema` names them; these
-/// combinators build them by hand.
+/// Runtime schema witnesses describing the values of a Flick type.
+///
+/// Derive a schema automatically with `deriving Schema` (accessed as `T.schema`),
+/// or compose one explicitly with the combinators in this module. A `Schema a`
+/// is the shared foundation for:
+///
+/// - **Validation:** [`validate`](#validate) checks inert `Unknown` data and returns
+///   `Result SchemaError a`.
+/// - **Wire codecs:** [Codec](Codec.md) derives canonical JSON (`Codec.json`) and
+///   FLN (`Codec.fln`) codecs from any `Schema`, and [Fln.Codec](Fln.Codec.md) adds
+///   spanned decoding, field defaults, and schema migrations.
+/// - **JSON Schema export:** `Codec.json_schema` emits JSON Schema 2020-12, which
+///   [JsonSchema](JsonSchema.md) converts to draft-07, draft-04, or OpenAPI.
+/// - **Typed routes:** [Route](Route.md) (`deriving Url`) uses field schemas to
+///   encode and decode URL path segments and query parameters.
+/// - **Property testing:** [`arbitrary`](#arbitrary) builds a `Gen.Gen a` generator
+///   directly from a schema.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// type alias User = { name : String; age : Int }
+///   deriving Schema
+///
+/// let input = Json.parse "{\"name\":\"Ada\",\"age\":36}"
+/// Result.bind (Codec.decode_result (Codec.json User.schema)) input
+/// // => Ok { name = "Ada"; age = 36 }
+///
+/// Result.map Json.stringify (Codec.encode_result (Codec.json User.schema) { name = "Ada"; age = 36 })
+/// // => Ok "{\"age\":36,\"name\":\"Ada\"}"
+/// ```
+///
+/// ## Combinators vs `unsafe_*` builders
+///
+/// Primitive and container combinators (`int`, `string`, `list`, `option`, `enum`,
+/// `suspend`, `recursive`) are type-safe by construction. The `unsafe_*` functions
+/// (`unsafe_record`, `unsafe_tuple`, `unsafe_adt`, `unsafe_case`, `unsafe_unboxed`,
+/// `unsafe_literals`, `unsafe_enum_tags`, `unsafe_refined`) are low-level builders
+/// emitted by `deriving Schema` that do not statically verify structural alignment
+/// with type `a`.
 module Schema exposing (..)
 
 import BigDecimal
@@ -11,200 +53,334 @@ import Gen
 import NonEmpty
 import Validation
 
-/// Numbers, `NaN` and the infinities included.
+/// Schema for IEEE 754 binary64 floating-point numbers (`Float`), including
+/// `NaN`, `Infinity`, and `-Infinity`.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Json.parse "3.5" |> Result.bind (Codec.decode_result (Codec.json Schema.number))
+/// // => Ok 3.5
+/// ```
 number : Schema Float
 foreign pure number from "flick:rt" "schemaNumber"
 
-/// Strings.
+/// Schema for UTF-8 strings (`String`).
 string : Schema String
 foreign pure string from "flick:rt" "schemaString"
 
-/// Booleans.
+/// Schema for booleans (`Bool`).
 bool : Schema Bool
 foreign pure bool from "flick:rt" "schemaBool"
 
-/// BigInts.
+/// Schema for arbitrary-precision integers (`BigInt`).
 bigint : Schema BigInt
 foreign pure bigint from "flick:rt" "schemaBigint"
 
-/// `()`.
+/// Schema for the unit value `()`.
 unit : Schema Unit
 foreign pure unit from "flick:rt" "schemaUnit"
 
-/// No value.
+/// Empty schema inhabited by no value (`Never`); validation always fails.
 never : Schema Never
 foreign pure never from "flick:rt" "schemaNever"
 
-/// Lists of the item's values.
+/// Schema for a `List` whose elements satisfy the given element schema.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Json.parse "[1, 2, 3]"
+/// |> Result.bind (Codec.decode_result (Codec.json (Schema.list Schema.int)))
+/// // => Ok [1, 2, 3]
+/// ```
 list : Schema a -> Schema (List a)
 foreign pure list from "flick:rt" "schemaList"
 
-/// `Some` of the item's values, or `None`.
+/// Schema for an `Option` holding either `Some` valid value or `None`.
+///
+/// In canonical JSON (`Codec.json`), `Some v` encodes as `v` and `None` encodes
+/// as `null`. Use `Codec.tagged_option` when `Option (Option a)` must stay
+/// unambiguous.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Json.parse "null"
+/// |> Result.bind (Codec.decode_result (Codec.json (Schema.option Schema.int)))
+/// // => Ok None
+/// ```
 option : Schema a -> Schema (Option a)
 foreign pure option from "flick:rt" "schemaOption"
 
-/// `Err` of the error's values or `Ok` of the value's.
+/// Schema for a `Result` holding either `Err e` or `Ok a`.
+///
+/// In canonical JSON (`Codec.json`), `Ok v` encodes as `{"ok": v}` and `Err e`
+/// encodes as `{"err": e}`.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// let codec = Codec.json (Schema.result Schema.string Schema.int)
+/// Result.map Json.stringify (Codec.encode_result codec (Ok 7))
+/// // => Ok "{\"ok\":7}"
+/// ```
 result : Schema e -> Schema a -> Schema (Result e a)
 foreign pure result from "flick:rt" "schemaResult"
 
-/// Redacted values of the item; no JSON form without an explicit policy.
+/// Schema for `Redacted` values wrapping the inner schema.
+///
+/// Redacted values have no canonical JSON or FLN wire encoding without an
+/// explicit policy, preventing accidental leakage of secrets during serialization.
 redacted : Schema a -> Schema (Redacted a)
 foreign pure redacted from "flick:rt" "schemaRedacted"
 
-/// A witness of a type with no wire form, as a scoped resource: checking a
-/// value passes, a JSON codec or export of it is refused with `reason`.
+/// Creates a schema witness for an opaque type with no wire representation
+/// (such as a scoped resource handle).
+///
+/// `opaque name reason` passes runtime type validation for existing values, but
+/// refuses JSON codec encoding/decoding and JSON Schema export with `reason`.
 opaque : String -> String -> Schema a
 foreign pure opaque from "flick:rt" "schemaOpaque"
 
-/// A schema with an explicit generator for `Schema.arbitrary`.
+/// Attaches an explicit `Gen.Gen a` generator to a schema for use by
+/// [`arbitrary`](#arbitrary).
+///
+/// Useful for refined types or schemas with domain invariants whose values cannot
+/// be synthesized structurally.
 with_generator : Gen.Gen a -> Schema a -> Schema a
 foreign pure with_generator from "flick:rt" "schemaWithGenerator"
 
-/// `input` as a value of the type, if it is one.
+/// Validates inert `Unknown` data against `schema`, returning the typed value or
+/// a `SchemaError` listing each path and failure reason.
+///
+/// ```flick
+/// import Codec
+/// import Result
+/// import Schema
+///
+/// Schema.validate Schema.int (Codec.value_to_unknown 42)
+/// // => Ok 42
+///
+/// Result.is_err (Schema.validate Schema.int (Codec.value_to_unknown "oops"))
+/// // => true
+/// ```
 validate : Schema a -> Unknown -> Result SchemaError a
 foreign pure validate from "flick:rt" "schemaValidate"
 
-/// Values of the schema for property tests; a refinement needs
-/// `with_generator`.
+/// Derives a property-test generator (`Gen.Gen a`) from a schema.
+///
+/// Refined schemas require an explicit generator attached via
+/// [`with_generator`](#with_generator).
 arbitrary : Schema a -> Gen.Gen a
 foreign pure arbitrary from "flick:rt" "schemaArbitrary"
 
-/// Any inert data, kept as it is; strict JSON Schema export refuses it.
+/// Schema accepting any inert `Unknown` value unchanged.
+///
+/// Strict JSON Schema export (`Codec.json_schema`) refuses `unknown` because it
+/// does not constrain the wire format.
 unknown : Schema Unknown
 foreign pure unknown from "flick:rt" "schemaUnknown"
 
-/// Durations; their canonical JSON form is `Duration.json_millis`.
+/// Schema for `Duration.Duration` values; their canonical JSON form is
+/// `Duration.json_millis`.
 duration : Schema Duration.Duration
 foreign pure duration from "flick:Schema" "flickDuration"
 
-/// Decimals; their canonical JSON form is `BigDecimal.json`.
+/// Schema for `BigDecimal.BigDecimal` values; their canonical JSON form is
+/// `BigDecimal.json`.
 decimal : Schema BigDecimal.BigDecimal
 foreign pure decimal from "flick:Schema" "flickBigDecimal"
 
-/// Chunks of the item's values; their canonical JSON form is an array.
+/// Schema for `Chunk.Chunk` collections; their canonical JSON form is a JSON array.
 chunk : Schema a -> Schema (Chunk.Chunk a)
 foreign pure chunk from "flick:Schema" "flickChunk"
 
-/// Integers of 32 bits.
+/// Schema for signed 32-bit integers (`Int`, `-2147483648..=2147483647`).
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Json.parse "42" |> Result.bind (Codec.decode_result (Codec.json Schema.int))
+/// // => Ok 42
+///
+/// Json.parse "3.14"
+/// |> Result.bind (Codec.decode_result (Codec.json Schema.int))
+/// |> Result.is_err
+/// // => true
+/// ```
 int : Schema Int
 foreign pure int from "flick:rt" "schemaInt"
 
-/// Signed 8-bit integers (`-128..=127`).
+/// Schema for signed 8-bit integers (`Int8`, `-128..=127`).
 int8 : Schema Int8
 foreign pure int8 from "flick:rt" "schemaInt8"
 
-/// Signed 16-bit integers (`-32768..=32767`).
+/// Schema for signed 16-bit integers (`Int16`, `-32768..=32767`).
 int16 : Schema Int16
 foreign pure int16 from "flick:rt" "schemaInt16"
 
-/// Signed 64-bit integers.
+/// Schema for signed 64-bit integers (`Int64`).
 int64 : Schema Int64
 foreign pure int64 from "flick:rt" "schemaInt64"
 
-/// Unsigned 8-bit integers (`0..=255`).
+/// Schema for unsigned 8-bit integers (`UInt8`, `0..=255`).
 uint8 : Schema UInt8
 foreign pure uint8 from "flick:rt" "schemaUInt8"
 
-/// Unsigned 16-bit integers (`0..=65535`).
+/// Schema for unsigned 16-bit integers (`UInt16`, `0..=65535`).
 uint16 : Schema UInt16
 foreign pure uint16 from "flick:rt" "schemaUInt16"
 
-/// Unsigned 32-bit integers (`0..=4294967295`).
+/// Schema for unsigned 32-bit integers (`UInt32`, `0..=4294967295`).
 uint32 : Schema UInt32
 foreign pure uint32 from "flick:rt" "schemaUInt32"
 
-/// Unsigned 64-bit integers.
+/// Schema for unsigned 64-bit integers (`UInt64`).
 uint64 : Schema UInt64
 foreign pure uint64 from "flick:rt" "schemaUInt64"
 
-/// Binary32 floating-point numbers, `NaN` and the infinities included.
+/// Schema for IEEE 754 binary32 floating-point numbers (`Float32`), including
+/// `NaN` and the infinities.
 float32 : Schema Float32
 foreign pure float32 from "flick:rt" "schemaFloat32"
 
-/// A field of a record's schema: its label and the schema of its values.
+/// Describes a single record field: its label and value schema.
 type Field
 
-/// Pairs a record field label with the schema for its values.
+/// Pairs a record field label with the schema for its values, for use with
+/// [`unsafe_record`](#unsafe_record).
 field : String -> Schema a -> Field
 foreign pure field from "flick:rt" "schemaField"
 
-/// The schema of a record of `fields`, in label order. Nothing checks that
-/// they are the fields of `a`: `deriving Schema` writes it under a
-/// signature, `T$schema : Schema T`.
+/// Builds a record schema from `fields` in label order.
+///
+/// Unchecked: the caller must ensure `fields` exactly match the runtime fields
+/// of `a`. Prefer `deriving Schema` on record type declarations.
 unsafe_record : List Field -> Schema a
 foreign pure unsafe_record from "flick:rt" "schemaRecordOf"
 
-/// An item of a tuple's schema.
+/// Describes one positional element in a tuple or variant constructor schema.
 type Item
 
-/// Wraps the schema for one element of a tuple.
+/// Wraps a schema as one positional element for [`unsafe_tuple`](#unsafe_tuple)
+/// or [`unsafe_case`](#unsafe_case).
 item : Schema a -> Item
 foreign pure item from "flick:rt" "schemaItem"
 
-/// The schema of a tuple of `items`, unchecked as `unsafe_record` is.
+/// Builds a tuple schema from positional `items`.
+///
+/// Unchecked: the caller must ensure `items` match the arity and element types
+/// of `a`.
 unsafe_tuple : List Item -> Schema a
 foreign pure unsafe_tuple from "flick:rt" "schemaTupleOf"
 
-/// A constructor of a variant type and the schemas of its fields.
+/// Describes one constructor case of a variant (ADT) schema and its positional
+/// field schemas.
 type Case
 
-/// The constructor `c`, a value, and its fields: `Schema.case Circle
-/// [Schema.item Schema.number]`. Nothing checks that they are its fields.
+/// Describes a variant constructor `c` and its positional payload schemas, e.g.
+/// `Schema.unsafe_case Circle [Schema.item Schema.number]`.
+///
+/// Unchecked: the caller must ensure the items match the constructor's fields.
 unsafe_case : c^{} -> List Item -> Case
 foreign pure unsafe_case from "flick:rt" "schemaCase"
 
-/// The schema of the variant type `name` of these constructors, unchecked
-/// as `unsafe_record` is.
+/// Builds a variant (ADT) schema named `name` from its constructor cases.
+///
+/// Unchecked: the caller must ensure `cases` cover the constructors and field
+/// types of `a`. Prefer `deriving Schema` on variant type declarations.
 unsafe_adt : String -> List Case -> Schema a
 foreign pure unsafe_adt from "flick:rt" "schemaAdtOf"
 
-/// The schema of `name`, made on first use: a reference to a type whose
-/// schema is defined elsewhere in the module, named in JSON Schema.
+/// Lazily references a schema named `name`, evaluating the thunk on first use.
+///
+/// Used to break mutually recursive schema definitions and emit named `$defs`
+/// references during JSON Schema export.
 suspend : String -> (Unit -> Schema a)^{} -> Schema a
 foreign pure suspend from "flick:rt" "schemaLazyOf"
 
-/// The schema of a recursive type `name`: `of` gets the schema itself, a
-/// reference named in JSON Schema.
+/// Builds a self-recursive schema named `name` by passing a lazy self-reference
+/// to the builder function.
+///
+/// Emits a named recursive definition in JSON Schema export.
 recursive : String -> (Schema a -> Schema a)^{} -> Schema a
 foreign pure recursive from "flick:rt" "schemaRecursive"
 
-/// The schema of an `unboxed type`, whose values are those of its field,
-/// unchecked as `unsafe_record` is.
+/// Builds a schema for an `unboxed type` whose runtime representation matches
+/// its wrapped field `base`.
+///
+/// Unchecked: the caller must ensure `a` is an unboxed wrapper over `b`.
 unsafe_unboxed : Schema b -> Schema a
 foreign pure unsafe_unboxed from "flick:rt" "schemaUnboxed"
 
-/// The schema of an enum, whose values are its literals of `base`: on the
-/// wire the literals too, which JSON Schema lists as `enum`.
+/// Builds a schema for an `Enum.Enum` type backed by literal values of `base`.
+///
+/// On the wire, each enum value encodes as its underlying literal, and JSON
+/// Schema exports the allowed values as `enum`.
 enum : Enum.Enum t b => Schema b -> Schema t
 let enum base = unsafe_literals base Enum.value Enum.all
 
-/// The schema of `values`, each its literal of `base` at run time, as
-/// `value` gives it; unchecked as `unsafe_record` is.
+/// Builds a schema accepting only the enumerated `values`, mapping each to its
+/// underlying `base` literal via `value`.
+///
+/// Unchecked: the caller must ensure `value` and `values` accurately represent
+/// all inhabitants of `a`.
 unsafe_literals : Schema b -> (a -> b)^{} -> List a -> Schema a
 foreign pure unsafe_literals from "flick:rt" "schemaLiterals"
 
-/// The schema of an enum on the wire as a variant type, `{"_tag": "Get"}`:
-/// each constructor's name with its value, a literal of `base`. Unchecked
-/// as `unsafe_record` is.
+/// Builds a schema for an enum serialized on the wire as a tagged variant
+/// (`{"_tag": "Get"}`), pairing each constructor name with its underlying
+/// `base` literal.
+///
+/// Unchecked: the caller must ensure the names and values match `a`.
 unsafe_enum_tags : Schema b -> List (String, a) -> Schema a
 foreign pure unsafe_enum_tags from "flick:rt" "schemaEnumTags"
 
-/// The schema of the refined type `name` over `base`, which `parse` checks;
-/// `known` names a check exporters know, `"email"`. Unchecked as
-/// `unsafe_record` is: `parse` must be the type's own.
+/// Builds a schema for a refined type `name` over `base`, validated by `parse`.
+///
+/// When `known` names a standard format check recognized by exporters (such as
+/// `Some "email"`), JSON Schema export emits the corresponding format keyword.
+/// Unchecked: `parse` must construct genuine values of `a`.
 unsafe_refined : String -> Option String -> Schema b -> (b -> Result SchemaError a)^{} -> Schema a
 foreign pure unsafe_refined from "flick:rt" "schemaRefinedOf"
 
-/// Types with a canonical runtime [`Schema`] witness for serialization via
-/// [`Codec`].
+/// Types with a canonical runtime `Schema` witness for serialization via
+/// [Codec](Codec.md).
 ///
 /// A quantified constraint such as `forall a. Serializable a => Serializable (f a)`
 /// lets generic code require a container or wrapper `f` to preserve
 /// serializability of its elements. By itself, `Serializable` supplies a schema
 /// witness; it does not guarantee binary wire-format stability, closure
 /// serializability, or cross-runtime portability.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// let codec = Codec.json (Schema.schema_of : Schema (List Int))
+/// Result.map Json.stringify (Codec.encode_result codec [1, 2, 3])
+/// // => Ok "[1,2,3]"
+/// ```
 class Serializable a =
-  /// The canonical runtime [`Schema`] witness for `a`.
+  /// The canonical runtime `Schema` witness for `a`.
   schema_of : Schema a
 
 instance Serializable Unit =

@@ -1,0 +1,157 @@
+---
+import ApiLayout, { type TocItem } from "./ApiLayout.astro";
+import Icon from "../Icon.astro";
+import {
+  type IndexedCatalog,
+  packageHref,
+  packageMeta,
+  summarizeDoc,
+} from "../../api/catalog.ts";
+
+interface Props {
+  locale: "en" | "ru";
+  catalog: IndexedCatalog;
+}
+
+const { locale, catalog } = Astro.props;
+const ru = locale === "ru";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const totalSymbols = catalog.packagesOrdered.reduce((s, p) => s + p.symbolCount, 0);
+const corePkg = catalog.packagesOrdered.find((p) => p.name === "core");
+const otherPackages = catalog.packagesOrdered.filter((p) => p.name !== "core" && p.name !== "std");
+
+const tocItems: TocItem[] = [
+  { text: ru ? "Обзор" : "Overview", slug: "_top" },
+  {
+    text: ru ? "Стандартная библиотека (std)" : "Standard library (std)",
+    slug: "std",
+    children: catalog.stdByCategory.map((c) => ({
+      text: ru ? c.ru : c.en,
+      slug: `cat-${c.id}`,
+    })),
+  },
+  ...(corePkg
+    ? [{ text: ru ? "Ядро языка (core)" : "Language core (core)", slug: "core" }]
+    : []),
+  { text: ru ? "Официальные пакеты" : "Official packages", slug: "packages" },
+];
+---
+<ApiLayout
+  locale={locale}
+  title={ru ? "API стандартной библиотеки" : "Standard library API"}
+  description={ru
+    ? "Справочник API всех официальных пакетов Flick: модули, типы, классы, сервисы, функции, instances и проверяемые примеры."
+    : "Generated API reference for Flick core, std, and official packages with linked signatures, typeclass instances, and verified examples."}
+  canonicalPath="/api/"
+  catalog={catalog}
+  tocItems={tocItems}
+>
+  <header class="api-page-header">
+    <h1 id="_top">{ru ? "API стандартной библиотеки" : "Standard library API"}</h1>
+    <p class="api-lead">
+      {ru ? (
+        <>Сгенерировано из публичного интерфейса компилятора (<code>flick doc --std</code>) и <code>///</code>-комментариев в исходниках. Сигнатуры, типы и комментарии едины для обеих локалей; примеры в <code>core</code> и <code>std</code> проверены компилятором и исполнением.</>
+      ) : (
+        <>Generated from the compiler&apos;s checked public interfaces (<code>flick doc --std</code>) and <code>///</code> source doc comments. Click any type in a signature to jump to its definition and instances, or press <kbd>/</kbd> to search by symbol name or type signature.</>
+      )}
+    </p>
+    <div class="api-hero-bar" data-pagefind-ignore>
+      <button type="button" class="api-hero-search" data-open-api-search>
+        <Icon name="search" size={18} />
+        <span>{ru ? "Найти модуль, символ или сигнатуру типа…" : "Search modules, symbols, or type signatures…"}</span>
+        <kbd>/</kbd>
+      </button>
+      <div class="api-meta-counts">
+        <span><strong>{catalog.packagesOrdered.length}</strong> {ru ? "пакетов" : "packages"}</span>
+        <span aria-hidden="true">·</span>
+        <span><strong>{catalog.visibleModules.length}</strong> {ru ? "модулей" : "modules"}</span>
+        <span aria-hidden="true">·</span>
+        <span><strong>{totalSymbols.toLocaleString(ru ? "ru-RU" : "en-US")}</strong> {ru ? "символов" : "symbols"}</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="api-section" aria-labelledby="std">
+    <div class="api-section-head">
+      <h2 id="std">std — {ru ? "Стандартная библиотека" : "Standard library"}</h2>
+      <a class="api-section-link" href={packageHref(base, ru, "std")}>
+        {ru ? "Страница пакета" : "Package page"} →
+      </a>
+    </div>
+    <p class="api-section-desc">{ru ? packageMeta("std").descRu : packageMeta("std").descEn}</p>
+
+    <div class="api-category-stack">
+      {catalog.stdByCategory.map((cat) => (
+        <section class="api-category-block" aria-labelledby={`cat-${cat.id}`}>
+          <div class="api-category-head">
+            <h3 id={`cat-${cat.id}`}>{ru ? cat.ru : cat.en}</h3>
+            <span class="api-count">{cat.modules.length}</span>
+          </div>
+          <p class="api-category-desc">{ru ? cat.descRu : cat.descEn}</p>
+          <ul class="api-module-table">
+            {cat.modules.map((mod) => (
+              <li>
+                <a class="api-module-link" href={`./${mod.name.toLowerCase()}/`}>{mod.name}</a>
+                <span class="api-module-summary">{summarizeDoc(mod.doc)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  </section>
+
+  {corePkg && (
+    <section class="api-section" aria-labelledby="core">
+      <div class="api-section-head">
+        <h2 id="core">core — {ru ? "Ядро языка" : "Language core"}</h2>
+        <a class="api-section-link" href={packageHref(base, ru, "core")}>
+          {ru ? "Страница пакета" : "Package page"} →
+        </a>
+      </div>
+      <p class="api-section-desc">{ru ? packageMeta("core").descRu : packageMeta("core").descEn}</p>
+      <ul class="api-module-table">
+        {corePkg.modules.map((mod) => (
+          <li>
+            <a class="api-module-link" href={`./${mod.name.toLowerCase()}/`}>{mod.name}</a>
+            <span class="api-module-summary">{summarizeDoc(mod.doc)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <section class="api-section" aria-labelledby="packages">
+    <h2 id="packages">{ru ? "Другие официальные пакеты" : "Other official packages"}</h2>
+    <p class="api-section-desc">
+      {ru ? (
+        <>Подключаются в <code>[dependencies]</code> вашего <code>flick.toml</code>. Все пакеты используют общий генератор и индексируются поиском.</>
+      ) : (
+        <>Declared under <code>[dependencies]</code> in <code>flick.toml</code>. Every official package shares the same linked signatures, instances, and symbol search.</>
+      )}
+    </p>
+    <div class="api-pkg-index">
+      {otherPackages.map((pkg) => {
+        const meta = packageMeta(pkg.name);
+        return (
+          <article class="api-pkg-row">
+            <div class="api-pkg-row-head">
+              <span class={`api-line-dot api-line-${meta.line}`} aria-hidden="true"></span>
+              <h3>
+                <a href={packageHref(base, ru, pkg.name)}>{pkg.name}</a>
+              </h3>
+              <span class="api-pkg-row-label">{ru ? meta.ru : meta.en}</span>
+              <span class="api-count">{pkg.modules.length} {ru ? "мод." : "mod."}</span>
+            </div>
+            <p>{ru ? meta.descRu : meta.descEn}</p>
+            <div class="api-pkg-mod-chips">
+              {pkg.modules.map((mod) => (
+                <a href={`./${mod.name.toLowerCase()}/`}>{mod.name}</a>
+              ))}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  </section>
+</ApiLayout>

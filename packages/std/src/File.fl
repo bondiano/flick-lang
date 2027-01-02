@@ -1,68 +1,143 @@
-/// Files through the `FileSystem` service. An opened file belongs to the
-/// `scope` that owns its region and is closed when that scope ends.
+/// Minimal scoped file handles and UTF-8 text file operations through the
+/// `File.FileSystem` service.
+///
+/// ## Choosing between `File` and [FileSystem](FileSystem.md)
+///
+/// The standard library offers two filesystem services:
+///
+/// - Use **`File`** when your code only needs UTF-8 text reads/writes or
+///   scoped read handles and benefits from a tiny, easy-to-mock 4-operation
+///   service with distinct error types (`OpenError`, `ReadError`,
+///   `WriteError`).
+/// - Use **[FileSystem](FileSystem.md)** for full POSIX-style filesystem
+///   access: binary bytes, `.fln` files, directories, `stat`, `exists`,
+///   `glob`, `copy`, `rename`, `remove`, permissions (`chmod`, `chown`,
+///   `access`), symbolic and hard links, random-access handles (`seek`,
+///   `write_all`, `sync`), and scoped temporary files or directories, all
+///   reporting [PlatformError.PlatformError](PlatformError.md).
+///
+/// ## Scoped handles
+///
+/// `open_scoped` returns a `File s` handle tied to region `s` of the
+/// enclosing `scope { ... }`. The handle cannot escape that scope and is
+/// closed automatically when the scope ends, even on error or cancellation.
+///
+/// Provide `File.node` at the application boundary or substitute an in-memory
+/// implementation with `Layer.succeed File.FileSystem` in tests:
+///
+/// ```flick
+/// import File
+///
+/// read_greeting : Unit ->{Async, File.FileSystem; File.ReadError} String
+/// let read_greeting () = File.read_text "hello.txt"
+///
+/// with_node : Unit ->{Async; File.ReadError} String
+/// let with_node () = provide File.node { read_greeting () }
+/// ```
 module File exposing (..)
 
 import Layer
 
+/// A filesystem path string accepted by `File` operations.
 type alias Path = String
 
-/// An open file of region `s`.
+/// An open file handle owned by region `s` and closed automatically when its
+/// owning `scope` ends.
 type File (s : Region)
 
+/// Raised when opening a file path fails.
 type error OpenError = OpenError String
   deriving Eq, Show
 
+/// Raised when reading from a file path or open `File` handle fails.
 type error ReadError = ReadError String
   deriving Eq, Show
 
+/// Raised when writing text to a file path fails.
 type error WriteError = WriteError String
   deriving Eq, Show
 
+/// Minimal file I/O service for scoped handles and UTF-8 text files.
+///
+/// Supply `File.node` on Node.js, or construct a test double with
+/// `Layer.succeed File.FileSystem`. For full directory, metadata, binary, and
+/// temp-file operations, see [FileSystem.FileSystem](FileSystem.md#filesystem).
 service FileSystem =
-  /// Opens the path and ties the handle to the owning scope, which closes it.
+  /// Opens `path` and binds the returned handle to the caller's scope `s`,
+  /// which closes it automatically on exit.
   open : forall s. Path ->{Async, Scope s; OpenError} File s
-  /// Reads text from an existing file handle.
+  /// Reads the entire contents of an open file handle as UTF-8 text.
   read_handle : forall s. File s ->{Async; ReadError} String
-  /// Reads the file at the path as text.
+  /// Reads the file at `path` as UTF-8 text.
   read_file : Path ->{Async; ReadError} String
-  /// Writes text to the file at the path.
+  /// Writes UTF-8 text to the file at `path`, creating or replacing it.
   write_file : Path -> String ->{Async; WriteError} Unit
 
-/// Opens a file whose handle is closed when its owning scope ends.
+/// Opens the file at `path` in the current `scope`, returning a `File s`
+/// handle that is closed automatically when region `s` ends.
+///
+/// ```flick
+/// import File
+///
+/// load_scoped : File.Path ->{Async, File.FileSystem; File.OpenError, File.ReadError} String
+/// let load_scoped path =
+///   scope {
+///     let handle = File.open_scoped path
+///     File.read_all handle
+///   }
+/// ```
 open_scoped : Path ->{Async, FileSystem, Scope s; OpenError} File s
 let open_scoped path = FileSystem.open path
 
-/// Reads text from an existing file handle.
+/// Reads the full UTF-8 text content from an open `File s` handle.
 read_all : File s ->{Async, FileSystem; ReadError} String
 let read_all file = FileSystem.read_handle file
 
-/// Reads the file at the supplied path as text.
+/// Reads the file at `path` as UTF-8 text through `File.FileSystem`.
+///
+/// ```flick
+/// import File
+///
+/// load_notes : Unit ->{Async, File.FileSystem; File.ReadError} String
+/// let load_notes () = File.read_text "notes.txt"
+/// ```
 read_text : Path ->{Async, FileSystem; ReadError} String
 let read_text path = FileSystem.read_file path
 
-/// Writes the supplied text to the file at the given path.
+/// Writes UTF-8 `text` to the file at `path` through `File.FileSystem`,
+/// creating or overwriting the file.
+///
+/// ```flick
+/// import File
+///
+/// save_notes : String ->{Async, File.FileSystem; File.WriteError} Unit
+/// let save_notes body = File.write_text "notes.txt" body
+/// ```
 write_text : Path -> String ->{Async, FileSystem; WriteError} Unit
 let write_text path text = FileSystem.write_file path text
 
-/// Opens a scoped file handle using the native Node.js filesystem adapter.
+/// Low-level Node.js adapter opening a scoped file handle; wrapped by `node`.
 node_open : Path ->{Async, Scope s; OpenError} File s
 foreign effect node_open from "flick:rt" "fileOpen"
   retention call
 
-/// Reads text through the Node.js adapter from an open file handle.
+/// Low-level Node.js adapter reading UTF-8 text from an open handle; wrapped
+/// by `node`.
 node_read_handle : File s ->{Async; ReadError} String
 foreign effect node_read_handle from "flick:rt" "fileReadHandle"
   retention call
 
-/// Reads the file at the path as text using the Node.js adapter.
+/// Low-level Node.js adapter reading a file as UTF-8 text; wrapped by `node`.
 node_read_file : Path ->{Async; ReadError} String
 foreign effect node_read_file from "flick:rt" "fileRead"
 
-/// Writes text to the path using the Node.js filesystem adapter.
+/// Low-level Node.js adapter writing UTF-8 text to a path; wrapped by `node`.
 node_write_file : Path -> String ->{Async; WriteError} Unit
 foreign effect node_write_file from "flick:rt" "fileWrite"
 
-/// The file system of Node.js.
+/// Layer providing `File.FileSystem` backed by the host filesystem adapter.
+///
+/// Provide it at your application entry point with `provide File.node { ... }`.
 node : Layer none none {FileSystem}
 let node =
   Layer.succeed FileSystem {

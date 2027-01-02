@@ -3,7 +3,11 @@ private module List.Core exposing (..)
 
 import Proven
 
-/// `map` with each element's index.
+/// Applies `f` to each zero-based index and element in order.
+///
+/// ```flick
+/// List.map_indexed (fun i x -> (i, x)) ["a", "b", "c"] // => [(0, "a"), (1, "b"), (2, "c")]
+/// ```
 map_indexed : (Int -> a -> b)^c -> List a -> List b
 let map_indexed f xs =
   match xs with
@@ -18,7 +22,8 @@ let map_indexed f xs =
     arity 2
     retention call
 
-/// Runs `f` on each element in order, for what it does.
+/// Runs `f` on each element from index `0` to `length xs - 1` for its side
+/// effects, short-circuiting on the first typed failure.
 each :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
@@ -27,7 +32,8 @@ foreign effect each from "flick:rt" "listEachEffect"
   owned 1
   passes r
 
-/// Deprecated alias for `List.each`.
+/// Deprecated alias for `List.each`. Use `List.each` directly; it accepts
+/// both pure and effectful callbacks.
 each_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
@@ -37,9 +43,16 @@ foreign effect each_effect from "flick:rt" "listEachEffect"
   owned 1
   passes r
 
-/// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
-/// Pure when `f` is pure; runs sequentially and short-circuits on typed errors
-/// when `f` is effectful.
+/// Folds elements left-to-right starting from `init`:
+/// `fold_left f init [a, b]` evaluates `f (f init a) b`.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on the first
+/// typed failure when `f` is effectful.
+///
+/// ```flick
+/// List.fold_left (-) 10 [1, 2, 3] // => 4
+/// List.fold_left (+) 0 ([] : List Int) // => 0
+/// ```
 fold_left :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
@@ -67,7 +80,15 @@ let fold_left f init xs =
     arity 3
     retention call
 
-/// Folds from the last element: `fold_right f init [a, b]` is `f a (f b init)`.
+/// Folds elements right-to-left starting from `init`:
+/// `fold_right f init [a, b]` evaluates `f a (f b init)`.
+///
+/// Runs as an index loop from the end, so it does not consume call-stack
+/// frames proportional to list length.
+///
+/// ```flick
+/// List.fold_right (-) 0 [10, 4, 1] // => 7
+/// ```
 fold_right : (a -> b -> b)^c -> b -> (List a -> b)^c
 let fold_right f init xs =
   step : Int -> b -> b
@@ -83,7 +104,8 @@ let fold_right f init xs =
     arity 3
     retention call
 
-/// Deprecated alias for `List.fold_left`.
+/// Deprecated alias for `List.fold_left`. Use `List.fold_left` directly; it
+/// accepts both pure and effectful callbacks.
 fold_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
@@ -95,7 +117,14 @@ foreign effect fold_effect from "flick:rt" "listFoldEffect"
   passes r
 
 @lang list_filter
-/// The elements that satisfy `p`, in order.
+/// Keeps only the elements for which `p` returns `true`, preserving order.
+///
+/// Pure when `p` is pure; runs sequentially and short-circuits on typed
+/// failure when `p` is effectful.
+///
+/// ```flick
+/// List.filter (fun x -> x % 2 == 0) [1, 2, 3, 4, 5] // => [2, 4]
+/// ```
 filter : (a ->{r; e} Bool)^c -> List a ->{r; e} List a
 let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
   @native pure "flick:rt" "listFilter" when js || go || vm
@@ -103,7 +132,15 @@ let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
     retention call
 
 @lang list_filter_map
-/// The values of the `Some` results of `f`, in order.
+/// Applies `f` to each element and keeps the payloads of `Some` results in
+/// order, discarding `None` results.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on typed
+/// failure when `f` is effectful.
+///
+/// ```flick
+/// List.filter_map Int.parse ["1", "nope", "3"] // => [1, 3]
+/// ```
 filter_map : (a ->{r; e} Option b)^c -> List a ->{r; e} List b
 let filter_map f xs =
   let b =
@@ -120,7 +157,14 @@ let filter_map f xs =
     arity 2
     retention call
 
-/// The lists `f` gives each element, joined.
+/// Maps each element to a list and concatenates the results in order.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on typed
+/// failure when `f` is effectful.
+///
+/// ```flick
+/// List.flat_map (fun x -> [x, x * 10]) [1, 2, 3] // => [1, 10, 2, 20, 3, 30]
+/// ```
 flat_map : (a ->{r; e} List b)^c -> List a ->{r; e} List b
 let flat_map f xs =
   let b = fold_left (fun acc x -> fold_left (fun a y -> b_add y a) acc (f x)) BEmpty xs
@@ -145,7 +189,14 @@ let flat_map f xs =
     arity 2
     retention call
 
-/// The first element that satisfies `p`.
+/// Returns the first element satisfying `p`, or `None` if no element matches.
+///
+/// Short-circuits on the first match.
+///
+/// ```flick
+/// List.find (> 5) [2, 7, 9] // => Some 7
+/// List.find (> 10) [2, 7, 9] // => None
+/// ```
 find : (a -> Bool)^c -> List a -> Option a
 let find p xs =
   match find_index p xs with
@@ -155,7 +206,8 @@ let find p xs =
     arity 2
     retention call
 
-/// The index of the first element that satisfies `p`.
+/// Returns the zero-based index of the first element satisfying `p`, or `None`
+/// (short-circuiting on the first match).
 find_index : (a -> Bool)^c -> List a -> Option Int
 let find_index p xs =
   let n = length xs
@@ -173,7 +225,8 @@ let find_index p xs =
     retention call
 
 @lang list_any
-/// Whether some element satisfies `p`.
+/// Returns `true` if at least one element satisfies `p`, short-circuiting on
+/// the first match (`false` when empty).
 any : (a -> Bool)^c -> List a -> Bool
 let any p xs =
   match find_index p xs with
@@ -184,7 +237,8 @@ let any p xs =
     retention call
 
 @lang list_all
-/// Whether every element satisfies `p`.
+/// Returns `true` if every element satisfies `p`, short-circuiting on the
+/// first mismatch (vacuously `true` when empty).
 all : (a -> Bool)^c -> List a -> Bool
 let all p xs =
   match find_index (fun x -> not (p x)) xs with
@@ -194,7 +248,12 @@ let all p xs =
     arity 2
     retention call
 
-/// The elements that satisfy `p`, and the others.
+/// Splits `xs` into `(matching, non_matching)` by `p`, preserving relative
+/// order in both lists.
+///
+/// ```flick
+/// List.partition (fun x -> x % 2 == 0) [1, 2, 3, 4, 5] // => ([2, 4], [1, 3, 5])
+/// ```
 partition : (a -> Bool)^c -> List a -> (List a, List a)
 let partition p xs =
   let (yes, no) =
@@ -207,7 +266,14 @@ let partition p xs =
     arity 2
     retention call
 
-/// Sorts by `compare`, keeping equal elements in their order.
+/// Stably sorts `xs` in `O(n log n)` using the comparator `order`.
+///
+/// Elements that compare `EQ` retain their original relative order. Preserves
+/// list length.
+///
+/// ```flick
+/// List.sort_by (fun a b -> compare b a) [3, 1, 4, 2] // => [4, 3, 2, 1]
+/// ```
 sort_by : (a -> a -> Ordering)^c -> List a -> List a
 let sort_by order xs =
   let n = length xs
@@ -252,16 +318,25 @@ let sort_by order xs =
     retention call
 
 @lang list_sort
-/// Sorts by the total order of `Ord`, keeping equal elements in their order:
-/// numbers ascend with NaN last.
+/// Stably sorts `xs` in ascending `Ord` order in `O(n log n)`.
+///
+/// Equal elements keep their original relative order. For `Float`, `Ord` is a
+/// total order (`-Infinity < finite < Infinity < NaN`), so `NaN` sorts last.
+/// Preserves list length.
+///
+/// ```flick
+/// List.sort [3, 1, 4, 1, 5] // => [1, 1, 3, 4, 5]
+/// ```
 sort : Ord a => List a -> List a
 let sort xs = sort_by compare xs
 
-/// Whether an element equals `x`.
+/// Returns `true` if `xs` contains an element equal to `x` by `Eq` in `O(n)`.
+/// For repeated lookups, prefer [HashSet](HashSet.md) (`O(1)` avg) or
+/// [OrderedSet](OrderedSet.md) (`O(log n)`).
 contains : Eq a => a -> List a -> Bool
 let contains x xs = any (fun y -> eq x y) xs
 
-/// The greatest element by `Ord`.
+/// Returns the first greatest element by `Ord`, or `None` when empty.
 maximum : Ord a => List a -> Option a
 let maximum xs =
   fold_left
@@ -273,7 +348,7 @@ let maximum xs =
     None
     xs
 
-/// The least element by `Ord`.
+/// Returns the first least element by `Ord`, or `None` when empty.
 minimum : Ord a => List a -> Option a
 let minimum xs =
   fold_left
@@ -286,32 +361,56 @@ let minimum xs =
     xs
 
 @lang list_length
-/// How many elements the list has.
+/// Returns the number of elements in `O(1)`.
 length : forall (affine a). List a -> Int
 foreign pure length from "flick:rt" "listLength"
   retention call
 
 @inline
-/// Whether the list has no element.
+/// Returns `true` if the list has zero elements in `O(1)`.
 is_empty : forall (affine a). List a -> Bool
 let is_empty xs = length xs == 0
 
 @lang list_get
-/// The element at `index`, counting from 0.
+/// Returns the element at zero-based `index` in `O(1)`, or `None` if
+/// `index < 0` or `index >= length xs`.
+///
+/// ```flick
+/// List.at 1 ["a", "b", "c"] // => Some "b"
+/// List.at (-1) ["a", "b", "c"] // => None
+/// List.at 3 ["a", "b", "c"] // => None
+/// ```
 at : Int -> List a -> Option a
 foreign pure at from "flick:rt" "listGet"
 
 @lang list_get_proven
-/// The element at `index`, where the code around the call proves that `index`
-/// is within the list: `if i >= 0 && i < List.length xs then …`. Any other
-/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+/// Returns the element at `index` in `O(1)` without wrapping in `Option`,
+/// when the surrounding path or loop invariant proves `index >= 0` and
+/// `index < List.length xs`.
+///
+/// Calling `get` without a static proof is a compile-time error (`FLICK-T142`);
+/// use `List.at` when bounds are not statically established.
+///
+/// ```flick
+/// let xs = ["first", "second"]
+/// let i = 1
+/// (if i >= 0 && i < List.length xs then List.get i xs else "") // => "second"
+/// ```
 get : Int -> List a -> a
 let get index xs =
   match at index xs with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
-/// The list with the element at `index` replaced; out of range, unchanged.
+/// Returns a copy of `xs` with the element at `i` replaced by `x`.
+///
+/// If `i < 0` or `i >= length xs`, returns a list with unchanged elements.
+/// Use `List.replace` if you need an `Option` signaling out-of-range indices.
+///
+/// ```flick
+/// List.set 1 99 [10, 20, 30] // => [10, 99, 30]
+/// List.set 5 99 [10, 20, 30] // => [10, 20, 30]
+/// ```
 set : Int -> a -> List a -> List a
 let set i x xs =
   initialize (length xs) (fun j ->
@@ -322,39 +421,52 @@ let set i x xs =
   @native "flick:rt" "listSet" when js || go || vm
 
 @inline
-/// The first element.
+/// Returns the first element in `O(1)`, or `None` when empty.
 head : List a -> Option a
 let head xs = at 0 xs
 
 @inline
-/// The last element.
+/// Returns the last element in `O(1)`, or `None` when empty.
 last : List a -> Option a
 let last xs = at (length xs - 1) xs
 
 @inline
-/// The list of one element.
+/// Returns a single-element list `[x]`.
 singleton : forall (linear a). a -> List a
 let singleton x = [x]
 
-/// `n` copies of `x`.
+/// Builds a list of `n` copies of `x` (`[]` when `n <= 0`).
 repeat : Int -> a -> List a
 let repeat n x = if n <= 0 then [] else initialize n (fun _ -> x)
   @native "flick:rt" "listRepeat" when js || go || vm
 
 @lang list_range
-/// `[from, from + 1, …]` below `until`.
+/// Builds the half-open ascending range `[start, start + 1, ..., until - 1]`.
+///
+/// Returns `[]` when `until <= start`. For an inclusive range, use
+/// [Seq.range_to](Seq.md#range_to) or [NonEmpty.range](NonEmpty.md#range).
+///
+/// ```flick
+/// List.range 1 5 // => [1, 2, 3, 4]
+/// List.range 5 2 // => []
+/// ```
 range : Int -> Int -> List Int
 let range start until =
   if until <= start then [] else initialize (until - start) (fun i -> start + i)
   @native "flick:rt" "listRange" when js || go || vm
 
-/// The list of `f 0`, …, `f (n - 1)`.
+/// Builds `[f 0, f 1, ..., f (n - 1)]` in order; returns `[]` when `n <= 0`.
+///
+/// ```flick
+/// List.initialize 4 (fun i -> i * i) // => [0, 1, 4, 9]
+/// List.initialize 0 identity // => []
+/// ```
 initialize : forall (c : CaptureRow) (linear a). Int -> (Int -> a)^c -> List a
 foreign pure initialize from "flick:rt" "listInitialize"
   retention call
 
 @lang list_reverse
-/// The elements in reverse order.
+/// Returns a new list with elements in reverse order in `O(n)` (preserves length).
 reverse : List a -> List a
 let reverse xs =
   let n = length xs
@@ -362,22 +474,32 @@ let reverse xs =
   @native "flick:rt" "listReverse" when js || go || vm
 
 @inline
-/// `append xs ys` is `xs ++ ys`: `ys |> append xs` puts `xs` in front.
+/// Concatenates `xs` followed by `ys` (`xs ++ ys`) in `O(n + m)`.
+/// Note argument order when piping: `ys |> List.append xs` prepends `xs`;
+/// use `List.append_all` (`xs |> List.append_all ys`) to append `ys` after `xs`.
 append : List a -> List a -> List a
 let append xs ys = xs ++ ys
 
-/// The lists joined.
+/// Flattens a list of lists into one list in order in `O(total elements)`.
 concat : List (List a) -> List a
 let concat xss = flat_map (fun xs -> xs) xss
   @native "flick:rt" "listConcat" when js || go || vm
 
 @lang list_take
-/// The first `n` elements.
+/// Returns the first `n` elements in `O(min(n, length xs))`.
+///
+/// Clamps negative `n` to `0` and `n > length xs` to `length xs`.
+///
+/// ```flick
+/// List.take 2 [1, 2, 3, 4] // => [1, 2]
+/// List.take (-1) [1, 2, 3] // => []
+/// List.take 10 [1, 2] // => [1, 2]
+/// ```
 take : Int -> List a -> List a
 let take n xs = picked (within n xs) (fun i -> i) xs
   @native "flick:rt" "listTake" when js || go || vm
 
-/// Every element but the first `n`.
+/// Drops the first `n` elements (clamping `n < 0` to `0` and `n >= length xs` to `[]`).
 drop : Int -> List a -> List a
 let drop n xs =
   let k = within n xs
@@ -403,7 +525,17 @@ let picked n pos xs =
       | None -> first
     )
 
-/// The elements from `start` up to `end`, as JS `slice`: it copies only them.
+/// Returns the half-open slice from `start` (inclusive) to `end` (exclusive),
+/// copying only the selected elements.
+///
+/// Negative indices count from the end (`length xs + k`), both bounds are
+/// clamped to `0 .. length xs`, and `lo >= hi` yields `[]`.
+///
+/// ```flick
+/// List.slice 1 3 [10, 20, 30, 40] // => [20, 30]
+/// List.slice (-2) 4 [10, 20, 30, 40] // => [30, 40]
+/// List.slice 3 1 [10, 20, 30, 40] // => []
+/// ```
 slice : Int -> Int -> List a -> List a
 let slice start end xs =
   let n = length xs
@@ -416,7 +548,12 @@ let slice start end xs =
   @native "flick:rt" "listSlice" when js || go || vm
 
 @lang list_zip
-/// The pairs of the elements at each index of both, as long as the shorter.
+/// Pairs corresponding elements of `xs` and `ys`, truncating to the length of
+/// the shorter list.
+///
+/// ```flick
+/// List.zip [1, 2, 3] ["a", "b"] // => [(1, "a"), (2, "b")]
+/// ```
 zip : List a -> List b -> List (a, b)
 let zip xs ys =
   let n = length xs
@@ -427,7 +564,7 @@ let zip xs ys =
   | _ -> []
   @native "flick:rt" "listZip" when js || go || vm
 
-/// The firsts and the seconds of the pairs.
+/// Splits a list of pairs into a pair of lists preserving order.
 unzip : List (a, b) -> (List a, List b)
 let unzip pairs =
   match pairs with
@@ -481,10 +618,10 @@ let b_done b =
   finish [] b
 
 @lang list_sum
-/// The sum of the numbers.
+/// Returns the sum of all numbers in the list (`0` when empty).
 sum : Numeric.Numeric a => List a -> a
 let sum xs = fold_left (fun total x -> total + x) 0 xs
 
-/// The product of the numbers.
+/// Returns the product of all numbers in the list (`1` when empty).
 product : Numeric.Numeric a => List a -> a
 let product xs = fold_left (fun total x -> total * x) 1 xs

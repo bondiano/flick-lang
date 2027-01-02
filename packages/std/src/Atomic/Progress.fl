@@ -1,10 +1,36 @@
-/// Queryable per-operation progress guarantees and preflight checks per
-/// backend profile (`#1291`).
+/// Queryable per-operation atomic progress guarantees and preflight checks
+/// across backend profiles.
 ///
-/// Distinguishes semantic atomicity, hardware preemptive lock-free progress,
-/// cooperative single-threaded execution, conditional progress (where
-/// allocation, GC safepoints, or arbitrary caller retry callbacks enter the
-/// cost model), blocking fallback, and unsupported operations.
+/// `Atomic.Progress` makes the progress contract of [Atomic](Atomic.md),
+/// [Atomic.Ordered](Atomic.Ordered.md), and [AtomicRef](AtomicRef.md) explicit
+/// and inspectable at runtime. It distinguishes:
+///
+/// - **Semantic atomicity** (`semantic_atomicity`): whether the operation
+///   executes indivisibly on the profile.
+/// - **Preemptive lock-free progress** (`LockFree`): hardware atomic
+///   instructions with no locks or allocator/GC dependencies.
+/// - **Cooperative single-threaded atomicity** (`CooperativeAtomic`): indivisible
+///   execution because fibers cooperate on a single OS thread.
+/// - **Conditional progress** (`Conditional reason`): semantically atomic, but
+///   node allocation, GC safepoints, or caller retry callbacks prevent an
+///   unconditional lock-free claim.
+/// - **Blocking fallback** (`BlockingFallback`) and **Unsupported**
+///   (`Unsupported`).
+///
+/// Use `claim_for` to inspect a single `(Profile, Operation, Representation)`
+/// triple, or `preflight` to gate startup on `RequireSemanticAtomic`,
+/// `RequireLockFreeStrict`, or `RequireLockFreeOrFallback`.
+///
+/// ## Example
+///
+/// ```flick
+/// import Atomic.Progress as Progress
+///
+/// let claim = Progress.claim_for Progress.GoNative Progress.ScalarFetchAddSub Progress.ReprInt64
+/// Progress.is_lock_free claim // => true
+/// claim.width_bits // => 64
+/// claim.alignment_bytes // => 8
+/// ```
 module Atomic.Progress exposing (
   Profile(..),
   Operation(..),
@@ -21,10 +47,14 @@ module Atomic.Progress exposing (
   is_lock_free,
 )
 
-/// Backend/runtime profile whose atomic progress guarantees are queried.
+/// Backend runtime profile whose atomic progress guarantees are queried:
+/// `GoNative` (`"flick/go"`), `JsCooperative` (`"flick/js"`),
+/// `VmCooperative` (`"flick/vm"`), or `WasmCore` (`"flick/wasm"`).
 type Profile = GoNative | JsCooperative | VmCooperative | WasmCore
 
-/// Atomic operation family.
+/// Atomic operation family across inline scalar fields (`Scalar*`, see
+/// [Atomic](Atomic.md)) and versioned snapshot references (`Snapshot*`, see
+/// [AtomicRef](AtomicRef.md)).
 type Operation =
   | ScalarLoad
   | ScalarStore
@@ -38,7 +68,8 @@ type Operation =
   | SnapshotTryModify
   | SnapshotModifyRetry
 
-/// Physical representation of the atomic operand.
+/// Physical representation of an atomic operand: booleans, signed and unsigned
+/// fixed-width integers, or a snapshot pointer (`ReprSnapshotPointer`).
 type Representation =
   | ReprBool
   | ReprInt8
@@ -51,28 +82,58 @@ type Representation =
   | ReprUInt64
   | ReprSnapshotPointer
 
-/// Progress classification of an operation on a profile.
+/// Progress classification of an atomic operation on a backend profile:
+/// - `LockFree`: unconditional preemptive lock-free progress.
+/// - `CooperativeAtomic`: indivisible on a single-threaded cooperative runtime.
+/// - `BlockingFallback`: semantically atomic via an internal lock.
+/// - `Conditional reason`: atomic, but subject to allocation, GC safepoints, or
+///   caller callbacks explained in `reason`.
+/// - `Unsupported`: not available on the profile.
 type Guarantee = LockFree | CooperativeAtomic | BlockingFallback | Conditional String | Unsupported
 
-/// Preflight progress requirement requested before execution.
+/// Preflight progress requirement checked by `preflight`:
+/// - `RequireSemanticAtomic`: accepts any profile where `semantic_atomicity` is `true`.
+/// - `RequireLockFreeStrict`: accepts only `LockFree`.
+/// - `RequireLockFreeOrFallback`: accepts `LockFree`, and returns
+///   `SatisfiedWithFallback` with an explanation for cooperative, blocking, or
+///   conditional profiles.
 type Requirement = RequireSemanticAtomic | RequireLockFreeStrict | RequireLockFreeOrFallback
 
 /// Structured progress claim for one `(Profile, Operation, Representation)`.
 type alias Claim = {
+  /// Backend profile described by this claim.
   profile : Profile
+  /// Atomic operation family described by this claim.
   operation : Operation
+  /// Physical representation of the operand.
   representation : Representation
+  /// Operand storage width in bits.
   width_bits : Int
+  /// Natural slot alignment requirement in bytes.
   alignment_bytes : Int
+  /// Effective memory ordering emitted after lowering (`"SeqCst"` or `"none"`).
   lowered_order : String
+  /// Whether the operation is semantically atomic on `profile`.
   semantic_atomicity : Bool
+  /// Progress guarantee classification on `profile`.
   guarantee : Guarantee
 }
 
-/// Result of preflight progress checking before execution.
+/// Result of `preflight`:
+/// - `Satisfied claim`: the requirement is met directly.
+/// - `SatisfiedWithFallback claim notice`: semantically atomic under
+///   `RequireLockFreeOrFallback`, with `notice` explaining the fallback.
+/// - `Rejected claim reason`: the profile does not meet the requirement.
 type PreflightOutcome = Satisfied Claim | SatisfiedWithFallback Claim String | Rejected Claim String
 
-/// Stable backend descriptor identifier matching `describe()`.
+/// Returns the stable backend descriptor identifier for `profile`.
+///
+/// ```flick
+/// import Atomic.Progress as Progress
+///
+/// Progress.profile_id Progress.GoNative // => "flick/go"
+/// Progress.profile_id Progress.VmCooperative // => "flick/vm"
+/// ```
 profile_id : Profile -> String
 let profile_id profile =
   match profile with
@@ -81,7 +142,15 @@ let profile_id profile =
   | VmCooperative -> "flick/vm"
   | WasmCore -> "flick/wasm"
 
-/// Bit width of `repr`.
+/// Returns the operand storage width in bits for `repr` (`8`, `16`, `32`, or
+/// `64`).
+///
+/// ```flick
+/// import Atomic.Progress as Progress
+///
+/// Progress.representation_width_bits Progress.ReprBool // => 8
+/// Progress.representation_width_bits Progress.ReprInt64 // => 64
+/// ```
 representation_width_bits : Representation -> Int
 let representation_width_bits repr =
   match repr with
@@ -96,7 +165,11 @@ let representation_width_bits repr =
   | ReprUInt64 -> 64
   | ReprSnapshotPointer -> 64
 
-/// Required natural slot alignment in bytes for `repr`.
+/// Returns the required natural slot alignment in bytes for `repr` (`1`, `4`,
+/// or `8`).
+///
+/// Sub-word integers (`Int8`, `Int16`, `UInt8`, `UInt16`) report `4`-byte
+/// alignment to support word-sized atomic operations without tearing.
 representation_alignment_bytes : Representation -> Int
 let representation_alignment_bytes repr =
   match repr with
@@ -128,7 +201,13 @@ let go_guarantee op =
   | SnapshotModifyRetry ->
     Conditional "arbitrary retry callback and allocator do not inherit unconditional lock-free"
 
-/// Returns the truthful progress claim for `(profile, operation, repr)`.
+/// Returns the progress claim for `(profile, operation, repr)`.
+///
+/// On `GoNative`, scalar operations and `SnapshotLoad` are `LockFree`, whereas
+/// snapshot writes and CAS retry loops are `Conditional` because node
+/// allocation, GC safepoints, or caller callbacks can block. On `JsCooperative`
+/// and `VmCooperative`, all operations are `CooperativeAtomic`; on `WasmCore`,
+/// they are `Unsupported`.
 claim_for : Profile -> Operation -> Representation -> Claim
 let claim_for profile operation repr =
   let (atomic_ok, order, guarantee) =
@@ -148,7 +227,15 @@ let claim_for profile operation repr =
     guarantee
   }
 
-/// Returns `true` iff `claim` guarantees unconditional preemptive lock-free progress.
+/// Returns `true` if and only if `claim` guarantees unconditional preemptive
+/// lock-free progress (`LockFree`).
+///
+/// ```flick
+/// import Atomic.Progress as Progress
+///
+/// Progress.is_lock_free (Progress.claim_for Progress.GoNative Progress.ScalarLoad Progress.ReprInt32) // => true
+/// Progress.is_lock_free (Progress.claim_for Progress.JsCooperative Progress.ScalarLoad Progress.ReprInt32) // => false
+/// ```
 is_lock_free : Claim -> Bool
 let is_lock_free claim =
   match claim.guarantee with
@@ -178,8 +265,23 @@ let preflight_with_fallback claim =
   | Unsupported -> Rejected claim "unsupported on profile"
 
 /// Checks a progress requirement before execution, rejecting ineligible
-/// profiles under `RequireLockFreeStrict` and exposing explicit fallback
+/// profiles under `RequireLockFreeStrict` and returning explicit fallback
 /// notices under `RequireLockFreeOrFallback`.
+///
+/// ```flick
+/// import Atomic.Progress as Progress
+///
+/// let outcome =
+///   Progress.preflight
+///     Progress.JsCooperative
+///     Progress.ScalarCompareExchange
+///     Progress.ReprInt32
+///     Progress.RequireLockFreeStrict
+/// match outcome with
+/// | Progress.Rejected _ _ -> true
+/// | _ -> false
+/// // => true
+/// ```
 preflight : Profile -> Operation -> Representation -> Requirement -> PreflightOutcome
 let preflight profile operation repr req =
   let claim = claim_for profile operation repr

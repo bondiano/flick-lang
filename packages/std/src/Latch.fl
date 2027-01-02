@@ -1,40 +1,96 @@
-/// A gate tasks wait at until it opens.
+/// A reusable gate that fibers wait at until it is opened or its waiters are
+/// released.
+///
+/// A `Latch` starts either open (`make true`) or closed (`make false`). While
+/// closed, fibers calling `await_` or `when_open` suspend until another fiber
+/// calls `open` (letting all current and future fibers through until `close`
+/// is called) or `release` (waking only the fibers waiting right now while
+/// keeping the gate closed).
+///
+/// ## When to use `Latch`
+///
+/// - Use `Latch` for pause/resume gates, startup barriers, or step-by-step
+///   fiber synchronization that carries no payload and may be re-closed.
+/// - Use [Deferred](Deferred.md) when you need a one-time handoff that carries
+///   a typed value or error.
+/// - Use [Semaphore](Semaphore.md) when you need a counted pool of permits
+///   limiting concurrency.
+/// - Use [Tx.retry](Tx.md) when fibers must wait on arbitrary transactional
+///   predicates.
+///
+/// ## Example
+///
+/// ```flick
+/// import Latch
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let gate = Latch.make false
+///   let opened = Latch.open gate
+///   let result = task { "proceeded" } |> Latch.when_open gate
+///   let closed = Latch.close gate
+///   let _ = (opened, result, closed, Latch.is_open gate)
+///   ()
+/// ```
 module Latch exposing (..)
 
 // Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
 // run their fibers on one thread.
 @capability Share
-/// A gate, open or closed.
+/// A reusable synchronization gate that is either open or closed.
 type Latch
 
-/// A fresh latch, open when `open` holds.
+/// Allocates a fresh latch, initially open when `open` is `true` and closed
+/// when `false`.
 make : Bool ->{Alloc} Latch
 foreign effect make from "flick:Latch" "make"
 
-/// Opens the latch, letting every waiting and later task through; whether
-/// it was closed.
+/// Opens the latch, waking every currently waiting fiber and letting future
+/// waiters pass without suspending.
+///
+/// Returns `true` if the latch was closed and transitioned to open, or `false`
+/// if it was already open.
 open : Latch ->{State} Bool
 foreign effect open from "flick:Latch" "open"
 
-/// Lets the tasks waiting now through, leaving the latch closed; whether
-/// any waited.
+/// Wakes every fiber currently waiting at a closed latch while leaving the
+/// latch closed for subsequent callers.
+///
+/// Returns `true` if at least one waiting fiber was released, or `false` if
+/// no fibers were waiting (or the latch was already open).
 release : Latch ->{State} Bool
 foreign effect release from "flick:Latch" "release"
 
-/// Waits until the latch opens or releases its waiters.
+/// Suspends the calling fiber until the latch opens or `release` wakes it.
+///
+/// Named `await_` because `await` is a language keyword. Returns immediately
+/// if the latch is already open.
 await_ : Latch ->{Async} Unit
 foreign effect await_ from "flick:Latch" "await"
 
-/// Closes the latch; whether it was open.
+/// Closes the latch so subsequent `await_` and `when_open` calls suspend until
+/// the latch is opened or released again.
+///
+/// Returns `true` if the latch was open and transitioned to closed, or `false`
+/// if it was already closed.
 close : Latch ->{State} Bool
 foreign effect close from "flick:Latch" "close"
 
-/// Runs `task` once the latch is open: `task |> Latch.when_open latch`.
+/// Waits until `latch` is open (or released) and then runs `task`; designed
+/// for piping (`task |> Latch.when_open latch`).
+///
+/// ```flick
+/// import Latch
+///
+/// run_when_ready : Latch.Latch -> Int ->{State} Int
+/// let run_when_ready gate n = task { n + 1 } |> Latch.when_open gate
+/// ```
 when_open : Latch -> (Eff r e a)^c ->{State | r; e} a
 foreign effect when_open from "flick:Latch" "whenOpen"
   arity 1
   retention call
 
-/// Whether the latch is open now.
+/// Non-blocking check returning `true` if the latch is currently open and
+/// `false` if it is closed.
 is_open : Latch ->{State} Bool
 foreign is_open from "flick:Latch" "isOpen"

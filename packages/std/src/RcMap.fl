@@ -1,24 +1,74 @@
-/// Resources by key, each shared by reference count as an `RcRef` is. Keys
-/// are compared by `==`.
+/// A keyed map of lazily acquired, reference-counted resources shared across
+/// scopes.
+///
+/// `RcMap` generalizes [RcRef](RcRef.md) to a map indexed by keys of `k`
+/// (compared structurally by `==`). Each key's resource is acquired on its
+/// first `get`, shared across all overlapping scopes holding that key, and
+/// finalized once its last holding scope closes and `idleTimeToLive key`
+/// elapses. Closing the [Scope](Scope.md) owning region `s` releases every
+/// entry.
+///
+/// ## Capacity bounds and idle timers
+///
+/// - When `capacity` is `Some n`, requesting a new key via `get` while `n`
+///   keys are already active fails with the typed error `ExceededCapacity`.
+/// - `touch` resets a key's idle timer without acquiring a new borrow;
+///   `get_option` borrows a key only if it is already active.
+/// - Services `r` used by `lookup` and its finalizers must outlive `s`
+///   (`Fiber.Provided r s`). Types naming per-entry region `t` directly cannot
+///   escape `lookup`.
+///
+/// ## When to use `RcMap`
+///
+/// - Use `RcMap` for per-tenant, per-host, or per-room resources that should
+///   stay open only while callers actively hold scopes on them (plus an
+///   optional idle grace period).
+/// - Use [ScopedCache](ScopedCache.md) when you prefer LRU/capacity eviction
+///   and fixed TTLs rather than reference-counted lifetime and
+///   `ExceededCapacity`.
+/// - Use [RcRef](RcRef.md) for a single unkeyed reference-counted resource.
+///
+/// ## Example
+///
+/// ```flick
+/// import RcMap
+/// import Resource
+///
+/// tenant_client : Unit -> String
+/// let tenant_client () = scope {
+///   let map : RcMap.RcMap s String none String =
+///     RcMap.make {
+///       lookup = fun k -> Resource.acquire_release (task { "conn:" ++ k }) (fun _ -> ())
+///       idleTimeToLive = None
+///       capacity = Some 16
+///     }
+///   try
+///     scope { RcMap.get "acme" map }
+///   with
+///   | RcMap.ExceededCapacity _ -> "pool full"
+/// }
+/// ```
 module RcMap exposing (..)
 
 import Duration
 import Fiber
 
-/// Resources of `a` by keys of `k`, of region `s`, whose lookup fails with
-/// `e`.
+/// A scoped map of region `s` managing reference-counted resources of `a`
+/// keyed by `k`, whose lookup may fail with typed error `e`.
 type RcMap (s : Region) k (e : ErrorRow) a
 
-/// A `get` of a new key found the map at its capacity.
+/// Typed error raised by `get` when a lookup for a new key finds the map
+/// already at its configured `capacity`.
 type error ExceededCapacity = ExceededCapacity String
   deriving Eq, Show
 
-/// A map owned by the innermost `scope` (or the one of region `s`);
-/// `lookup` runs with the services of this call, whose providers must
-/// outlive `s`. A resource stays for `idleTimeToLive key` after its last
-/// holder (`None`: no time), and the map holds at most `capacity` keys
-/// (`None`: no bound). Each lookup has a fresh region `t`, where releases
-/// may use those services; a type that names `t` cannot escape.
+/// Allocates an `RcMap` owned by the enclosing `scope` of region `s`.
+///
+/// `lookup` acquires each key's resource into a fresh per-entry region `t`
+/// using the services `r` active at this call (`Fiber.Provided r s`). A
+/// resource stays alive for `idleTimeToLive key` after its last holder closes
+/// (`None` releases immediately), and the map holds at most `capacity` active
+/// keys (`None` for unbounded).
 make :
   Fiber.Provided r s =>
   {
@@ -29,37 +79,53 @@ make :
   RcMap s k e a
 foreign effect make from "flick:RcMap" "flickMake"
 
-/// The resource of `key`, looking it up if no one holds it; the innermost
-/// `scope` (or the one of region `t`) holds it until it closes.
+/// Borrows the resource for `key` into the enclosing `scope` of region `t`,
+/// acquiring it via `lookup` if no active entry exists and keeping it alive
+/// until `t` closes.
+///
+/// Fails with `ExceededCapacity` if `key` is not already active and the map is
+/// at `capacity`, or with `e` if `lookup` fails.
 get : k -> RcMap s k e a ->{Scope t; ExceededCapacity | e} a^{t}
 foreign effect get from "flick:RcMap" "flickGet"
   arity 1
   retention call
 
-/// The resource of `key` if it is held now, holding it as `get` does.
+/// Borrows the resource for `key` into region `t` as `Some resource` if `key`
+/// is already active, or returns `None` without calling `lookup` or enforcing
+/// `ExceededCapacity`.
+///
+/// ```flick
+/// import RcMap
+///
+/// peek_tenant : RcMap.RcMap s String none String -> String -> Option String
+/// let peek_tenant map key = scope { RcMap.get_option key map }
+/// ```
 get_option : k -> RcMap s k e a ->{Scope t; e} (Option a)^{t}
 foreign effect get_option from "flick:RcMap" "getOption"
   arity 1
   retention call
 
-/// The keys with a resource.
+/// Returns a snapshot list of all keys that currently have an active resource.
 keys : RcMap s k e a ->{State} List k
 foreign effect keys from "flick:RcMap" "flickKeys"
   retention call
 
-/// Releases the resource of `key` once its holders are done.
+/// Marks `key`'s resource for release as soon as all active holders close
+/// their scopes; the next `get` for `key` will re-run `lookup`.
 invalidate : k -> RcMap s k e a ->{Async} Unit
 foreign effect invalidate from "flick:RcMap" "invalidate"
   arity 1
   retention call
 
-/// Whether `key` has a resource.
+/// Non-blocking check returning `true` if `key` currently has an active
+/// resource in the map.
 has : k -> RcMap s k e a ->{State} Bool
 foreign effect has from "flick:RcMap" "has"
   arity 1
   retention call
 
-/// Starts the idle time of `key`'s resource anew.
+/// Resets the idle timeout of `key`'s resource so it remains cached longer
+/// without acquiring a new borrow.
 touch : k -> RcMap s k e a ->{State} Unit
 foreign effect touch from "flick:RcMap" "touch"
   arity 1

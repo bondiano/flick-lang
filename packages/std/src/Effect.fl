@@ -1,9 +1,71 @@
-/// Effects beyond the language: a runtime function is already an effect, so
-/// much of working with effects is direct calls, `task`, `try … with`,
-/// `provide` and `scope` (see the manifest
-/// `packages/effect-ts/coverage/surface/core/Effect.toml`). The rest is here: schedules,
-/// collections of tasks, whole failures and finalizers, interruption,
-/// caching, logs, spans and metrics.
+/// Combinators for scheduling, retries, timeouts, concurrent collections,
+/// full-cause recovery, interruption control, caching, and observability.
+///
+/// ## What the language provides directly
+///
+/// In Flick, any function with an effect row (`->{r; e}`) is already an
+/// effectful computation—call it directly instead of threading wrapper values:
+///
+/// - `task { ... }` suspends an effectful computation into a reusable cold
+///   `Eff r e a` value, executed with `await`.
+/// - `Fail.fail` raises typed errors in row `e`, and `try ... with` handles
+///   them lexically.
+/// - `scope { ... }` and `scope s { ... }` manage region-scoped resources and
+///   structured child fibers ([Scope](Scope.md), [Resource](Resource.md)).
+/// - `provide layer { ... }` builds and supplies services for a lexical body
+///   ([Layer](Layer.md)).
+///
+/// ## What `Effect` adds
+///
+/// This module supplies the higher-level combinators that operate on cold
+/// `Eff` tasks, collections of tasks, and the ambient fiber environment:
+///
+/// - **Scheduling, timing, and retries**: `sleep`, `delay`, `timed`,
+///   `timeout_or_else`, `retry`, `retry_or_else`, `repeat`, `repeat_or_else`,
+///   `schedule`, `schedule_from`, `forever`, `eventually`, `resource_auto`
+///   (paired with [Schedule](Schedule.md) and [Duration](Duration.md)).
+/// - **Collections and result checks**: `for_each`, `all`, `partition`,
+///   `validate`, `filter`, `filter_map`, `filter_map_effect`, `find_first`,
+///   `find_first_filter`, `first_success_of`, `head`, `reduce`, `replicate`,
+///   `replicate_effect`, `zip`, `zip_with`, `when_`, and `filter*_or_*`,
+///   configured with `Concurrency` (`Sequential`, `Bounded`, `Unbounded`).
+/// - **Full-cause recovery and finalizers**: `die`, `fail_cause_sync`, `exit`,
+///   `catch_cause*`, `catch_defect`, `tap_cause*`, `tap_defect`,
+///   `match_cause*`, `or_die`, `ignore_`, `ignore_cause`, `ensuring`,
+///   `on_error*`, `on_exit*`, `on_interrupt`, `add_finalizer`,
+///   `with_error_reporting` (working over [Cause](Cause.md),
+///   [Failure](Failure.md), [Exit](Exit.md), and [RawCause](RawCause.md)).
+/// - **Interruption, races, caching, and execution plans**: `never`,
+///   `yield_now`, `yield_now_with`, `interrupt`, `interruptible`,
+///   `uninterruptible`, `uninterruptible_mask`, `interruptible_mask`,
+///   `race_all`, `race_all_first`, `fiber_id`, `cached`, `cached_with_ttl`,
+///   `cached_invalidate_with_ttl`, and `with_execution_plan`
+///   ([ExecutionPlan](ExecutionPlan.md)).
+/// - **Observability**: structured logs (`log*`, `with_logger`,
+///   `annotate_logs*`, `with_log_span`—see [Logger](Logger.md),
+///   [LogLevel](LogLevel.md), [References](References.md)), tracing spans
+///   (`tracer`, `annotate_*span*`, `current_*span`, `span_links`, `link_spans`,
+///   `make_span*`, `use_span`, `with_span_scoped`, `with_parent_span`—see
+///   [Tracer](Tracer.md)), and metrics (`track*`—see [Metric](Metric.md)).
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+/// import Ref
+///
+/// type error Transient = Transient Int
+///
+/// fetch_with_retry : Unit ->{Async, State; Transient} (Int, List Int)
+/// let fetch_with_retry () =
+///   let attempts = Ref.make 0
+///   let probe = task {
+///     let n = Ref.update_and_get attempts (+ 1)
+///     if n < 3 then Fail.fail (Transient n) else n
+///   }
+///   let ok = Effect.retry (Schedule.recurs 3) probe
+///   let doubled = Effect.for_each (Effect.Bounded 2) (* 2) [1, 2, 3]
+///   (ok, doubled)
+/// ```
 module Effect exposing (
   Concurrency(..),
   ValidationError(..),

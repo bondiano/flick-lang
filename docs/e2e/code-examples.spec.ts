@@ -92,9 +92,19 @@ test("Russian docs localize example controls and narrow viewports do not overflo
   await playPage.close();
 });
 
-test("non-compilable API signatures keep plain copy controls without broken tabs", async ({ page }) => {
+test("API signatures render clickable tokens with copy controls and no broken tabs", async ({
+  context,
+  page,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/api/list/");
-  const plainCode = page.locator(".expressive-code:not(.flick-code-example .expressive-code)").first();
-  await expect(plainCode).toBeVisible();
-  await expect(plainCode.locator(".flick-code-copy button")).toBeVisible();
+  const valueItem = page.locator("#values ~ .api-items .api-item").first();
+  const sigBar = valueItem.locator(".api-sig-bar");
+  await expect(sigBar).toBeVisible();
+  await expect(sigBar.locator(".flick-code-tabs")).toHaveCount(0);
+  const copyBtn = sigBar.locator(".api-sig-copy");
+  await expect(copyBtn).toBeVisible();
+  await copyBtn.click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain(" : ");
 });

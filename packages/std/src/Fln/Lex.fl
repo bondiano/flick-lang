@@ -1,4 +1,41 @@
-/// Lexing, string-escaping, and formatting primitives for `Fln`.
+/// Low-level lexing, cursor navigation, string escaping, and formatting
+/// primitives for [Fln](Fln.md).
+///
+/// Most callers should use [Fln](Fln.md) or [Fln.Codec](Fln.Codec.md) for
+/// parsing and formatting complete `.fln` documents. Use `Fln.Lex` when
+/// building custom FLN-compatible parsers, linters, or source-span tooling:
+///
+/// - **Cursor and spans:** [`make_cursor`](#make_cursor), [`peek`](#peek),
+///   [`bump`](#bump), [`make_span`](#make_span), and [`slice_cursor`](#slice_cursor)
+///   track UTF-16 code-unit offsets alongside 1-based line and column positions.
+/// - **Trivia and identifiers:** [`skip_trivia`](#skip_trivia) handles spaces,
+///   line endings, `//` line comments, and nested `/* ... */` block comments
+///   while rejecting raw tabs; [`scan_ident`](#scan_ident) and
+///   [`scan_con_path`](#scan_con_path) scan identifiers and module-qualified
+///   constructor names.
+/// - **Strings:** [`parse_quoted_string`](#parse_quoted_string),
+///   [`parse_multiline_string`](#parse_multiline_string),
+///   [`parse_raw_string`](#parse_raw_string), [`dedent_multiline`](#dedent_multiline),
+///   and [`escape_string`](#escape_string).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Fln.Lex as Lex
+/// import Result
+///
+/// let c = Lex.make_cursor "/* hi */ \"hello\\nworld\"" 1 1
+/// let decoded =
+///   Lex.skip_trivia c
+///   |> Result.bind (fun (c1, _) -> Lex.parse_quoted_string c1)
+///   |> Result.map (fun (_, text, _) -> text)
+///
+/// decoded
+/// // => Ok "hello\nworld"
+///
+/// Lex.escape_string "a\nb"
+/// // => "\"a\\nb\""
+/// ```
 module Fln.Lex exposing (..)
 
 import Fln.Lex.Strings as LexStrings
@@ -7,25 +44,50 @@ import List
 import Option
 import String
 
-/// A source span in UTF-16 code-unit offsets and 1-based line/column positions.
+/// A source span in UTF-16 code-unit offsets (`start`..`end`, half-open) and
+/// 1-based `line`/`column` to `end_line`/`end_column` positions.
 type alias Span = LexText.Span
 
+/// Immutable lexer position over a source string, storing the underlying `src`,
+/// its UTF-16 `len`, current code-unit offset `pos`, and 1-based `line` and
+/// `col`.
 type alias Cursor = LexText.Cursor
 
-/// Starts at UTF-16 offset zero with the supplied initial line and column.
+/// Creates a `Cursor` at UTF-16 offset `0` of `text` with the given initial
+/// 1-based `line` and `col`.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// let c = Lex.make_cursor "abc" 1 1
+/// (Lex.peek c, (Lex.bump c).col)
+/// // => (97, 2)
+/// ```
 make_cursor : String -> Int -> Int -> Cursor
 let make_cursor = LexText.make_cursor
 
-/// Slices the cursor's source between absolute UTF-16 offsets. The end offset is exclusive.
+/// Slices the cursor's source between absolute UTF-16 offsets `start`
+/// (inclusive) and `end` (exclusive).
 slice_cursor : Int -> Int -> Cursor -> String
 let slice_cursor = LexText.slice_cursor
 
+/// A lexical error carrying its diagnostic `message`, 1-based `line` and
+/// `column`, UTF-16 `offset`, and half-open `span`.
 type alias LexError = LexText.LexError
 
-/// O(1)-prepend linked list converted once to a dense `List` in O(N).
+/// O(1)-prepend reversed linked list converted once to a dense `List` in O(N)
+/// via [`rev_to_list`](#rev_to_list).
 type RevList a = RNil | RCons a (RevList a)
 
-/// Converts a reversed `RevList` of known length `count` to a dense `List`.
+/// Converts a reversed `RevList` of known length `count` to a dense `List` in
+/// original insertion order.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.rev_to_list 3 (Lex.RCons 3 (Lex.RCons 2 (Lex.RCons 1 Lex.RNil)))
+/// // => [1, 2, 3]
+/// ```
 rev_to_list : Int -> RevList a -> List a
 let rev_to_list count rev =
   match (count, rev) with
@@ -202,6 +264,13 @@ reserved_keywords : List String
 let reserved_keywords = LexText.reserved_keywords
 
 /// Checks the FLN reserved-word list for an exact, case-sensitive match.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// (Lex.is_reserved_keyword "match", Lex.is_reserved_keyword "host")
+/// // => (true, false)
+/// ```
 is_reserved_keyword : String -> Bool
 let is_reserved_keyword = LexText.is_reserved_keyword
 
@@ -275,7 +344,19 @@ let skip_trivia_with max_depth start =
 skip_trivia : Cursor -> Result LexError (Cursor, Bool)
 let skip_trivia start = skip_trivia_with 200 start
 
-/// Encodes one Unicode scalar as a string. Returns `None` for surrogates and out-of-range values.
+/// Encodes one Unicode scalar value (`0..=0x10FFFF`, excluding UTF-16
+/// surrogates `0xD800..=0xDFFF`) as a single-character `String`, or `None` if
+/// invalid.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.encode_codepoint 65
+/// // => Some "A"
+///
+/// Lex.encode_codepoint 55296
+/// // => None
+/// ```
 encode_codepoint : Int -> Option String
 let encode_codepoint = LexText.encode_codepoint
 
@@ -316,8 +397,16 @@ let split_lines_lf = LexText.split_lines_lf
 count_leading_spaces : String -> Int
 let count_leading_spaces = LexText.count_leading_spaces
 
-/// Removes an opening line break and shared space indentation. A whitespace-only closing line
-/// contributes its indentation and is omitted from the result.
+/// Removes an opening line break and shared leading space indentation from a
+/// triple-quoted string body. A whitespace-only closing line contributes its
+/// indentation and is omitted from the result.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.dedent_multiline "\n    line 1\n    line 2\n    "
+/// // => "line 1\nline 2"
+/// ```
 dedent_multiline : String -> String
 let dedent_multiline = LexText.dedent_multiline
 
@@ -336,7 +425,15 @@ let parse_raw_string = LexStrings.parse_raw_string
 raw_string_hashes : Cursor -> Option Int
 let raw_string_hashes = LexStrings.raw_string_hashes
 
-/// Removes ASCII underscores, as needed before parsing a numeric literal.
+/// Removes ASCII underscores (`_`), as needed before parsing an FLN numeric
+/// literal.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.strip_underscores "1_000_000"
+/// // => "1000000"
+/// ```
 strip_underscores : String -> String
 let strip_underscores = LexStrings.strip_underscores
 
@@ -362,8 +459,17 @@ let scan_ident start =
   }
   (String.slice start.pos end_pos src, end_c)
 
-/// Reads a dot-separated chain of capitalized names and returns the module path, constructor name,
-/// and next cursor.
+/// Reads a dot-separated chain of capitalized names and returns
+/// `(module_path, constructor_name, next_cursor)`.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+/// import Result
+///
+/// Lex.scan_con_path (Lex.make_cursor "Std.Option.Some" 1 1)
+/// |> Result.map (fun (path, name, _) -> (path, name))
+/// // => Ok (["Std", "Option"], "Some")
+/// ```
 scan_con_path : Cursor -> Result LexError (List String, String, Cursor)
 let scan_con_path start =
   go : Cursor -> List String -> Result LexError (List String, String, Cursor)
@@ -415,7 +521,15 @@ let hex_digit = LexText.hex_digit
 hex_escape : Int -> String
 let hex_escape = LexText.hex_escape
 
-/// Quotes text as an FLN string literal and escapes control characters, quotes, and backslashes.
+/// Quotes text as an FLN string literal, escaping control characters, double
+/// quotes, and backslashes.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.escape_string "hi \"flick\""
+/// // => "\"hi \\\"flick\\\"\""
+/// ```
 escape_string : String -> String
 let escape_string = LexStrings.escape_string
 
@@ -427,7 +541,17 @@ let has_dot_or_exp = LexText.has_dot_or_exp
 spaces : Int -> String
 let spaces = LexText.spaces
 
-/// Qualifies a constructor name with its dot-separated module path. An empty path produces the bare
-/// name.
+/// Qualifies a constructor name with its dot-separated module path; an empty
+/// path produces the bare name.
+///
+/// ```flick
+/// import Fln.Lex as Lex
+///
+/// Lex.format_con_name ["Http", "Method"] "Get"
+/// // => "Http.Method.Get"
+///
+/// Lex.format_con_name [] "None"
+/// // => "None"
+/// ```
 format_con_name : List String -> String -> String
 let format_con_name = LexText.format_con_name

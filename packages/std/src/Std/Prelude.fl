@@ -1,9 +1,42 @@
-/// The prelude of `std`. Every module of a project that declares `std`
-/// imports it, unless the dependency says `prelude = false`. It brings the
-/// classes and functions of `Std.Base` by their names, as `identity`,
-/// `fold_map` or `timeout`, and the modules a program names most by their
-/// qualifiers, as `List.map` or `String.length`, without an `import` of
-/// each; every other module of `std` needs its `import`.
+/// The standard library prelude automatically imported into every module of a
+/// project that declares `std` (unless the dependency sets `prelude = false`).
+///
+/// The compiler's built-in language prelude already provides the core types
+/// (`Int`, `Float`, `Bool`, `String`, `Option`, `Result`, `List`, `Seq`,
+/// `Eff`, …) and classes (`Eq`, `Ord`, `Hash`, `Show`, `Display`, `Functor`,
+/// `Applicative`, `Monad`, `Alternative`, `from_result`). `Std.Prelude` layers
+/// the everyday `std` abstractions on top without requiring per-file imports:
+///
+/// - **Conversions**: `Into` (`into`), `From` (`from_value`), `TryInto` (`try_into`).
+/// - **Algebra & traversal**: `Foldable` (`fold`, `fold_map`), `Traversable`
+///   (`traverse`), `Semigroup` (`combine`), `Monoid` (`empty`). Pair `fold_map`
+///   with wrappers from [Monoids](Monoids.md) (`Sum`, `Product`, `First`,
+///   `Last`, `Min`, `Max`) when folding numbers or selecting extrema.
+/// - **Functions & sequencing**: `identity`, `bind`, `bind_eff`.
+/// - **Structured concurrency**: `parallel`, `parallel_all`, `parallel_results`,
+///   `parallel_exits`, `race_success`, `race_first`, `timeout`,
+///   `timeout_option`, and `TimeoutError`.
+/// - **`codec` block fields**: `field`, `optional_field`, `option_as_null`,
+///   `option_as_nullish`, `on_missing`, `ignore_extra_fields`, and `FieldCodec`
+///   (plus deprecated aliases `field_effect` and `on_missing_effect`).
+/// - **Qualified modules**: [List](List.md), [String](String.md),
+///   [Option](Option.md), [Result](Result.md), [Int](Int.md), [Float](Float.md),
+///   and [Seq](Seq.md) are in scope by qualifier without an `import` line.
+///
+/// All definitions re-exported unqualified here originate in
+/// [Std.Base](Std.Base.md). Every other module of `std` (such as
+/// [Monoids](Monoids.md), [Order](Order.md), [BigInt](BigInt.md), or
+/// [HashMap](HashMap.md)) must be imported explicitly.
+///
+/// ```flick
+/// import Monoids exposing (Sum(..))
+///
+/// // Qualified prelude modules and unqualified Std.Base helpers need no import:
+/// List.map (* 2) [1, 2, 3] // => [2, 4, 6]
+/// String.trim "  flick  " // => "flick"
+/// fold_map (fun n -> Sum (into n)) [1, 2, 3, 4] // => Sum 10.0
+/// combine "hello, " "world" // => "hello, world"
+/// ```
 module Std.Prelude exposing (
   Into(..),
   From(..),

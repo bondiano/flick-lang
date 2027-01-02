@@ -1,14 +1,39 @@
-/// The runner of a program in a browser or a worker:
-/// `[project] runner = "Runner.Browser"`. It runs `main` with `()` under the
-/// root owner and reports a failure on the console.
+/// Entry-point runner for browser and web worker applications.
+///
+/// Select this runner in `flick.toml` with
+/// `[project] runner = "Runner.Browser"`. It invokes `main ()` under the root
+/// scope with `IO`, `Async`, and the three services of
+/// [Host.BrowserLive](Host.md#browserlive) (`Console`, `Clock`, and `Random`),
+/// reporting any unhandled `AppError` or defect on the browser console.
+///
+/// Unlike [Runner.Node](Runner.Node.md), `Host.Environment`, `Host.Arguments`,
+/// and `Host.Process` are not provided in the browser; requiring one in `main`
+/// is caught at compile time.
+///
+/// ```flick
+/// import Clock
+/// import Platform
+/// import Runner.Browser
+///
+/// entry : Runner.Browser.Main
+/// let entry () =
+///   let now = Clock.current_time_millis ()
+///   Platform.stdout_line ("started at " ++ show now)
+/// ```
 @when "js"
 module Runner.Browser exposing (Main, run)
 
 import Host
 
-/// What `main` of an entry is.
+/// Signature required for the `main` function of a browser entry point.
+///
+/// Provides `IO`, `Async`, and [Host.BrowserLive](Host.md#browserlive), and
+/// accepts unhandled `AppError` failures (raised via [App.fail](App.md#fail)).
 type alias Main = Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 
-/// Starts `main`; the runner of the entry exports what it returns.
+/// Starts a browser `Main` entry function under the root runtime owner.
+///
+/// Generated entry launchers call `run main` automatically when
+/// `runner = "Runner.Browser"` is configured in `flick.toml`.
 run : Main -> Unknown
 foreign pure run from "flick:runner/browser" "run"

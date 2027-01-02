@@ -1,4 +1,33 @@
-/// Outcomes as data: `Ok value` or `Err error`.
+/// Combinators for explicit fallible outcomes (`Ok value` or `Err error`).
+///
+/// The `Result e a` type and its constructors `Ok` and `Err` are built into the
+/// prelude. This module provides pipe-friendly (`|>`) transformations,
+/// short-circuiting composition, conversions to and from [Option](Option.md),
+/// and the type-level `Outcome` kind with `Map` and `Traverse`.
+///
+/// ## `Result` vs `Option`, `Validation`, and typed error rows
+///
+/// - Use `Result e a` when a pure computation can fail with a typed reason `e`
+///   and sequential steps should short-circuit on the first `Err`.
+/// - Use [Option](Option.md) when absence carries no error payload.
+/// - Use [Validation](Validation.md) when independent checks should accumulate
+///   every failure via a `Semigroup` rather than short-circuiting.
+/// - Use typed error rows (`->{; MyError}`) with `Fail.fail` and `try ... with`
+///   when failures should propagate across effectful calls without threading
+///   `Result` values manually; convert between the two with `from_result` or
+///   pattern matching.
+///
+/// ```flick
+/// import Result
+///
+/// let parse_port raw =
+///   if raw > 0 && raw < 65536 then Ok raw else Err "port out of range"
+///
+/// let next = parse_port 8080 |> Result.map (+ 1) |> Result.with_default 80
+/// next // => 8081
+///
+/// parse_port 0 |> Result.map_err ("config: " ++) // => Err "config: port out of range"
+/// ```
 module Result exposing (
   map,
   map_err,
@@ -29,7 +58,14 @@ module Result exposing (
 )
 
 @inline
-/// `Ok (f x)` for `Ok x`.
+/// Transforms the value inside `Ok` with `f`, leaving `Err` untouched.
+///
+/// ```flick
+/// import Result
+///
+/// (Ok 3 : Result String Int) |> Result.map (* 2) // => Ok 6
+/// (Err "bad" : Result String Int) |> Result.map (* 2) // => Err "bad"
+/// ```
 map :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
   (forall (v : CaptureRow). a^v ->{r; err} b)^c -> (Result e a)^d ->{r; err} (Result e b)^(c + d)
@@ -39,7 +75,14 @@ let map f result =
   | Ok x -> Ok (f x)
 
 @inline
-/// `Err (f e)` for `Err e`.
+/// Transforms the error inside `Err` with `f`, leaving `Ok` untouched.
+///
+/// ```flick
+/// import Result
+///
+/// (Err "eof" : Result String Int) |> Result.map_err ("read: " ++) // => Err "read: eof"
+/// (Ok 1 : Result String Int) |> Result.map_err ("read: " ++) // => Ok 1
+/// ```
 map_err :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear x) (linear a).
   (e ->{r; err} x)^c -> Result e a ->{r; err} Result x a
@@ -50,7 +93,19 @@ let map_err f result =
 
 @lang result_bind
 @inline
-/// `f x` for `Ok x`.
+/// Chains a fallible step `f` onto `Ok`, short-circuiting on `Err`.
+///
+/// Returns `f x` when `result` is `Ok x`, and preserves `Err e` without calling
+/// `f` when `result` is `Err e`.
+///
+/// ```flick
+/// import Result
+///
+/// let half n = if n % 2 == 0 then Ok (n / 2) else Err "odd"
+/// (Ok 10 : Result String Int) |> Result.bind half // => Ok 5
+/// (Ok 3 : Result String Int) |> Result.bind half // => Err "odd"
+/// (Err "bad" : Result String Int) |> Result.bind half // => Err "bad"
+/// ```
 bind :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear a) (linear b).
   (a ->{r; err} Result e b)^c -> Result e a ->{r; err} Result e b
@@ -60,7 +115,17 @@ let bind f result =
   | Ok x -> f x
 
 @inline
-/// The value of `Ok`, `fallback` for `Err`.
+/// Extracts the value inside `Ok`, or returns `fallback` for `Err`.
+///
+/// `fallback` is evaluated eagerly; use `match_` or `or_else` when computing
+/// the fallback is expensive or inspects the error.
+///
+/// ```flick
+/// import Result
+///
+/// (Ok 42 : Result String Int) |> Result.with_default 0 // => 42
+/// (Err "nope" : Result String Int) |> Result.with_default 0 // => 0
+/// ```
 with_default : forall (affine e) (affine a). a -> Result e a -> a
 let with_default fallback result =
   match result with
@@ -68,7 +133,14 @@ let with_default fallback result =
   | Ok x -> x
 
 @inline
-/// Whether the result is `Ok`.
+/// Returns `true` when `result` is `Ok _`, and `false` for `Err _`.
+///
+/// ```flick
+/// import Result
+///
+/// Result.is_ok (Ok 1 : Result String Int) // => true
+/// Result.is_ok (Err "x" : Result String Int) // => false
+/// ```
 is_ok : forall (affine e) (affine a). Result e a -> Bool
 let is_ok result =
   match result with
@@ -76,12 +148,28 @@ let is_ok result =
   | Ok _ -> true
 
 @inline
-/// Whether the result is `Err`.
+/// Returns `true` when `result` is `Err _`, and `false` for `Ok _`.
+///
+/// ```flick
+/// import Result
+///
+/// Result.is_err (Err "x" : Result String Int) // => true
+/// Result.is_err (Ok 1 : Result String Int) // => false
+/// ```
 is_err : forall (affine e) (affine a). Result e a -> Bool
 let is_err result = not (is_ok result)
 
 @inline
-/// `Some x` for `Ok x`, `None` for `Err`.
+/// Discards any error, converting `Ok x` into `Some x` and `Err _` into `None`.
+///
+/// See `get_failure` to keep the error as an [Option](Option.md) instead.
+///
+/// ```flick
+/// import Result
+///
+/// Result.to_option (Ok 7 : Result String Int) // => Some 7
+/// Result.to_option (Err "bad" : Result String Int) // => None
+/// ```
 to_option : forall (affine e) (linear a). Result e a -> Option a
 let to_option result =
   match result with
@@ -89,45 +177,121 @@ let to_option result =
   | Ok x -> Some x
 
 @inline
-/// `Ok x` for `Some x`, `Err failure` for `None`.
+/// Converts `Some x` into `Ok x` and `None` into `Err failure`.
+///
+/// See [Option.to_result](Option.md) for the identical conversion in [Option](Option.md).
+///
+/// ```flick
+/// import Result
+///
+/// Some 7 |> Result.from_option "missing" // => Ok 7
+/// (None : Option Int) |> Result.from_option "missing" // => Err "missing"
+/// ```
 from_option : forall (affine e) (linear a). e -> Option a -> Result e a
 let from_option failure value =
   match value with
   | None -> Err failure
   | Some x -> Ok x
 
-/// `Ok` of the values when every result is `Ok`, the first `Err` otherwise.
+/// Collects a list of results into `Ok` of all values, or short-circuits with
+/// the first `Err` encountered.
+///
+/// To keep every failure across independent inputs instead of stopping at the
+/// first, use [Validation](Validation.md).
+///
+/// ```flick
+/// import Result
+///
+/// Result.all [(Ok 1 : Result String Int), Ok 2, Ok 3] // => Ok [1, 2, 3]
+/// Result.all [Ok 1, Err "first", Err "second"] // => Err "first"
+/// Result.all ([] : List (Result String Int)) // => Ok []
+/// ```
 all : List (Result e a) -> Result e (List a)
 foreign pure all from "flick:Result" "all"
 
-/// `Err ()`.
+/// A unit failure `Err ()`.
+///
+/// ```flick
+/// import Result
+///
+/// (Result.fail_void : Result Unit Int) // => Err ()
+/// ```
 fail_void : Result Unit a
 foreign pure fail_void from "flick:Result" "failVoid"
 
-/// `Ok ()`.
+/// A unit success `Ok ()`.
+///
+/// ```flick
+/// import Result
+///
+/// (Result.void : Result String Unit) // => Ok ()
+/// ```
 void : Result e Unit
 foreign pure void from "flick:Result" "void"
 
-/// `Ok x` kept when `p x` holds, `Err (or_fail_with x)` otherwise.
+/// Keeps `Ok x` when `p x` holds, converts it to `Err (or_fail_with x)` when
+/// `p x` is `false`, and leaves an existing `Err` unchanged.
+///
+/// ```flick
+/// import Result
+///
+/// let check = Result.filter_or_fail (> 0) (fun n -> "not positive: " ++ show n)
+/// check (Ok 10 : Result String Int) // => Ok 10
+/// check (Ok 0 : Result String Int) // => Err "not positive: 0"
+/// ```
 filter_or_fail : (a -> Bool)^c -> (a -> e)^c -> (Result e a -> Result e a)^c
 foreign pure filter_or_fail from "flick:Result" "flickFilterOrFail"
   retention call
 
-/// `Ok` and `Err` swapped.
+/// Swaps the `Ok` and `Err` sides of a result.
+///
+/// ```flick
+/// import Result
+///
+/// Result.flip (Ok 1 : Result String Int) // => Err 1
+/// Result.flip (Err "bad" : Result String Int) // => Ok "bad"
+/// ```
 flip : forall (linear e) (linear a). Result e a -> Result a e
 foreign pure flip from "flick:Result" "flip"
   owned 0
 
-/// The error of an `Err`.
+/// Extracts the error of an `Err` as `Some e`, returning `None` for `Ok`.
+///
+/// Dual of `to_option`.
+///
+/// ```flick
+/// import Result
+///
+/// Result.get_failure (Err "bad" : Result String Int) // => Some "bad"
+/// Result.get_failure (Ok 1 : Result String Int) // => None
+/// ```
 get_failure : forall (linear e) (affine a). Result e a -> Option e
 foreign pure get_failure from "flick:Result" "getFailure"
   owned 0
 
-/// `Ok x` when `p x` holds, `Err (or_fail_with x)` otherwise.
+/// Wraps `x` in `Ok x` when `p x` holds, or `Err (or_fail_with x)` otherwise.
+///
+/// ```flick
+/// import Result
+///
+/// Result.lift_predicate (>= 0) (fun _ -> "negative") 5 // => Ok 5
+/// Result.lift_predicate (>= 0) (fun _ -> "negative") (-1) // => Err "negative"
+/// ```
 lift_predicate : (a -> Bool) -> (a -> e) -> a -> Result e a
 foreign pure lift_predicate from "flick:Result" "flickLiftPredicate"
 
-/// The error mapped by `onFailure`, the value by `onSuccess`.
+/// Maps both sides of a result in one pass: `cases.onFailure` for `Err` and
+/// `cases.onSuccess` for `Ok`.
+///
+/// ```flick
+/// import Result
+///
+/// let normalize =
+///   Result.map_both { onFailure = ("err:" ++); onSuccess = (+ 1) }
+///
+/// normalize (Ok 4) // => Ok 5
+/// normalize (Err "x") // => Err "err:x"
+/// ```
 map_both :
   forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear e2) (linear a) (linear a2).
   { onFailure : e ->{r; err} e2; onSuccess : a ->{r; err} a2 } -> Result e a ->{r; err} Result e2 a2
@@ -140,7 +304,18 @@ let map_both cases result =
 foreign pure map_both from "flick:Result" "flickMapBoth"
   owned 1
 
-/// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
+/// Eliminates a result by calling `cases.onFailure e` for `Err e` or
+/// `cases.onSuccess x` for `Ok x`.
+///
+/// ```flick
+/// import Result
+///
+/// let render =
+///   Result.match_ { onFailure = ("fail: " ++); onSuccess = fun n -> "ok: " ++ show n }
+///
+/// render (Ok 7) // => "ok: 7"
+/// render (Err "eof") // => "fail: eof"
+/// ```
 match_ :
   forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear a) (linear b).
   { onFailure : e ->{r; err} b; onSuccess : a ->{r; err} b } -> Result e a ->{r; err} b
@@ -153,12 +328,29 @@ let match_ cases result =
 foreign pure match_ from "flick:Result" "flickMatch"
   owned 1
 
-/// The value of either side.
+/// Extracts the value from a `Result a a` where both sides have the same type.
+///
+/// ```flick
+/// import Result
+///
+/// Result.merge (Ok "yes") // => "yes"
+/// Result.merge (Err "no") // => "no"
+/// ```
 merge : forall (linear a). Result a a -> a
 foreign pure merge from "flick:Result" "merge"
   owned 0
 
-/// `Ok x` kept, `Err e` replaced by `that e`.
+/// Recovers from `Err e` by calling `that e`, while passing `Ok x` through
+/// untouched.
+///
+/// The recovery function may narrow or change the error type from `e` to `e2`.
+///
+/// ```flick
+/// import Result
+///
+/// (Err "primary" : Result String Int) |> Result.or_else (fun _ -> Ok 0) // => Ok 0
+/// (Ok 5 : Result String Int) |> Result.or_else (fun _ -> Err 404) // => Ok 5
+/// ```
 or_else :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear e2) (linear a).
   (e ->{r; err} Result e2 a)^c -> Result e a ->{r; err} Result e2 a
@@ -172,21 +364,57 @@ foreign pure or_else from "flick:Result" "flickOrElse"
   retention call
   owned 1
 
-/// `Ok None`.
+/// A result succeeding with `None`: `Ok None`.
+///
+/// ```flick
+/// import Result
+///
+/// (Result.succeed_none : Result String (Option Int)) // => Ok None
+/// ```
 succeed_none : Result e (Option a)
 foreign pure succeed_none from "flick:Result" "succeedNone"
 
-/// `Ok (Some x)`.
+/// Wraps `x` in `Ok (Some x)`.
+///
+/// ```flick
+/// import Result
+///
+/// (Result.succeed_some 7 : Result String (Option Int)) // => Ok (Some 7)
+/// ```
 succeed_some : forall (linear e) (linear a). a -> Result e (Option a)
 foreign pure succeed_some from "flick:Result" "succeedSome"
   owned 0
 
-/// An optional result as a result of an option: `None` is `Ok None`.
+/// Turns `Option (Result e a)` inside out into `Result e (Option a)`.
+///
+/// Maps `None` to `Ok None`, `Some (Ok x)` to `Ok (Some x)`, and `Some (Err e)`
+/// to `Err e`.
+///
+/// ```flick
+/// import Result
+///
+/// Result.transpose_option (None : Option (Result String Int)) // => Ok None
+/// Result.transpose_option (Some (Ok 3 : Result String Int)) // => Ok (Some 3)
+/// Result.transpose_option (Some (Err "bad" : Result String Int)) // => Err "bad"
+/// ```
 transpose_option : forall (linear e) (linear a). Option (Result e a) -> Result e (Option a)
 foreign pure transpose_option from "flick:Result" "transposeOption"
   owned 0
 
-/// `f` of the value of an option, the result moved out: `None` is `Ok None`.
+/// Applies a fallible function `f` inside an [Option](Option.md) and
+/// transposes the result outward.
+///
+/// Returns `Ok None` for `None`, `Ok (Some y)` when `f x` is `Ok y`, and
+/// `Err e` when `f x` is `Err e`.
+///
+/// ```flick
+/// import Result
+///
+/// let check n = if n > 0 then Ok (n * 2) else Err "non-positive"
+/// None |> Result.transpose_map_option check // => Ok None
+/// Some 4 |> Result.transpose_map_option check // => Ok (Some 8)
+/// Some 0 |> Result.transpose_map_option check // => Err "non-positive"
+/// ```
 transpose_map_option :
   forall (c : CaptureRow) (linear e) (linear a) (linear b).
   (a -> Result e b)^c -> Option a -> Result e (Option b)
@@ -194,17 +422,22 @@ foreign pure transpose_map_option from "flick:Result" "flickTransposeMapOption"
   retention call
   owned 1
 
-/// A result at the type level: `Ok a` or `Err e`.
+/// Type-level counterpart to `Result e a`, with constructors `Ok a` (success)
+/// and `Err e` (failure).
+///
+/// Used by type-level functions such as `Map` and `Traverse` to propagate
+/// static failures across type computations.
 kind Outcome e a = Ok a | Err e
 
-/// `Ok (f a)` for `Ok a`.
+/// Type-level map over an `Outcome`: applies `f` to `Ok a` and preserves `Err e`.
 type Map : forall e a b. (a -> b) -> Outcome e a -> Outcome e b
 type let Map f r =
   match r with
   | Ok a -> Ok (f a)
   | Err e -> Err e
 
-/// `Ok` of what `f` gives for each item, or the first `Err` it gives.
+/// Type-level list traversal over `Outcome`: collects every `Ok` output into a
+/// type-level list, or stops at the first `Err` produced by `f`.
 type Traverse : forall e a b. (a -> Outcome e b) -> List a -> Outcome e (List b)
 type let rec Traverse f xs =
   match xs with

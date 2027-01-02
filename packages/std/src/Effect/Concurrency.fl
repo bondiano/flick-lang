@@ -1,73 +1,235 @@
 /// The part of `Effect` about fibers: interruption and its masks, races
 /// of many tasks, caching a task's result, and execution plans.
-module Effect.Concurrency exposing (..)
+private module Effect.Concurrency exposing (..)
 
 import Duration
 import ExecutionPlan
 
-/// Interrupts the current fiber.
+/// Requests immediate interruption of the current fiber.
+///
+/// Pending finalizers (`ensuring`, `on_exit`, `on_interrupt`, and enclosing
+/// `scope` releases) still run to completion before the fiber terminates.
+///
+/// ```flick
+/// import Effect
+///
+/// cancel_self : Unit ->{IO} Bool
+/// let cancel_self () =
+///   let outcome : Exit none Unit = Effect.exit (task { Effect.interrupt () })
+///   Exit.has_interrupts outcome
+/// ```
 interrupt : Unit ->{IO} a
 foreign effect interrupt from "flick:Effect" "flickInterrupt"
   arity 0
 
-/// Runs `task` so that it may be interrupted, inside an uninterruptible
-/// region too.
+/// Runs `task` in an interruptible region, re-enabling interruption even when
+/// nested inside `uninterruptible`.
+///
+/// Prefer `uninterruptible_mask` over bare `interruptible` inside library
+/// combinators so you restore the caller's interruptibility rather than
+/// overriding an outer `uninterruptible` block unexpectedly.
+///
+/// ```flick
+/// import Effect
+///
+/// allow_cancel : Eff {Async} none Unit ->{Async} Unit
+/// let allow_cancel work =
+///   Effect.interruptible work
+/// ```
 interruptible : (Eff r e a)^c ->{r; e} a
 foreign effect interruptible from "flick:Effect" "interruptible"
   retention call
 
-/// Runs `task` to its end even if the fiber is interrupted meanwhile.
+/// Runs `task` to completion without honoring external interruption signals
+/// until it exits.
+///
+/// Any interruption arriving while `task` runs is deferred until control leaves
+/// the uninterruptible region. Keep uninterruptible sections short (for
+/// example, pairing resource acquisition with finalizer registration).
+///
+/// ```flick
+/// import Effect
+///
+/// atomic_commit : Eff {IO} none Unit ->{IO} Unit
+/// let atomic_commit commit =
+///   Effect.uninterruptible commit
+/// ```
 uninterruptible : (Eff r e a)^c ->{r; e} a
 foreign effect uninterruptible from "flick:Effect" "uninterruptible"
   retention call
 
-/// Runs `f` uninterruptibly; `restore` makes a task inside it as
-/// interruptible as outside.
+/// Runs `f` inside an uninterruptible region, passing a `restore` wrapper that
+/// temporarily restores the *enclosing* interruptibility state for a sub-task.
+///
+/// Unlike bare `interruptible`, `restore` respects an outer `uninterruptible`
+/// caller instead of unconditionally enabling interruption—making
+/// `uninterruptible_mask` the safe building block for custom acquire/use/release
+/// patterns.
+///
+/// ```flick
+/// import Effect
+///
+/// guarded : Eff {IO} none Int -> (Int ->{Async} String) ->{IO, Async} String
+/// let guarded setup work =
+///   Effect.uninterruptible_mask (fun restore ->
+///     let token = await setup
+///     await (restore (task { work token }))
+///   )
+/// ```
 uninterruptible_mask : ((Eff r2 e2 b -> Eff r2 e2 b) ->{r; e} a)^c ->{r; e} a
 foreign effect uninterruptible_mask from "flick:Effect" "uninterruptibleMask"
   retention call
 
-/// Runs `f` interruptibly; `restore` makes a task inside it as
-/// interruptible as outside.
+/// Runs `f` inside an interruptible region, passing a `restore` wrapper that
+/// temporarily restores the *enclosing* interruptibility state for a sub-task.
+///
+/// ```flick
+/// import Effect
+///
+/// cancellable_with_restore : Eff {Async} none Int ->{Async} Int
+/// let cancellable_with_restore work =
+///   Effect.interruptible_mask (fun restore -> await (restore work))
+/// ```
 interruptible_mask : ((Eff r2 e2 b -> Eff r2 e2 b) ->{r; e} a)^c ->{r; e} a
 foreign effect interruptible_mask from "flick:Effect" "interruptibleMask"
   retention call
 
-/// The result of the first task to succeed; the others are interrupted
-/// and awaited.
+/// Races all tasks concurrently and returns the first *successful* result,
+/// interrupting and awaiting all losing fibers before returning.
+///
+/// If a task fails while other tasks are still running, `race_all` waits for a
+/// remaining task to succeed and fails only if every task fails. To end as soon
+/// as *any* task finishes (success or failure), use `race_all_first`.
+///
+/// ```flick
+/// import Effect
+///
+/// fastest_ok : Unit ->{Async} String
+/// let fastest_ok () =
+///   Effect.race_all [task { Effect.never () }, task { "winner" }]
+/// ```
 race_all : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r; e} a
 foreign effect race_all from "flick:Effect" "raceAll"
   retention call
 
-/// The first task to end, however it ends; the others are interrupted and
-/// awaited.
+/// Races all tasks concurrently and settles with the *first* task to finish—
+/// whether it succeeds or fails—interrupting and awaiting all other fibers
+/// before returning.
+///
+/// To ignore early failures while waiting for a winning success, use `race_all`.
+///
+/// ```flick
+/// import Effect
+///
+/// first_done : Unit ->{Async} String
+/// let first_done () =
+///   Effect.race_all_first [task { Effect.never () }, task { "done" }]
+/// ```
 race_all_first : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r; e} a
 foreign effect race_all_first from "flick:Effect" "raceAllFirst"
   retention call
 
-/// The id of the current fiber.
+/// Returns the numeric identifier of the currently executing fiber.
+///
+/// Matches the fiber IDs recorded by [Cause.interruptors](Cause.md) and
+/// `on_interrupt`.
+///
+/// ```flick
+/// import Effect
+///
+/// current_id : Unit ->{IO} Float
+/// let current_id () =
+///   Effect.fiber_id ()
+/// ```
 fiber_id : Unit ->{IO} Float
 foreign effect fiber_id from "flick:Effect" "flickFiberId"
   arity 0
 
-/// A task that runs `task` the first time and gives its outcome each time.
+/// Memoizes `task`, returning a new cold `Eff` that runs `task` on its first
+/// `await` and replays the same outcome (success *or* failure) on every later
+/// `await`.
+///
+/// Requires `Detached r` so the cached outcome can safely be awaited from
+/// sibling fibers. For time-bounded memoization, see `cached_with_ttl` and
+/// `cached_invalidate_with_ttl`.
+///
+/// ```flick
+/// import Effect
+///
+/// memoized : Unit ->{Alloc} (Int, Int)
+/// let memoized () =
+///   let once = Effect.cached (task { 42 })
+///   (await once, await once)
+/// ```
 cached : Detached r => Eff r e a ->{Alloc} Eff r e a
 foreign effect cached from "flick:Effect" "cached"
 
-/// `cached`, running `task` again once the duration has passed.
+/// Memoizes `task` like `cached`, expiring the stored outcome after `ttl`
+/// elapses so the next `await` recomputes `task`.
+///
+/// Both successful and failed outcomes are cached for `ttl`. See
+/// [Duration](Duration.md) for constructing TTL durations.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Result
+///
+/// memoized_ttl : Unit ->{Alloc} String
+/// let memoized_ttl () =
+///   let ttl = Result.with_default Duration.zero (Duration.seconds 60)
+///   let get_value = Effect.cached_with_ttl ttl (task { "fresh" })
+///   await get_value
+/// ```
 cached_with_ttl : Detached r => Duration.Duration -> Eff r e a ->{Alloc} Eff r e a
 foreign effect cached_with_ttl from "flick:Effect" "cachedWithTTL"
   arity 1
 
-/// `cached_with_ttl`, and a task that forgets the cached outcome.
+/// Like `cached_with_ttl`, returning `(cached_task, invalidate)` where
+/// awaiting `invalidate` clears the cached outcome immediately.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Result
+///
+/// memoized_with_reset : Unit ->{Alloc} (String, String)
+/// let memoized_with_reset () =
+///   let ttl = Result.with_default Duration.zero (Duration.seconds 60)
+///   let (get_value, invalidate) = Effect.cached_invalidate_with_ttl ttl (task { "v1" })
+///   let first = await get_value
+///   await invalidate
+///   (first, await get_value)
+/// ```
 cached_invalidate_with_ttl :
   Detached r => Duration.Duration -> Eff r e a ->{Alloc} (Eff r e a, Eff none none Unit)
 foreign effect cached_invalidate_with_ttl from "flick:Effect" "cachedInvalidateWithTTL"
   arity 1
 
-/// Runs `task` with the services of the plan's first step, and on a
-/// failure with those of the next steps as the plan says; `on_event` sees
-/// each attempt.
+/// Runs `task` across the ordered provider steps of `plan`, retrying each step
+/// according to its schedule/attempt policy and falling back to later steps on
+/// typed failure.
+///
+/// `on_event` receives an [ExecutionPlan.Event](ExecutionPlan.md) for each
+/// attempt start, success, and failure. Inside `task`, call
+/// [ExecutionPlan.current_metadata](ExecutionPlan.md) to read the current
+/// attempt number and step index.
+///
+/// ```flick
+/// import Effect
+/// import ExecutionPlan
+/// import NonEmpty
+///
+/// service Endpoint =
+///   call : Unit -> String
+///
+/// run_plan : Unit ->{Async} String
+/// let run_plan () =
+///   let primary = Layer.succeed Endpoint { call = fun () -> "ok" }
+///   let plan : ExecutionPlan.ExecutionPlan {Endpoint} none none (Errors none) =
+///     ExecutionPlan.make (NonEmpty.singleton (ExecutionPlan.step primary))
+///   Effect.with_execution_plan plan (fun _ -> ()) (task { Endpoint.call () })
+/// ```
 with_execution_plan :
   ExecutionPlan.ExecutionPlan p r2 e2 (Errors e) ->
   (ExecutionPlan.Event e ->{r3} Unit)^c ->

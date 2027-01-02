@@ -1,6 +1,64 @@
-/// Immutable directed and undirected graphs with data on nodes and edges,
-/// their changes, queries, traversals and algorithms. A change returns a
-/// new graph; invalid input is a `GraphError` in a `Result`.
+/// Immutable directed and undirected graphs with typed node/edge payloads,
+/// traversals, graph algorithms, and DOT/Mermaid export.
+///
+/// ## Directed vs undirected graphs
+///
+/// A `Graph n e k` carries node data `n`, edge data `e`, and a phantom kind
+/// `k` (`Directed` or `Undirected`), with aliases `DirectedGraph n e` and
+/// `UndirectedGraph n e`. Operations that only make sense for one kind — such
+/// as `topo`, `strongly_connected_components`, and `maximum_flow` on directed
+/// graphs, or `is_bipartite`, `bridges`, and `minimum_spanning_forest` on
+/// undirected graphs — enforce that constraint at compile time.
+///
+/// ## Immutability, stable indices, and error handling
+///
+/// - Every mutation (`add_node`, `add_edge`, `remove_node`, `map_nodes`, ...)
+///   returns a new graph and leaves the original untouched.
+/// - `NodeIndex` and `EdgeIndex` are stable while their element stays in the
+///   graph and are never reused after removal.
+/// - Invalid inputs — missing nodes, invalid radii, negative or `NaN` weights
+///   where forbidden, or cycles in acyclic-only algorithms — return
+///   `Err (GraphError message)` rather than throwing a defect.
+///
+/// ## Operations at a glance
+///
+/// - **Build & transform:** `directed`, `undirected`, `add_node`, `add_edge`,
+///   `remove_node`, `map_nodes`, `filter_nodes`, `reverse`, `compose`,
+///   `induced_subgraph`, `to_snapshot` / `from_snapshot`, `json`.
+/// - **Query & visualize:** `get_node`, `has_edge`, `neighbors`, `successors`,
+///   `predecessors`, `degree`, `to_graph_viz`, `to_mermaid`.
+/// - **Walkers:** `dfs`, `bfs`, `dfs_post_order`, `topo`, `nodes`, `edges`,
+///   `externals`, materialized via `indices`, `values`, and `entries`.
+/// - **Algorithms:** `find_cycle`, `is_acyclic`, `is_bipartite`,
+///   `maximum_bipartite_matching`, `connected_components`,
+///   `strongly_connected_components`, `bridges`, `articulation_points`,
+///   `maximum_flow`, `minimum_cut`, `minimum_spanning_forest`,
+///   `transitive_reduction`, `dijkstra`, `astar`, `bellman_ford`,
+///   `floyd_warshall`, `simple_paths`, `all_shortest_paths`.
+///
+/// ## Runtime requirement
+///
+/// `Graph` requires the optional `@flick-lang/effect-ts` runtime adapter
+/// (`[target.js] runtime = "effect"`).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let g0 = Graph.directed ()
+/// let (a, g1) = Graph.add_node "A" g0
+/// let (b, g2) = Graph.add_node "B" g1
+/// let (c, g3) = Graph.add_node "C" g2
+/// let built =
+///   Graph.add_edge a b 2.0 g3
+///   |> Result.bind (fun (_, g) -> Graph.add_edge b c 3.0 g)
+///   |> Result.bind (fun (_, g) -> Graph.add_edge a c 10.0 g)
+///
+/// let shortest =
+///   Result.bind (fun (_, g) -> Graph.dijkstra { source = a; target = c; cost = identity } g) built
+///
+/// let result =
+///   Result.map (Option.map (fun p -> (p.path, p.distance))) shortest // => Ok (Some ([a, b, c], 5.0))
+/// ```
 module Graph exposing (
   Graph,
   Directed,

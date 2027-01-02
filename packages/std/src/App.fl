@@ -1,6 +1,39 @@
-/// Failing an application with a message the entry runner prints.
+/// Application-level failure reporting for entry points.
+///
+/// Use `App.fail` to abort an application task with a user-facing `AppError`
+/// message. Entry runners such as [Runner.Node](Runner.Node.md) and
+/// [Runner.Browser](Runner.Browser.md) catch `AppError` at the top level,
+/// print the message, and terminate with a non-zero exit status where the
+/// host supports exit codes.
+///
+/// ```flick
+/// import App
+///
+/// require_non_empty : String ->{; AppError} String
+/// let require_non_empty value =
+///   if String.is_empty value then App.fail "API_KEY must be set" else value
+///
+/// (try require_non_empty "" with | AppError e -> e.message) // => "API_KEY must be set"
+/// (try require_non_empty "ok" with | AppError e -> e.message) // => "ok"
+/// ```
 module App exposing (fail)
 
-/// Fails the application task with the supplied message.
+/// Fails the current task with an `AppError` carrying the supplied message.
+///
+/// Unhandled at the entry point, the active runner (such as
+/// [Runner.Node](Runner.Node.md) or [Runner.Browser](Runner.Browser.md))
+/// displays the message to the user. Inside library or test code, callers can
+/// intercept it with `try ... with | AppError e -> ...`.
+///
+/// ```flick
+/// import App
+///
+/// require_port : Int ->{; AppError} Int
+/// let require_port port =
+///   if port > 0 && port <= 65535 then port else App.fail "port out of range"
+///
+/// (try require_port 8080 with | AppError _ -> 0) // => 8080
+/// (try require_port 0 with | AppError e -> if e.message == "port out of range" then -1 else 0) // => -1
+/// ```
 fail : String ->{; AppError} a
 foreign effect fail from "flick:rt" "appFail"

@@ -306,3 +306,127 @@ type alias Alias a = List a
         .expect("section");
     assert!(!alias_section.contains("Variance:"), "{alias_section}");
 }
+
+#[test]
+fn doc_json_format_includes_tokens_members_instances_and_hidden_directive() {
+    let source = "\
+/// Shapes and display helpers.
+module Lib.Shapes exposing (Shape(..), Labelled(..), area)
+
+/// A geometric shape.
+type Shape =
+  /// A circle by radius.
+  | Circle Float
+  /// A square by side length.
+  | Square Float
+
+/// Things with a label.
+class Labelled a =
+  /// Returns the human-readable label.
+  label : a -> String
+
+instance Labelled Shape =
+  let label _ = \"shape\"
+
+/// Computes the area of a shape.
+area : Shape -> Float
+let area s =
+  match s with
+  | Circle r -> 3.14 * r * r
+  | Square a -> a * a
+";
+    let hidden = "\
+/// @doc hidden
+module Lib.Internal exposing (helper)
+
+helper : Int
+let helper = 1
+";
+    let dir = project(
+        "cli_doc_json",
+        &[
+            ("flick.toml", STD_LIB),
+            ("src/Lib/Shapes.fl", source),
+            ("src/Lib/Internal.fl", hidden),
+        ],
+    );
+    let out = flick_in(
+        &dir,
+        &[
+            "doc",
+            "--out-dir",
+            "api",
+            "--format",
+            "json",
+            "--check-coverage",
+        ],
+    );
+    assert_eq!(code(&out), Some(0), "{out:?}");
+    let json_text = fs::read_to_string(dir.join("api/api.json")).expect("api.json");
+    let catalog: serde_json::Value = serde_json::from_str(&json_text).expect("valid json");
+    let modules = catalog["modules"].as_array().expect("modules array");
+    let shapes = modules
+        .iter()
+        .find(|m| m["name"] == "Lib.Shapes")
+        .expect("Lib.Shapes");
+    assert!(!shapes["hidden"].as_bool().unwrap_or(false));
+    let shape_ty = shapes["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|t| t["name"] == "Shape")
+        .expect("Shape");
+    let ctors = shape_ty["constructors"].as_array().expect("constructors");
+    assert_eq!(ctors[0]["doc"], "A circle by radius.");
+    assert_eq!(ctors[1]["doc"], "A square by side length.");
+    assert!(
+        shape_ty["instances"]
+            .as_array()
+            .expect("instances")
+            .iter()
+            .any(|i| i["class_ref"]["name"] == "Labelled"),
+        "{shape_ty}"
+    );
+    let labelled = shapes["classes"]
+        .as_array()
+        .expect("classes")
+        .iter()
+        .find(|c| c["name"] == "Labelled")
+        .expect("Labelled");
+    assert_eq!(
+        labelled["methods"][0]["doc"],
+        "Returns the human-readable label."
+    );
+    assert!(
+        labelled["implementors"]
+            .as_array()
+            .expect("implementors")
+            .iter()
+            .any(|i| i["head"]["text"].as_str().unwrap_or("").contains("Shape")),
+        "{labelled}"
+    );
+    let internal = modules
+        .iter()
+        .find(|m| m["name"] == "Lib.Internal")
+        .expect("Lib.Internal");
+    assert_eq!(internal["hidden"], true);
+}
+
+#[test]
+fn doc_check_coverage_fails_when_public_items_lack_docs() {
+    let source = "\
+module Lib.Undoc exposing (value)
+
+value : Int
+let value = 1
+";
+    let dir = project(
+        "cli_doc_coverage_fail",
+        &[("flick.toml", LIB), ("src/Lib/Undoc.fl", source)],
+    );
+    let out = flick_in(&dir, &["doc", "--out-dir", "api", "--check-coverage"]);
+    assert_ne!(code(&out), Some(0), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("Lib.Undoc"), "{err}");
+    assert!(err.contains("value"), "{err}");
+}

@@ -1,28 +1,92 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apiPages, contentId } from "../scripts/api.mjs";
-
-test("API uses CLI Markdown verbatim for declarations, comments, examples and source links", () => {
-  const body = '\n## Values\n\n### `length`\n\n```flick\nlength : String -> Int\n```\n\nA length.\n\n[Source](https://example.org/src/String.fl#L3)\n\n```flick\nlet n = String.length "abc"\n```\n';
-  const input = new Map([["index.md", "# API\n"], ["String.md", `# String\n${body}`]]);
-  const pages = apiPages(input);
-  assert.equal(pages.size, 4);
-  assert.equal(pages.get("api/string.md"), `---\ntitle: "String"\n---\n${body}`);
-  assert.equal(pages.get("ru/api/string.md"), pages.get("api/string.md"));
-  assert.match(pages.get("api/index.md") ?? "", /\[String\]\(\.\/string\/\)/);
-  assert.match(pages.get("ru/api/index.md") ?? "", /API стандартной библиотеки/);
-  assert.deepEqual(apiPages(input), pages, "generation is deterministic");
-});
+import { contentId } from "../scripts/api.mjs";
+import {
+  assignStdCategory,
+  buildSearchIndex,
+  computeModuleAnchors,
+  summarizeDoc,
+} from "../scripts/api-meta.mjs";
 
 test("routes retain existing handwritten slugs and separate generated locales", () => {
-  for (const [entry, expected] of [["src/content/docs/handbook/typed-dsl.md", "handbook/typed-dsl"], ["src/content/docs/ru/spec/index.md", "ru/spec"], [".generated/api/index.md", "api"], [".generated/ru/api/http.server.md", "ru/api/http.server"]]) {
+  for (const [entry, expected] of [
+    ["src/content/docs/handbook/typed-dsl.md", "handbook/typed-dsl"],
+    ["src/content/docs/ru/spec/index.md", "ru/spec"],
+    [".generated/api/index.md", "api"],
+    [".generated/ru/api/http.server.md", "ru/api/http.server"],
+  ]) {
     assert.equal(contentId({ entry, data: {} }), expected);
   }
   assert.equal(contentId({ entry: "src/content/docs/a.md", data: { slug: "custom" } }), "custom");
 });
 
-test("module links use site routes without rewriting source or external prose links", () => {
-  const pages = apiPages(new Map([["A.md", "# A\n\n[B](B.md#value) [source](https://example.org/B.md)"], ["B.md", "# B\n"]]));
-  assert.match(pages.get("api/a.md") ?? "", /\[B\]\(\.\.\/b\/#value\)/);
-  assert.match(pages.get("api/a.md") ?? "", /\[source\]\(https:\/\/example.org\/B.md\)/);
+test("std categorization places key modules into their expected domains", () => {
+  assert.equal(assignStdCategory("List"), "collections");
+  assert.equal(assignStdCategory("HashMap"), "collections");
+  assert.equal(assignStdCategory("TxRef"), "stm");
+  assert.equal(assignStdCategory("Duration"), "time");
+  assert.equal(assignStdCategory("Crypto"), "crypto");
+  assert.equal(assignStdCategory("FileSystem"), "platform");
+  assert.equal(assignStdCategory("Test"), "testing");
+  assert.equal(assignStdCategory("UnknownModule"), "other");
+});
+
+test("anchors preserve clean value slugs and disambiguate colliding types and sections", () => {
+  const anchors = computeModuleAnchors({
+    name: "Duration",
+    values: [{ name: "duration" }, { name: "types" }],
+    types: [{ name: "Duration" }],
+    classes: [],
+    services: [],
+  });
+  assert.equal(anchors.values.get("duration"), "duration");
+  assert.equal(anchors.values.get("types"), "val-types");
+  assert.equal(anchors.types.get("Duration"), "type-duration");
+});
+
+test("search index skips hidden modules and summarizes first doc paragraph", () => {
+  assert.equal(
+    summarizeDoc("First **bold** [link](Option.md) line.\nContinues here.\n\nSecond paragraph."),
+    "First bold link line. Continues here.",
+  );
+  const index = buildSearchIndex({
+    schema_version: 1,
+    packages: [{ name: "std", modules: ["List", "Sql.Derive"] }],
+    modules: [
+      {
+        name: "List",
+        package: "std",
+        doc: "Immutable linked lists.\n\n```flick\n[1, 2]\n```",
+        hidden: false,
+        types: [],
+        classes: [],
+        services: [],
+        values: [
+          {
+            name: "map",
+            signature: { text: "(a -> b) -> List a -> List b", tokens: [] },
+            doc: "Applies `f` to every element.",
+            hidden: false,
+          },
+        ],
+      },
+      {
+        name: "Sql.Derive",
+        package: "std",
+        doc: "Internal plumbing.",
+        hidden: true,
+        types: [],
+        classes: [],
+        services: [],
+        values: [],
+      },
+    ],
+  });
+  assert.equal(index.v, 1);
+  assert.equal(index.m.length, 1);
+  assert.equal(index.m[0].n, "List");
+  assert.equal(index.m[0].c, "collections");
+  assert.equal(index.i.length, 1);
+  assert.equal(index.i[0].n, "map");
+  assert.equal(index.i[0].a, "map");
 });

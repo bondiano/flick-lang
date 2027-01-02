@@ -1,11 +1,38 @@
-/// Checked ranges of elements that stay in their buffer. `Buffer.Local.lend`,
-/// `Arena.lend` and `BufferPool.lend` lend a `Range` to read, and
-/// `BufferPool.lend_writer` lends a `Writer`. Offsets and counts are in
-/// elements, from the start of the range.
+/// Zero-copy, region-scoped read (`Range`) and exclusive write (`Writer`) slices over buffers.
 ///
-/// A range lives as long as its callback. The callback reaches the elements
-/// only through it, so nothing writes what a `Range` reads, and two writers
-/// come only from `split`, which gives each its own elements.
+/// `Buffer.Range` provides one uniform slice API across buffer owners without
+/// copying elements:
+/// - `Buffer.Local.lend` ([Buffer.Local](Buffer.Local.md)), `Arena.lend`
+///   ([Arena](Arena.md)), and `BufferPool.lend` ([BufferPool](BufferPool.md))
+///   lend a read-only `Range u a`.
+/// - `BufferPool.lend_writer` lends an exclusive writable `Writer u a`.
+///
+/// Offsets and counts are measured in elements relative to the start of the
+/// range. Every `Range` and `Writer` lives strictly for the duration of its
+/// lending callback (enforced by rank-2 quantification over region `u`), so
+/// nothing writes what a lent `Range` reads, and two simultaneous `Writer`s
+/// arise only from `split`, which partitions them into disjoint elements.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 3 10 with
+///   | Some b ->
+///     ignore (LocalBuffer.set b 1 20)
+///     ignore (LocalBuffer.set b 2 30)
+///     LocalBuffer.lend b 0 3 (fun r ->
+///       match Range.slice 1 2 r with
+///       | Ok sub -> Range.to_list sub
+///       | Err _ -> []
+///     )
+///   | None -> Ok []
+/// }
+/// // => Ok [20, 30]
+/// ```
 module Buffer.Range exposing (
   Range,
   Writer,
@@ -25,7 +52,21 @@ import Buffer exposing (Buffer, RangeError(..))
 import Buffer.Range.Core exposing (..)
 import List
 
-/// The number of elements.
+/// Returns the number of elements in `range`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 3 1 with
+///   | Some b -> LocalBuffer.lend b 1 2 (Range.length _)
+///   | None -> Ok 0
+/// }
+/// // => Ok 2
+/// ```
 length : Range u a -> Int
 let length range =
   match range with
@@ -41,14 +82,52 @@ let load cells i =
     | Some x -> x
     | None -> Flick.Defect.defect "Invalid buffer range"
 
-/// The element at an index from the start of the range.
+/// Reads the element at zero-based index `i` relative to `range`, or `None` if out of bounds.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make three 2 5 with
+///   | Some b ->
+///     ignore (LocalBuffer.set b 1 9)
+///     LocalBuffer.lend b 0 2 (fun r -> (Range.get r 1, Range.get r 2))
+///   | None -> Ok (None, None)
+/// }
+/// // => Ok (Some 9, None)
+/// ```
 get : Range u a -> Int ->{mut u} Option a
 let get range i =
   match range with
   | Range r -> if i >= 0 && i < r.length then Some (load r.cells (r.offset + i)) else None
 
-/// The `count` elements of a range from `start`. The elements stay where they
-/// are.
+/// Returns a narrower zero-copy `Range` covering `count` elements from `start`.
+///
+/// Fails with `Err (NegativeRange ...)` or `Err (RangeOutOfBounds ...)` when
+/// the sub-range falls outside `[0, length range]`.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// mut {
+///   match LocalBuffer.make four 4 1 with
+///   | Some b ->
+///     ignore (LocalBuffer.set b 2 8)
+///     LocalBuffer.lend b 0 4 (fun r ->
+///       match Range.slice 1 2 r with
+///       | Ok sub -> Ok (Range.to_list sub)
+///       | Err e -> Err e
+///     )
+///   | None -> Ok (Ok [])
+/// }
+/// // => Ok (Ok [1, 8])
+/// ```
 slice : Int -> Int -> Range u a -> Result RangeError (Range u a)
 let slice start count range =
   match range with
@@ -57,7 +136,21 @@ let slice start count range =
     | Some e -> Err e
     | None -> Ok (Range { ...r; offset = r.offset + start; length = count })
 
-/// An independent list of the elements, which may leave the loan.
+/// Copies the elements of `range` into an independent `List a` that may escape the loan.
+///
+/// ```flick
+/// import Buffer
+/// import Buffer.Local as LocalBuffer
+/// import Buffer.Range as Range
+///
+/// let two = Buffer.double Buffer.one
+/// mut {
+///   match LocalBuffer.make two 2 3 with
+///   | Some b -> LocalBuffer.lend b 0 2 Range.to_list
+///   | None -> Ok []
+/// }
+/// // => Ok [3, 3]
+/// ```
 to_list : Range u a ->{mut u} List a
 let to_list range =
   match range with
@@ -70,13 +163,30 @@ let to_list range =
         ignore (Local.Array.try_set copied i (load r.cells (r.offset + i)))
       Local.Array.to_list copied
 
-/// The elements of a writer, to read. The view sees what is written later.
+/// Returns a read-only `Range u a` over the same elements as `writer`.
+///
+/// The returned `Range` shares the backing slots and observes subsequent writes
+/// performed through `writer`.
+///
+/// ```flick
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// snapshot_writer : Writer u a ->{mut u} List a
+/// let snapshot_writer w = Range.to_list (Range.view w)
+/// ```
 view : Writer u a -> Range u a
 let view writer =
   match writer with
   | Writer w -> Range { cells = InBlock w.block; offset = w.offset; length = w.length }
 
-/// Replaces one element. `false` means that there is none at `i`.
+/// Replaces the element at index `i` in `writer`, returning `false` when `i` is out of bounds.
+///
+/// ```flick
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// write_first : Writer u Int -> Int ->{mut u} Bool
+/// let write_first w x = Range.set w 0 x
+/// ```
 set : Writer u a -> Int -> a ->{mut u} Bool
 let set writer i x =
   match writer with
@@ -87,7 +197,14 @@ let set writer i x =
     else
       false
 
-/// Replaces every element with `x`.
+/// Overwrites every element of `writer` with `x`.
+///
+/// ```flick
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// zero_writer : Writer u UInt8 ->{mut u} Unit
+/// let zero_writer w = Range.fill w 0u8
+/// ```
 fill : Writer u a -> a ->{mut u} Unit
 let fill writer x = store_from writer 0 (fun _ -> x)
 
@@ -100,8 +217,16 @@ let store_from writer i item =
       store_block w.block (w.offset + i) (item i)
       store_from writer (i + 1) item
 
-/// Copies the visible part of `source` to `start` in the writer, or nothing
-/// when it does not fit.
+/// Copies every visible element of an immutable `Buffer` into `writer` starting
+/// at `start`, or leaves `writer` unchanged on `NegativeRange` / `RangeOutOfBounds`.
+///
+/// ```flick
+/// import Buffer exposing (Buffer, RangeError)
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// blit : Writer u a -> Buffer m k a ->{mut u} Result RangeError Unit
+/// let blit w src = Range.write_from w 0 src
+/// ```
 write_from : Writer u a -> Int -> Buffer m k a ->{mut u} Result RangeError Unit
 let write_from writer start source =
   match writer with
@@ -117,8 +242,20 @@ let write_from writer start source =
       )
       Ok ()
 
-/// Copies a range to `start` in a writer of the same loan, or nothing when it
-/// does not fit or shares elements with its target.
+/// Copies `range` into `writer` starting at `start` within the same loan `u`.
+///
+/// Rejects out-of-bounds targets with `NegativeRange` / `RangeOutOfBounds` and
+/// rejects overlapping source and destination regions with
+/// `Err (RangesOverlap { shared })`, leaving `writer` untouched on refusal.
+///
+/// ```flick
+/// import Buffer exposing (RangeError)
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// copy_left_to_right : Writer u Int -> Int ->{mut u} Result RangeError (Result RangeError Unit)
+/// let copy_left_to_right w half =
+///   Range.split w half (fun left right -> Range.read_into (Range.view left) right 0)
+/// ```
 read_into : Range u a -> Writer u a -> Int ->{mut u} Result RangeError Unit
 let read_into range writer start =
   match (range, writer) with
@@ -138,8 +275,24 @@ let read_into range writer start =
         )
         Ok ()
 
-/// Lends the first `count` elements and the rest as two writers. The writer
-/// they come from cannot be used until the callback ends.
+/// Splits `writer` at `count` into two disjoint writers `[0, count)` and
+/// `[count, length)` for the duration of `body`.
+///
+/// The parent `writer` cannot be accessed inside `body` (enforced by fresh
+/// region `v`). Fails with `Err (NegativeRange ...)` or `Err (RangeOutOfBounds ...)`
+/// if `count` is outside `0 .. length`.
+///
+/// ```flick
+/// import Buffer exposing (RangeError)
+/// import Buffer.Range as Range exposing (Writer)
+///
+/// fill_halves : Writer u Int -> Int ->{mut u} Result RangeError Unit
+/// let fill_halves w mid =
+///   Range.split w mid (fun left right ->
+///     Range.fill left 1
+///     Range.fill right 2
+///   )
+/// ```
 split :
   Writer u a ->
   Int ->

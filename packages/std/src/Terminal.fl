@@ -1,21 +1,53 @@
-/// The size of the terminal, its lines of input and output, as a service;
-/// `node` is the terminal of the Node.js process. The runtime's queue of
-/// key presses (`readInput`) is not wrapped yet.
+/// Interactive terminal dimensions, line input, and output as a service.
+///
+/// Provide `Terminal.node` to interact with the Node.js process terminal
+/// (quitting on `Ctrl+C` or `Ctrl+D` with `QuitError`), or
+/// `Terminal.node_quitting` to customize which key presses trigger
+/// `QuitError`. Output errors are reported as
+/// [PlatformError.PlatformError](PlatformError.md). For non-interactive stream
+/// and TTY checks, see [Stdio](Stdio.md).
+///
+/// Raw key-press event queues (`readInput`) are not exposed yet; use
+/// `read_line` for line-oriented prompts.
+///
+/// ```flick
+/// import PlatformError
+/// import Terminal
+///
+/// prompt_width : Unit ->{Terminal.Terminal} Int
+/// let prompt_width () =
+///   let cols = Terminal.columns ()
+///   if cols > 0 then cols else 80
+///
+/// let fake_tty =
+///   Layer.succeed Terminal.Terminal {
+///     columns = fun () -> 120
+///     rows = fun () -> 40
+///     read_line = fun () -> "ada"
+///     display = fun _ -> ()
+///   }
+///
+/// provide fake_tty { prompt_width () } // => 120
+/// ```
 module Terminal exposing (..)
 
 import PlatformError
 
-/// A key, with the modifiers held.
+/// A pressed key name together with its active modifier flags (`ctrl`, `meta`,
+/// and `shift`).
 type alias Key = { name : String; ctrl : Bool; meta : Bool; shift : Bool }
 
-/// A key press and the text it typed, if any.
+/// One terminal input event: the decoded text `input` (if any) and the `key`
+/// that produced it.
 type alias UserInput = { input : Option String; key : Key }
 
-/// The user ended the input (end of stdin, or the quit key).
+/// Raised by `read_line` when input ends (EOF on stdin) or the user presses
+/// a configured quit key (by default `Ctrl+C` or `Ctrl+D`).
 type error QuitError
   deriving Eq, Show
 
-/// The operations of `Terminal`; the functions below call them.
+/// Terminal dimension, input, and output operations; the top-level functions
+/// below delegate to this service.
 service Terminal =
   /// Terminal width in characters, or zero when stdout is not a terminal.
   columns : Unit -> Int
@@ -26,32 +58,57 @@ service Terminal =
   /// Writes the supplied text without adding a newline.
   display : String ->{; PlatformError.PlatformError} Unit
 
-/// The width of the terminal in characters; 0 when stdout is not one.
+/// Returns the terminal width in columns, or `0` when standard output is not
+/// attached to a terminal.
 columns : Unit ->{Terminal} Int
 let columns () = Terminal.columns ()
 
-/// The height of the terminal in lines; 0 when stdout is not one.
+/// Returns the terminal height in rows, or `0` when standard output is not
+/// attached to a terminal.
 rows : Unit ->{Terminal} Int
 let rows () = Terminal.rows ()
 
-/// The next line of input.
+/// Reads one line of user input asynchronously, failing with `QuitError` on
+/// EOF or when a quit key is pressed.
+///
+/// ```flick
+/// import PlatformError
+/// import Terminal
+///
+/// ask_name : Unit ->{Async, Terminal.Terminal; PlatformError.PlatformError} Option String
+/// let ask_name () =
+///   Terminal.display "Name: "
+///   try Some (Terminal.read_line ()) with
+///   | _ -> None
+/// ```
 read_line : Unit ->{Async, Terminal; QuitError} String
 let read_line () = Terminal.read_line ()
 
-/// Writes the text to the terminal as it is.
+/// Writes `text` directly to the terminal without appending a newline.
 display : String ->{Terminal; PlatformError.PlatformError} Unit
 let display text = Terminal.display text
 
-/// Provides the Node.js terminal service with an optional predicate for
-/// quitting on input.
+/// Low-level constructor providing the Node.js terminal service under an
+/// explicit service tag and optional quit predicate; wrapped by `node` and
+/// `node_quitting`.
 node_of : ServiceTag {Terminal} -> Option (UserInput -> Bool) -> Layer none none {Terminal}
 foreign pure node_of from "flick:Terminal" "flickNode"
   arity 2
 
-/// The terminal of the process; Ctrl+C and Ctrl+D quit.
+/// Layer providing `Terminal` for the current Node.js process, treating
+/// `Ctrl+C` and `Ctrl+D` as `QuitError`.
 node : Layer none none {Terminal}
 let node = node_of Terminal None
 
-/// The terminal of the process, quitting on the key presses `should_quit` picks.
+/// Layer providing `Terminal` for the current Node.js process, treating any
+/// key press matching `should_quit` as `QuitError`.
+///
+/// ```flick
+/// import Terminal
+///
+/// quit_on_escape : Layer none none {Terminal.Terminal}
+/// let quit_on_escape =
+///   Terminal.node_quitting (fun ev -> ev.key.name == "escape" || (ev.key.ctrl && ev.key.name == "c"))
+/// ```
 node_quitting : (UserInput -> Bool) -> Layer none none {Terminal}
 let node_quitting should_quit = node_of Terminal (Some should_quit)

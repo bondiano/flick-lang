@@ -4,13 +4,27 @@
 //! error rows, captures.
 
 mod comments;
+#[cfg(not(slim))]
+pub mod json;
 
 use std::collections::HashMap;
 use std::fmt::Write;
 
 #[cfg(feature = "native-project")]
-pub use comments::{DocComment, DocLine, located_comments, located_module_comment};
-pub use comments::{comments, leading_doc, module_comment};
+pub use comments::{
+    DocComment, DocLine, located_comments, located_member_docs, located_module_comment,
+};
+pub use comments::{
+    DocDirectives, comments, format_for_display, leading_doc, member_docs, module_comment,
+    parse_directives,
+};
+#[cfg(not(slim))]
+pub use json::{
+    CoverageGap, DOC_SCHEMA_VERSION, DocCatalog, DocClass, DocConstructor, DocEffects, DocField,
+    DocFieldMode, DocInstance, DocKindMember, DocMethod, DocModule, DocModuleInput, DocOpClass,
+    DocOperation, DocOwnership, DocPackage, DocService, DocSignature, DocType, DocTypeForm,
+    DocTypeRef, DocValue, DocValueKind, catalog, check_coverage,
+};
 
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::source::FileId;
@@ -41,7 +55,10 @@ pub fn page_with_metadata(
     let parsed = (!text.is_empty()).then(|| syntax::parse(text, FileId::new(0)));
     let mut out = format!("# {}\n", interface.module);
     if let Some(comment) = module_comment(text) {
-        let _ = writeln!(out, "\n{comment}");
+        let parsed = parse_directives(&comment);
+        if !parsed.body.is_empty() {
+            let _ = writeln!(out, "\n{}", parsed.body);
+        }
     }
     let doc = |export: &Export, out: &mut String| {
         let (comment, source) = metadata(export);
@@ -49,7 +66,10 @@ pub fn page_with_metadata(
             let _ = writeln!(out, "\n[Source]({url})");
         }
         if let Some(d) = comment {
-            let _ = write!(out, "\n{d}\n");
+            let parsed = parse_directives(&d);
+            if !parsed.body.is_empty() {
+                let _ = write!(out, "\n{}\n", parsed.body);
+            }
         }
     };
     let types: Vec<&Export> = interface
@@ -133,7 +153,7 @@ pub fn page_with_metadata(
     out
 }
 
-fn type_variance(
+pub(super) fn type_variance(
     interface: &Interface,
     export: &Export,
     def: &TypeDef,
@@ -289,7 +309,7 @@ fn kind_member(name: &str, mut kind: &Kind) -> String {
     rendered
 }
 
-fn kind_declaration(
+pub(super) fn kind_declaration(
     interface: &Interface,
     name: &str,
     params: &[(String, bool)],

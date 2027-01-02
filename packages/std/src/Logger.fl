@@ -1,6 +1,45 @@
-/// What happens to each log message. A `Logger o` turns a message into an
-/// `o`; the console loggers write it. `layer` installs loggers for the body
-/// of a `provide`, and `effect_log` sends the `Log` service to them.
+/// Composable log formatters, destinations, and layers controlling how log
+/// records are processed.
+///
+/// ## Formatting and routing
+///
+/// A `Logger o` transforms each incoming log record (`Options`) into a value
+/// of type `o`. Built-in formatters produce lines or records (`format_simple`,
+/// `format_logfmt`, `format_json`, `format_structured`), which you can adapt
+/// with `map` and send to a destination:
+///
+/// - **Console streams**: `with_console_log` (stdout), `with_console_error`
+///   (stderr), `with_leveled_console` (routes by [LogLevel](LogLevel.md)), or
+///   ready-made `console_pretty`, `console_json`, `console_logfmt`, and
+///   `console_structured`. Use `with_log_to_stderr true` to redirect the
+///   default logger to stderr.
+/// - **Files & batching**: `to_file` appends formatted lines through
+///   [FileSystem](FileSystem.md) with scope-managed closing; `batched` buffers
+///   outputs over a [Duration](Duration.md) window before flushing.
+/// - **Tracing**: `tracer_logger` records each log entry as an event on the
+///   active [Tracer](Tracer.md) span.
+///
+/// ## Installing loggers and bridging [Log](Log.md)
+///
+/// Install one or more loggers for a block with `provide (Logger.layer ...)`,
+/// or scope them to a single task with `with_loggers`. Combine `Logger.layer`
+/// with `Logger.effect_log` so calls to `Log.info`, `Log.warn`, `Log.error`,
+/// and `Log.debug` flow through your installed loggers:
+///
+/// ```flick
+/// import Log
+/// import Logger
+///
+/// run_json_logs : Unit ->{IO} Unit
+/// let run_json_logs () =
+///   provide
+///     (Logger.layer { mergeWithExisting = false } [Logger.console_json]),
+///     Logger.effect_log,
+///   {
+///     Log.info "service started"
+///     Log.warn "cache cold"
+///   }
+/// ```
 module Logger exposing (..)
 
 import Duration
@@ -10,11 +49,15 @@ import Log exposing (Log)
 import LogLevel
 import PlatformError
 
-/// Turns each log message into an `o`.
+/// A log sink or formatter transforming each emitted log record into a value
+/// of type `o`.
 type Logger o
 
-/// What a logger gets of a message: its parts as text, its level, the
-/// cause logged with it and the time in milliseconds since the epoch.
+/// Input fields passed to a custom logger built with `make`.
+///
+/// Contains the rendered `message` parts, its `logLevel`, the attached
+/// `RawCause`, and the emission timestamp `date` in milliseconds since the
+/// Unix epoch.
 type alias Options = {
   message : List String
   logLevel : LogLevel.LogLevel
@@ -22,8 +65,11 @@ type alias Options = {
   date : Float
 }
 
-/// What `format_structured` makes of a message; `spans` are the log spans
-/// with their start time.
+/// Structured representation produced by `format_structured`.
+///
+/// Includes `level`, `fiberId`, ISO `timestamp`, `message` segments, optional
+/// formatted `cause`, key-value `annotations`, and active log `spans` paired
+/// with their start timestamps.
 type alias Structured = {
   level : String
   fiberId : String
@@ -34,116 +80,182 @@ type alias Structured = {
   spans : List (String, Float)
 }
 
-/// Whether a layer keeps the loggers already installed.
+/// Controls whether `layer`, `batched`, or `to_file` keeps existing loggers
+/// (`mergeWithExisting = true`) or replaces them (`mergeWithExisting = false`).
 type alias LayerOptions = { mergeWithExisting : Bool }
 
-/// How `console_pretty` writes: `colors` (`None` asks the terminal),
-/// `formatDate` the time, and for which console.
+/// Configuration for `console_pretty`.
+///
+/// - `colors`: `Some true` or `Some false` forces ANSI/CSS styling; `None`
+///   detects terminal color support automatically.
+/// - `formatDate`: optional custom timestamp formatter taking epoch
+///   milliseconds.
+/// - `mode`: selects automatic, browser, or TTY formatting via `PrettyMode`.
 type alias PrettyOptions = {
   colors : Option Bool
   formatDate : Option (Float -> String)
   mode : PrettyMode
 }
 
+/// Rendering target for `console_pretty`:
+/// - `Auto` detects whether the host is a browser console or a terminal.
+/// - `Browser` formats with browser console styling.
+/// - `Tty` formats with ANSI terminal styling.
 type PrettyMode = Auto | Browser | Tty
   deriving Eq, Show
 
-/// The options of `console_pretty_tty` and `console_pretty_browser`.
+/// Configuration for `console_pretty_tty` and `console_pretty_browser`,
+/// toggling `colors` and an optional epoch-millisecond `formatDate` function.
 type alias PrettyConsoleOptions = { colors : Bool; formatDate : Option (Float -> String) }
 
-/// How `batched` collects: the window of a batch and what runs on it.
+/// Batching configuration for `batched`: collects outputs over each `window`
+/// duration and passes every non-empty batch to `flush`.
 type alias BatchOptions o = { window : Duration.Duration; flush : List o ->{IO} Unit }
 
-/// How `to_file` opens the file and how long it gathers lines before a write.
+/// File output configuration for `to_file`, specifying optional
+/// [FileSystem.OpenFlag](FileSystem.md#openflag) (`flag`), POSIX permission
+/// `mode`, and an optional `batchWindow` for buffering writes.
 type alias FileOptions = {
   flag : Option FileSystem.OpenFlag
   mode : Option Int
   batchWindow : Option Duration.Duration
 }
 
-/// A logger of `f`, which formats each message.
+/// Builds a custom `Logger o` from a pure formatting function over `Options`.
+///
+/// Combine with `map`, `with_console_log`, `with_console_error`,
+/// `with_leveled_console`, `batched`, or `to_file` to route the formatted
+/// output.
+///
+/// ```flick
+/// import Logger
+/// import LogLevel
+///
+/// custom_line : Logger.Logger String
+/// let custom_line =
+///   Logger.make (fun opts ->
+///     "[" ++ LogLevel.value opts.logLevel ++ "] " ++ String.join " " opts.message)
+/// ```
 make : (Options -> o) -> Logger o
 foreign pure make from "flick:Logger" "flickMake"
 
-/// The logger's output mapped by `f`.
+/// Transforms each output value produced by a logger using `f`.
+///
+/// ```flick
+/// import Logger
+///
+/// shout_logger : Logger.Logger Unit
+/// let shout_logger = Logger.format_simple |> Logger.map String.to_upper |> Logger.with_console_log
+/// ```
 map : (o -> o2) -> Logger o -> Logger o2
 foreign pure map from "flick:Logger" "map"
   arity 1
 
-/// Writes each output with `console.log`.
+/// Adapts a logger so each formatted output is written to standard console
+/// output (stdout).
 with_console_log : Logger o -> Logger Unit
 foreign pure with_console_log from "flick:Logger" "withConsoleLog"
 
-/// Writes each output with `console.error`.
+/// Adapts a logger so each formatted output is written to the console error
+/// stream (stderr).
 with_console_error : Logger o -> Logger Unit
 foreign pure with_console_error from "flick:Logger" "withConsoleError"
 
-/// Writes each output with the console method of its level (`console.warn`, …).
+/// Adapts a logger so each formatted output is dispatched to the console
+/// stream matching the record's [LogLevel](LogLevel.md) (for example warning
+/// and error records to stderr, informational records to stdout).
 with_leveled_console : Logger o -> Logger Unit
 foreign pure with_leveled_console from "flick:Logger" "withLeveledConsole"
 
-/// The default logger: `[time] LEVEL (#fiber): message` on the console.
+/// Default console logger formatting records as
+/// `[time] LEVEL (#fiber): message`.
 default_logger : Logger Unit
 foreign pure default_logger from "flick:Logger" "defaultLogger"
 
-/// `timestamp=… level=… fiber=… message=…` as one line.
+/// Formatter producing single-line key-value text:
+/// `timestamp=... level=... fiber=... message=...`.
 format_simple : Logger String
 foreign pure format_simple from "flick:Logger" "formatSimple"
 
-/// The message in logfmt.
+/// Formatter rendering each log record in logfmt key=value syntax.
 format_logfmt : Logger String
 foreign pure format_logfmt from "flick:Logger" "formatLogFmt"
 
-/// The message as a `Structured` record.
+/// Formatter extracting each log record as a typed `Structured` value.
 format_structured : Logger Structured
 foreign pure format_structured from "flick:Logger" "flickFormatStructured"
 
-/// The structured message as a line of JSON.
+/// Formatter serializing each `Structured` log record as one JSON line.
 format_json : Logger String
 foreign pure format_json from "flick:Logger" "formatJson"
 
-/// Writes messages readably, for a terminal or a browser console.
+/// Human-readable console logger configured via `PrettyOptions` for terminals
+/// or browser consoles.
 console_pretty : PrettyOptions -> Logger Unit
 foreign pure console_pretty from "flick:Logger" "flickConsolePretty"
 
-/// `console_pretty` for a browser console.
+/// Human-readable console logger tailored for browser developer consoles.
 console_pretty_browser : PrettyConsoleOptions -> Logger Unit
 foreign pure console_pretty_browser from "flick:Logger" "flickConsolePrettyBrowser"
 
-/// `console_pretty` for a terminal.
+/// Human-readable console logger tailored for ANSI terminal (TTY) output.
 console_pretty_tty : PrettyConsoleOptions -> Logger Unit
 foreign pure console_pretty_tty from "flick:Logger" "flickConsolePrettyTty"
 
-/// `format_logfmt` on the console.
+/// Console logger writing `format_logfmt` lines to the console.
 console_logfmt : Logger Unit
 foreign pure console_logfmt from "flick:Logger" "consoleLogFmt"
 
-/// `format_structured` on the console.
+/// Console logger writing `format_structured` records to the console.
 console_structured : Logger Unit
 foreign pure console_structured from "flick:Logger" "consoleStructured"
 
-/// `format_json` on the console.
+/// Console logger writing `format_json` lines to the console.
 console_json : Logger Unit
 foreign pure console_json from "flick:Logger" "consoleJson"
 
-/// Adds each message as an event of the current span.
+/// Logger that attaches each emitted log message as an event on the active
+/// [Tracer](Tracer.md) span.
 tracer_logger : Logger Unit
 foreign pure tracer_logger from "flick:Logger" "tracerLogger"
 
-/// Installs the loggers for the body of a `provide`.
+/// Returns a layer installing `loggers` for the body of a `provide`.
+///
+/// Set `mergeWithExisting = true` to add alongside active loggers, or `false`
+/// to replace them (pass `[]` with `false` to silence logging).
 layer : LayerOptions -> List (Logger o) -> Layer none none none
 foreign pure layer from "flick:Logger" "flickLayer"
   arity 2
 
-/// Installs a logger that gathers the outputs of `logger` for a window and
-/// passes each batch to `flush`; the last batch is flushed when the scope
-/// of the `provide` closes.
+/// Returns a scoped layer that collects outputs of `logger` over each
+/// `BatchOptions.window` and passes them to `flush`.
+///
+/// Any remaining buffered entries are flushed automatically when the `provide`
+/// scope closes.
 batched : BatchOptions o -> LayerOptions -> Logger o -> Layer none none none
 foreign pure batched from "flick:Logger" "flickBatched"
   arity 3
 
-/// Installs a logger that appends the lines of `logger` to the file at the
-/// path, which the scope of the `provide` closes.
+/// Returns a scoped layer that appends formatted lines from `logger` to the
+/// file at `path` through [FileSystem](FileSystem.md).
+///
+/// The underlying file handle is flushed and closed when the `provide` scope
+/// ends.
+///
+/// ```flick
+/// import FileSystem
+/// import Logger
+/// import PlatformError
+///
+/// file_log_layer :
+///   String -> Layer {FileSystem.FileSystem} {PlatformError.PlatformError} none
+/// let file_log_layer path =
+///   Logger.to_file
+///     { flag = Some FileSystem.Append; mode = None; batchWindow = None }
+///     { mergeWithExisting = true }
+///     path
+///     Logger.format_json
+/// ```
 to_file :
   FileOptions ->
   LayerOptions ->
@@ -153,26 +265,30 @@ to_file :
 foreign pure to_file from "flick:Logger" "flickToFile"
   arity 4
 
-/// Runs `task` with exactly these loggers.
+/// Runs `task` with its active logger set replaced by `loggers` for the
+/// duration of the task.
 with_loggers : List (Logger o) -> (Eff r e a)^c ->{r; e} a
 foreign effect with_loggers from "flick:Logger" "flickWithLoggers"
   arity 1
   retention call
 
 /// Runs `task` with the default logger writing to stderr when the flag is
-/// `true`.
+/// `true`, or stdout when `false`.
 with_log_to_stderr : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_log_to_stderr from "flick:Logger" "flickWithLogToStderr"
   arity 1
   retention call
 
-/// Primitive `{IO}` log writer backing `effect_log`; kept separate from
-/// `Log.write` (which targets the `Log` service) because it performs ambient `IO`.
+/// Low-level `{IO}` log writer backing `effect_log`.
+///
+/// Kept separate from `Log.write` (which targets the injectable [Log](Log.md)
+/// service) because writing directly to the runtime logger pipeline performs
+/// ambient `IO`.
 write_effect : String -> String ->{IO} Unit
 foreign effect write_effect from "flick:Logger" "flickLogWrite"
   arity 2
 
-/// The `Log` service through the installed loggers: `Log.info` logs at
-/// `info`, and so on.
+/// Layer providing [Log.Log](Log.md#log) wired into the active `Logger`
+/// pipeline (`Log.info` emits at `LogLevel.Info`, `Log.warn` at `Warn`, etc.).
 effect_log : Layer {IO} none {Log}
 let effect_log = Layer.succeed Log { write = write_effect }

@@ -1,16 +1,57 @@
-/// Checks for refined types, which the compiler can also apply to a constant
-/// and exporters can state: `refined type Email = String where Checks.email`.
+/// Built-in validation predicates for `refined type` declarations.
+///
+/// Use these predicates in `where` clauses (for example
+/// `refined type Email = String where Checks.email`). Because the compiler
+/// recognizes them, it can validate literal constants statically and emit
+/// matching constraints in schema exports.
+///
+/// For composable validation checks attached to [Codec](Codec.md) pipelines,
+/// see [Check](Check.md).
+///
+/// ```flick
+/// import Checks
+///
+/// Checks.email "ada@example.com" // => true
+/// Checks.non_empty "flick" // => true
+/// Checks.positive 1.5 // => true
+/// ```
 module Checks exposing (..)
 
-/// One `@` with text on both sides and a dot in the domain; not every rule
-/// of email addresses.
+/// Checks whether the string has a basic email shape: one `@` with non-empty
+/// local and domain parts and a `.` in the domain.
+///
+/// This is a lightweight structural check rather than a full RFC 5322 address
+/// validator.
+///
+/// ```flick
+/// import Checks
+///
+/// Checks.email "ada@example.com" // => true
+/// Checks.email "not-an-email" // => false
+/// ```
 email : String -> Bool
 foreign pure email from "flick:rt" "checkEmail"
 
-/// Tests whether the string contains at least one character.
+/// Returns `true` when the string contains at least one character.
+///
+/// ```flick
+/// import Checks
+///
+/// Checks.non_empty "hello" // => true
+/// Checks.non_empty "" // => false
+/// ```
 non_empty : String -> Bool
 foreign pure non_empty from "flick:rt" "checkNonEmpty"
 
-/// Tests whether the number is strictly greater than zero.
+/// Returns `true` when the floating-point number is strictly greater than
+/// `0.0`.
+///
+/// ```flick
+/// import Checks
+///
+/// Checks.positive 0.1 // => true
+/// Checks.positive 0.0 // => false
+/// Checks.positive (-2.0) // => false
+/// ```
 positive : Float -> Bool
 foreign pure positive from "flick:rt" "checkPositive"

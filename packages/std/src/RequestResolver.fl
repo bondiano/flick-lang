@@ -1,6 +1,36 @@
-/// A resolver answers `Request`s in batches. Its callbacks get the entries
-/// of a batch and complete each one with `Request.succeed`, `Request.fail`
-/// or `Request.complete`.
+/// Building, composing, batching, tracing, and caching resolvers for
+/// [Request](Request.md)s.
+///
+/// A `RequestResolver p e a` executes concurrent [Request](Request.md)s of
+/// payload `p` in batches, turning many independent fiber calls into a single
+/// bulk query (for example, a single `SELECT ... WHERE id IN (...)` or RPC
+/// multi-get). Start from a constructor (`make`, `make_grouped`, `make_with`,
+/// `from_function`, `from_function_batched`), then layer combinators such as
+/// `batch_n`, `grouped`, `set_delay`, `around`, `race`, `with_span`,
+/// `with_cache`, or `as_cache`.
+///
+/// Because resolvers are shared across fibers, all builder and combinator
+/// callbacks must capture no owner-local storage (`^{}`).
+///
+/// ```flick
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// users_resolver : RequestResolver.RequestResolver Int none String
+/// let users_resolver =
+///   RequestResolver.from_function_batched (fun entries ->
+///     List.map (fun e -> "user-" ++ show (Request.request e)) (NonEmpty.to_list entries)
+///   )
+///   |> RequestResolver.batch_n 50
+///
+/// load_pair : Unit ->{IO, Async} List String
+/// let load_pair () =
+///   parallel_all 2 [
+///     task { Request.run users_resolver (Request.of 1) },
+///     task { Request.run users_resolver (Request.of 2) },
+///   ]
+/// ```
 module RequestResolver exposing (
   RequestResolver,
   MakeOptions,
@@ -34,93 +64,238 @@ import Request exposing (Entry)
 import Tracer
 import NonEmpty
 
-/// Resolves requests of payload `p` for an `a`, failing with `e`.
+/// Batched executor for [Request](Request.md)s carrying payload `p`, yielding
+/// `a` or failing with typed error row `e`.
+///
+/// Alias for [Request.RequestResolver](Request.md).
 type alias RequestResolver p (e : ErrorRow) a = Request.RequestResolver p e a
 
-/// How `make_with` batches: `batchKey` groups entries into batches,
-/// `preCheck` admits an entry, `delay` runs before a batch is taken,
-/// `collectWhile` decides whether a batch takes more entries, and `runAll`
-/// resolves a batch with its key.
+/// Fine-grained batching configuration passed to `make_with`.
 type alias MakeOptions p (e : ErrorRow) a k = {
+  /// Partition key grouping compatible entries into the same batch.
   batchKey : (Entry p e a -> k)^{}
+  /// Optional admission predicate tested before adding an entry to a batch;
+  /// `None` admits every entry.
   preCheck : (Option (Entry p e a -> Bool))^{}
+  /// Cold `{IO, Async}` task awaited before dispatching a collected batch
+  /// (for example `Effect.void` for immediate dispatch or `Effect.sleep`).
   delay : (Eff {IO, Async} none Unit)^{}
+  /// Predicate deciding whether the current batch should continue accepting
+  /// additional entries (for example enforcing a maximum batch size).
   collectWhile : (List (Entry p e a) -> Bool)^{}
+  /// Batch handler receiving a [NonEmpty](NonEmpty.md) group of entries and
+  /// their shared `batchKey`, completing each entry via [Request](Request.md).
   runAll : (NonEmpty.NonEmpty (Entry p e a) -> k ->{IO, Async; e} Unit)^{}
 }
 
-/// How `make_grouped` groups a batch by key, and resolves each group.
+/// Grouping configuration passed to `make_grouped`.
 type alias GroupedOptions p (e : ErrorRow) a k = {
+  /// Computes the partition key for each entry so entries with different keys
+  /// are resolved in separate batches.
   key : (Entry p e a -> k)^{}
+  /// Resolves one [NonEmpty](NonEmpty.md) batch sharing the same partition key.
   resolver : (NonEmpty.NonEmpty (Entry p e a) -> k ->{IO, Async; e} Unit)^{}
 }
 
-/// Which entries `with_cache` drops first: `lru` or `fifo`.
+/// Eviction strategy for `with_cache`: either `lru` (least recently used) or
+/// `fifo` (first in, first out).
 opaque unboxed type Strategy = Strategy String
 
-/// The least recently used.
+/// Least-recently-used eviction strategy for `with_cache`.
 lru : Strategy
 let lru = Strategy "lru"
 
-/// The first cached.
+/// First-in, first-out eviction strategy for `with_cache`.
 fifo : Strategy
 let fifo = Strategy "fifo"
 
-/// The options of `with_cache`: at most `capacity` results, dropped by
-/// `strategy` (`None`: `lru`).
+/// Configuration for `with_cache`.
+///
+/// - `capacity`: maximum number of cached request results kept in memory.
+/// - `strategy`: eviction policy (`Some lru` or `Some fifo`); `None` defaults
+///   to `lru`.
 type alias CacheOptions = { capacity : Int; strategy : Option Strategy }
 
-/// The options of `as_cache`: at most `capacity` results, each kept for
-/// `timeToLive` of how it ended and its request (`None`: until dropped).
+/// Configuration for `as_cache`.
 type alias AsCacheOptions p (e : ErrorRow) a = {
+  /// Maximum number of entries retained by the returned [Cache](Cache.md).
   capacity : Int
+  /// Optional callback computing the TTL [Duration](Duration.md) for each
+  /// completed entry from its [Exit](Exit.md) and [Request](Request.md);
+  /// `None` keeps entries until evicted by capacity.
   timeToLive : (Option (Exit e a -> Request.Request p e a -> Duration.Duration))^{}
 }
 
-/// A resolver running `run_all` on each batch; a failure of it fails every
-/// entry the batch left incomplete.
+/// Constructs a batched resolver whose `run_all` callback completes every
+/// [Request.Entry](Request.md) in each [NonEmpty](NonEmpty.md) batch.
+///
+/// If `run_all` fails with a typed error, defect, or interruption, every entry
+/// in that batch that was not already completed fails with the same cause.
+///
+/// ```flick
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// echo_resolver : RequestResolver.RequestResolver Int none String
+/// let echo_resolver =
+///   RequestResolver.make (fun entries ->
+///     List.each_effect
+///       (fun e -> Request.succeed (show (Request.request e)) e)
+///       (NonEmpty.to_list entries)
+///   )
+/// ```
 make : (NonEmpty.NonEmpty (Entry p e a) ->{IO, Async; e} Unit)^{} -> RequestResolver p e a
 foreign pure make from "flick:RequestResolver" "flickMake"
 
-/// A resolver batching as `options` say.
+/// Constructs a resolver with full control over partition keys, admission
+/// checks, dispatch delay, and batch collection bounds via `MakeOptions`.
+///
+/// ```flick
+/// import Effect
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// custom_resolver : RequestResolver.RequestResolver Int none Int
+/// let custom_resolver =
+///   RequestResolver.make_with {
+///     batchKey = fun e -> Request.request e % 2
+///     preCheck = None
+///     delay = Effect.void
+///     collectWhile = fun xs -> List.length xs < 16
+///     runAll = fun entries _ ->
+///       List.each_effect (fun e -> Request.succeed (Request.request e) e) (NonEmpty.to_list entries)
+///   }
+/// ```
 make_with : MakeOptions p e a k -> RequestResolver p e a
 foreign pure make_with from "flick:RequestResolver" "flickMakeWith"
 
-/// A resolver splitting each batch by `key`, resolving each group apart.
+/// Constructs a resolver that splits each incoming batch by `options.key` and
+/// runs `options.resolver` independently on each keyed group.
+///
+/// ```flick
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// sharded : RequestResolver.RequestResolver Int none Int
+/// let sharded =
+///   RequestResolver.make_grouped {
+///     key = fun e -> Request.request e % 4
+///     resolver = fun entries _ ->
+///       List.each_effect (fun e -> Request.succeed (Request.request e) e) (NonEmpty.to_list entries)
+///   }
+/// ```
 make_grouped : GroupedOptions p e a k -> RequestResolver p e a
 foreign pure make_grouped from "flick:RequestResolver" "flickMakeGrouped"
 
-/// Answers each request with `f` of its entry; `f` may be pure or run in
-/// `{IO, Async; e}`.
+/// Constructs an unbatched resolver that answers each entry individually with
+/// `f`, which may be pure or run in `{IO, Async; e}`.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// single_resolver : RequestResolver.RequestResolver Int none String
+/// let single_resolver =
+///   RequestResolver.from_function (fun e -> "item-" ++ show (Request.request e))
+/// ```
 from_function : (Entry p e a ->{IO, Async; e} a)^{} -> RequestResolver p e a
 foreign pure from_function from "flick:RequestResolver" "fromEffect"
   @specialize pure "fromFunction"
 
-/// Answers a batch with `f`, the answers in the order of the entries.
+/// Constructs a pure batched resolver where `f` returns one answer per entry
+/// in the exact order of the input [NonEmpty](NonEmpty.md) batch.
+///
+/// ```flick
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// batched_pure : RequestResolver.RequestResolver Int none Int
+/// let batched_pure =
+///   RequestResolver.from_function_batched (fun entries ->
+///     List.map (fun e -> Request.request e * 10) (NonEmpty.to_list entries)
+///   )
+/// ```
 from_function_batched : (NonEmpty.NonEmpty (Entry p e a) -> List a)^{} -> RequestResolver p e a
 foreign pure from_function_batched from "flick:RequestResolver" "fromFunctionBatched"
 
-/// Deprecated alias for `RequestResolver.from_function`.
+/// Deprecated alias for `RequestResolver.from_function`; use `from_function`
+/// directly.
 from_effect : (Entry p e a ->{IO, Async; e} a)^{} -> RequestResolver p e a
 let from_effect = from_function
 
-/// A resolver that never completes its requests.
+/// A resolver that never completes any submitted request; callers suspend
+/// until interrupted or raced with another resolver.
+///
+/// ```flick
+/// import RequestResolver
+///
+/// stalled : RequestResolver.RequestResolver Int none String
+/// let stalled = RequestResolver.never
+/// ```
 never : RequestResolver p e a
 foreign pure never from "flick:RequestResolver" "never"
 
-/// `resolver`, running the `Eff` task `delay` before it takes a batch; kept
-/// separate from `set_delay` because it takes an `Eff` rather than a `Duration`.
+/// Returns a resolver that runs the cold `delay` task before dispatching each
+/// collected batch, giving concurrent fibers a custom synchronization window
+/// to join the batch.
+///
+/// Unlike `set_delay` (which sleeps for a fixed [Duration](Duration.md)),
+/// `set_delay_effect` accepts an arbitrary `{IO, Async}` task.
+///
+/// ```flick
+/// import Effect
+/// import Request
+/// import RequestResolver
+///
+/// with_yield_window : RequestResolver.RequestResolver Int none Int
+/// let with_yield_window =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.set_delay_effect (task { Effect.yield_now () })
+/// ```
 set_delay_effect : (Eff {IO, Async} none Unit)^{} -> RequestResolver p e a -> RequestResolver p e a
 foreign pure set_delay_effect from "flick:RequestResolver" "flickSetDelayEffect"
   arity 1
 
-/// `resolver`, waiting `duration` before it takes a batch.
+/// Returns a resolver that waits `duration` before dispatching each collected
+/// batch so requests arriving within that window coalesce together.
+///
+/// ```flick
+/// import Duration
+/// import Request
+/// import RequestResolver
+/// import Result
+///
+/// debounced : RequestResolver.RequestResolver Int none Int
+/// let debounced =
+///   let window = Result.with_default Duration.zero (Duration.millis 5)
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.set_delay window
+/// ```
 set_delay : Duration.Duration -> RequestResolver p e a -> RequestResolver p e a
 foreign pure set_delay from "flick:RequestResolver" "setDelay"
   arity 1
 
-/// `resolver`, running `before` ahead of each batch and `after` with its
-/// result once the batch is resolved.
+/// Wraps each batch execution of `resolver` with a `before` hook (whose return
+/// value is threaded to `after`) and an `after` hook run once the batch has
+/// been resolved.
+///
+/// ```flick
+/// import Effect
+/// import NonEmpty
+/// import Request
+/// import RequestResolver
+///
+/// logged_batches : RequestResolver.RequestResolver Int none Int
+/// let logged_batches =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.around
+///     NonEmpty.length
+///     (fun _ size -> Effect.log_info ("resolved batch of " ++ show size))
+/// ```
 around :
   (NonEmpty.NonEmpty (Entry p e a) ->{IO, Async; e} b)^{} ->
   (NonEmpty.NonEmpty (Entry p e a) -> b ->{IO, Async; e} x)^{} ->
@@ -129,32 +304,105 @@ around :
 foreign pure around from "flick:RequestResolver" "around"
   arity 2
 
-/// `resolver`, taking at most `n` entries per batch.
+/// Caps each batch passed to `resolver` at most `n` entries, splitting larger
+/// concurrent bursts into sequential chunks of size `<= n`.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// chunked : RequestResolver.RequestResolver Int none Int
+/// let chunked =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.batch_n 25
+/// ```
 batch_n : Int -> RequestResolver p e a -> RequestResolver p e a
 foreign pure batch_n from "flick:RequestResolver" "batchN"
   arity 1
 
-/// `resolver`, batching apart the entries of a different `key`.
+/// Partitions every batch by `key` so `resolver` handles entries with distinct
+/// keys in separate batches.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// by_parity : RequestResolver.RequestResolver Int none Int
+/// let by_parity =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.grouped (fun e -> Request.request e % 2)
+/// ```
 grouped : (Entry p e a -> k)^{} -> RequestResolver p e a -> RequestResolver p e a
 foreign pure grouped from "flick:RequestResolver" "grouped"
   arity 1
 
-/// Both resolvers on each batch; the first to complete an entry wins.
+/// Races two resolvers concurrently on each batch; whichever resolver
+/// completes an entry first wins for that entry.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// hedged : RequestResolver.RequestResolver Int none Int -> RequestResolver.RequestResolver Int none Int
+/// let hedged primary = RequestResolver.race primary RequestResolver.never
+/// ```
 race : RequestResolver p e a -> RequestResolver p e a -> RequestResolver p e a
 foreign pure race from "flick:RequestResolver" "race"
   arity 1
 
-/// `resolver`, each batch in a span of the name.
+/// Wraps each batch execution of `resolver` in a [Tracer](Tracer.md) span
+/// named `name`, automatically linking the batch span back to the caller spans
+/// that submitted the requests.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+/// import Tracer
+///
+/// traced_resolver : Tracer.SpanOptions -> RequestResolver.RequestResolver Int none Int
+/// let traced_resolver opts =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.with_span "users.batch" opts
+/// ```
 with_span : String -> Tracer.SpanOptions -> RequestResolver p e a -> RequestResolver p e a
 foreign pure with_span from "flick:RequestResolver" "flickWithSpan"
   arity 2
 
-/// `resolver`, answering a request equal to a cached one from the cache.
+/// Allocates a resolver wrapper that caches answers by request equality up to
+/// `options.capacity` using `options.strategy` (`lru` by default), serving
+/// duplicate requests from memory without re-invoking `resolver`.
+///
+/// ```flick
+/// import Request
+/// import RequestResolver
+///
+/// make_cached : Unit ->{Alloc} RequestResolver.RequestResolver Int none Int
+/// let make_cached () =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.with_cache { capacity = 128; strategy = Some RequestResolver.lru }
+/// ```
 with_cache : CacheOptions -> RequestResolver p e a ->{Alloc} RequestResolver p e a
 foreign effect with_cache from "flick:RequestResolver" "flickWithCache"
   arity 1
 
-/// A `Cache` whose lookup of a request runs it through `resolver`.
+/// Wraps `resolver` as a standalone [Cache](Cache.md) keyed by
+/// `Request p e a`, with explicit capacity and optional per-entry TTL rules
+/// via `AsCacheOptions`.
+///
+/// Unlike `with_cache` (which returns a `RequestResolver`), `as_cache` exposes
+/// the full [Cache](Cache.md) API (`Cache.get`, `Cache.invalidate`,
+/// `Cache.refresh`, `Cache.size`, etc.).
+///
+/// ```flick
+/// import Cache
+/// import Request
+/// import RequestResolver
+///
+/// make_request_cache : Unit ->{IO} Cache.Cache (Request.Request Int none Int) none Int
+/// let make_request_cache () =
+///   RequestResolver.from_function Request.request
+///   |> RequestResolver.as_cache { capacity = 256; timeToLive = None }
+/// ```
 as_cache :
   AsCacheOptions p e a -> RequestResolver p e a ->{IO} Cache.Cache (Request.Request p e a) e a
 foreign effect as_cache from "flick:RequestResolver" "flickAsCache"

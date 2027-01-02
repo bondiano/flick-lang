@@ -1,14 +1,52 @@
-/// Typed scalar operations on declared `atomic` record fields.
+/// Sequentially consistent (`SeqCst`) scalar operations on declared `atomic`
+/// record fields.
 ///
-/// Every default operation uses sequentially consistent (`SeqCst`) ordering.
-/// Use `Record.label : Record.Label "<field>"` to address an `atomic` field
-/// statically checked by `Record.HasAtomicField`.
+/// Declare atomic slots inline inside a record type with the `atomic` field
+/// modifier (for example `{ atomic hits : Int; atomic active : Bool }`), and
+/// address a field using `Record.label : Record.Label "<field>"`. The compiler
+/// checks both field existence and `atomic` qualification statically via
+/// `Record.HasAtomicField`.
+///
+/// ## Supported types and explicit RMW
+///
+/// `AtomicScalar` supports `Bool`, `Int`, `Int8`, `Int16`, `Int64`, `UInt8`,
+/// `UInt16`, `UInt32`, and `UInt64`. `AtomicInt` adds two's-complement wrapping
+/// `fetch_add_field` and `fetch_sub_field` for all integer scalar types.
 ///
 /// A `load_field` followed by a `store_field` executes as two separate atomic
-/// events and can lose an update under concurrent interleaving; the compiler
+/// events and can lose updates under concurrent interleaving; the compiler
 /// never rewrites a load-plus-store sequence into an implicit read-modify-write.
-/// Use `fetch_add_field`, `fetch_sub_field`, `swap_field`,
+/// Always use `fetch_add_field`, `fetch_sub_field`, `swap_field`,
 /// `compare_and_set_field`, or `compare_exchange_field` for indivisible RMW.
+///
+/// ## When to use `Atomic`
+///
+/// - Use `Atomic` for shared counters, flags, and state machines backed by
+///   inline scalar fields with default `SeqCst` ordering.
+/// - Use [Atomic.Ordered](Atomic.Ordered.md) when you want explicit `Relaxed`,
+///   `Acquire`, `Release`, `AcqRel`, or `SeqCst` memory orderings.
+/// - Use [Atomic.Progress](Atomic.Progress.md) to inspect or preflight-check
+///   per-backend lock-free progress guarantees before running.
+/// - Use [AtomicRef](AtomicRef.md) to atomically publish whole `DeepImmutable`
+///   values rather than scalars, or [Ref](Ref.md) for general synchronous cells.
+///
+/// ## Example
+///
+/// ```flick
+/// import Atomic
+/// import Record
+///
+/// type alias Metrics = { atomic hits : Int; atomic ready : Bool }
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let m : Metrics = { hits = 0; ready = false }
+///   let prev = Atomic.fetch_add_field (Record.label : Record.Label "hits") 1 m
+///   let swapped = Atomic.compare_and_set_field (Record.label : Record.Label "ready") false true m
+///   let total = Atomic.load_field (Record.label : Record.Label "hits") m
+///   let _ = (prev, swapped, total)
+///   ()
+/// ```
 module Atomic exposing (
   ScalarRepr,
   IntRepr,
@@ -25,12 +63,16 @@ module Atomic exposing (
 
 import Record
 
-/// Opaque runtime tag for a supported atomic scalar representation.
-/// Constructors stay private to `Atomic` so user code cannot forge instances
-/// for unsupported types.
+/// Opaque runtime tag identifying a supported atomic scalar representation.
+///
+/// Its constructor stays private to `Atomic` so user code cannot forge
+/// `AtomicScalar` instances for unsupported types.
 opaque type ScalarRepr a = ScalarRepr Int
 
-/// Opaque runtime tag for a supported atomic integer representation.
+/// Opaque runtime tag identifying a supported atomic integer representation.
+///
+/// Its constructor stays private to `Atomic` so user code cannot forge
+/// `AtomicInt` instances for non-integer types.
 opaque type IntRepr a = IntRepr Int
 
 scalar_code : ScalarRepr a -> Int
@@ -43,18 +85,25 @@ let int_code repr =
   match repr with
   | IntRepr tag -> tag
 
-/// Scalar representations supported by atomic field load, store, swap, and CAS:
-/// `Bool`, `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`.
+/// Scalar types supported by atomic field load, store, swap, and CAS:
+/// `Bool`, `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, and
+/// `UInt64`.
 class AtomicScalar a =
+  /// The opaque runtime representation tag for `a`.
   scalar_repr : ScalarRepr a
+  /// Equality predicate used during atomic compare-exchange.
   scalar_eq : a -> a -> Bool
 
-/// Fixed-width integer representations supported by atomic `fetch_add_field`
-/// and `fetch_sub_field` (two's-complement wrapping arithmetic at the type's width):
-/// `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`.
+/// Fixed-width integer types supported by atomic `fetch_add_field` and
+/// `fetch_sub_field` with two's-complement wrapping arithmetic at the type's
+/// bit width: `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`,
+/// and `UInt64`.
 class AtomicScalar a => AtomicInt a =
+  /// The opaque runtime integer representation tag for `a`.
   int_repr : IntRepr a
+  /// Wrapping addition at the width of `a`.
   int_add : a -> a -> a
+  /// Wrapping subtraction at the width of `a`.
   int_sub : a -> a -> a
 
 instance AtomicScalar Bool =
@@ -187,35 +236,55 @@ compare_exchange_with :
 let compare_exchange_with repr label operation record =
   raw_compare_exchange (scalar_code repr) label operation record
 
-/// Atomically loads the `atomic` field `label` of `record` with `SeqCst` ordering.
+/// Atomically loads the `atomic` field `label` of `record` with `SeqCst`
+/// ordering.
+///
+/// For weaker memory orderings (`Relaxed` or `Acquire`), see
+/// [Atomic.Ordered.load_field](Atomic.Ordered.md).
 load_field : (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> r ->{State} a
 let load_field label record = load_with scalar_repr label record
 
 /// Atomically stores `value` into the `atomic` field `label` of `record` with
 /// `SeqCst` ordering.
+///
+/// For weaker memory orderings (`Relaxed` or `Release`), see
+/// [Atomic.Ordered.store_field](Atomic.Ordered.md).
 store_field :
   (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> r ->{State} Unit
 let store_field label value record = store_with scalar_repr label value record
 
 /// Atomically replaces the `atomic` field `label` of `record` with `value`
-/// (`SeqCst`), returning the previous value.
+/// using `SeqCst` ordering, returning the previous value.
 swap_field : (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> r ->{State} a
 let swap_field label value record = swap_with scalar_repr label value record
 
 /// Atomically adds `delta` to the integer `atomic` field `label` of `record`
 /// with two's-complement wrapping at the field's width (`SeqCst`), returning
-/// the previous value.
+/// the value held before the addition.
+///
+/// ```flick
+/// import Atomic
+/// import Record
+///
+/// bump : { atomic count : Int } ->{State} Int
+/// let bump counter =
+///   let before = Atomic.fetch_add_field (Record.label : Record.Label "count") 5 counter
+///   before + 5
+/// ```
 fetch_add_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
 let fetch_add_field label delta record = fetch_add_with int_repr label (int_add, delta) record
 
 /// Atomically subtracts `delta` from the integer `atomic` field `label` of
 /// `record` with two's-complement wrapping at the field's width (`SeqCst`),
-/// returning the previous value.
+/// returning the value held before the subtraction.
 fetch_sub_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
 let fetch_sub_field label delta record = fetch_sub_with int_repr label (int_sub, delta) record
 
 /// Atomically sets the `atomic` field `label` of `record` to `desired` if its
-/// current value equals `expected` (`SeqCst`), returning `true` on success.
+/// current value equals `expected` (`SeqCst`), returning `true` on success and
+/// `false` if another value was observed.
+///
+/// Use `compare_exchange_field` if you need the observed value on conflict.
 compare_and_set_field :
   (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> a -> r ->{State} Bool
 let compare_and_set_field label expected desired record =
@@ -224,7 +293,20 @@ let compare_and_set_field label expected desired record =
 
 /// Atomically replaces the `atomic` field `label` of `record` with `desired`
 /// if its current value equals `expected` (`SeqCst`), returning `Ok previous`
-/// on success or `Err observed` on conflict.
+/// on success or `Err observed` with the current value on conflict.
+///
+/// ```flick
+/// import Atomic
+/// import Record
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let slot : { atomic phase : Int } = { phase = 0 }
+///   let first = Atomic.compare_exchange_field (Record.label : Record.Label "phase") 0 1 slot
+///   let retry = Atomic.compare_exchange_field (Record.label : Record.Label "phase") 0 2 slot
+///   let _ = (first, retry)
+///   ()
+/// ```
 compare_exchange_field :
   (Record.HasAtomicField l r a, AtomicScalar a) =>
   Record.Label l -> a -> a -> r ->{State} Result a a

@@ -1,10 +1,30 @@
-/// Operations on `Ordering`, the result of `compare`: `LT`, `EQ` and `GT`
-/// stand for -1, 0 and 1.
+/// Operations on `Ordering` (`LT`, `EQ`, `GT`), the three-way comparison
+/// result returned by `compare` in `Ord`.
+///
+/// Use `reverse` to invert an individual comparison result and `reducer` to
+/// combine comparison outcomes lexicographically (first non-`EQ` wins). For
+/// building and composing reusable comparison functions, see [Order](Order.md).
+///
+/// ```flick
+/// import Ordering
+/// import Reducer
+///
+/// Ordering.reverse (compare 1 2) // => GT
+/// Reducer.combine_all Ordering.reducer [compare "a" "a", compare 2 5, compare 9 1] // => LT
+/// ```
 module Ordering exposing (..)
 
 import Reducer
 
-/// `LT` and `GT` swapped.
+/// Swaps `LT` and `GT`, leaving `EQ` unchanged.
+///
+/// ```flick
+/// import Ordering
+///
+/// Ordering.reverse LT // => GT
+/// Ordering.reverse EQ // => EQ
+/// Ordering.reverse GT // => LT
+/// ```
 reverse : Ordering -> Ordering
 let reverse o =
   match o with
@@ -12,6 +32,19 @@ let reverse o =
   | EQ -> EQ
   | GT -> LT
 
-/// The first ordering that is not `EQ`: compares by one key, then the next.
+/// Lexicographic [Reducer](Reducer.md) over `Ordering`, starting from `EQ` and
+/// returning the first non-`EQ` result.
+///
+/// Useful for comparing multi-field values by one key and falling back to the
+/// next on ties.
+///
+/// ```flick
+/// import Ordering
+/// import Reducer
+///
+/// Reducer.combine Ordering.reducer EQ GT // => GT
+/// Reducer.combine Ordering.reducer LT GT // => LT
+/// Reducer.combine_all Ordering.reducer [EQ, EQ] // => EQ
+/// ```
 reducer : Reducer.Reducer Ordering
 let reducer = Reducer.make (fun a b -> if a == EQ then b else a) EQ

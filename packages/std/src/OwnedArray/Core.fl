@@ -1,32 +1,49 @@
-/// Core exclusive owned contiguous array ranges, consuming split, checked
-/// provenance rejoin, and region-scoped synchronous borrowing (`#1305`).
+/// Core exclusive owned contiguous array operations re-exported by
+/// [OwnedArray](OwnedArray.md).
 private module OwnedArray.Core exposing (..)
 
 import List
 
-/// Exclusive owned half-open range `[start, end)` of a mutable backing array.
+/// Affine, exclusively owned half-open range `[start, end)` of a mutable
+/// contiguous backing array.
+///
+/// Because ownership is affine (single owner at all times), `OwnedArray a` is
+/// `Send` whenever `a` is `Send`, can be split without copying via `split_at`,
+/// rejoined with provenance validation via `join`, lent synchronously via
+/// `borrow`, and processed in parallel via `parallel_chunks`.
 @capability Send when Send a
 affine type OwnedArray a
 
 /// Region-scoped writable view of an `OwnedArray` range lent for the duration
-/// of a synchronous `borrow` or structured parallel chunk.
+/// of a synchronous `borrow` or a `parallel_chunks` / `try_parallel_chunks`
+/// worker callback. Rank-2 quantification on `s` prevents the slice from escaping.
 type Slice (s : Region) a
 
-/// Opaque identity of an `OwnedArray` backing allocation.
+/// Opaque identity token representing an `OwnedArray`'s underlying backing
+/// allocation. Compare two tokens with `same_backing`.
 @capability DeepImmutable
 type BackingId
 
-/// A range nothing writes to until its one owner thaws it. The value is the
-/// proof that nobody else holds the storage.
+/// Exclusively owned read-only array frozen via `freeze_unique`.
+///
+/// Because `FrozenArray a` remains affine, no other alias can observe the
+/// backing storage, allowing `thaw_unique` to recover mutable ownership in O(1)
+/// with zero copying (or `share` to publish it as an ordinary `List a`).
 affine type FrozenArray a = FrozenArray (OwnedArray a)
 
-/// Out-of-bounds index failure on `OwnedArray` or `Slice`.
+/// Out-of-bounds failure returned by `OwnedArray` or `Slice` operations:
+/// - `SplitOutOfBounds { index; length }`: `split_at` index outside `0 .. length`.
+/// - `IndexOutOfBounds { index; length }`: element access index outside `0 .. length - 1`.
 type BoundsError =
   | SplitOutOfBounds { index : Int; length : Int }
   | IndexOutOfBounds { index : Int; length : Int }
   deriving Eq, Show
 
-/// Why `OwnedArray.join` refused to reconstruct a single owner.
+/// Provenance error returned when `OwnedArray.join` refuses to merge two ranges:
+/// - `UnrelatedBacking`: `left` and `right` come from different backing allocations.
+/// - `Overlapping`: the two ranges share at least one index.
+/// - `Reordered`: `right` precedes `left` in the backing allocation.
+/// - `NonAdjacent`: a gap separates `left.end` from `right.start`.
 type JoinError = UnrelatedBacking | Overlapping | Reordered | NonAdjacent
   deriving Eq, Show
 
@@ -162,13 +179,27 @@ foreign raw_slice_to_list from "flick:rt" "ownedArraySliceToList"
   arity 1
   retention call
 
-/// Allocates `n` slots initialized to the `DeepImmutable` value `x` (`0` slots
-/// for negative `n`).
+/// Allocates an `OwnedArray` of `n` slots initialized to the `DeepImmutable`
+/// value `x` (`0` slots when `n < 0`).
+///
+/// ```flick
+/// import OwnedArray
+///
+/// make_zeros : Int ->{Alloc, State} List Int
+/// let make_zeros n = OwnedArray.into_list (OwnedArray.make n 0)
+/// ```
 make : DeepImmutable a => Int -> a ->{Alloc} OwnedArray a
 let make n x = raw_make (if n < 0 then 0 else n) x
 
-/// Allocates `n` slots initialized to `f 0, ..., f (n - 1)` for `DeepImmutable`
-/// elements (`0` slots for negative `n`).
+/// Allocates `n` slots initialized to `f 0, f 1, ..., f (n - 1)` for
+/// `DeepImmutable` elements (`0` slots when `n < 0`).
+///
+/// ```flick
+/// import OwnedArray
+///
+/// squares : Int ->{Alloc, State} List Int
+/// let squares n = OwnedArray.into_list (OwnedArray.initialize n (fun i -> i * i))
+/// ```
 initialize : DeepImmutable a => Int -> (Int -> a)^c ->{Alloc} OwnedArray a
 let initialize n f = raw_from_list (List.initialize n f)
 
@@ -176,9 +207,8 @@ let initialize n f = raw_from_list (List.initialize n f)
 from_list : DeepImmutable a => List a ->{Alloc} OwnedArray a
 let from_list xs = raw_from_list xs
 
-/// Allocates an `OwnedArray` taking ownership of exclusive `Owned r` elements.
-/// Each slot owns a distinct `Owned r` instance, so disjoint index ranges
-/// cannot alias the same writable child.
+/// Allocates an `OwnedArray` taking ownership of exclusive `Owned r` elements
+/// so disjoint slices or parallel chunks can mutate slots without aliasing.
 from_owned_list : Send (Owned r) => List (Owned r) ->{Alloc} OwnedArray (Owned r)
 let from_owned_list xs = raw_from_list xs
 
@@ -196,29 +226,41 @@ let build_owned i n f acc =
     let item = f i
     build_owned (i + 1) n f ([item] ++ acc)
 
-/// Allocates `n` slots each initialized with a fresh exclusive `Owned r`.
+/// Allocates `n` slots (`0` when `n < 0`), populating each slot `i` with a
+/// fresh exclusive `Owned r` produced by `f i`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// type alias Counter = { id : Int; mut n : Int }
+///
+/// new_counter : Int ->{Alloc} Owned Counter
+/// let new_counter id = { id; n = 0 }
+///
+/// make_counters : Int ->{Alloc} OwnedArray.OwnedArray (Owned Counter)
+/// let make_counters count = OwnedArray.initialize_owned count new_counter
+/// ```
 initialize_owned : Send (Owned r) => Int -> (Int ->{Alloc} Owned r)^c ->{Alloc} OwnedArray (Owned r)
 let initialize_owned n f = raw_from_list (build_owned 0 (if n < 0 then 0 else n) f [])
 
-/// Returns the number of elements in this owned range and returns the handle.
+/// Returns `(len, arr)` with the element count of this owned range and the unchanged handle.
 length : forall (affine a). OwnedArray a -> (Int, OwnedArray a)
 let length arr = raw_length arr
 
-/// Returns the half-open `[start, end)` extent within the underlying backing
-/// and returns the handle.
+/// Returns `((start, end), arr)` giving the half-open `[start, end)` extent in the backing array.
 range : forall (affine a). OwnedArray a -> ((Int, Int), OwnedArray a)
 let range arr = raw_range arr
 
-/// Returns the opaque backing allocation identity and returns the handle.
+/// Returns `(id, arr)` giving the opaque `BackingId` for provenance checks via `same_backing`.
 backing_id : forall (affine a). OwnedArray a -> (BackingId, OwnedArray a)
 let backing_id arr = raw_backing_id arr
 
-/// Returns `true` iff both tokens refer to the same backing allocation.
+/// Returns `true` if both `BackingId` tokens refer to the same backing allocation.
 same_backing : BackingId -> BackingId -> Bool
 let same_backing a b = raw_same_backing a b
 
-/// Reads the element at relative `index` (`0 <= index < len`), preserving the
-/// owner on both success and bounds failure.
+/// Reads relative `index` (`0 <= index < len`), returning `(Ok value, arr)` or
+/// `(Err (IndexOutOfBounds ...), arr)` while preserving ownership.
 get : DeepImmutable a => Int -> OwnedArray a ->{State} (Result BoundsError a, OwnedArray a)
 let get index arr =
   let (len, arr) = raw_length arr
@@ -228,8 +270,8 @@ let get index arr =
   else
     (Err (IndexOutOfBounds { index; length = len }), arr)
 
-/// Writes `value` at relative `index`, returning the original owner in `Err`
-/// on bounds failure without modifying any element.
+/// Writes `value` at relative `index` in place, returning `Ok arr` or
+/// `Err (IndexOutOfBounds ..., arr)` without mutating on bounds failure.
 set :
   DeepImmutable a =>
   Int -> a -> OwnedArray a ->{State} Result (BoundsError, OwnedArray a) (OwnedArray a)
@@ -240,8 +282,8 @@ let set index value arr =
   else
     Err (IndexOutOfBounds { index; length = len }, arr)
 
-/// Exchanges `value` into slot `index` and returns the previous element,
-/// preserving ownership of both `value` and `arr` on bounds failure.
+/// Swaps `value` into relative `index`, returning `Ok (previous, arr)`.
+/// Supports affine elements (`Owned r`), returning `Err (IndexOutOfBounds ..., value, arr)` on failure.
 swap :
   forall (affine a).
   Int -> a -> OwnedArray a ->{State} Result (BoundsError, a, OwnedArray a) (a, OwnedArray a)
@@ -252,10 +294,26 @@ let swap index value arr =
   else
     Err (IndexOutOfBounds { index; length = len }, value, arr)
 
-/// Consumes `arr` and splits its half-open range `[start, end)` at relative
-/// offset `mid` (`0 <= mid <= len`) into disjoint `[start, start + mid)` and
-/// `[start + mid, end)` sharing the same backing without copying elements.
-/// On an out-of-bounds `mid`, returns the original owner in `Err`.
+/// Consumes `arr` and splits its range `[start, end)` at relative offset `mid`
+/// (`0 <= mid <= len`) into disjoint `[start, start + mid)` and
+/// `[start + mid, end)` sharing the same backing without copying.
+///
+/// Returns `Err (SplitOutOfBounds ..., arr)` when `mid` is out of bounds.
+/// Recombine adjacent halves later with `join`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// halve :
+///   OwnedArray.OwnedArray a ->
+///   Result (OwnedArray.BoundsError, OwnedArray.OwnedArray a) (
+///     OwnedArray.OwnedArray a,
+///     OwnedArray.OwnedArray a,
+///   )
+/// let halve arr =
+///   let (n, arr) = OwnedArray.length arr
+///   OwnedArray.split_at (n / 2) arr
+/// ```
 split_at :
   forall (affine a).
   Int -> OwnedArray a -> Result (BoundsError, OwnedArray a) (OwnedArray a, OwnedArray a)
@@ -266,10 +324,24 @@ let split_at mid arr =
   else
     Err (SplitOutOfBounds { index = mid; length = len }, arr)
 
-/// Consumes `left` and `right` and reconstructs `[left.start, right.end)`
-/// when both belong to the same backing and `left.end == right.start`.
-/// Rejects unrelated, overlapping, reordered, or non-adjacent ranges while
-/// returning both original handles in `Err`.
+/// Consumes `left` and `right` and merges them back into `[left.start, right.end)`
+/// when both share the same backing allocation and `left.end == right.start`.
+///
+/// Rejects `UnrelatedBacking`, `Reordered`, `Overlapping`, or `NonAdjacent`
+/// ranges while returning both original handles in `Err (reason, left, right)`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// split_and_rejoin : OwnedArray.OwnedArray Int ->{State} List Int
+/// let split_and_rejoin arr =
+///   match OwnedArray.split_at 2 arr with
+///   | Ok (left, right) ->
+///     match OwnedArray.join left right with
+///     | Ok whole -> OwnedArray.into_list whole
+///     | Err (_, l, r) -> OwnedArray.into_list l ++ OwnedArray.into_list r
+///   | Err (_, back) -> OwnedArray.into_list back
+/// ```
 join :
   forall (affine a).
   OwnedArray a -> OwnedArray a -> Result (JoinError, OwnedArray a, OwnedArray a) (OwnedArray a)
@@ -286,47 +358,54 @@ let join left right =
   else
     Err (NonAdjacent, a, b)
 
-/// The elements `arr` has now, which nothing changes any more, and the handle.
-/// The list is a copy.
+/// Copies the current `DeepImmutable` elements into a `List a`, returning `(list, arr)`.
 snapshot : DeepImmutable a => OwnedArray a ->{State} (List a, OwnedArray a)
 let snapshot arr = borrow arr raw_slice_to_list
 
-/// Another array with the elements of `arr`, with storage and an owner of its
-/// own, and the handle. An array of `Owned` elements has no clone: each of them
-/// has one owner.
+/// Allocates an independent copy of `arr` (`DeepImmutable` elements only), returning `(copy, arr)`.
 clone : DeepImmutable a => OwnedArray a ->{State} (OwnedArray a, OwnedArray a)
 let clone arr =
   let (xs, arr) = snapshot arr
   (raw_from_list xs, arr)
 
-/// Consumes `arr` and returns its elements in `[start, end)` order as contents
-/// nothing changes any more: the owner is gone and the elements are immutable.
-/// It says nothing about whether the storage is copied.
+/// Consumes `arr` and returns its `DeepImmutable` elements in `[start, end)` order as `List a`.
+/// Makes no zero-copy guarantee; use `freeze_zero_copy` when required.
 freeze : DeepImmutable a => OwnedArray a ->{State} List a
 let freeze arr = raw_into_list arr
 
-/// An array with the elements of `xs` and storage of its own, so no write to it
-/// reaches `xs`.
+/// Allocates a fresh `OwnedArray` copying `xs` so writes never affect `xs`.
 thaw : DeepImmutable a => List a ->{Alloc} OwnedArray a
 let thaw xs = raw_from_list xs
 
-/// Consumes `arr` and gives its range as contents that stay as they are until
-/// `thaw_unique`. No element is copied.
+/// Consumes `arr` and freezes it into an exclusively owned `FrozenArray a`
+/// without copying any elements.
+///
+/// Read via `frozen_length` / `frozen_get`, recover mutable access with
+/// `thaw_unique`, or publish as a shared `List a` via `share`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// lock_and_unlock : OwnedArray.OwnedArray Int ->{State} List Int
+/// let lock_and_unlock arr =
+///   let frozen = OwnedArray.freeze_unique arr
+///   let (_, frozen) = OwnedArray.frozen_get 0 frozen
+///   OwnedArray.into_list (OwnedArray.thaw_unique frozen)
+/// ```
 freeze_unique : DeepImmutable a => OwnedArray a -> FrozenArray a
 let freeze_unique arr = FrozenArray arr
 
-/// Consumes `frozen` and gives the array back with the storage it had, ready to
-/// be written again. No element is copied.
+/// Consumes `FrozenArray a` and restores its mutable `OwnedArray a` in place with zero copying.
 thaw_unique : FrozenArray a -> OwnedArray a
 let thaw_unique (FrozenArray arr) = arr
 
-/// Returns the number of elements and the frozen range.
+/// Returns `(len, frozen)` with the element count and unchanged `FrozenArray`.
 frozen_length : FrozenArray a -> (Int, FrozenArray a)
 let frozen_length (FrozenArray arr) =
   let (len, arr) = raw_length arr
   (len, FrozenArray arr)
 
-/// Reads the element at `index` in place and returns it with the frozen range.
+/// Reads relative `index` from a `FrozenArray`, returning `(Result BoundsError a, frozen)`.
 frozen_get : DeepImmutable a => Int -> FrozenArray a ->{State} (Result BoundsError a, FrozenArray a)
 let frozen_get index (FrozenArray arr) =
   let (item, arr) = get index arr
@@ -338,31 +417,40 @@ let hand_over arr =
   let (slots, arr) = raw_storage_length arr
   if len == slots then Ok (raw_share arr) else Err arr
 
-/// Consumes `frozen` and makes its storage an ordinary list, without a copy. A
-/// list may have any number of holders, so there is no way back to the owner:
-/// `thaw` of the list copies. A part of a split array is no storage of its own
-/// and comes back in `Err`. A target that keeps lists apart from arrays refuses
-/// the call at build time.
+/// Consumes `frozen` and exposes its backing storage as a shared `List a` without copying.
+///
+/// One-way (`thaw` always copies); returns `Err frozen` if `frozen` is a partial
+/// split sub-range. Targets without `storage.reuse` reject this call at build time.
 share : DeepImmutable a => FrozenArray a ->{State} Result (FrozenArray a) (List a)
 let share (FrozenArray arr) =
   match hand_over arr with
   | Ok xs -> Ok xs
   | Err arr -> Err (FrozenArray arr)
 
-/// `freeze` that promises to reuse the storage: `freeze_unique` and `share` in
-/// one step, with the same refusals. It never copies.
+/// Zero-copy one-step `freeze_unique` + `share`: returns `Err arr` on partial
+/// split slices, and is rejected at build time without `storage.reuse`.
 freeze_zero_copy : DeepImmutable a => OwnedArray a ->{State} Result (OwnedArray a) (List a)
 let freeze_zero_copy arr = hand_over arr
 
-/// Consumes `arr` and returns its elements in `[start, end)` order. The list may
-/// hold `Owned` elements, which `freeze` does not admit.
+/// Consumes `arr` and returns its elements in `[start, end)` order as `List a`.
+/// Unlike `freeze`, supports affine `Owned r` elements as well as `DeepImmutable`.
 into_list : forall (affine a). OwnedArray a ->{State} List a
 let into_list arr = raw_into_list arr
 
 /// Lends `arr` mutably as a region-scoped `Slice s a` for the duration of a
-/// synchronous callback, returning `(result, arr)` once the loan ends.
-/// Rank-2 region quantification on `s` rejects retaining or returning the
-/// borrowed slice after the callback completes.
+/// synchronous callback, returning `(result, arr)` once the loan finishes.
+///
+/// Rank-2 quantification over `s` statically prevents retaining or returning
+/// the borrowed `Slice s a` outside `f`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// bump_first : OwnedArray.OwnedArray Int ->{State} OwnedArray.OwnedArray Int
+/// let bump_first arr =
+///   let (_, back) = OwnedArray.borrow arr (fun s -> ignore (OwnedArray.slice_update s 0 (+ 1)))
+///   back
+/// ```
 borrow :
   forall (affine a) (linear b) (c : CaptureRow).
   OwnedArray a -> (forall (s : Region). Slice s a ->{State} b)^c ->{State} (b, OwnedArray a)
@@ -371,20 +459,19 @@ let borrow arr f =
   let res = f slice
   (res, back)
 
-/// Number of elements in the borrowed slice.
+/// Number of elements visible in borrowed slice `s`.
 slice_length : Slice s a ->{State} Int
 let slice_length s = raw_slice_length s
 
-/// Starting offset of the borrowed slice inside its backing allocation.
+/// Starting offset of borrowed slice `s` within its backing allocation.
 slice_offset : Slice s a ->{State} Int
 let slice_offset s = raw_slice_offset s
 
-/// Backing allocation identity of the borrowed slice.
+/// Opaque `BackingId` of borrowed slice `s`.
 slice_backing_id : Slice s a ->{State} BackingId
 let slice_backing_id s = raw_slice_backing_id s
 
-/// Reads slot `index` relative to `s`, returning `IndexOutOfBounds` outside
-/// `0 .. slice_length s - 1`.
+/// Reads relative slot `index` of `s`, returning `Err (IndexOutOfBounds ...)` if out of range.
 slice_get : DeepImmutable a => Slice s a -> Int ->{State} Result BoundsError a
 let slice_get s index =
   let len = raw_slice_length s
@@ -393,8 +480,7 @@ let slice_get s index =
   else
     Err (IndexOutOfBounds { index; length = len })
 
-/// Writes slot `index` relative to `s`, returning `IndexOutOfBounds` outside
-/// `0 .. slice_length s - 1` without mutating any other slot.
+/// Writes `value` into relative slot `index` of `s`, returning `Err (IndexOutOfBounds ...)` if out of range.
 slice_set : DeepImmutable a => Slice s a -> Int -> a ->{State} Result BoundsError Unit
 let slice_set s index value =
   let len = raw_slice_length s
@@ -404,8 +490,7 @@ let slice_set s index value =
   else
     Err (IndexOutOfBounds { index; length = len })
 
-/// Exchanges `value` into slot `index` of `s` (supporting `Owned` elements),
-/// preserving ownership of both `value` and `s` on bounds failure.
+/// Swaps `value` into slot `index` of `s` (supports `Owned r`), preserving `value` and `s` on failure.
 slice_swap :
   forall (s : Region) (affine a).
   Slice s a -> Int -> a ->{State} (Result (BoundsError, a) a, Slice s a)
@@ -417,13 +502,13 @@ let slice_swap s index value =
   else
     (Err (IndexOutOfBounds { index; length = len }, value), s)
 
-/// Applies `f` in place to slot `index` of `s`.
+/// Reads slot `index` of `s`, applies `f`, and writes the result back in place.
 slice_update : DeepImmutable a => Slice s a -> Int -> (a -> a)^c ->{State} Result BoundsError Unit
 let slice_update s index f =
   match slice_get s index with
   | Ok v -> slice_set s index (f v)
   | Err err -> Err err
 
-/// Returns an independent snapshot list of the slice's elements.
+/// Copies the elements of borrowed slice `s` into an independent `List a`.
 slice_to_list : DeepImmutable a => Slice s a ->{State} List a
 let slice_to_list s = raw_slice_to_list s

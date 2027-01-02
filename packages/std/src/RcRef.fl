@@ -1,20 +1,58 @@
-/// A resource shared by reference count. It is acquired on the first `get`,
-/// kept while some `scope` holds it, and released when the last one closes
-/// (after an idle time) or when the `scope` owning the reference does.
+/// A lazily acquired, reference-counted resource shared across scopes and
+/// released when its last holder exits.
+///
+/// Unlike [ScopedRef](ScopedRef.md), `make` does not acquire the resource up
+/// front. Instead, the first `get` acquires it; overlapping callers share the
+/// same live instance while their holding scopes (`{Scope t}`) remain open.
+/// Once the reference count drops to zero, the resource is kept alive for
+/// `idleTimeToLive` (`None` releases immediately) and then finalized unless
+/// another `get` arrives first. Closing the owning [Scope](Scope.md) of region
+/// `s` releases the resource unconditionally.
+///
+/// ## When to use `RcRef`
+///
+/// - Use `RcRef` for an expensive shared resource (such as an upstream
+///   connection or session) that should spin up on demand, be shared by
+///   concurrent callers, and tear down automatically after going idle.
+/// - Use [RcMap](RcMap.md) for a keyed family of reference-counted resources.
+/// - Use [ScopedRef](ScopedRef.md) when a resource should stay eagerly open
+///   and be hot-swapped explicitly via `set`.
+/// - Use [Pool](Pool.md) when concurrent tasks need distinct leased instances
+///   rather than sharing one instance.
+///
+/// ## Example
+///
+/// ```flick
+/// import RcRef
+/// import Resource
+///
+/// shared_session : Unit -> (String, String)
+/// let shared_session () = scope {
+///   let shared : RcRef.RcRef s none String =
+///     RcRef.make {
+///       acquire = task { Resource.acquire_release (task { "session-1" }) (fun _ -> ()) }
+///       idleTimeToLive = None
+///     }
+///   // Both `get` calls share one acquired resource while this inner scope is open,
+///   // and release it automatically when the inner scope exits.
+///   scope { (RcRef.get shared, RcRef.get shared) }
+/// }
+/// ```
 module RcRef exposing (..)
 
 import Duration
 import Fiber
 
-/// A shared resource of `a` of region `s`, whose acquisition fails with `e`.
+/// A lazily acquired, reference-counted resource of `a` owned by region `s`,
+/// whose acquisition may fail with typed error `e`.
 type RcRef (s : Region) (e : ErrorRow) a
 
-/// A reference owned by the innermost `scope` (or the one of region `s`);
-/// `acquire` runs with the services of this call, and the resource stays
-/// for `idleTimeToLive` after its last holder (`None`: no time).
-/// Each acquisition has its own region `t`, closed when the resource is
-/// released; what it registers there may use those services, whose providers
-/// outlive `t` as they outlive `s`.
+/// Allocates an `RcRef` owned by the enclosing `scope` of region `s`.
+///
+/// `acquire` runs lazily on the first `get` (and again after release or
+/// invalidation) inside a fresh per-acquisition region `t` using the services
+/// `r` active at this call. After the last holder's scope closes, the resource
+/// stays alive for `idleTimeToLive` (`None` releases immediately).
 make :
   {
     acquire : (forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c
@@ -24,14 +62,24 @@ make :
 foreign effect make from "flick:RcRef" "flickMake"
   retention owner
 
-/// The resource, acquiring it if no one holds it; the innermost `scope`
-/// (or the one of region `t`) holds it until it closes.
+/// Borrows the shared resource into the enclosing `scope` of region `t`,
+/// acquiring it if no instance is currently active and incrementing the
+/// reference count until `t` closes.
+///
+/// The returned `a^{t}` cannot escape region `t`.
 get : RcRef s e a ->{Scope t; e} a^{t}
 foreign effect get from "flick:RcRef" "get"
   retention call
 
-/// Releases the resource once its holders are done; the next `get`
-/// acquires it again.
+/// Marks the current resource for release as soon as all active holders close
+/// their scopes; the next `get` will run `acquire` fresh.
+///
+/// ```flick
+/// import RcRef
+///
+/// reset_shared : RcRef.RcRef s none String ->{Async} Unit
+/// let reset_shared ref = RcRef.invalidate ref
+/// ```
 invalidate : RcRef s e a ->{Async} Unit
 foreign effect invalidate from "flick:RcRef" "invalidate"
   retention call

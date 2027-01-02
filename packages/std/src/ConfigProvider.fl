@@ -1,5 +1,51 @@
-/// Where a `Config` reads its values, by path — the environment by default.
-/// `layer` makes a provider the one of the body of a `provide`.
+/// Path-based configuration sources, transformations, and layered providers.
+///
+/// ## Paths and nodes
+///
+/// A `ConfigProvider` answers lookups keyed by a `Path` (`List Segment`),
+/// where each `Segment` is either a record field `Key String` or an array
+/// `Index Int`. Each lookup yields `None` (missing) or `Some Node`
+/// (`ValueNode`, `RecordNode`, or `ArrayNode`).
+///
+/// ## Environment fallback and built-in sources
+///
+/// By default, configuration readers (`Config.get`, `Cli.run`, and OTLP
+/// exporters) read from the active `ConfigProvider`, falling back to
+/// `ConfigProvider.from_env` over the variables listed by
+/// [Host.Environment.vars](Host.md#service-environment). You can also load
+/// configuration from:
+///
+/// - **Environment pairs**: `from_env` (via `Host.Environment`) and
+///   `from_env_record` (maps `A_B` to path `[Key "A", Key "B"]`).
+/// - **`.env` files**: `from_dot_env_contents` and `from_dot_env` (via
+///   [FileSystem](FileSystem.md)).
+/// - **`.fln` files**: `from_fln_contents` and `from_fln` (via
+///   [FileSystem](FileSystem.md)).
+/// - **Directory trees**: `from_dir` (files become trimmed values; directories
+///   become records).
+/// - **Inert data or custom loaders**: `from_unknown` and `make`.
+///
+/// ## Composing and layering providers
+///
+/// Transform paths with `nested`, `constant_case`, and `map_input`; chain
+/// fallbacks with `or_else`. Install a provider for a `provide` block with
+/// `layer` (replaces the active provider) or `layer_add` (adds as primary or
+/// fallback over the current provider or `from_env`).
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// env_with_defaults : ConfigProvider.ConfigProvider
+/// let env_with_defaults =
+///   let overrides =
+///     ConfigProvider.from_env_record { preserveEmptyStrings = false } [("APP_PORT", "9000")]
+///   let defaults =
+///     ConfigProvider.from_fln_contents { preserveEmptyStrings = false } "{ app = { port = 8080 } }"
+///   overrides |> ConfigProvider.or_else (defaults |> ConfigProvider.constant_case)
+///
+/// provide_config : (Unit ->{IO} a) ->{IO} a
+/// let provide_config body = provide (ConfigProvider.layer env_with_defaults) { body () }
+/// ```
 module ConfigProvider exposing (..)
 
 import BigInt
@@ -11,91 +57,163 @@ import Float
 import List
 import Option
 
-/// A source of configuration values.
+/// A source of hierarchical configuration values indexed by `Path`.
 type ConfigProvider
 
-/// A segment of a path: a key, or an index into an array.
+/// One step in a configuration `Path`: either a named `Key` or a zero-based
+/// array `Index`.
 untagged type Segment = Key String | Index Int
   deriving Eq, Show
 
-/// Where a value is, from the root of the provider.
+/// Path from the root of a `ConfigProvider` to a configuration entry.
 type alias Path = List Segment
 
-/// What a provider finds at a path: a value, a record with its keys, or an
-/// array with its length; a record or an array may have a value too.
+/// Node returned by a `ConfigProvider` at a given `Path`.
+///
+/// - `ValueNode` holds a leaf scalar encoded as text.
+/// - `RecordNode` lists child keys and an optional value at the node itself.
+/// - `ArrayNode` gives the element count and an optional value at the node.
 type Node =
+  /// A scalar leaf value as text.
   | ValueNode String
+  /// A map/record node with its known child keys and optional leaf value.
   | RecordNode (List String) (Option String)
+  /// A sequence/array node with its length and optional leaf value.
   | ArrayNode Int (Option String)
   deriving Eq, Show
 
-/// A provider that could not read its source.
+/// Raised when a custom or parsed `ConfigProvider` fails while reading its
+/// underlying source (for example invalid `.fln` syntax).
 type error SourceError = SourceError String
   deriving Eq, Show
 
-/// Whether an empty string counts as a value or as missing.
+/// Options controlling whether empty strings (`""`) are treated as present
+/// values (`preserveEmptyStrings = true`) or as missing (`false`).
 type alias Options = { preserveEmptyStrings : Bool }
 
-/// How `.env` text is read: `expandVariables` replaces `${NAME}`.
+/// Options for `.env` parsing: `expandVariables` substitutes `${NAME}`
+/// references, and `preserveEmptyStrings` keeps empty assignments as values.
 type alias DotEnvOptions = { expandVariables : Bool; preserveEmptyStrings : Bool }
 
-/// A value.
+/// Constructs a scalar `ValueNode`.
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// ConfigProvider.make_value "8080" // => ConfigProvider.ValueNode "8080"
+/// ```
 make_value : String -> Node
 let make_value value = ValueNode value
 
-/// A record with its keys, and maybe a value.
+/// Constructs a `RecordNode` with its child `keys` and an optional leaf value.
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// ConfigProvider.make_record ["host", "port"] None // => ConfigProvider.RecordNode ["host", "port"] None
+/// ```
 make_record : List String -> Option String -> Node
 let make_record keys value = RecordNode keys value
 
-/// An array of the length, and maybe a value.
+/// Constructs an `ArrayNode` of the given `length` and optional leaf value.
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// ConfigProvider.make_array 3 None // => ConfigProvider.ArrayNode 3 None
+/// ```
 make_array : Int -> Option String -> Node
 let make_array length value = ArrayNode length value
 
-/// A provider that asks `load` for the node at each path; `None` when the
-/// path has nothing.
+/// Builds a custom `ConfigProvider` from a path-lookup function returning
+/// `None` when a path is absent, or failing with `SourceError` on read errors.
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// static_port : ConfigProvider.ConfigProvider
+/// let static_port =
+///   ConfigProvider.make (fun path ->
+///     match path with
+///     | [ConfigProvider.Key "port"] -> Some (ConfigProvider.make_value "8080")
+///     | _ -> None)
+/// ```
 make : (Path ->{; SourceError} Option Node) -> ConfigProvider
 foreign pure make from "flick:ConfigProvider" "flickMake"
 
-/// `provider |> or_else fallback`: `fallback` where `provider` has nothing.
+/// Chains a fallback provider: `primary |> or_else fallback` queries
+/// `fallback` whenever `primary` has no value at a path.
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// with_fallback :
+///   ConfigProvider.ConfigProvider -> ConfigProvider.ConfigProvider -> ConfigProvider.ConfigProvider
+/// let with_fallback primary fallback = primary |> ConfigProvider.or_else fallback
+/// ```
 or_else : ConfigProvider -> ConfigProvider -> ConfigProvider
 foreign pure or_else from "flick:ConfigProvider" "orElse"
   arity 1
 
-/// Each path mapped by `f` before the provider reads it.
+/// Transforms every queried `Path` with `f` before passing it to the
+/// underlying provider.
 map_input : (Path -> Path) -> ConfigProvider -> ConfigProvider
 foreign pure map_input from "flick:ConfigProvider" "mapInput"
   arity 1
 
-/// Keys read in `CONSTANT_CASE`: `apiKey` as `API_KEY`.
+/// Rewrites camelCase path keys to `CONSTANT_CASE` before lookup (for example
+/// `apiKey` becomes `API_KEY`).
 constant_case : ConfigProvider -> ConfigProvider
 foreign pure constant_case from "flick:ConfigProvider" "constantCase"
 
-/// Every path read under the prefix.
+/// Prefixes every queried path with the key segment `prefix` (for example
+/// scoping an app's config under `"MYAPP"`).
+///
+/// ```flick
+/// import ConfigProvider
+///
+/// scoped_env : List (String, String) -> ConfigProvider.ConfigProvider
+/// let scoped_env vars =
+///   ConfigProvider.from_env_record { preserveEmptyStrings = false } vars
+///     |> ConfigProvider.nested "MYAPP"
+/// ```
 nested : String -> ConfigProvider -> ConfigProvider
 foreign pure nested from "flick:ConfigProvider" "nested"
   arity 1
 
-/// Values from a JSON-like value: records, arrays and scalars.
+/// Builds a `ConfigProvider` over an inert JSON-like `Unknown` tree of
+/// records, arrays, and scalars.
 from_unknown : Options -> Unknown -> ConfigProvider
 foreign pure from_unknown from "flick:ConfigProvider" "flickFromUnknown"
   arity 2
 
-/// Values from environment variables given as pairs; `A_B` is the path `A`, `B`.
+/// Builds a `ConfigProvider` from explicit `(name, value)` environment pairs,
+/// splitting underscore-delimited names into nested path keys (`A_B` ->
+/// `[Key "A", Key "B"]`).
 from_env_record : Options -> List (String, String) -> ConfigProvider
 foreign pure from_env_record from "flick:ConfigProvider" "flickFromEnvRecord"
   arity 2
 
-/// The environment variables `Host.Environment` lists, as `from_env_record`
-/// reads them.
+/// Reads all environment variables from [Host.Environment.vars](Host.md#service-environment)
+/// and builds a `ConfigProvider` using `from_env_record`.
+///
+/// ```flick
+/// import ConfigProvider
+/// import Host
+///
+/// load_env_provider : Unit ->{Host.Environment} ConfigProvider.ConfigProvider
+/// let load_env_provider () = ConfigProvider.from_env { preserveEmptyStrings = false }
+/// ```
 from_env : Options ->{Host.Environment} ConfigProvider
 let from_env options = from_env_record options (Host.Environment.vars ())
 
-/// Values from the text of a `.env` file.
+/// Builds a `ConfigProvider` from raw `.env` file contents.
 from_dot_env_contents : DotEnvOptions -> String -> ConfigProvider
 foreign pure from_dot_env_contents from "flick:ConfigProvider" "flickFromDotEnvContents"
   arity 2
 
-/// Values from a `.env` file, by default `.env`.
+/// Reads a `.env` file through [FileSystem](FileSystem.md) (defaulting to
+/// `".env"` when `path` is `None`) and parses it as a `ConfigProvider`.
 from_dot_env :
   {
     path : Option String
@@ -112,8 +230,22 @@ let from_dot_env options =
     }
     text
 
-/// Resolves a field or index path in an FLN value and converts the target
-/// into a configuration node.
+/// Resolves `path` inside a parsed [Fln.Value](Fln.md#value) and converts the
+/// target into a configuration `Node`, returning `None` if absent or `Unit`.
+///
+/// ```flick
+/// import ConfigProvider
+/// import Fln
+///
+/// let root =
+///   Fln.Record [("server", Fln.Record [("host", Fln.String "localhost")])]
+///
+/// ConfigProvider.fln_node_at
+///   { preserveEmptyStrings = false }
+///   [ConfigProvider.Key "server", ConfigProvider.Key "host"]
+///   root
+/// // => Some (ConfigProvider.ValueNode "localhost")
+/// ```
 fln_node_at : Options -> Path -> Fln.Value -> Option Node
 let fln_node_at options path value =
   match path with
@@ -148,7 +280,9 @@ let fln_node_at options path value =
     | Fln.Constructor _ "Some" [inner] -> fln_node_at options path inner
     | _ -> None
 
-/// Values from the text of a `.fln` file.
+/// Builds a `ConfigProvider` from `.fln` source text.
+///
+/// Parse errors are reported lazily as `SourceError` when a path is queried.
 from_fln_contents : Options -> String -> ConfigProvider
 let from_fln_contents options text =
   let parsed = Fln.parse text
@@ -158,7 +292,9 @@ let from_fln_contents options text =
     | Err err -> Fail.fail (SourceError ("invalid FLN at " ++ Fln.format_parse_error err))
   )
 
-/// Values from a `.fln` file, by default `config.fln`.
+/// Reads a `.fln` file through [FileSystem](FileSystem.md) (defaulting to
+/// `"config.fln"` when `path` is `None`) and returns a `ConfigProvider` over
+/// its parsed contents.
 from_fln :
   { path : Option String; preserveEmptyStrings : Bool } ->{Async, FileSystem.FileSystem; PlatformError.PlatformError}
   ConfigProvider
@@ -166,20 +302,34 @@ let from_fln options =
   let text = FileSystem.read_file_string (Option.with_default "config.fln" options.path)
   from_fln_contents { preserveEmptyStrings = options.preserveEmptyStrings } text
 
-/// Values from a directory tree, by default `/`: a file is a value, its
-/// trimmed text; a directory is a record of its entries.
+/// Builds a `ConfigProvider` backed by a directory tree through
+/// [FileSystem](FileSystem.md) (defaulting to `"/"`), where each file's
+/// trimmed contents become a `ValueNode` and each directory becomes a
+/// `RecordNode` of its entries.
 from_dir :
   { rootPath : Option String; preserveEmptyStrings : Bool } ->{Async, FileSystem.FileSystem}
   ConfigProvider
 foreign effect from_dir from "flick:ConfigProvider" "flickFromDir"
 
-/// Makes the provider the one of the body of a `provide`.
+/// Installs `provider` as the sole active `ConfigProvider` for the body of a
+/// `provide` block, replacing any outer provider or environment fallback.
 layer : ConfigProvider -> Layer none none none
 foreign pure layer from "flick:ConfigProvider" "layer"
 
-/// Adds the provider to the current one, or else to `from_env` of the
-/// variables `Host.Environment` lists: as a fallback, or as the primary
-/// source when `asPrimary` holds.
+/// Composes `provider` with the currently installed `ConfigProvider` (or
+/// `from_env` over `Host.Environment.vars` when none is installed) for a
+/// `provide` block.
+///
+/// Set `asPrimary = true` to check `provider` before the existing/environment
+/// provider, or `asPrimary = false` to use it as a fallback.
+///
+/// ```flick
+/// import ConfigProvider
+/// import Host
+///
+/// with_defaults : ConfigProvider.ConfigProvider -> Layer {Host.Environment} none none
+/// let with_defaults defaults = ConfigProvider.layer_add { asPrimary = false } defaults
+/// ```
 layer_add : { asPrimary : Bool } -> ConfigProvider -> Layer {Host.Environment} none none
 foreign pure layer_add from "flick:ConfigProvider" "flickLayerAdd"
   arity 2

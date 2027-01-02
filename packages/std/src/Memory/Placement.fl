@@ -1,7 +1,39 @@
-/// Placement and device requirements for typed buffer interfaces. Each location
-/// names the backing range. The descriptor and nested values have their own storage.
-/// Only a trusted host can certify a physical mapping or a peripheral.
-/// `Buffer.Managed` carries no such promise.
+/// Phantom memory-placement tags, alignment witnesses, and DMA direction capabilities.
+///
+/// Types in this module describe *where* a typed buffer's backing bytes live
+/// and what hardware guarantees apply to that exact range. Only a trusted host
+/// or runtime check (such as `Arena.allocator`, `Arena.aligned`, or a
+/// target-certified host stack site) can mint a placement or device witness —
+/// `Buffer.Managed` in [Buffer](Buffer.md) carries no physical placement promise.
+///
+/// Each tag applies strictly to the buffer's backing range; descriptor records
+/// and nested heap references keep their own storage.
+///
+/// ## Placement tags and targets
+///
+/// - `VmFrame`: portable bounded frame-scoped storage ([Buffer.Frame](Buffer.Frame.md))
+///   available across VM, direct WebAssembly, JS, Go, and native targets.
+/// - `HostStack`: physical host task-stack bytes ([Buffer.Stack](Buffer.Stack.md))
+///   certified only on native targets exposing `memory.host-stack`
+///   (`linux-x86_64`, `linux-aarch64`); never silently promoted to heap.
+/// - `LinearMemory`: guest WebAssembly linear memory (`Arena.linear_memory`).
+/// - `InternalRam` / `ExternalRam`: host-provided RAM allocators
+///   (`Arena.internal_ram`, `Arena.external_ram`).
+/// - `ReadOnlyFlash`: read-only flash for compile-time constant tables in
+///   [Static](Static.md) (`Static.table` with `Arena.read_only_flash`); no
+///   mutable allocator draws from it.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Memory.Placement exposing (Aligned)
+///
+/// certify_4_byte_aligned :
+///   Arena.Buffer s m n UInt32 -> Option (Aligned 4 (Arena.Buffer s m n UInt32))
+/// let certify_4_byte_aligned buf =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   Arena.aligned four buf
+/// ```
 module Memory.Placement exposing (
   InternalRam,
   ExternalRam,
@@ -17,43 +49,61 @@ module Memory.Placement exposing (
 
 // Phantom placement and direction tags with no runtime values.
 @capability DeepImmutable
-/// Internal writable RAM. Device access is a separate capability.
+/// Phantom tag for internal writable RAM supplied by a host allocator
+/// (`Arena.internal_ram`). Device/DMA access requires a separate `DmaCapable` witness.
 type InternalRam
 
 @capability DeepImmutable
-/// External RAM, only where the profile supplies it.
+/// Phantom tag for external writable RAM (`Arena.external_ram`), available only
+/// on target profiles that expose an external RAM allocator.
 type ExternalRam
 
 @capability DeepImmutable
-/// Read-only flash. A readable range grants no permission to update it.
+/// Phantom tag for read-only flash storage (`Arena.read_only_flash`).
+///
+/// Only `Static.table` in [Static](Static.md) may place constant data here; no
+/// runtime allocator draws writable buffers from flash.
 type ReadOnlyFlash
 
 @capability DeepImmutable
-/// A range in the guest's WebAssembly linear memory.
+/// Phantom tag for storage backed by the guest's WebAssembly linear memory
+/// (`Arena.linear_memory`).
 type LinearMemory
 
 @capability DeepImmutable
-/// Physical host task-stack bytes certified by a native target (`memory.host-stack`).
-/// Wasm linear scratch, JS locals, Go fixed arrays, and VM frames cannot satisfy it.
+/// Phantom tag for physical host task-stack bytes certified by a native target
+/// advertising `memory.host-stack` (`linux-x86_64`, `linux-aarch64`).
+///
+/// Wasm linear scratch, JS locals, Go fixed arrays, and VM frames cannot
+/// satisfy `HostStack`. See [Buffer.Stack](Buffer.Stack.md) for physical stack
+/// buffers and [Buffer.Frame](Buffer.Frame.md) for portable frame buffers.
 type HostStack
 
 @capability DeepImmutable
-/// Bounded frame-scoped buffer storage (`memory.vm-frame`), distinct from
-/// physical host stack placement and available across portable targets.
+/// Phantom tag for portable bounded frame-scoped buffer storage (`memory.vm-frame`)
+/// enforced by [Buffer.Frame](Buffer.Frame.md) across VM, Wasm, JS, Go, and
+/// native targets without claiming physical host stack placement.
 type VmFrame
 
-/// Evidence for the start of this exact range. Slicing the underlying buffer
-/// produces a new range whose alignment must be checked again.
+/// Runtime-certified witness that the start of `range` is aligned to a multiple
+/// of `boundary` bytes (for example produced by `Arena.aligned` in [Arena](Arena.md)).
+///
+/// Alignment applies to that exact range start: slicing the underlying buffer
+/// yields a new range whose alignment must be certified again.
 type Aligned (boundary : Nat) range
 
 @capability DeepImmutable
-/// A peripheral reads the supplied range.
+/// Phantom DMA transfer direction tag indicating a peripheral reads from the
+/// supplied buffer range (memory-to-device).
 type ToDevice
 
 @capability DeepImmutable
-/// A peripheral writes into the supplied range.
+/// Phantom DMA transfer direction tag indicating a peripheral writes into the
+/// supplied buffer range (device-to-memory).
 type FromDevice
 
-/// A validated device, direction and range. Ordinary allocation and explicit
-/// copies cannot manufacture a device witness for the destination.
+/// Host-certified witness pairing a specific `device`, transfer `direction`
+/// (`ToDevice` or `FromDevice`), and buffer `range`.
+///
+/// Ordinary allocation and copies cannot forge a `DmaCapable` witness.
 type DmaCapable device direction range

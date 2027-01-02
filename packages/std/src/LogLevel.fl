@@ -1,54 +1,128 @@
-/// The levels of log messages, an enum of their names (`"Info"`, …) ordered
-/// by severity.
+/// Log severity levels ordered from least to most severe.
+///
+/// `LogLevel` is an untagged string enum whose declaration order matches
+/// severity:
+///
+/// `All < Trace < Debug < Info < Warn < Error < Fatal < Off`
+///
+/// Because `Ord` follows that order, standard comparisons (`<`, `<=`, `>`,
+/// `>=`) and sorting compare severities directly. Every variant serializes to
+/// its own name except `Off`, whose string value is `"None"`.
+///
+/// Used by [Logger](Logger.md), [Tracer](Tracer.md) (`with_trace_level`,
+/// `with_minimum_trace_level`), and [ErrorReporter](ErrorReporter.md).
+///
+/// ```flick
+/// import LogLevel
+///
+/// LogLevel.Debug < LogLevel.Warn // => true
+/// LogLevel.value LogLevel.Info // => "Info"
+/// LogLevel.value LogLevel.Off // => "None"
+/// List.length LogLevel.all // => 8
+/// ```
 module LogLevel exposing (..)
 
 import Enum
 
-/// The levels, declared from least to most severe, so `Ord` is severity;
-/// each is its own name, `Off` is `"None"`.
+/// Severity thresholds and message levels, ordered from least severe (`All`)
+/// to most severe (`Off`).
+///
+/// `Ord` compares by severity. Each constructor's canonical string value is
+/// its name except `Off`, which maps to `"None"`.
 untagged type LogLevel =
+  /// Enables every log level (the lowest threshold).
   | All = "All"
+  /// Fine-grained execution trace messages.
   | Trace = "Trace"
+  /// Diagnostic messages useful during development and troubleshooting.
   | Debug = "Debug"
+  /// Routine operational lifecycle events.
   | Info = "Info"
+  /// Recoverable anomalies or degraded conditions.
   | Warn = "Warn"
+  /// Operation failures that require attention.
   | Error = "Error"
+  /// Critical failures threatening process stability.
   | Fatal = "Fatal"
+  /// Disables all logging (the highest threshold; string value `"None"`).
   | Off = "None"
   deriving Eq, Ord, Hash, Show
 
-/// A level a message is logged at: neither `All` nor `Off`.
+/// Type alias for a concrete message severity (by convention excluding the
+/// sentinel thresholds `All` and `Off`), used in [ErrorReporter.Report](ErrorReporter.md#type-report).
 type alias Severity = LogLevel
 
-/// Every level, from least to most severe.
+/// All eight log levels in ascending order of severity (`All` through `Off`).
+///
+/// ```flick
+/// import LogLevel
+///
+/// List.head LogLevel.all // => Some LogLevel.All
+/// List.last LogLevel.all // => Some LogLevel.Off
+/// ```
 all : List LogLevel
 let all = Enum.all
 
-/// The name of the level, `"None"` for `Off`.
+/// Returns the canonical string label of a log level (`"None"` for `Off`).
+///
+/// ```flick
+/// import LogLevel
+///
+/// LogLevel.value LogLevel.Warn // => "Warn"
+/// LogLevel.value LogLevel.Off // => "None"
+/// ```
 value : LogLevel -> String
 let value level = Enum.value level
 
-/// `level |> is_greater_than that`: `level` is more severe than `that`.
+/// Returns `true` when the piped level is strictly more severe than `that`
+/// (`level |> is_greater_than that`).
+///
+/// ```flick
+/// import LogLevel
+///
+/// above_info : LogLevel.LogLevel -> Bool
+/// let above_info level = level |> LogLevel.is_greater_than LogLevel.Info
+/// ```
 is_greater_than : LogLevel -> LogLevel -> Bool
 foreign pure is_greater_than from "flick:LogLevel" "isGreaterThan"
   arity 1
 
-/// `level |> is_greater_than_or_equal_to that`.
+/// Returns `true` when the piped level is at least as severe as `that`
+/// (`level |> is_greater_than_or_equal_to that`).
+///
+/// ```flick
+/// import LogLevel
+///
+/// is_warning_or_worse : LogLevel.LogLevel -> Bool
+/// let is_warning_or_worse level = level |> LogLevel.is_greater_than_or_equal_to LogLevel.Warn
+/// ```
 is_greater_than_or_equal_to : LogLevel -> LogLevel -> Bool
 foreign pure is_greater_than_or_equal_to from "flick:LogLevel" "isGreaterThanOrEqualTo"
   arity 1
 
-/// `level |> is_less_than that`: `level` is less severe than `that`.
+/// Returns `true` when the piped level is strictly less severe than `that`
+/// (`level |> is_less_than that`).
 is_less_than : LogLevel -> LogLevel -> Bool
 foreign pure is_less_than from "flick:LogLevel" "isLessThan"
   arity 1
 
-/// `level |> is_less_than_or_equal_to that`.
+/// Returns `true` when the piped level is at most as severe as `that`
+/// (`level |> is_less_than_or_equal_to that`).
 is_less_than_or_equal_to : LogLevel -> LogLevel -> Bool
 foreign pure is_less_than_or_equal_to from "flick:LogLevel" "isLessThanOrEqualTo"
   arity 1
 
-/// Whether a message at the level would be logged: the level is at least
-/// the current minimum level of the fiber.
+/// Checks whether a message at `level` would be emitted under the current
+/// fiber's active minimum log level.
+///
+/// Useful to avoid computing expensive diagnostic strings when verbose
+/// logging is disabled.
+///
+/// ```flick
+/// import LogLevel
+///
+/// should_format_trace : Unit ->{IO} Bool
+/// let should_format_trace () = LogLevel.is_enabled LogLevel.Trace
+/// ```
 is_enabled : LogLevel ->{IO} Bool
 foreign effect is_enabled from "flick:LogLevel" "isEnabled"

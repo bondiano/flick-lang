@@ -1,10 +1,39 @@
-/// Bounded frame-scoped buffers (`Memory.Placement.VmFrame`, `#2038`).
+/// Portable byte-budgeted frame-scoped buffers carrying the `Memory.Placement.VmFrame` contract.
 ///
-/// Distinct from `Buffer.Stack` (`Memory.Placement.HostStack`): `Buffer.Frame`
-/// enforces an explicit byte budget for its elements, alignment padding and
-/// cleanup headroom, while remaining portable across the VM (Reference and
-/// Engine), direct WebAssembly, JavaScript, Go and native targets. It never
-/// claims physical host task-stack placement.
+/// `Buffer.Frame` provides mutable fixed-capacity scratch buffers scoped to a
+/// single `mut` frame while enforcing an explicit byte budget covering element
+/// payload, alignment padding, and `cleanup_headroom_bytes` (4,096 bytes).
+///
+/// ## `Buffer.Frame` vs. `Buffer.Stack` vs. `Buffer.Local`
+///
+/// - **Portable across all targets**: unlike [Buffer.Stack](Buffer.Stack.md)
+///   (`Memory.Placement.HostStack`), `Buffer.Frame` works identically on the VM
+///   (Reference and Engine), direct WebAssembly, JavaScript, Go, and native
+///   targets. It never claims physical host task-stack placement.
+/// - **Explicit byte accounting**: unlike [Buffer.Local](Buffer.Local.md),
+///   `with_frame` validates an `Arena.Layout` from [Arena](Arena.md) and fails
+///   cleanly with `Err (Arena.Exhausted ...)` before touching storage if
+///   `budget_bytes` is smaller than `required_bytes layout`.
+/// - **Always fully initialized**: every slot starts set to `fill`, so `length`
+///   always equals `capacity`, and `read`/`write` with a `Fin n` index from
+///   [Buffer](Buffer.md) return values directly without `Option`.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// let layout = { element = Arena.i32; align = 16; capacity = four }
+/// let ok =
+///   Frame.with_frame 4112 layout 0 (fun fb ->
+///     ignore (Frame.set fb 0 10)
+///     ignore (Frame.set fb 3 40)
+///     Frame.copy_out fb
+///   )
+/// Result.to_option ok // => Some [10, 0, 0, 40]
+/// Result.is_err (Frame.with_frame 4111 layout 0 (Frame.length _)) // => true
+/// ```
 module Buffer.Frame exposing (
   FrameBuffer,
   cleanup_headroom_bytes,
@@ -23,16 +52,40 @@ import Arena exposing (Failure(..), Layout)
 import Buffer exposing (Fin)
 import Int
 
-/// Reserved cleanup and unwinding headroom bytes charged to every bounded frame
-/// request, independent of the VM `max_stack_depth` frame-count limit.
+/// Reserved cleanup and unwinding headroom (4,096 bytes) charged to every
+/// bounded frame buffer request, independent of the VM `max_stack_depth`
+/// frame-count limit.
+///
+/// ```flick
+/// import Buffer.Frame as Frame
+///
+/// Frame.cleanup_headroom_bytes // => 4096
+/// ```
 cleanup_headroom_bytes : Int
 let cleanup_headroom_bytes = 4096
 
-/// Bounded frame-scoped buffer carrying the `VmFrame` storage contract.
+/// Mutable frame-scoped buffer carrying the `Memory.Placement.VmFrame` contract
+/// in region `s` with capacity `n : Nat`. Cannot escape `with_frame`.
 opaque type FrameBuffer (s : Region) (n : Nat) a = FrameBuffer (Local.Array.Array s a)
 
-/// Exact byte charge for `layout` (backing payload + alignment padding + cleanup
-/// headroom), or `Err` when the layout is invalid or overflows `Int`.
+/// Computes the exact byte charge for `layout`:
+/// `capacity * element_width + alignment_padding + cleanup_headroom_bytes`.
+///
+/// Returns `Err Arena.InvalidLayout` when `layout.align` is not a power of two
+/// between `Arena.alignment layout.element` and `4096`, or `Err Arena.Overflow`
+/// if capacity or total bytes overflow `Int`.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// Result.to_option (Frame.required_bytes { element = Arena.i32; align = 16; capacity = four })
+/// // => Some 4112
+/// Result.is_err (Frame.required_bytes { element = Arena.i32; align = 3; capacity = four })
+/// // => true
+/// ```
 required_bytes : Layout a n -> Result Failure Int
 let required_bytes layout =
   let align = layout.align
@@ -49,8 +102,20 @@ let required_bytes layout =
       else
         Ok (n * w + pad + cleanup_headroom_bytes)
 
-/// Run `body` with a bounded frame buffer when `budget_bytes` covers its
-/// required bytes; otherwise refuse before touching storage.
+/// Runs `body` with a region-scoped `FrameBuffer` filled with `fill` when
+/// `budget_bytes >= required_bytes layout`; otherwise returns `Err` without
+/// allocating storage.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// Result.to_option (Frame.with_frame 4104 layout 7 Frame.copy_out) // => Some [7, 7]
+/// Result.is_err (Frame.with_frame 4100 layout 7 Frame.copy_out) // => true
+/// ```
 with_frame :
   Int ->
   Layout a n ->
@@ -73,17 +138,51 @@ let with_frame budget_bytes layout fill body =
             body b
           })
 
-/// The number of elements in the frame buffer.
+/// Returns the number of elements in the frame buffer.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// let layout = { element = Arena.i32; align = 16; capacity = four }
+/// Result.to_option (Frame.with_frame 4112 layout 0 (Frame.length _)) // => Some 4
+/// ```
 length : FrameBuffer s n a -> Int
 let length b =
   match b with
   | FrameBuffer slots -> Local.Array.length slots
 
-/// The capacity in elements (equal to `length`).
+/// Returns the capacity in elements (equal to `length`, since all slots are initialized).
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// let layout = { element = Arena.i32; align = 16; capacity = four }
+/// Result.to_option (Frame.with_frame 4112 layout 0 (Frame.capacity _)) // => Some 4
+/// ```
 capacity : FrameBuffer s n a -> Int
 let capacity b = length b
 
-/// Read the element at a statically bounded index.
+/// Reads the element at a statically bounded `Fin n` index.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// let value =
+///   match Buffer.fin two 1 with
+///   | Some i -> Result.to_option (Frame.with_frame 4104 layout 5 (Frame.read _ i))
+///   | None -> None
+/// value // => Some 5
+/// ```
 read : FrameBuffer s n a -> Fin n ->{mut s} a
 let read b i =
   match b with
@@ -91,7 +190,26 @@ let read b i =
     try Local.Array.get slots (Buffer.index i) with
     | Local.Array.IndexError _ -> Flick.Defect.defect "Buffer.Frame.read: index out of bounds"
 
-/// Write the element at a statically bounded index in place.
+/// Overwrites the element at a statically bounded `Fin n` index in place.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// let values =
+///   match Buffer.fin two 1 with
+///   | Some i ->
+///     Result.to_option
+///       (Frame.with_frame 4104 layout 0 (fun fb ->
+///         Frame.write fb i 99
+///         Frame.copy_out fb
+///       ))
+///   | None -> None
+/// values // => Some [0, 99]
+/// ```
 write : FrameBuffer s n a -> Fin n -> a ->{mut s} Unit
 let write b i x =
   match b with
@@ -99,19 +217,51 @@ let write b i x =
     try Local.Array.set slots (Buffer.index i) x with
     | Local.Array.IndexError _ -> Flick.Defect.defect "Buffer.Frame.write: index out of bounds"
 
-/// Checked read by a dynamic index.
+/// Reads the element at dynamic index `i`, returning `None` when out of bounds.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// Result.to_option (Frame.with_frame 4104 layout 3 (fun fb -> (Frame.get fb 0, Frame.get fb 5)))
+/// // => Some (Some 3, None)
+/// ```
 get : FrameBuffer s n a -> Int ->{mut s} Option a
 let get b i =
   match b with
   | FrameBuffer slots -> Local.Array.get_option slots i
 
-/// Checked write by a dynamic index.
+/// Writes `x` at dynamic index `i`, returning `false` without mutating when out of bounds.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// Result.to_option (Frame.with_frame 4104 layout 0 (fun fb -> (Frame.set fb 1 8, Frame.set fb 9 1)))
+/// // => Some (true, false)
+/// ```
 set : FrameBuffer s n a -> Int -> a ->{mut s} Bool
 let set b i x =
   match b with
   | FrameBuffer slots -> Local.Array.try_set slots i x
 
-/// Copy the elements into an ordinary managed `List`.
+/// Copies all elements out of the frame buffer into an ordinary managed `List a`.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import Buffer.Frame as Frame
+///
+/// let two = Buffer.double Buffer.one
+/// let layout = { element = Arena.i32; align = 16; capacity = two }
+/// Result.to_option (Frame.with_frame 4104 layout 4 Frame.copy_out) // => Some [4, 4]
+/// ```
 copy_out : FrameBuffer s n a ->{mut s} List a
 let copy_out b =
   match b with

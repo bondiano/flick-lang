@@ -1,8 +1,26 @@
-/// Network addresses and DNS records, with their JSON codecs. Each kind of
-/// address is its own type, holding a parsed value: decoding validates and
-/// normalizes the text (`"2001:DB8:0::1"` becomes an address written
-/// `2001:db8::1`), and text of another form is a `SchemaError`. Two
-/// addresses are equal when their canonical texts are.
+/// Validated network address types, DNS records, and their JSON codecs.
+///
+/// Each address kind has its own deeply immutable opaque type storing a parsed
+/// and normalized representation:
+///
+/// - Parsing or JSON decoding validates the syntax and canonicalizes the text
+///   (for example `"2001:DB8:0::1"` becomes `2001:db8::1`, and domain names
+///   are lowercased). Invalid input yields a `SchemaError`.
+/// - Every address type implements `Eq` and `Show` by its canonical formatted
+///   representation, so semantically identical inputs compare equal.
+/// - Specialized JSON codecs (`ipv4_private_address`, `ip_loopback_address`,
+///   `dns_mx_record`, and friends) enforce narrower invariants at decode time
+///   through [Codec](Codec.md).
+///
+/// ```flick
+/// import Net
+///
+/// normalize_ip : String -> Option String
+/// let normalize_ip raw = Net.parse_ip raw |> Result.map Net.format_ip |> Result.to_option
+///
+/// normalize_domain : String -> Option String
+/// let normalize_domain raw = Net.parse_domain raw |> Result.map Net.format_domain |> Result.to_option
+/// ```
 module Net exposing (..)
 
 // Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
@@ -17,11 +35,20 @@ type DnsRecord
 /// An IPv4 or IPv6 address: `2001:db8::1`.
 type IpAddress
 
-/// The canonical text of the address.
+/// Formats an `IpAddress` in canonical RFC notation (compressed lowercase
+/// IPv6 or dotted-quad IPv4).
 format_ip : IpAddress -> String
 foreign pure format_ip from "flick:Net" "flickFormatIp"
 
-/// The address written in `text`, or why it is not one.
+/// Parses an IPv4 or IPv6 address string into its canonical `IpAddress`, or
+/// returns a `SchemaError` if invalid.
+///
+/// ```flick
+/// import Net
+///
+/// canonical_ip : String -> Result SchemaError String
+/// let canonical_ip raw = Result.map Net.format_ip (Net.parse_ip raw)
+/// ```
 parse_ip : String -> Result SchemaError IpAddress
 foreign pure parse_ip from "flick:Net" "flickParseIp"
 
@@ -37,11 +64,11 @@ instance Show IpAddress =
 /// An IP address with its prefix length: `10.1.2.3/8`.
 type IpInterface
 
-/// The canonical text of the address.
+/// Formats an `IpInterface` as `<address>/<prefix>`.
 format_interface : IpInterface -> String
 foreign pure format_interface from "flick:Net" "flickFormatInterface"
 
-/// The address written in `text`, or why it is not one.
+/// Parses an IP address with a CIDR prefix length (e.g. `"10.1.2.3/8"`), preserving host bits.
 parse_interface : String -> Result SchemaError IpInterface
 foreign pure parse_interface from "flick:Net" "flickParseInterface"
 
@@ -57,11 +84,11 @@ instance Show IpInterface =
 /// An IP network without host bits: `10.0.0.0/8`.
 type IpNetwork
 
-/// The canonical text of the address.
+/// Formats an `IpNetwork` in canonical CIDR notation.
 format_network : IpNetwork -> String
 foreign pure format_network from "flick:Net" "flickFormatNetwork"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a CIDR IP network with zeroed host bits (e.g. `"10.0.0.0/8"`), rejecting set host bits.
 parse_network : String -> Result SchemaError IpNetwork
 foreign pure parse_network from "flick:Net" "flickParseNetwork"
 
@@ -77,11 +104,11 @@ instance Show IpNetwork =
 /// A MAC address: `aa:bb:cc:dd:ee:ff`.
 type MacAddress
 
-/// The canonical text of the address.
+/// Formats a `MacAddress` as six lowercase colon-separated hex octets.
 format_mac : MacAddress -> String
 foreign pure format_mac from "flick:Net" "flickFormatMac"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a MAC address into its canonical colon-separated lowercase form.
 parse_mac : String -> Result SchemaError MacAddress
 foreign pure parse_mac from "flick:Net" "flickParseMac"
 
@@ -97,11 +124,11 @@ instance Show MacAddress =
 /// A lowercased domain name: `example.com`.
 type DomainName
 
-/// The canonical text of the address.
+/// Formats a `DomainName` in canonical lowercase ASCII form.
 format_domain : DomainName -> String
 foreign pure format_domain from "flick:Net" "flickFormatDomain"
 
-/// The address written in `text`, or why it is not one.
+/// Parses and lowercases a domain name, returning `Err` for invalid labels.
 parse_domain : String -> Result SchemaError DomainName
 foreign pure parse_domain from "flick:Net" "flickParseDomain"
 
@@ -117,11 +144,11 @@ instance Show DomainName =
 /// An IPv6 address with a zone: `fe80::1%eth0`.
 type ScopedIpv6Literal
 
-/// The canonical text of the address.
+/// Formats a `ScopedIpv6Literal` with its zone identifier (e.g. `"fe80::1%eth0"`).
 format_scoped : ScopedIpv6Literal -> String
 foreign pure format_scoped from "flick:Net" "flickFormatScoped"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a scoped IPv6 literal with a zone identifier (e.g. `"fe80::1%eth0"`).
 parse_scoped : String -> Result SchemaError ScopedIpv6Literal
 foreign pure parse_scoped from "flick:Net" "flickParseScoped"
 
@@ -137,11 +164,11 @@ instance Show ScopedIpv6Literal =
 /// An IP address, a scoped IPv6 literal or a domain name.
 type Host
 
-/// The canonical text of the address.
+/// Formats a `Host` (IP address, scoped IPv6 literal, or domain name).
 format_host : Host -> String
 foreign pure format_host from "flick:Net" "flickFormatHost"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a host as an IP address, scoped IPv6 literal, or domain name.
 parse_host : String -> Result SchemaError Host
 foreign pure parse_host from "flick:Net" "flickParseHost"
 
@@ -157,11 +184,11 @@ instance Show Host =
 /// A host and a port: `example.com:8080`.
 type HostPort
 
-/// The canonical text of the address.
+/// Formats a `HostPort` as `<host>:<port>` (bracketing IPv6 literals).
 format_host_port : HostPort -> String
 foreign pure format_host_port from "flick:Net" "flickFormatHostPort"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a host and port pair (e.g. `"example.com:8080"` or `"[::1]:443"`).
 parse_host_port : String -> Result SchemaError HostPort
 foreign pure parse_host_port from "flick:Net" "flickParseHostPort"
 
@@ -177,11 +204,11 @@ instance Show HostPort =
 /// An IP socket address: `127.0.0.1:80`, `[::1]:80`.
 type InetAddress
 
-/// The canonical text of the address.
+/// Formats an `InetAddress` as `<ip>:<port>` (bracketing IPv6 addresses).
 format_inet : InetAddress -> String
 foreign pure format_inet from "flick:Net" "flickFormatInet"
 
-/// The address written in `text`, or why it is not one.
+/// Parses an IPv4 or IPv6 socket address with port (e.g. `"127.0.0.1:80"`, `"[::1]:80"`).
 parse_inet : String -> Result SchemaError InetAddress
 foreign pure parse_inet from "flick:Net" "flickParseInet"
 
@@ -197,11 +224,11 @@ instance Show InetAddress =
 /// A Unix socket path: `/run/app.sock`.
 type UnixPathAddress
 
-/// The canonical text of the address.
+/// Formats a `UnixPathAddress` as its socket path string.
 format_unix_path : UnixPathAddress -> String
 foreign pure format_unix_path from "flick:Net" "flickFormatUnixPath"
 
-/// The address written in `text`, or why it is not one.
+/// Parses a Unix domain socket path (e.g. `"/run/app.sock"`).
 parse_unix_path : String -> Result SchemaError UnixPathAddress
 foreign pure parse_unix_path from "flick:Net" "flickParseUnixPath"
 
@@ -217,11 +244,11 @@ instance Show UnixPathAddress =
 /// An IP socket address or a Unix socket path.
 type SocketAddress
 
-/// The canonical text of the address.
+/// Formats a `SocketAddress` (either an IP socket address or Unix path).
 format_socket : SocketAddress -> String
 foreign pure format_socket from "flick:Net" "flickFormatSocket"
 
-/// The address written in `text`, or why it is not one.
+/// Parses either an IP socket address (`"127.0.0.1:80"`, `"[::1]:80"`) or a Unix path (`"/run/app.sock"`).
 parse_socket : String -> Result SchemaError SocketAddress
 foreign pure parse_socket from "flick:Net" "flickParseSocket"
 
@@ -231,7 +258,20 @@ instance Eq SocketAddress =
 instance Show SocketAddress =
   let show x = format_socket x
 
-/// The record as one line of zone-file text: `"MX 10 mail.example.com"`.
+/// Formats a `DnsRecord` as one line of zone-file text, such as
+/// `"MX 10 mail.example.com"`.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Net
+///
+/// render_a_record : String -> Result SchemaError String
+/// let render_a_record json_text =
+///   Json.parse json_text
+///     |> Result.bind (Codec.decode_result Net.dns_a_record)
+///     |> Result.map Net.format_record
+/// ```
 format_record : DnsRecord -> String
 foreign pure format_record from "flick:Net" "flickFormatRecord"
 
@@ -267,7 +307,20 @@ foreign pure socket_address from "flick:Net" "flickSocketAddress"
 unix_path_address : PureCodec Json UnixPathAddress
 foreign pure unix_path_address from "flick:Net" "flickUnixPathAddress"
 
-/// An IPv4 or IPv6 address, as written canonically: `"2001:db8::1"`.
+/// JSON codec for an IPv4 or IPv6 address normalized to canonical notation
+/// (for example `"2001:db8::1"`).
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Net
+///
+/// decode_ip : String -> Result SchemaError String
+/// let decode_ip json_text =
+///   Json.parse json_text
+///     |> Result.bind (Codec.decode_result Net.ip_address)
+///     |> Result.map Net.format_ip
+/// ```
 ip_address : PureCodec Json IpAddress
 foreign pure ip_address from "flick:Net" "flickIpAddress"
 
@@ -315,7 +368,18 @@ foreign pure ipv4_interface from "flick:Net" "flickIpv4Interface"
 ipv4_network : PureCodec Json IpNetwork
 foreign pure ipv4_network from "flick:Net" "flickIpv4Network"
 
-/// A private IPv4 address (RFC 1918).
+/// JSON codec for a private IPv4 address (RFC 1918: `10.0.0.0/8`,
+/// `172.16.0.0/12`, `192.168.0.0/16`).
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Net
+///
+/// decode_lan_ip : String -> Result SchemaError Net.IpAddress
+/// let decode_lan_ip json_text =
+///   Json.parse json_text |> Result.bind (Codec.decode_result Net.ipv4_private_address)
+/// ```
 ipv4_private_address : PureCodec Json IpAddress
 foreign pure ipv4_private_address from "flick:Net" "flickIpv4PrivateAddress"
 

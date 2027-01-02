@@ -1,6 +1,41 @@
-/// A queue that hands out its least element by `Ord` first, inside
-/// `Tx.atomically` transactions; a take from an empty one retries the
-/// transaction until it holds an element.
+/// A transactional min-priority queue ordered by `Ord`, read and updated
+/// inside [Tx.atomically](Tx.md) transactions.
+///
+/// Elements are always dequeued in ascending `Ord` order (least element
+/// first). Taking or peeking from an empty queue calls `Tx.retry ()`,
+/// suspending the enclosing transaction until another fiber offers an element
+/// and allowing priority queues to compose atomically with other STM state.
+///
+/// ## Blocking vs non-blocking reads
+///
+/// - `take` and `peek` retry the transaction while the queue is empty.
+/// - `take_option`, `peek_option`, `take_up_to`, `take_all`, and `to_array`
+///   inspect or drain without waiting when empty.
+///
+/// ## When to use `TxPriorityQueue`
+///
+/// - Use `TxPriorityQueue` for transactional job schedulers, event calendars,
+///   or priority worklists that must compose inside `Tx.atomically`.
+/// - Use [TxQueue](TxQueue.md) for FIFO delivery with bounded backpressure and
+///   typed shutdown/error states.
+/// - Use [PriorityQueue](PriorityQueue.md) for non-transactional priority
+///   queues.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxPriorityQueue
+///
+/// pop_min : Unit ->{Alloc, Async} Int
+/// let pop_min () =
+///   let pq = TxPriorityQueue.make [30, 10, 20]
+///   Tx.atomically
+///     (task {
+///       TxPriorityQueue.offer 5 pq
+///       TxPriorityQueue.take pq
+///     })
+/// ```
 module TxPriorityQueue exposing (..)
 
 import Tx
@@ -9,81 +44,107 @@ import Tx
 // commits under the transaction lock, and JS and the VM run on one thread.
 // Its order comes from an `Ord a` dictionary, which captures nothing.
 @capability Share when Share a
-/// A transactional priority queue of `a`.
+/// A transactional min-priority queue ordering elements of `a` by `Ord`.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxPriorityQueue a
 
-/// A new empty queue.
+/// Allocates a new empty `TxPriorityQueue` ordered by `Ord a`.
 empty : Ord a => Unit ->{Alloc} TxPriorityQueue a
 foreign effect empty from "flick:TxPriorityQueue" "flickEmpty"
   arity 0
 
-/// A new queue of the elements of the list.
+/// Allocates a new `TxPriorityQueue` populated with the elements of the list.
 from_iterable : Ord a => List a ->{Alloc} TxPriorityQueue a
 foreign effect from_iterable from "flick:TxPriorityQueue" "flickFromIterable"
 
-/// A new queue of the elements, as `from_iterable`.
+/// Alias for `from_iterable`: allocates a new `TxPriorityQueue` from a list of
+/// elements.
 make : Ord a => List a ->{Alloc} TxPriorityQueue a
 foreign effect make from "flick:TxPriorityQueue" "flickMake"
 
-/// The number of elements.
+/// Returns the number of elements currently in the queue.
 size : TxPriorityQueue a ->{Tx.Transaction} Int
 foreign effect size from "flick:TxPriorityQueue" "size"
 
-/// Whether it has no elements.
+/// Returns `true` if the queue currently contains no elements.
 is_empty : TxPriorityQueue a ->{Tx.Transaction} Bool
 foreign effect is_empty from "flick:TxPriorityQueue" "isEmpty"
 
-/// Whether it has an element.
+/// Returns `true` if the queue currently contains at least one element.
 is_non_empty : TxPriorityQueue a ->{Tx.Transaction} Bool
 foreign effect is_non_empty from "flick:TxPriorityQueue" "isNonEmpty"
 
-/// The least element, kept in the queue, waiting for one.
+/// Returns the least element without removing it, retrying the enclosing
+/// transaction while the queue is empty.
 peek : TxPriorityQueue a ->{Tx.Transaction} a
 foreign effect peek from "flick:TxPriorityQueue" "peek"
 
-/// The least element, kept in the queue, if there is one.
+/// Non-blocking peek: returns `Some min` if non-empty, or `None` immediately
+/// without retrying if empty.
 peek_option : TxPriorityQueue a ->{Tx.Transaction} Option a
 foreign effect peek_option from "flick:TxPriorityQueue" "peekOption"
 
-/// Adds the element.
+/// Inserts an element into the priority queue within the current transaction.
 offer : a -> TxPriorityQueue a ->{Tx.Transaction} Unit
 foreign effect offer from "flick:TxPriorityQueue" "offer"
   arity 1
 
-/// Adds the elements.
+/// Inserts all elements of the list into the priority queue within the current
+/// transaction.
 offer_all : List a -> TxPriorityQueue a ->{Tx.Transaction} Unit
 foreign effect offer_all from "flick:TxPriorityQueue" "offerAll"
   arity 1
 
-/// Removes the least element, waiting for one.
+/// Removes and returns the least element, calling `Tx.retry ()` while the
+/// queue is empty until an element arrives.
 take : TxPriorityQueue a ->{Async, Tx.Transaction} a
 foreign effect take from "flick:TxPriorityQueue" "take"
 
-/// Removes every element, least first.
+/// Removes and returns every element currently in the queue in ascending
+/// order (returns `[]` if empty).
 take_all : TxPriorityQueue a ->{Async, Tx.Transaction} List a
 foreign effect take_all from "flick:TxPriorityQueue" "takeAll"
 
-/// Removes the least element, if there is one.
+/// Non-blocking take: removes and returns `Some min` if non-empty, or `None`
+/// immediately if empty.
 take_option : TxPriorityQueue a ->{Async, Tx.Transaction} Option a
 foreign effect take_option from "flick:TxPriorityQueue" "takeOption"
 
-/// Removes at most `n` elements, least first.
+/// Non-blocking batch take: removes and returns at most `n` elements in
+/// ascending order (`[]` if empty or `n <= 0`).
+///
+/// ```flick
+/// import Tx
+/// import TxPriorityQueue
+///
+/// take_top_two : TxPriorityQueue.TxPriorityQueue Int -> List Int
+/// let take_top_two pq =
+///   Tx.atomically
+///     (task {
+///       TxPriorityQueue.retain_if (> 0) pq
+///       TxPriorityQueue.take_up_to 2 pq
+///     })
+/// ```
 take_up_to : Int -> TxPriorityQueue a ->{Tx.Transaction} List a
 foreign effect take_up_to from "flick:TxPriorityQueue" "takeUpTo"
   arity 1
 
-/// Removes the elements the predicate accepts.
+/// Removes every element for which the predicate returns `true` within the
+/// current transaction.
 remove_if : (a -> Bool)^c -> TxPriorityQueue a ->{Tx.Transaction} Unit
 foreign effect remove_if from "flick:TxPriorityQueue" "removeIf"
   arity 1
   retention call
 
-/// Keeps only the elements the predicate accepts.
+/// Keeps only elements for which the predicate returns `true`, removing all
+/// others within the current transaction.
 retain_if : (a -> Bool)^c -> TxPriorityQueue a ->{Tx.Transaction} Unit
 foreign effect retain_if from "flick:TxPriorityQueue" "retainIf"
   arity 1
   retention call
 
-/// The elements, least first, kept in the queue.
+/// Returns a non-destructive snapshot of all elements currently in the queue
+/// in ascending `Ord` order.
 to_array : TxPriorityQueue a ->{Tx.Transaction} List a
 foreign effect to_array from "flick:TxPriorityQueue" "toArray"

@@ -1,13 +1,55 @@
-/// The lexical `scope` as functions: the owner of a region releases what
-/// was acquired into it when the block ends. These add work of its own to
-/// that release.
+/// Structured resource scopes and finalizer registration.
+///
+/// A `scope s { ... }` block (which desugars to `Scope.run`) creates a lexical
+/// region `s` and provides `Scope s` to its body. When the scope exits—whether
+/// by returning normally, failing with a typed error, dying with a defect, or
+/// being interrupted—it first waits for all child fibers spawned under its
+/// [Fiber](Fiber.md) `Owner s` to finish, then runs all registered finalizers
+/// in reverse (LIFO) registration order.
+///
+/// ## Choosing a cleanup mechanism
+///
+/// - Use `defer { ... }` / `errdefer { ... }` syntax or `Scope.defer` for
+///   cleanup that does not own a return value (and may inspect the scope's
+///   [Exit](Exit.md) outcome via `Exit.is_success`, `Exit.is_failure`, or
+///   `Exit.has_interrupts`).
+/// - Use [Resource](Resource.md) (`Resource.make` / `Resource.own`) to pair
+///   resource acquisition with automatic release on scope exit.
+/// - Use `add_finalizer` when registering an existing `Eff` task that ignores
+///   the outcome, or `add_finalizer_exit` only when diagnostic access to
+///   [RawCause](RawCause.md) is needed.
+///
+/// See also [Layer](Layer.md) (`Layer.build`) for building scoped service
+/// layers into an existing scope.
+///
+/// ```flick
+/// import Flick.Defect
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let log = Ref.make ([] : List String)
+///   scope {
+///     Scope.defer (fun exit ->
+///       let tag = if Exit.is_success exit then "first:ok" else "first:fail"
+///       Ref.update log (++ [tag])
+///     )
+///     Scope.defer (fun _ -> Ref.update log (++ ["second"]))
+///   }
+///   if Ref.get log == ["second", "first:ok"] then () else Flick.Defect.defect "wrong order"
+/// ```
 module Scope exposing (run, add_finalizer, add_finalizer_exit, defer)
 
 import Fiber
 
 @lang scope_run
-/// Runs `body` with the owner of a new region `s`, and closes it after: what
-/// `scope s { … }` stands for.
+/// Executes `body` with the `Fiber.Owner s` of a fresh lexical region `s`,
+/// closing the scope and running all registered finalizers in LIFO order when
+/// `body` ends.
+///
+/// This is the underlying function for `scope s { ... }` blocks. The
+/// rank-2 `forall s.` parameter prevents the `Owner s` or any `Scope s`-tied
+/// handle from escaping the block.
 run : (forall s. Fiber.Owner s ->{Scope s | r; e} a) ->{r; e} a
 foreign effect run from "flick:rt" "scopeRun"
 
@@ -19,22 +61,44 @@ foreign effect run from "flick:rt" "scopeRun"
 current : Unit ->{IO} Fiber.Owner s
 foreign effect current from "flick:rt" "scopeCurrent"
 
-/// Runs `finalizer` when the owner of region `s` closes, after the
-/// resources acquired later are released.
+/// Registers an `Eff` finalizer to run when the scope of region `s` closes.
+///
+/// Runs once in LIFO order (after child fibers terminate and after resources
+/// acquired later are released), regardless of whether the scope succeeded or
+/// failed.
 add_finalizer : (Eff r none Unit)^c ->{Scope s | r} Unit
 foreign effect add_finalizer from "flick:Scope" "flickAddFinalizer"
   retention owner
 
-/// `add_finalizer`, the finalizer seeing how the scope ended: `None` when
-/// its body succeeded, the cause otherwise.
+/// Registers a finalizer that receives `None` if the scope body succeeded, or
+/// `Some raw_cause` if it failed, died, or was interrupted.
+///
+/// Prefer `defer` unless diagnostic access to [RawCause](RawCause.md) is
+/// required.
 add_finalizer_exit : (Option RawCause ->{r} Unit)^c ->{Scope s | r} Unit
 foreign effect add_finalizer_exit from "flick:Scope" "flickAddFinalizerExit"
   retention owner
 
-/// Runs `cleanup` once when the owner of region `s` closes, after the
-/// resources acquired later are released and its children ended, with how
-/// the body of the `scope` ended (`Exit.is_success`, `Exit.has_interrupts`);
-/// the errors and the value of the body stay opaque.
+/// Registers `cleanup` to run once when the scope of region `s` closes, after
+/// all child fibers end and all later-acquired resources are released.
+///
+/// The callback receives the body's outcome as a universally quantified
+/// `Exit e b`, so cleanup can branch on `Exit.is_success`, `Exit.is_failure`,
+/// `Exit.has_dies`, or `Exit.has_interrupts` while keeping the body's concrete
+/// value and error types opaque.
+///
+/// ```flick
+/// import Flick.Defect
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let closed = Ref.make false
+///   scope {
+///     Scope.defer (fun exit -> if Exit.is_success exit then Ref.set closed true else ())
+///   }
+///   if Ref.get closed then () else Flick.Defect.defect "defer did not run"
+/// ```
 defer : (forall e b. Exit e b ->{r} Unit)^c ->{Scope s | r} Unit
 foreign effect defer from "flick:Scope" "flickAddClose"
   retention owner

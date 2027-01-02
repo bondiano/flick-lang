@@ -1,29 +1,93 @@
-/// A value of an enum, or a literal the enum does not know: what an outside
-/// API may send beyond the values a program knows. `Unknown "GET"` is never
-/// `Known Get`: `parse` knows every literal of the enum.
+/// Open enums (`Open t b`): a known member of an `Enum t b` or an unrecognized
+/// raw literal `b` received from an external API.
+///
+/// Use `Open` at wire boundaries where an upstream service may introduce new
+/// enum values before your client updates. `Open.parse` preserves the
+/// invariant that every known literal of `t` decodes as `Known`, never as
+/// `Unknown` (for example, `Unknown "GET"` is never produced when `Get = "GET"`
+/// is in the enum).
+///
+/// ```flick
+/// import Open exposing (Open(..))
+///
+/// untagged type Method = Get = "GET" | Post = "POST"
+///   deriving Eq, Show
+///
+/// (Open.parse "GET" : Open Method String) // => Known Get
+/// (Open.parse "PATCH" : Open Method String) // => Unknown "PATCH"
+/// Open.value (Known Post : Open Method String) // => "POST"
+/// ```
 module Open exposing (Open(..), parse, value, schema)
 
 import Codec
 import Enum
 
+/// Either a known value of enum `t` (`Known t`) or an unrecognized wire
+/// literal (`Unknown b`).
+///
+/// Construct values from raw wire input via `parse` (or decode with `schema`)
+/// so known literals are always normalized to `Known`.
 type Open t b = Known t | Unknown b
   deriving Eq, Show
 
-/// `Known` the value of a literal of the enum, `Unknown` any other literal.
+/// Parses a raw literal `b` into `Known t` when `Enum.parse` recognizes it, or
+/// `Unknown literal` otherwise.
+///
+/// ```flick
+/// import Open exposing (Open(..))
+///
+/// untagged type Status = Active = "active" | Paused = "paused"
+///   deriving Eq, Show
+///
+/// (Open.parse "active" : Open Status String) // => Known Active
+/// (Open.parse "archived" : Open Status String) // => Unknown "archived"
+/// ```
 parse : Enum.Enum t b => b -> Open t b
 let parse literal =
   match Enum.parse literal with
   | Ok known -> Known known
   | Err _ -> Unknown literal
 
-/// The literal of the value, known or not.
+/// Extracts the underlying wire literal `b` from either a `Known` enum value
+/// (via `Enum.value`) or an `Unknown` literal.
+///
+/// ```flick
+/// import Open exposing (Open(..))
+///
+/// untagged type Status = Active = "active" | Paused = "paused"
+///   deriving Eq, Show
+///
+/// Open.value (Known Paused : Open Status String) // => "paused"
+/// Open.value (Unknown "legacy" : Open Status String) // => "legacy"
+/// ```
 value : Enum.Enum t b => Open t b -> b
 let value open_ =
   match open_ with
   | Known known -> Enum.value known
   | Unknown literal -> literal
 
-/// The schema whose wire form is the literal of `base`: any literal decodes,
-/// a known one as `Known`.
+/// Builds a `Schema (Open t b)` from the schema of its underlying literal type
+/// `base`.
+///
+/// Any literal accepted by `base` decodes successfully — matching enum
+/// literals become `Known`, and unrecognized literals are preserved verbatim
+/// as `Unknown` and round-trip back to the same wire literal on encode.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Open exposing (Open(..))
+/// import Schema
+///
+/// untagged type Method = Get = "GET" | Post = "POST"
+///   deriving Eq, Show
+///
+/// let codec_ = Codec.json (Open.schema Schema.string : Schema (Open Method String))
+///
+/// Json.parse "\"PATCH\""
+/// |> Result.bind (Codec.decode_result codec_)
+/// |> Result.to_option
+/// // => Some (Unknown "PATCH")
+/// ```
 schema : Enum.Enum t b => Schema b -> Schema (Open t b)
 let schema base = Codec.to_schema (Codec.transform parse value (Codec.json base))

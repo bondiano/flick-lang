@@ -1,21 +1,52 @@
-/// Operations on strings. Lengths and indices count UTF-16 code units, as
-/// in JS; the subject comes last, so `s |> String.take_left 3` reads in
-/// order. Regular expressions are in `RegExp`.
+/// Operations on UTF-16 strings: slicing, searching, splitting, Unicode case
+/// mapping, normalization, identifier casing, and number conversion.
+///
+/// ## UTF-16 code units vs Unicode code points
+///
+/// Lengths and positional indices (`length`, `slice`, `substring`, `at`,
+/// `char_at`, `char_code_at`, `index_of`, `pad_start`, `pad_end`) count
+/// **UTF-16 code units**. Characters outside the Basic Multilingual Plane
+/// (such as `"🙂"`) occupy two UTF-16 code units (a surrogate pair). Use
+/// `chars` to split by full Unicode code points and `code_point_at` to decode
+/// a scalar starting at an index.
+///
+/// ## Argument order and companion modules
+///
+/// Every multi-argument function puts the subject string last so pipelines
+/// read left to right: `"hello" |> String.take_left 3`.
+///
+/// - For regular-expression matching and replacement, use [RegExp](RegExp.md).
+/// - For safe Markdown-to-HTML rendering, use [Markdown](Markdown.md).
+/// - For UTF-8 byte encoding/decoding, use [Bytes](Bytes.md).
+///
+/// ```flick
+/// "  flick,std,text  "
+/// |> String.trim
+/// |> String.split ","
+/// |> String.join " / " // => "flick / std / text"
+///
+/// String.length "🙂" // => 2
+/// List.length (String.chars "🙂") // => 1
+/// ```
 module String exposing (..)
 
 import String.Case
 import String.Normalize
 import String.Text
 
-/// A Unicode normalization form, as `String.normalize` takes it.
+/// A Unicode normalization form accepted by `String.normalize`:
+/// - `NFC`: Canonical Decomposition followed by Canonical Composition.
+/// - `NFD`: Canonical Decomposition.
+/// - `NFKC`: Compatibility Decomposition followed by Canonical Composition.
+/// - `NFKD`: Compatibility Decomposition.
 type NormalForm = NFC | NFD | NFKC | NFKD
 
-/// Without the whitespace at both ends.
+/// Removes leading and trailing Unicode whitespace and line terminators.
 trim : String -> String
 let trim s = trim_end (trim_start s)
   @native "flick:String" "trim" when js || go || vm
 
-/// Without the whitespace at the start.
+/// Removes leading Unicode whitespace and line terminators.
 trim_start : String -> String
 let trim_start s =
   // the white space and line terminators of JS, all single code units
@@ -40,7 +71,7 @@ let trim_start s =
   slice (first 0) (length s) s
   @native "flick:String" "trimStart" when js || go || vm
 
-/// Without the whitespace at the end.
+/// Removes trailing Unicode whitespace and line terminators.
 trim_end : String -> String
 let trim_end s =
   // the white space and line terminators of JS, all single code units
@@ -65,25 +96,37 @@ let trim_end s =
   slice 0 (kept (length s)) s
   @native "flick:String" "trimEnd" when js || go || vm
 
-/// The number of UTF-16 code units, as JS `length`.
+/// Returns the number of UTF-16 code units in `s` in `O(1)`.
+/// Supplementary scalars (such as emoji) count as `2`; use `List.length (String.chars s)` for code points.
 length : String -> Int
 foreign pure length from "flick:String" "length"
 
-/// Whether the string is `""`.
+/// Returns `true` if `s` is `""`, `false` otherwise.
 is_empty : String -> Bool
 let is_empty s = s == ""
 
-/// Whether the string has a code unit.
+/// Returns `true` if `s` contains at least one UTF-16 code unit.
 is_non_empty : String -> Bool
 let is_non_empty s = length s > 0
   @native "flick:String" "isNonEmpty" when js || go || vm
 
-/// The parts between the separators: `"a,b" |> String.split ","`.
+/// Splits `s` on every literal occurrence of `separator`
+/// (`s |> String.split separator`).
+///
+/// Preserves empty segments at leading, trailing, or consecutive separators.
+/// An empty separator `""` splits into individual UTF-16 code units (returning
+/// `[""]` for `""`).
+///
+/// ```flick
+/// "a,b,,c" |> String.split "," // => ["a", "b", "", "c"]
+/// "ab" |> String.split "" // => ["a", "b"]
+/// "" |> String.split "" // => [""]
+/// ```
 split : String -> String -> List String
 let split separator s = String.Text.split separator s
   @native "flick:String" "flickSplit" when js || go || vm
 
-/// The parts with the separator between them.
+/// Concatenates `parts` with `separator` between adjacent elements (`""` for `[]`).
 join : String -> List String -> String
 let join separator parts =
   rest : String -> List String -> String
@@ -96,17 +139,17 @@ let join separator parts =
   | [] -> ""
   @native "flick:rt" "stringJoin" when js || go
 
-/// Whether `part` occurs in the string.
+/// Returns `true` if `part` occurs in `s` (`s |> String.contains part`); every string contains `""`.
 contains : String -> String -> Bool
 let contains part s = index_of part s != None
   @native "flick:String" "flickIncludes" when js || go || vm
 
-/// Whether the string starts with `prefix`.
+/// Returns `true` if `s` begins with `prefix` (`s |> String.starts_with prefix`).
 starts_with : String -> String -> Bool
 let starts_with prefix s = slice 0 (length prefix) s == prefix
   @native "flick:String" "flickStartsWith" when js || go || vm
 
-/// Whether the string ends with `suffix`.
+/// Returns `true` if `s` ends with `suffix` (`s |> String.ends_with suffix`).
 ends_with : String -> String -> Bool
 let ends_with suffix s =
   let n = length s
@@ -114,55 +157,92 @@ let ends_with suffix s =
   width <= n && slice (n - width) n s == suffix
   @native "flick:String" "flickEndsWith" when js || go || vm
 
-/// The position of the first occurrence of `part`.
+/// UTF-16 code-unit index of the first occurrence of `part` in `s`, or `None` (`""` -> `Some 0`).
 index_of : String -> String -> Option Int
 foreign pure index_of from "flick:String" "flickIndexOf"
 
-/// The position of the last occurrence of `part`.
+/// Returns the UTF-16 code-unit index of the last occurrence of `part` in `s`,
+/// or `None` if absent.
 last_index_of : String -> String -> Option Int
 foreign pure last_index_of from "flick:String" "flickLastIndexOf"
 
-/// Upper case, by the default Unicode rules.
+/// Converts `s` to upper case using default locale-independent Unicode case
+/// mappings (for example `"straße"` becomes `"STRASSE"`). Lone surrogates are
+/// preserved unchanged.
+///
+/// ```flick
+/// String.to_upper "straße" // => "STRASSE"
+/// ```
 to_upper : String -> String
 let to_upper s = String.Case.upper s
   @native "flick:String" "toUpperCase" when js || go
 
-/// Lower case, by the default Unicode rules.
+/// Converts `s` to lower case using default locale-independent Unicode case
+/// mappings, including Greek final sigma (`Σ` at word end becomes `ς`).
+///
+/// ```flick
+/// String.to_lower "ΟΔΟΣ" // => "οδος"
+/// String.to_lower "Flick" // => "flick"
+/// ```
 to_lower : String -> String
 let to_lower s = String.Case.lower s
   @native "flick:String" "toLowerCase" when js || go
 
-/// Upper case by the rules of the locale `locale` (a BCP 47 tag; an invalid
-/// one is a defect). Host capability: refused on targets without a host locale.
+/// Converts `s` to upper case using the BCP 47 `locale` rules (for example
+/// `"tr"` maps `"i"` to `"İ"`). An invalid locale tag triggers a defect.
+/// Host capability: refused on targets without host locale data.
+///
+/// ```flick
+/// String.to_locale_upper "tr" "i" // => "İ"
+/// ```
 to_locale_upper : String -> String -> String
 foreign pure to_locale_upper from "flick:String" "flickToLocaleUpperCase"
 
-/// Lower case by the rules of the locale `locale`. Host capability: refused on
-/// targets without a host locale.
+/// Converts `s` to lower case using BCP 47 `locale` rules (invalid locale tags
+/// defect; host capability refused without host locale data).
 to_locale_lower : String -> String -> String
 foreign pure to_locale_lower from "flick:String" "flickToLocaleLowerCase"
 
-/// The first code point in upper case; a leading lone surrogate stays unchanged.
+/// Upper-cases the first Unicode code point of `s` (`""` -> `""`; leading lone surrogates stay unchanged).
 capitalize : String -> String
 let capitalize s =
   let (_, width) = String.Text.point_at s 0
   if width == 0 then "" else String.Case.upper (slice 0 width s) ++ slice width (length s) s
   @native "flick:String" "capitalize" when js || go || vm
 
-/// The first code point in lower case; a leading lone surrogate stays unchanged.
+/// Lower-cases the first Unicode code point of `s` and leaves the rest
+/// unchanged (`""` for `""`; leading lone surrogates stay unchanged).
 uncapitalize : String -> String
 let uncapitalize s =
   let (_, width) = String.Text.point_at s 0
   if width == 0 then "" else String.Case.lower (slice 0 width s) ++ slice width (length s) s
   @native "flick:String" "uncapitalize" when js || go || vm
 
-/// The code units from `start` up to `end`, as JS `slice`: negative
-/// positions count from the end.
+/// Returns the half-open slice of UTF-16 code units from `start` (inclusive)
+/// up to `end` (exclusive).
+///
+/// Negative indices count from the end (`length s + k`), bounds clamp to
+/// `0 .. length s`, and `lo >= hi` returns `""`.
+///
+/// ```flick
+/// String.slice 1 4 "abcdef" // => "bcd"
+/// String.slice (-3) 6 "abcdef" // => "def"
+/// String.slice 4 2 "abcdef" // => ""
+/// ```
 slice : Int -> Int -> String -> String
 foreign pure slice from "flick:String" "flickSlice"
 
-/// The code units between `start` and `end`, as JS `substring`: negative
-/// positions are 0, and the two may come in either order.
+/// Returns the UTF-16 code units between `start` and `end`.
+///
+/// Unlike `slice`, negative indices clamp to `0` (they do not count from the
+/// end), indices beyond `length s` clamp to `length s`, and when `start > end`
+/// the two indices are swapped.
+///
+/// ```flick
+/// String.substring 1 4 "abcdef" // => "bcd"
+/// String.substring 4 1 "abcdef" // => "bcd"
+/// String.substring (-5) 2 "abcdef" // => "ab"
+/// ```
 substring : Int -> Int -> String -> String
 let substring start end s =
   let n = length s
@@ -171,12 +251,12 @@ let substring start end s =
   if a <= b then slice a b s else slice b a s
   @native "flick:String" "flickSubstring" when js || go || vm
 
-/// The first `n` code units.
+/// Returns the first `n` UTF-16 code units (`n <= 0` -> `""`, `n >= length s` -> `s`).
 take_left : Int -> String -> String
 let take_left n s = slice 0 (if n > 0 then n else 0) s
   @native "flick:String" "flickTakeLeft" when js || go || vm
 
-/// The last `n` code units.
+/// Returns the last `n` UTF-16 code units (`n <= 0` -> `""`, `n >= length s` -> `s`).
 take_right : Int -> String -> String
 let take_right n s =
   let count = length s
@@ -184,7 +264,15 @@ let take_right n s =
   slice (count - k) count s
   @native "flick:String" "flickTakeRight" when js || go || vm
 
-/// The code unit at `index`; a negative one counts from the end.
+/// Returns the single UTF-16 code unit at `index` as a 1-unit string, or
+/// `None` if out of range. Negative indices count from the end (`-1` is the
+/// last code unit).
+///
+/// ```flick
+/// String.at 1 "abc" // => Some "b"
+/// String.at (-1) "abc" // => Some "c"
+/// String.at 5 "abc" // => None
+/// ```
 at : Int -> String -> Option String
 let at index s =
   let n = length s
@@ -192,17 +280,26 @@ let at index s =
   if i >= 0 && i < n then Some (slice i (i + 1) s) else None
   @native "flick:String" "flickAt" when js || go || vm
 
-/// The code unit at `index`, which must be in range.
+/// Returns the single UTF-16 code unit at non-negative `index`, or `None` if
+/// `index < 0` or `index >= length s`.
 char_at : Int -> String -> Option String
 let char_at index s =
   if index >= 0 && index < length s then Some (slice index (index + 1) s) else None
   @native "flick:String" "flickCharAt" when js || go || vm
 
-/// The UTF-16 code unit at `index`, as a number.
+/// Returns the numeric UTF-16 code unit (`0..65535`) at `index`, or `None` if
+/// out of range.
 char_code_at : Int -> String -> Option Int
 foreign pure char_code_at from "flick:String" "flickCharCodeAt"
 
-/// The code point starting at `index`.
+/// Returns the full Unicode code point (`0..0x10FFFF`) starting at UTF-16
+/// `index`, combining a surrogate pair when `index` points at its high
+/// surrogate, or `None` if out of range.
+///
+/// ```flick
+/// String.code_point_at 0 "A" // => Some 65
+/// String.code_point_at 0 "🙂" // => Some 128578
+/// ```
 code_point_at : Int -> String -> Option Int
 let code_point_at index s =
   if index >= 0 && index < length s then
@@ -212,13 +309,18 @@ let code_point_at index s =
     None
   @native "flick:String" "flickCodePointAt" when js || go || vm
 
-/// Compares by the collation of the locale `locale`: `self |>
-/// String.locale_compare "de" that`. Host capability: refused on targets
-/// without a host locale.
+/// Compares two strings using BCP 47 `locale` collation (`self |> String.locale_compare "de" that`);
+/// host capability refused on targets without host locale data.
 locale_compare : String -> String -> String -> Ordering
 foreign pure locale_compare from "flick:String" "flickLocaleCompare"
 
-/// The string in the Unicode normalization form.
+/// Returns `s` in the specified Unicode normalization form (`NFC`, `NFD`,
+/// `NFKC`, or `NFKD`). Lone surrogates are preserved untouched.
+///
+/// ```flick
+/// String.normalize String.NFC "e\u{0301}" // => "é"
+/// String.length (String.normalize String.NFD "é") // => 2
+/// ```
 normalize : NormalForm -> String -> String
 let normalize form s =
   match form with
@@ -228,124 +330,185 @@ let normalize form s =
   | NFKD -> String.Normalize.nfkd s
   @native "flick:String" "flickNormalize" when js || go
 
-/// Padded at the start with `fill`, repeated and cut, up to `length`.
+/// Pads `s` on the left with `fill` until UTF-16 length reaches `target`
+/// (unchanged if `length s >= target` or `fill == ""`).
 pad_start : Int -> String -> String -> String
 let pad_start target fill s = String.Text.padding target fill s ++ s
   @native "flick:String" "flickPadStart" when js || go || vm
 
-/// Padded at the end with `fill`, repeated and cut, up to `length`.
+/// Pads `s` on the right with `fill` until UTF-16 length reaches `target`;
+/// returns `s` unchanged if `length s >= target` or `fill == ""`.
 pad_end : Int -> String -> String -> String
 let pad_end target fill s = s ++ String.Text.padding target fill s
   @native "flick:String" "flickPadEnd" when js || go || vm
 
-/// The string `n` times; a negative `n` counts as 0, a fraction is cut.
+/// Repeats `s` `n` times (`""` when `n <= 0`).
 repeat : Int -> String -> String
 let repeat n s = String.Text.repeat n s
   @native "flick:String" "flickRepeat" when js || go || vm
 
-/// Every occurrence of `pattern` replaced by `replacement`, taken as it is.
+/// Replaces every literal occurrence of `pattern` in `s` with `replacement`
+/// (`$` in `replacement` has no special meaning).
+///
+/// An empty `pattern` inserts `replacement` before every UTF-16 code unit and
+/// at the end of `s`. For regex replacement, see
+/// [RegExp.replace_all](RegExp.md#replace_all).
+///
+/// ```flick
+/// "a-b-c" |> String.replace_all "-" "_" // => "a_b_c"
+/// "ab" |> String.replace_all "" "." // => ".a.b."
+/// ```
 replace_all : String -> String -> String -> String
 let replace_all pattern replacement s = String.Text.replace_all pattern replacement s
   @native "flick:rt" "stringReplaceAll" when js || go || vm
 
-/// The lines, without their line breaks (`\n` or `\r\n`).
+/// Splits `text` into lines on `\n`, `\r\n`, or `\r`, stripping each line
+/// terminator. A trailing line break does not produce an extra empty line;
+/// `""` yields `[]`.
+///
+/// ```flick
+/// String.lines "a\nb\r\nc\n" // => ["a", "b", "c"]
+/// String.lines "" // => []
+/// ```
 lines : String -> List String
 let lines text = String.Text.lines_of false text
   @native "flick:String" "flickLines" when js || go || vm
 
-/// The lines, each with its line break.
+/// Splits `text` into lines like `lines`, retaining each line's original terminator.
 lines_with_separators : String -> List String
 let lines_with_separators text = String.Text.lines_of true text
   @native "flick:String" "flickLinesWithSeparators" when js || go || vm
 
-/// Each line without its leading blanks and the `|` after them.
+/// Strips leading control/space characters (`<= ' '`) up to and including a
+/// `|` margin character on each line; lines without a leading `|` stay
+/// unchanged.
+///
+/// ```flick
+/// String.strip_margin "  |hello\n  |world" // => "hello\nworld"
+/// ```
 strip_margin : String -> String
 let strip_margin s = String.Text.strip_margin_with "|" s
   @native "flick:String" "stripMargin" when js || go
 
-/// Each line without its leading blanks and the margin character after them.
+/// Like `strip_margin`, using a custom single-unit `margin` delimiter instead of `"|"`.
 strip_margin_with : String -> String -> String
 let strip_margin_with margin s = String.Text.strip_margin_with margin s
   @native "flick:String" "flickStripMarginWith" when js || go
 
-/// `snake_case` to `camelCase`.
+/// Converts `snake_case` to `camelCase`.
 snake_to_camel : String -> String
 let snake_to_camel s = String.Case.snake_to false s
   @native "flick:String" "snakeToCamel" when js || go
 
-/// `snake_case` to `PascalCase`.
+/// Converts `snake_case` to `PascalCase`.
 snake_to_pascal : String -> String
 let snake_to_pascal s = String.Case.snake_to true s
   @native "flick:String" "snakeToPascal" when js || go
 
-/// `snake_case` to `kebab-case`.
+/// Converts `snake_case` to `kebab-case` by replacing every `"_"` with `"-"`.
 snake_to_kebab : String -> String
 let snake_to_kebab s = String.Text.replace_all "_" "-" s
   @native "flick:String" "snakeToKebab" when js || go
 
-/// `camelCase` to `snake_case`.
+/// Converts `camelCase` to `snake_case` by inserting `"_"` before ASCII uppercase letters and lower-casing.
 camel_to_snake : String -> String
 let camel_to_snake s = String.Case.to_snake 0 s
   @native "flick:String" "camelToSnake" when js || go
 
-/// `PascalCase` to `snake_case`.
+/// Converts `PascalCase` to `snake_case` by inserting `"_"` before each ASCII
+/// uppercase letter after index `0` and lower-casing.
 pascal_to_snake : String -> String
 let pascal_to_snake s = String.Case.to_snake 1 s
   @native "flick:String" "pascalToSnake" when js || go
 
-/// `kebab-case` to `snake_case`.
+/// Converts `kebab-case` to `snake_case` by replacing every `"-"` with `"_"`.
 kebab_to_snake : String -> String
 let kebab_to_snake s = String.Text.replace_all "-" "_" s
   @native "flick:String" "kebabToSnake" when js || go
 
-/// The words in lower case, separated by spaces: `"fooBar"` is `"foo bar"`.
+/// Splits an identifier into lower-case ASCII words separated by spaces,
+/// breaking at camel, acronym, delimiter, and letter-digit boundaries.
+///
+/// ```flick
+/// String.no_case "parseHTTPResponse2" // => "parse http response 2"
+/// ```
 no_case : String -> String
 let no_case s = String.Case.no_case s
   @native "flick:String" "noCase" when js || go
 
-/// The words as `PascalCase`.
+/// Formats detected ASCII words as `PascalCase`.
 pascal_case : String -> String
 let pascal_case s = String.Case.pascal_case s
   @native "flick:String" "pascalCase" when js || go
 
-/// The words as `camelCase`.
+/// Formats detected ASCII words as `camelCase`.
 camel_case : String -> String
 let camel_case s = String.Case.camel_case s
   @native "flick:String" "camelCase" when js || go
 
-/// The words as `CONSTANT_CASE`.
+/// Formats detected ASCII words as `CONSTANT_CASE`, splitting at letter-digit
+/// boundaries (compare with `config_case`).
+///
+/// ```flick
+/// String.constant_case "apiV2Url" // => "API_V_2_URL"
+/// ```
 constant_case : String -> String
 let constant_case s = String.Case.constant_case s
   @native "flick:String" "constantCase" when js || go
 
-/// The words as a configuration key, `CONFIG_CASE`, keeping digits apart.
+/// Formats detected ASCII words as an environment/config key (`CONFIG_CASE`),
+/// keeping digits attached to adjacent letters rather than inserting `"_"`.
+///
+/// ```flick
+/// String.config_case "apiV2Url" // => "API_V2_URL"
+/// ```
 config_case : String -> String
 let config_case s = String.Case.config_case s
   @native "flick:String" "configCase" when js || go
 
-/// The words as `kebab-case`.
+/// Formats detected ASCII words as `kebab-case`.
 kebab_case : String -> String
 let kebab_case s = String.Case.kebab_case s
   @native "flick:String" "kebabCase" when js || go
 
-/// The words as `snake_case`.
+/// Formats detected ASCII words as `snake_case`.
 snake_case : String -> String
 let snake_case s = String.Case.snake_case s
   @native "flick:String" "snakeCase" when js || go
 
-/// The code points, each as a string.
+/// Splits `s` into its Unicode code points, each as a `String`. Surrogate
+/// pairs stay together as one element; lone surrogates stand alone.
+///
+/// ```flick
+/// String.chars "a🙂b" // => ["a", "🙂", "b"]
+/// String.chars "" // => []
+/// ```
 chars : String -> List String
 let chars s = String.Text.chars s
   @native "flick:rt" "stringChars" when js || go || vm
 
-/// The number in JS syntax; `-0` is `"-0"`.
+/// Formats a `Float` in decimal or scientific notation (negative zero formats as `"-0"`).
 from_number : Float -> String
 foreign pure from_number from "flick:rt" "stringFromNumber"
 
-/// The number a whole string spells in JS syntax, if any.
+/// Parses a complete string representing a floating-point number (optional
+/// whitespace, sign, decimal or scientific notation, `"Infinity"`), returning
+/// `None` if empty or invalid.
+///
+/// ```flick
+/// String.to_number "3.5" // => Some 3.5
+/// String.to_number "not-a-number" // => None
+/// ```
 to_number : String -> Option Float
 foreign pure to_number from "flick:rt" "stringToNumber"
 
-/// A JSON string.
+/// Pure JSON codec for `String`.
+///
+/// ```flick
+/// import Codec
+/// import Json
+///
+/// Json.parse "\"hello\"" |> Result.bind (Codec.decode_result String.json) // => Ok "hello"
+/// ```
 json : PureCodec Json String
 foreign pure json from "flick:rt" "codecString"

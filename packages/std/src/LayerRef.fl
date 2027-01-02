@@ -1,34 +1,135 @@
-/// One layer's services, built on first use, shared while in use and built
-/// anew on `refresh` or after `invalidate`.
+/// A single shared, refreshable, region-scoped [Layer](Layer.md) handle.
+///
+/// ## `Layer` vs `LayerMap` vs `LayerRef`
+///
+/// - Use [Layer](Layer.md) for a static service graph built once per `provide`.
+/// - Use [LayerMap](LayerMap.md) for a dynamic key-indexed map of layers.
+/// - Use `LayerRef` (this module) when you have *one* service layer whose
+///   built services should be shared across multiple `provide` blocks,
+///   optionally released after an `idleTimeToLive`, and rebuilt on demand via
+///   `refresh` (eager replacement) or `invalidate` (lazy rebuild on next use)—
+///   for example, a credentials or configuration layer reloaded on rotation.
+///
+/// Input services `ri` required by the underlying layer are captured at `make`
+/// time and must outlive region `s` (`Fiber.Provided ri s`). When the owning
+/// `scope` closes, the built services are released automatically.
+///
+/// ```flick
+/// import LayerRef
+///
+/// service Config =
+///   version : Unit -> Int
+///
+/// reloadable_config : Unit ->{Async} Int
+/// let reloadable_config () =
+///   scope {
+///     let ref =
+///       LayerRef.make
+///         (Layer.succeed Config { version = fun () -> 1 })
+///         { idleTimeToLive = None; preload = true }
+///     let before = provide LayerRef.get ref { Config.version () }
+///     LayerRef.refresh ref
+///     let after = provide LayerRef.get ref { Config.version () }
+///     before + after
+///   }
+/// ```
 module LayerRef exposing (..)
 
 import Duration
 import Fiber
 
-/// The services `ro` of a layer failing with `e`, owned by the scope of
-/// region `s`.
+/// A region-scoped handle to one cached service layer providing `ro` (whose
+/// build may fail with `e`), owned by region `s`.
 type LayerRef (s : Region) (e : ErrorRow) (ro : ServiceRow)
 
-/// How long the services stay built once unused (`None`: until the ref
-/// is released), and whether they are built at once.
+/// Configuration for `make`.
+///
+/// - `idleTimeToLive`: how long the built services stay alive once no active
+///   `provide` uses them; `None` keeps them until `invalidate`, `refresh`, or
+///   scope close.
+/// - `preload`: when `true`, builds `layer` eagerly during `make`; when
+///   `false`, builds it lazily on the first `provide (LayerRef.get ref) { ... }`.
 type alias Options = { idleTimeToLive : Option Duration.Duration; preload : Bool }
 
-/// A ref of the services `layer` builds, with the inputs `ri` of the
-/// call: their providers must outlive `s`.
+/// Creates a scoped `LayerRef` managing `layer`, capturing its input services
+/// `ri` from the call site (whose providers must outlive region `s`).
+///
+/// If `options.preload` is `true`, `layer` is built immediately and any build
+/// error in `e` fails `make`.
+///
+/// ```flick
+/// import Duration
+/// import LayerRef
+///
+/// service Token =
+///   value : Unit -> String
+///
+/// make_token_ref : Unit -> String
+/// let make_token_ref () =
+///   scope {
+///     let ref =
+///       LayerRef.make
+///         (Layer.succeed Token { value = fun () -> "abc" })
+///         { idleTimeToLive = Some Duration.infinity; preload = true }
+///     provide LayerRef.get ref { Token.value () }
+///   }
+/// ```
 make : Fiber.Provided ri s => Layer ri e ro -> Options ->{Scope s | ri; e} LayerRef s e ro
 foreign effect make from "flick:LayerRef" "flickMake"
 
-/// The services as a layer: a `provide` of it shares those already built.
+/// Returns a region-bound [Layer](Layer.md) backed by `ref`: every `provide`
+/// shares the currently built services, building them on first use if not yet
+/// built or after `invalidate`.
+///
+/// The returned layer carries region `s` (`^{s}`), preventing it from escaping
+/// the owning `scope`.
+///
+/// ```flick
+/// import LayerRef
+///
+/// service Token =
+///   value : Unit -> String
+///
+/// read_token : LayerRef.LayerRef s none {Token} -> String
+/// let read_token ref = provide LayerRef.get ref { Token.value () }
+/// ```
 get : LayerRef s e ro -> (Layer none e ro)^{s}
 foreign pure get from "flick:LayerRef" "flickGet"
   retention owner
 
-/// Drops the services: the next use builds them anew.
+/// Marks the currently cached services as stale and releases them once unused,
+/// so the next `provide (LayerRef.get ref) { ... }` builds `layer` anew.
+///
+/// To rebuild immediately instead of waiting for the next consumer, use
+/// `refresh`.
+///
+/// ```flick
+/// import LayerRef
+///
+/// service Token =
+///   value : Unit -> String
+///
+/// drop_cached : LayerRef.LayerRef s none {Token} ->{Async} Unit
+/// let drop_cached ref = LayerRef.invalidate ref
+/// ```
 invalidate : LayerRef s e ro ->{Async} Unit
 foreign effect invalidate from "flick:LayerRef" "flickInvalidate"
   retention call
 
-/// Builds the services anew now, replacing those built before.
+/// Eagerly builds `layer` anew and atomically swaps in the fresh services,
+/// releasing the previous instance once no active `provide` holds it.
+///
+/// Fails with `e` if rebuilding `layer` fails.
+///
+/// ```flick
+/// import LayerRef
+///
+/// service Token =
+///   value : Unit -> String
+///
+/// rotate : LayerRef.LayerRef s none {Token} ->{Async} Unit
+/// let rotate ref = LayerRef.refresh ref
+/// ```
 refresh : LayerRef s e ro ->{Async; e} Unit
 foreign effect refresh from "flick:LayerRef" "flickRefresh"
   retention call

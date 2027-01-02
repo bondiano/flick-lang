@@ -1,5 +1,5 @@
-/// Core deterministic parallel collection primitives (`#1307`, `#2569`):
-/// `tabulate`, `map`, and `filter`, plus their sequential reference oracles.
+/// Core deterministic parallel collection primitives: `tabulate`, `map`, and
+/// `filter`, plus schedule builders and sequential reference oracles.
 private module Parallel.Core exposing (
   sequential,
   workers,
@@ -15,33 +15,47 @@ private module Parallel.Core exposing (
 import List
 import OwnedArray
 
-/// Deterministic sequential schedule with fixed logical `chunk_size`.
+/// Builds a sequential `ChunkConfig` with logical `chunk_size`, executing on
+/// the caller without spawning workers while preserving the exact same logical
+/// chunk grouping as `workers`.
 sequential : Int -> OwnedArray.ChunkConfig
 let sequential chunk_size = OwnedArray.sequential_config chunk_size
 
-/// Multi-worker schedule with at most `n` concurrent workers and fixed logical
-/// `chunk_size`.
+/// Builds a multi-worker `ChunkConfig` running with up to `n` concurrent
+/// workers and logical `chunk_size` elements per partition.
+///
+/// Passing `n <= 1` executes sequentially with the same `chunk_size`.
 workers : Int -> Int -> OwnedArray.ChunkConfig
 let workers n chunk_size = OwnedArray.workers_config n chunk_size
 
-/// Default parallel configuration (4 workers, logical chunk size 64).
+/// Default parallel schedule configuration: 4 workers with a logical chunk
+/// size of 64 elements.
 default_config : OwnedArray.ChunkConfig
 let default_config = OwnedArray.workers_config 4 64
 
-/// Builds `[f 0, f 1, ..., f (n - 1)]` deterministically across disjoint index
-/// chunks (`[]` for `n <= 0`). Completion order of workers never affects the
-/// output order.
-///
-/// The pure callback `(Int -> a)^{}` may read immutable shared data (such as
-/// lookup tables) but is statically prevented from performing runtime effects
-/// (`IO`, `State`, `Async`) or capturing mutable aliases (`Ref`, `Local`,
-/// mutable records, `Owned`).
 is_sequential : OwnedArray.Schedule -> Bool
 let is_sequential sched =
   match sched with
   | OwnedArray.Sequential -> true
   | OwnedArray.Workers n -> n <= 1
 
+/// Builds `[f 0, f 1, ..., f (n - 1)]` deterministically across disjoint index
+/// chunks (`[]` for `n <= 0`).
+///
+/// Worker completion order never affects the output order. The pure callback
+/// `(Int -> a)^{}` may capture immutable shared data (such as lookup tables)
+/// while the compiler statically prevents runtime effects (`IO`, `State`,
+/// `Async`) and mutable captures (`Ref`, `Local`, mutable records, `Owned`).
+///
+/// ```flick
+/// import Parallel
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () =
+///   let xs = Parallel.tabulate (Parallel.workers 2 2) 5 (* 10)
+///   let _ = xs
+///   ()
+/// ```
 tabulate : DeepImmutable a => OwnedArray.ChunkConfig -> Int -> (Int -> a)^{} ->{State, Async} List a
 let tabulate config n f =
   if n <= 0 then
@@ -64,8 +78,21 @@ let tabulate config n f =
       ignore back
       List.concat chunks
 
-/// Maps `f` over `xs` across disjoint partitions while preserving exact input
-/// index order regardless of worker completion order.
+/// Applies pure function `f` to every element of `xs` across disjoint
+/// [OwnedArray](OwnedArray.md) partitions, preserving exact input index order
+/// regardless of worker completion order.
+///
+/// Matches `map_reference f xs` identically across all schedules.
+///
+/// ```flick
+/// import Parallel
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () =
+///   let doubled = Parallel.map (Parallel.workers 2 2) (* 2) [1, 2, 3, 4]
+///   let _ = doubled
+///   ()
+/// ```
 map :
   (DeepImmutable a, DeepImmutable b) =>
   OwnedArray.ChunkConfig -> (a -> b)^{} -> List a ->{State, Async} List b
@@ -84,9 +111,21 @@ let map config f xs =
       ignore back
       List.concat chunks
 
-/// Keeps every element of `xs` for which `pred` returns `true`, preserving
-/// exact original order across disjoint partitions regardless of worker
-/// completion order.
+/// Keeps every element of `xs` for which pure predicate `pred` returns `true`,
+/// evaluating disjoint [OwnedArray](OwnedArray.md) partitions in parallel
+/// while preserving exact original order.
+///
+/// Matches `filter_reference pred xs` identically across all schedules.
+///
+/// ```flick
+/// import Parallel
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () =
+///   let positives = Parallel.filter (Parallel.workers 2 2) (> 0) [-2, 3, 0, 5]
+///   let _ = positives
+///   ()
+/// ```
 filter :
   DeepImmutable a => OwnedArray.ChunkConfig -> (a -> Bool)^{} -> List a ->{State, Async} List a
 let filter config pred xs =
@@ -104,14 +143,34 @@ let filter config pred xs =
       ignore back
       List.concat chunks
 
-/// Sequential reference oracle for `Parallel.tabulate`.
+/// Pure sequential reference oracle for `tabulate` (returns `[]` for
+/// `n <= 0`).
+///
+/// ```flick
+/// import Parallel
+///
+/// Parallel.tabulate_reference 4 (* 2) // => [0, 2, 4, 6]
+/// Parallel.tabulate_reference 0 (* 2) // => []
+/// ```
 tabulate_reference : Int -> (Int -> a)^c -> List a
 let tabulate_reference n f = if n <= 0 then [] else List.initialize n f
 
-/// Sequential reference oracle for `Parallel.map`.
+/// Pure sequential reference oracle for `map`.
+///
+/// ```flick
+/// import Parallel
+///
+/// Parallel.map_reference (+ 1) [10, 20, 30] // => [11, 21, 31]
+/// ```
 map_reference : (a -> b)^c -> List a -> List b
 let map_reference f xs = List.map f xs
 
-/// Sequential reference oracle for `Parallel.filter`.
+/// Pure sequential reference oracle for `filter`.
+///
+/// ```flick
+/// import Parallel
+///
+/// Parallel.filter_reference (> 2) [1, 2, 3, 4] // => [3, 4]
+/// ```
 filter_reference : (a -> Bool)^c -> List a -> List a
 let filter_reference pred xs = List.filter pred xs

@@ -1,75 +1,266 @@
-/// Type-level operations: `Truth` and its logic, function composition, and
-/// the visible fields of structural records.
+/// Type-level operations over structural record rows, `Truth` logic, and
+/// type-level function composition.
+///
+/// Core's type-level library consists of `type let` functions and compiler
+/// primitives that reduce wherever a type is written. Every recursive
+/// definition shrinks one argument at each call, and arguments are computed
+/// lazily—only when the body inspects them. In particular, `And No t` reduces
+/// to `No` and `Or Yes t` reduces to `Yes` even when `t` is an unknown type
+/// variable, and `If` never evaluates its unselected branch.
+///
+/// Use `Row` to transform structural record types at compile time (mapping
+/// field types, filtering or renaming keys, overlaying rows, or querying
+/// labels). For value-level row operations (`Record.get`, `Record.extend`,
+/// `Record.project`, `Record.map_fields`), see [Record](Record.md). For
+/// type-level manipulation of field label `Symbol`s, see [Symbol](Symbol.md);
+/// for effect and error row queries, see [Services](Services.md) and
+/// [Errors](Errors.md).
+///
+/// ```flick
+/// import Row
+/// import Symbol
+///
+/// type alias User = { id : Int; name : String }
+///
+/// type Patch : Type -> Type
+/// type let Patch = Row.MapTypes Option
+///
+/// type Prefixed : Type -> Type
+/// type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+///
+/// patch : Patch (Prefixed User)
+/// let patch = { api_id = Some 1; api_name = Some "Ada" }
+/// ```
 module Row exposing (..)
 
 @lang row_truth
-/// The result of testing a field label.
-kind Truth = @lang row_yes Yes | @lang row_no No
+/// Type-level Boolean returned by predicates such as `HasKey`,
+/// `Errors.HasName`, `Services.HasName`, and `Symbol.StartsWith`.
+kind Truth =
+  /// The type-level condition holds.
+  | @lang row_yes Yes
+  /// The type-level condition does not hold.
+  | @lang row_no No
 
 @lang row_field_type
-/// An optional index, written `Option k`: the type `Lookup` finds, or what
-/// `Symbol.Uncons` takes apart.
-kind FieldType k = @lang row_none None | @lang row_some Some k
+/// Type-level optional value, also written `Option k`, returned by `Lookup`,
+/// `Symbol.Uncons`, and `Symbol.IndexOf`.
+kind FieldType k =
+  /// No type-level value is present.
+  | @lang row_none None
+  /// Holds the type-level value `k`.
+  | @lang row_some Some k
 
 @lang row_keys
-/// A list of field labels in canonical order.
-kind Keys = @lang row_nil Nil | @lang row_cons Cons Symbol Keys
+/// Type-level list of field labels in canonical order (interchangeable with
+/// `List Symbol` syntax such as `["a", "b"]`).
+kind Keys =
+  /// Empty label list (`[]`).
+  | @lang row_nil Nil
+  /// Prepends a `Symbol` label to a tail of `Keys`.
+  | @lang row_cons Cons Symbol Keys
 
 type Labels : Type -> List Symbol
 @lang row_labels
-/// The labels of a closed record in canonical order.
+/// Returns the field labels of a closed structural record in canonical
+/// alphabetical order.
+///
+/// ```flick
+/// import Row
+///
+/// type Keys (ks : List Symbol) = Keys
+///
+/// ordered : Keys (Row.Labels { name : String; id : Int }) -> Keys ["id", "name"]
+/// let ordered k = k
+/// ```
 type Labels
 
 type Lookup : Symbol -> Type -> Option Type
 @lang row_lookup
-/// The type of a known field. Absence requires a closed row or a `Record.Lacks` constraint.
+/// Looks up the type of field `l` in a record, returning `Some t` if present
+/// or `None` if known absent.
+///
+/// Proving absence (`None`) requires either a closed record without `l` or an
+/// explicit `Record.Lacks l r` constraint on an open row.
+///
+/// ```flick
+/// import Row exposing (Some, None)
+///
+/// type FieldOf (f : Option Type) = FieldOf
+///
+/// found : FieldOf (Row.Lookup "id" { id : Int | r }) -> FieldOf (Some Int)
+/// let found x = x
+///
+/// missing : FieldOf (Row.Lookup "id" { name : String }) -> FieldOf None
+/// let missing x = x
+/// ```
 type Lookup
 
 type HasKey : Symbol -> Type -> Truth
 @lang row_has_key
-/// Whether a record contains the label.
+/// Tests whether a record contains the given label, returning `Yes` or `No`.
+///
+/// Reduces to `No` on a closed record without the label or on an open row
+/// constrained by `Record.Lacks`; waits when an open tail could still supply
+/// the label.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// type Answer (t : Truth) = Answer
+///
+/// present : Answer (Row.HasKey "id" { id : Int | r }) -> Answer Yes
+/// let present a = a
+///
+/// absent : Answer (Row.HasKey "id" { name : String }) -> Answer No
+/// let absent a = a
+/// ```
 type HasKey
 
 type MapTypes : (Type -> Type) -> Type -> Type
 @lang row_map_types
-/// Apply a type function to each field type, retaining the field names.
+/// Applies a type function `f` to every field's type in a record while
+/// preserving all field names.
+///
+/// ```flick
+/// import Row
+///
+/// optional_user : Row.MapTypes Option { id : Int; name : String }
+/// let optional_user = { id = Some 1; name = None }
+/// ```
 type MapTypes
 
 type FilterKeys : (Symbol -> Truth) -> Type -> Type
 @lang row_filter_keys
-/// Retain fields whose labels satisfy the predicate.
+/// Keeps only the fields of a record whose labels satisfy predicate `p`.
+///
+/// ```flick
+/// import Row
+///
+/// type alias User = { id : Int; name : String; active : Bool }
+///
+/// just_id : Row.FilterKeys (fun k -> Row.HasKey k { id : Int }) User
+/// let just_id = { id = 1 }
+/// ```
 type FilterKeys
 
 type RenameKeys : (Symbol -> Symbol) -> Type -> Type
 @lang row_rename_keys
-/// Rename each field. Every resulting label must be valid and unique.
+/// Renames every field label of a record using a `Symbol -> Symbol` function.
+///
+/// Every resulting label must be a valid field identifier and unique within
+/// the resulting record.
+///
+/// ```flick
+/// import Row
+/// import Symbol
+///
+/// prefixed : Row.RenameKeys (Symbol.Append "user_") { id : Int }
+/// let prefixed = { user_id = 42 }
+/// ```
 type RenameKeys
 
 type Overlay : Type -> Type -> Type
 @lang row_overlay
-/// Combine two records, using the right field type when labels coincide.
+/// Combines two structural records, preferring the right-hand field type when
+/// both records define the same label.
+///
+/// Matches the type of record spread `{ ...left; ...right }`.
+///
+/// ```flick
+/// import Row
+///
+/// combined : Row.Overlay { id : Int; name : String } { id : String }
+/// let combined = { id = "u_1"; name = "Ada" }
+/// ```
 type Overlay
 
-/// `Yes` for `No`, `No` for `Yes`.
+/// Logical negation on `Truth`: maps `Yes` to `No` and `No` to `Yes`.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// type Answer (t : Truth) = Answer
+///
+/// flipped : Answer (Row.Not Yes) -> Answer No
+/// let flipped a = a
+/// ```
 type Not : Truth -> Truth
 type let Not t = if t then No else Yes
 
-/// `Yes` when both are; the second is not computed after a `No`.
+/// Short-circuiting logical conjunction on `Truth`.
+///
+/// `And No t` reduces immediately to `No` without evaluating `t`, even when
+/// `t` is an unknown type variable.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// type Answer (t : Truth) = Answer
+///
+/// short_circuit : Answer (Row.And No unknown) -> Answer No
+/// let short_circuit a = a
+/// ```
 type And : Truth -> Truth -> Truth
 type let And a b = if a then b else No
 
-/// `Yes` when either is; the second is not computed after a `Yes`.
+/// Short-circuiting logical disjunction on `Truth`.
+///
+/// `Or Yes t` reduces immediately to `Yes` without evaluating `t`, even when
+/// `t` is an unknown type variable.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// type Answer (t : Truth) = Answer
+///
+/// short_circuit : Answer (Row.Or Yes unknown) -> Answer Yes
+/// let short_circuit a = a
+/// ```
 type Or : Truth -> Truth -> Truth
 type let Or a b = if a then Yes else b
 
-/// `Yes` when exactly one is.
+/// Logical exclusive disjunction on `Truth`: `Yes` when exactly one operand
+/// is `Yes`.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// type Answer (t : Truth) = Answer
+///
+/// different : Answer (Row.Xor Yes No) -> Answer Yes
+/// let different a = a
+/// ```
 type Xor : Truth -> Truth -> Truth
 type let Xor a b = if a then Not b else b
 
-/// `yes` for `Yes`, `no` for `No`; the other is not computed.
+/// Lazy type-level conditional: returns `yes` for `Yes` and `no` for `No`.
+///
+/// The unselected branch is never evaluated, so it may contain an unreduced or
+/// invalid application without causing an error when not chosen.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+///
+/// chosen : Row.If Yes Int String -> Int
+/// let chosen n = n
+/// ```
 type If : forall k. Truth -> k -> k -> k
 type let If c yes no = if c then yes else no
 
-/// `f` after `g`: a function that keeps both.
+/// Composes two type-level functions: `Compose f g x` reduces to `f (g x)`.
+///
+/// ```flick
+/// import Row
+/// import Symbol
+///
+/// type LoudPrefix : Symbol -> Symbol
+/// type let LoudPrefix = Row.Compose Symbol.Upper (Symbol.Append "api_")
+///
+/// type Tag (s : Symbol) = Tag
+///
+/// loud : Tag (LoudPrefix "id") -> Tag "API_ID"
+/// let loud t = t
+/// ```
 type Compose : forall i j k. (j -> k) -> (i -> j) -> i -> k
 type let Compose f g = fun x -> f (g x)

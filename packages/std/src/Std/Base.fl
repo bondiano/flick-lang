@@ -1,9 +1,21 @@
-/// The classes and functions of `std` that every module of a project
-/// declaring `std` sees without an import, through `Std.Prelude`: the
-/// classes `Into`, `From`, `TryInto`, `Foldable`, `Traversable`, `Semigroup` and `Monoid` with
-/// their instances for the language's types, `identity`, the ways to run
-/// tasks together (`parallel`, `race_success`, `timeout`, …) and the fields
-/// of a `codec` block.
+/// Core conversions, algebraic classes, structured concurrency combinators,
+/// and `codec` field builders re-exported unqualified by [Std.Prelude](Std.Prelude.md).
+///
+/// Standard containers (`Option`, `Result`, `List`, `Seq`, [NonEmpty](NonEmpty.md),
+/// [Chunk](Chunk.md), [HashMap](HashMap.md), [HashSet](HashSet.md),
+/// [OrderedMap](OrderedMap.md), [OrderedSet](OrderedSet.md)) implement
+/// `Foldable`, `Traversable`, `Semigroup`, and `Monoid` where lawful. For
+/// alternative combining strategies, use [Monoids](Monoids.md) (`Sum`, `Product`,
+/// `First`, `Last`), [Combiner](Combiner.md), or [Reducer](Reducer.md).
+///
+/// ```flick
+/// import Monoids exposing (Sum(..))
+///
+/// (into 42 : Float) // => 42.0
+/// fold_map (fun n -> Sum (into n)) [1, 2, 3] // => Sum 6.0
+/// combine [1, 2] [3, 4] // => [1, 2, 3, 4]
+/// identity "unchanged" // => "unchanged"
+/// ```
 module Std.Base exposing (
   Into(..),
   From(..),
@@ -36,71 +48,85 @@ module Std.Base exposing (
 )
 
 @lang convert_into
-/// Conversions that lose nothing, named where they happen: `into n` with
-/// `n : Int` is a `Float` or a `BigInt`, whichever its place expects.
+/// Total, lossless conversions inferred from the destination type.
+///
+/// Supplies reflexive `Into a a` and lossless widenings across [Int](Int.md),
+/// [Float](Float.md), [Float32](Float32.md), [BigInt](BigInt.md), and
+/// fixed-width integers (`Int8`..`UInt64`). Prefer implementing `From` (which
+/// automatically supplies `Into`); use `TryInto` or explicit functions like
+/// [Int.from_float](Int.md) for fallible/lossy conversions.
 class Into a b =
   @lang into_method
-  /// Converts to the type expected by the caller without losing information.
+  /// Converts a value to the expected destination type without losing information.
   into : a -> b
 
 @lang convert_from
-/// A lossless conversion declared with the destination first. Each instance
-/// also supplies `Into source target` with the same implementation.
+/// Total, lossless conversion declared destination-first; every `From target source`
+/// automatically provides `Into source target`.
 class From target source =
   @lang from_value
-  /// Builds the target from the source value.
+  /// Builds `target` from `source` without losing information.
   from_value : source -> target
 
 @lang try_into
-/// An explicit checked conversion. Source and target determine the error.
-/// See `Int.ParseError` for decimal input and `UInt8.NarrowError` for bytes.
+/// Explicit fallible conversion whose source and target types uniquely determine
+/// error type `e` (e.g. `String -> Int` via [Int](Int.md), `Int -> UInt8` via [UInt8](UInt8.md)).
+///
+/// ```flick
+/// import UInt8
+///
+/// (try_into "42" : Result Int.ParseError Int) // => Ok 42
+/// (try_into 300 : Result UInt8.NarrowError UInt8) // => Err (UInt8.OutOfRange 300)
+/// ```
 class TryInto a b e | a b -> e =
-  /// Returns the converted value or the reason this input was rejected.
+  /// Attempts the conversion, returning `Ok` or `Err` with the rejection reason.
   try_into : a -> Result e b
 
-/// Containers folded from the first element to the last.
+/// Containers foldable from first to last (`Option`, `Result e`, `List`, `Seq`).
+/// Empty containers return the initial accumulator for `fold` and `empty` for `fold_map`.
 class Foldable (f : Type -> Type) =
-  /// Works left to right, passing the accumulator and each element in that
-  /// order to the step function.
+  /// Reduces left to right via `step acc elem` from an initial accumulator.
   fold : forall c a b. (b -> a -> b)^c -> b^c -> f a -> b
-  /// The elements, each mapped by `f`, combined from `empty`.
+  /// Maps each element into a `Monoid` and combines left to right from `empty`
+  /// (pair with [Monoids](Monoids.md) wrappers like `Sum`/`Product`).
   fold_map : forall a m. Monoid m => (a -> m) -> f a -> m
   let fold_map f xs = fold (fun acc x -> combine acc (f x)) empty xs
 
-/// Containers whose elements a runtime function maps, one after another
-/// from the first.
+/// Functors mappable in order with a pure or effectful function (`Option`, `Result e`, `List`),
+/// short-circuiting on the first typed failure.
 class Functor f => Traversable (f : Type -> Type) =
-  /// Applies a runtime function to each element in order, preserving the
-  /// container's shape.
+  /// Applies a pure or effectful function to each element left to right, preserving shape.
   traverse : forall c a b r e. (a ->{r; e} b)^c -> f a ->{r; e} f b
 
-/// Values with an associative `combine`.
+/// Types with an associative binary `combine` (`String`, `List a`, `Seq a`;
+/// see [Monoids](Monoids.md) or [Combiner](Combiner.md) for alternative strategies).
 class Semigroup a =
-  /// Combines two values associatively in argument order.
+  /// Associatively combines two values in argument order.
   combine : a -> a -> a
   law associativity (x : a) (y : a) (z : a)
   where equal (combine (combine x y) z) (combine x (combine y z))
 
-/// A `Semigroup` whose `empty` changes nothing it is combined with.
+/// A `Semigroup` with two-sided identity `empty` (`combine empty x == x == combine x empty`;
+/// see [Monoids](Monoids.md) and [Reducer](Reducer.md)).
 class Semigroup a => Monoid a =
-  /// Returns the identity for `combine` in either argument position.
+  /// Two-sided identity element for `combine`.
   empty : a
   law left_identity (x : a) where equal (combine empty x) x
   law right_identity (x : a) where equal (combine x empty) x
 
-/// The error of a computation that ran out of time.
+/// Typed failure raised by `timeout` when a task exceeds its deadline.
 type error TimeoutError
 
 // Built once by a `codec` block, as a codec is: shared under a qualifier
 // that rules out storage only its owner may use, such as `^{}`.
 @capability Share when Share a
 @stores
-/// One field of a `codec` block: its wire name, its codec and its policy for
-/// a missing key; decoding it may need the services `rd`.
+/// Field specification inside a `codec` block (built with `field`, `optional_field`,
+/// `on_missing`), tracking any decode services in `rd` (`none` when pure).
 type FieldCodec (rd : ServiceRow) a
 
 @lang identity
-/// Returns its argument unchanged.
+/// Returns its argument unchanged (polymorphic over linear values too).
 identity : forall (linear a). a -> a
 let identity value = value
 
@@ -108,99 +134,149 @@ let identity value = value
 _into_identity : Into.Dict a a
 let _into_identity = Into.dictionary { into = identity }
 
-/// Runs both, as children: on a failure the other one is interrupted and
-/// awaited. The results keep the order of the arguments.
+/// Runs two tasks concurrently and returns both results in order; if either
+/// fails, defects, or is interrupted, the sibling is interrupted and awaited.
+///
+/// ```flick
+/// main : Unit ->{Async} Unit
+/// let main () =
+///   let (a, b) = parallel (task { 20 + 1 }) (task { 21 * 2 })
+///   if a == 21 && b == 42 then () else Flick.Defect.defect "unexpected"
+/// ```
 parallel :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (Detached r, Send c, Send a, Send b, Send e) => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
 foreign effect parallel from "flick:rt" "parallel"
   retention call
 
-/// Runs every task, at most `limit` at a time; `limit` must be a positive
-/// finite integer. The results keep the order of the input.
+/// Runs a list of tasks concurrently with at most `limit` active at once,
+/// returning results in input order (`limit` must be positive).
+///
+/// On failure, remaining fibers are interrupted and awaited and the first
+/// failure propagates; use `parallel_results` or `parallel_exits` to collect
+/// per-task outcomes instead.
 parallel_all : (Detached r, Send c, Send a, Send e) => Int -> List ((Eff r e a)^c) ->{r; e} List a
 foreign effect parallel_all from "flick:rt" "parallelAll"
   retention call
 
-/// Each task's typed failure as an `Err`; a defect or an interruption still
-/// stops the group.
+/// Runs every task concurrently and collects each outcome as `Ok` or `Err` in
+/// input order. Typed failures do not cancel siblings; defects and external
+/// interruptions still abort the group.
 parallel_results :
   (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r} List (Result (Errors e) a)
 foreign effect parallel_results from "flick:rt" "parallelResults"
   retention call
 
-/// The opaque exit of every task.
+/// Runs every task concurrently and returns each task's `Exit` in input order,
+/// capturing successes, typed failures, defects, and interruptions without
+/// failing the group (inspect with [Exit](Exit.md)).
 parallel_exits : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r} List (Exit e a)
 foreign effect parallel_exits from "flick:rt" "parallelExits"
   retention call
 
-/// The first task to succeed; the loser is interrupted and awaited.
+/// Races two tasks concurrently and returns the first to succeed, interrupting
+/// and awaiting the loser. A typed failure in one task lets the other win
+/// (unlike `race_first`).
 race_success : (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect race_success from "flick:rt" "raceSuccess"
   retention call
 
-/// The first task to end, however it ends.
+/// Races two tasks concurrently and settles with whichever finishes first
+/// (success or failure), interrupting and awaiting the slower fiber.
 race_first : (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect race_first from "flick:rt" "raceFirst"
   retention call
 
-/// Fails with `TimeoutError` when `millis` pass before the task ends.
+/// Runs a task with a `millis`-ms deadline, interrupting and awaiting it and
+/// raising `TimeoutError` on expiry (see `timeout_option` for `Option`).
+///
+/// ```flick
+/// main : Unit ->{Async} Unit
+/// let main () =
+///   let v = try timeout 1000.0 (task { 42 }) with | TimeoutError -> 0
+///   if v == 42 then () else Flick.Defect.defect "unexpected"
+/// ```
 timeout : (Detached r, Send c, Send a, Send e) => Float -> ~(Eff r e a)^c ->{r; TimeoutError | e} a
 foreign effect timeout from "flick:rt" "timeout"
   retention call
 
-/// `None` when `millis` pass before the task ends; other failures stay.
+/// Runs a task with a `millis`-ms deadline, returning `Some` or `None` on
+/// timeout (interrupting and awaiting the task); task errors still propagate.
 timeout_option : (Detached r, Send c, Send a, Send e) => Float -> ~(Eff r e a)^c ->{r; e} Option a
 foreign effect timeout_option from "flick:rt" "timeoutOption"
   retention call
 
-/// `ma` followed by `f` of its value, for any monad.
+/// Argument-flipped `flat_map`, sequencing `ma` with `f` (use `bind_eff` when
+/// `Eff` service or error rows differ).
 bind : Monad m => (m a)^c -> (a -> (m b)^d)^d -> (m b)^(c + d)
 let bind ma f = flat_map f ma
 
-/// A task followed by `f` of its value; the rows of both join.
+/// Sequences two `Eff` tasks, joining their service rows (`r1 + r2`) and error
+/// rows (`e1 + e2`).
 bind_eff : (Eff r1 e1 a)^c -> (a -> (Eff r2 e2 b)^d)^d -> (Eff (r1 + r2) (e1 + e2) b)^(c + d)
 foreign pure bind_eff from "flick:rt" "bindEff"
   arity 2
   retention call
 
-/// A field under the wire name `wire`: the key must be present. Pure codecs
-/// (`PureCodec Json a = Codec none none Json a`) produce `FieldCodec none a`;
-/// effectful codecs carry their decode service row `rd`.
+/// Declares a required JSON field under key `wire` inside a `codec` block
+/// (accepts pure and effectful decode codecs; pipe to `on_missing` for defaults,
+/// or use `optional_field` for `Option a`).
+///
+/// ```flick
+/// import Codec
+/// import Json
+///
+/// type alias User = { name : String; retries : Int }
+///   deriving Schema
+///
+/// let user_codec =
+///   codec User.schema {
+///     name = field "full_name" String.json
+///     retries = field "retries" Int.json |> on_missing (fun () -> 3)
+///   }
+///
+/// Json.parse "{\"full_name\":\"Ada\"}" |> Result.bind (Codec.decode_result user_codec) |> Result.to_option
+/// // => Some { name = "Ada"; retries = 3 }
+/// ```
 field : String -> Codec rd none Json a -> FieldCodec rd a
 foreign pure field from "flick:rt" "dslField"
 
-/// A field that may be missing: missing is `None`, `None` is not written.
+/// Declares an optional object field under JSON key `wire` inside a `codec`
+/// block: absent keys decode to `None` and `None` omits the key on encode.
+/// Use `field` with `option_as_null` or `option_as_nullish` to also accept `null`.
 optional_field : String -> PureCodec Json a -> FieldCodec none (Option a)
 foreign pure optional_field from "flick:rt" "dslOptionalField"
 
-/// Deprecated alias for `field`.
+/// Deprecated alias for `field` (which accepts both pure and effectful codecs).
 field_effect : String -> Codec rd none Json a -> FieldCodec rd a
 foreign pure field_effect from "flick:rt" "dslFieldEffect"
 
-/// `null` is `None`; a missing key is an error.
+/// Adapts a value codec so JSON `null` decodes to `None` and `None` encodes as
+/// `null` (a missing key still fails unless paired with `on_missing` or
+/// `option_as_nullish`).
 option_as_null : PureCodec Json a -> PureCodec Json (Option a)
 foreign pure option_as_null from "flick:rt" "codecOptionNull"
 
-/// `null` and a missing key are `None`; `None` is written as `null`.
+/// Adapts a value codec so both JSON `null` and a missing key decode to `None`,
+/// while `None` encodes as `null` (use `optional_field` to omit the key).
 option_as_nullish : PureCodec Json a -> PureCodec Json (Option a)
 foreign pure option_as_nullish from "flick:rt" "codecOptionNullish"
 
-/// A missing key decodes to `default ()`, called once per decode; `null` or
-/// a wrong value is still an error. Pure when `default` is pure; otherwise
-/// decoding requires `r` and may fail with `SchemaError`.
+/// Supplies a lazy fallback `default ()` when a `codec` field's key is absent
+/// (explicit `null` or ill-typed values still fail; pure when `default` is pure,
+/// otherwise tracks `r` and `SchemaError`).
 on_missing : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a
 foreign pure on_missing from "flick:rt" "dslOnMissingEffect"
   arity 2
   retention call
   @specialize pure "dslOnMissing"
 
-/// Deprecated alias for `on_missing`.
+/// Deprecated alias for `on_missing` (which accepts pure and effectful defaults).
 on_missing_effect : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a
 let on_missing_effect = on_missing
 
-/// The codec of a `codec` block, dropping keys it does not name instead of
-/// refusing them.
+/// Relaxes an object codec built by a `codec` block so unknown JSON keys are
+/// silently ignored instead of failing with `SchemaError`.
 ignore_extra_fields : PureCodec Json a -> PureCodec Json a
 foreign pure ignore_extra_fields from "flick:rt" "codecIgnoreExtra"
 

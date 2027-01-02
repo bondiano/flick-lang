@@ -1,66 +1,110 @@
-/// JSON Schema documents of other dialects read into draft 2020-12 and
-/// written back. A schema is a `Json` value: decode the text of
-/// `Codec.json_schema` with `Json.json` to get one.
+/// Converts JSON Schema documents between draft 2020-12, draft-07, draft-04,
+/// OpenAPI 3.1, and OpenAPI 3.0.
+///
+/// Draft 2020-12 is the canonical hub representation (`Document`). To work with
+/// a schema produced by [Codec](Codec.md), export its text with
+/// `Codec.json_schema`, parse it into `Json` via [Json](Json.md) (`Json.parse`
+/// and `Json.json`), normalize it with [`from_draft_2020_12`](#from_draft_2020_12),
+/// and emit target dialects with [`to_draft_07`](#to_draft_07),
+/// [`to_draft_04`](#to_draft_04), or [`to_openapi_3_1`](#to_openapi_3_1).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import JsonSchema
+/// import Result
+/// import Schema
+///
+/// export_draft_07 : String -> PureCodec Json a -> Result String JsonSchema.Document
+/// let export_draft_07 name codec =
+///   match Codec.json_schema name codec with
+///   | Err (Codec.ExportError msg) -> Err msg
+///   | Ok text ->
+///     Json.parse text
+///     |> Result.bind (Codec.decode_result Json.json)
+///     |> Result.map (fun raw -> JsonSchema.to_draft_07 (JsonSchema.from_draft_2020_12 raw))
+///     |> Result.map_err show
+/// ```
 module JsonSchema exposing (..)
 
 import NonEmpty
 
-/// A JSON Schema, a JSON value.
+/// A JSON Schema value represented as raw `Json`.
 type alias JsonSchema = Json
 
-/// The named schemas a document refers to, a JSON object.
+/// A JSON object mapping definition names to reusable `JsonSchema` entries
+/// (`$defs` in draft 2020-12 or `definitions` in older drafts).
 type alias Definitions = Json
 
-/// A schema, `root` (`schema` in the JS object), and its definitions in a
-/// dialect: `"draft-2020-12"`, `"draft-07"`, `"draft-04"`, `"openapi-3.1"`
-/// or `"openapi-3.0"`.
+/// A standalone JSON Schema document pairing its `dialect` identifier
+/// (`"draft-2020-12"`, `"draft-07"`, `"draft-04"`, `"openapi-3.1"`, or
+/// `"openapi-3.0"`), its `root` schema value, and its shared `definitions` map.
 type alias Document = { dialect : String; root : JsonSchema; definitions : Definitions }
 
-/// Several schemas sharing their definitions.
+/// Multiple JSON Schemas sharing a single `dialect` and `definitions` map, as
+/// used when emitting OpenAPI 3.1 component schemas.
 type alias MultiDocument = {
   dialect : String
   schemas : NonEmpty.NonEmpty JsonSchema
   definitions : Definitions
 }
 
-/// The `$schema` URI of draft-04.
+/// The standard `$schema` meta-schema URI for JSON Schema draft-04
+/// (`"http://json-schema.org/draft-04/schema#"`).
 meta_schema_uri_draft_04 : String
 foreign pure meta_schema_uri_draft_04 from "flick:JsonSchema" "META_SCHEMA_URI_DRAFT_04"
 
-/// The `$schema` URI of draft-07.
+/// The standard `$schema` meta-schema URI for JSON Schema draft-07
+/// (`"http://json-schema.org/draft-07/schema#"`).
 meta_schema_uri_draft_07 : String
 foreign pure meta_schema_uri_draft_07 from "flick:JsonSchema" "META_SCHEMA_URI_DRAFT_07"
 
-/// The `$schema` URI of draft 2020-12.
+/// The standard `$schema` meta-schema URI for JSON Schema draft 2020-12
+/// (`"https://json-schema.org/draft/2020-12/schema"`).
 meta_schema_uri_draft_2020_12 : String
 foreign pure meta_schema_uri_draft_2020_12 from "flick:JsonSchema" "META_SCHEMA_URI_DRAFT_2020_12"
 
-/// A draft-07 schema as a draft 2020-12 document.
+/// Normalizes a JSON Schema draft-07 value into a draft 2020-12 `Document`.
 from_draft_07 : JsonSchema -> Document
 foreign pure from_draft_07 from "flick:JsonSchema" "flickFromSchemaDraft07"
 
-/// A draft 2020-12 schema as a document, its `$defs` split out.
+/// Splits a JSON Schema draft 2020-12 value into a `Document`, separating its
+/// `$defs` into `definitions`.
+///
+/// ```flick
+/// import JsonSchema
+///
+/// normalize : JsonSchema.JsonSchema -> JsonSchema.Document
+/// let normalize raw = JsonSchema.from_draft_2020_12 raw
+/// ```
 from_draft_2020_12 : JsonSchema -> Document
 foreign pure from_draft_2020_12 from "flick:JsonSchema" "flickFromSchemaDraft2020_12"
 
-/// An OpenAPI 3.1 schema as a draft 2020-12 document.
+/// Normalizes an OpenAPI 3.1 schema value into a draft 2020-12 `Document`.
 from_openapi_3_1 : JsonSchema -> Document
 foreign pure from_openapi_3_1 from "flick:JsonSchema" "flickFromSchemaOpenApi3_1"
 
-/// An OpenAPI 3.0 schema as a draft 2020-12 document.
+/// Normalizes an OpenAPI 3.0 schema value into a draft 2020-12 `Document`.
 from_openapi_3_0 : JsonSchema -> Document
 foreign pure from_openapi_3_0 from "flick:JsonSchema" "flickFromSchemaOpenApi3_0"
 
-/// A draft 2020-12 document written as draft-07; another dialect is a
+/// Converts a draft 2020-12 `Document` into draft-07.
+///
+/// Passing a document whose `dialect` is not `"draft-2020-12"` is a runtime
 /// defect.
 to_draft_07 : Document -> Document
 foreign pure to_draft_07 from "flick:JsonSchema" "flickToDocumentDraft07"
 
-/// A draft 2020-12 document written as draft-04; another dialect is a
+/// Converts a draft 2020-12 `Document` into draft-04.
+///
+/// Passing a document whose `dialect` is not `"draft-2020-12"` is a runtime
 /// defect.
 to_draft_04 : Document -> Document
 foreign pure to_draft_04 from "flick:JsonSchema" "flickToDocumentDraft04"
 
-/// Draft 2020-12 schemas written for OpenAPI 3.1 components.
+/// Converts a draft 2020-12 `MultiDocument` into an OpenAPI 3.1 `MultiDocument`
+/// suitable for OpenAPI component schemas.
 to_openapi_3_1 : MultiDocument -> MultiDocument
 foreign pure to_openapi_3_1 from "flick:JsonSchema" "toMultiDocumentOpenApi3_1"

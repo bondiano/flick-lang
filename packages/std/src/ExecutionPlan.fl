@@ -1,63 +1,226 @@
-/// An execution plan: steps that each provide the services `p` of a task,
-/// tried in order until one succeeds (`Effect.with_execution_plan`). A step
-/// builds its layer, which needs `r` and may fail with `e`, and may be
-/// tried several times; the task's error, of type `i`, decides retries.
+/// Multi-step service fallback and retry plans executed via
+/// [Effect.with_execution_plan](Effect.md).
+///
+/// An `ExecutionPlan p r e i` describes an ordered sequence of `Step`s, each
+/// providing the same service row `p` (for example, a primary RPC endpoint
+/// followed by a secondary region or a local fallback). When a task runs under
+/// `Effect.with_execution_plan`, the runtime builds the first step's
+/// [Layer](Layer.md), retries that step according to its configured attempts,
+/// [Schedule](Schedule.md), and `with_while` error predicate, and falls through
+/// to the next step on typed failure until one succeeds or every step is
+/// exhausted.
+///
+/// Inside the task, call `current_metadata` to observe the overall attempt
+/// count and active step index; pass an `Event` callback to
+/// [Effect.with_execution_plan](Effect.md) to trace or meter each attempt.
+///
+/// ```flick
+/// import Effect
+/// import ExecutionPlan
+/// import NonEmpty
+///
+/// service Provider =
+///   fetch : Unit -> String
+///
+/// type error UpstreamDown = UpstreamDown Int
+///
+/// fetch_with_failover : Unit ->{Async, IO; UpstreamDown} String
+/// let fetch_with_failover () =
+///   let primary = Layer.succeed Provider { fetch = fun () -> "" }
+///   let backup = Layer.succeed Provider { fetch = fun () -> "from-backup" }
+///   let plan : ExecutionPlan.ExecutionPlan {Provider} none none (Errors {UpstreamDown}) =
+///     ExecutionPlan.make
+///       (NonEmpty.cons
+///         (ExecutionPlan.step primary |> ExecutionPlan.with_attempts 2)
+///         [ExecutionPlan.step backup])
+///   Effect.with_execution_plan
+///     plan
+///     (fun _ -> ())
+///     (task {
+///       let meta = ExecutionPlan.current_metadata ()
+///       let body = Provider.fetch ()
+///       if body == "" then Fail.fail (UpstreamDown meta.attempt) else body
+///     })
+/// ```
 module ExecutionPlan exposing (..)
 
 import Duration
 import Schedule
 import NonEmpty
 
-/// A plan of steps providing `p` from `r`, failing with `e`, for a task
-/// whose errors are `i`.
+/// An ordered plan of fallback steps providing service row `p` using input
+/// services `r`, whose layer builds or retry callbacks may fail with `e`, for
+/// tasks whose typed errors have input type `i` (typically `Errors task_err`).
+///
+/// Build plans with `step`, `with_attempts`, `with_schedule`, `with_while`,
+/// `make`, and `merge`, then execute them with
+/// [Effect.with_execution_plan](Effect.md).
 type ExecutionPlan (p : ServiceRow) (r : ServiceRow) (e : ErrorRow) i
 
-/// One step of a plan, built by `step` and the `with_*` functions.
+/// A single provider step within an `ExecutionPlan`.
+///
+/// Create a step from a [Layer](Layer.md) with `step`, then configure retries
+/// with `with_attempts`, `with_schedule`, and `with_while`.
 type Step (p : ServiceRow) (r : ServiceRow) (e : ErrorRow) i
 
-/// Which attempt of the plan runs: counted from 1, and the index of its
-/// step from 0.
+/// Runtime metadata for the currently executing attempt inside a plan.
+///
+/// - `attempt`: 1-based overall attempt count across all steps so far.
+/// - `stepIndex`: 0-based index of the currently active step in the plan.
 type alias Metadata = { attempt : Int; stepIndex : Int }
 
-/// An attempt of the plan: counted from 1 overall and within its step, and
-/// the index of its step from 0.
+/// Identifies a single attempt reported in an `Event`.
+///
+/// - `attempt`: 1-based overall attempt number across the entire plan.
+/// - `stepAttempt`: 1-based attempt number within the current step.
+/// - `stepIndex`: 0-based index of the step in the plan.
 type alias Attempt = { attempt : Int; stepAttempt : Int; stepIndex : Int }
 
-/// What happens while a plan runs a task: an attempt starts, succeeds after
-/// a duration, or fails after a duration with a failure of the task.
+/// Lifecycle events emitted to the observer callback of
+/// [Effect.with_execution_plan](Effect.md) as a plan executes.
 type Event (e : ErrorRow) =
+  /// Emitted right before an attempt begins.
   | AttemptStart Attempt
+  /// Emitted when an attempt succeeds, carrying the elapsed [Duration](Duration.md).
   | AttemptSuccess Attempt Duration.Duration
+  /// Emitted when an attempt fails, carrying the elapsed [Duration](Duration.md)
+  /// and the full [Failure](Failure.md).
   | AttemptFailure Attempt Duration.Duration (Failure e)
 
-/// A step providing the services the layer builds, tried once.
+/// Creates a single-attempt `Step` backed by `layer`.
+///
+/// Compose with `with_attempts`, `with_schedule`, and `with_while` to add
+/// retries before falling through to the next step.
+///
+/// ```flick
+/// import ExecutionPlan
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// s : ExecutionPlan.Step {Store} none none (Errors none)
+/// let s =
+///   ExecutionPlan.step (Layer.succeed Store { read = fun () -> "v" })
+/// ```
 step : Layer r e p -> Step p r e i
 foreign pure step from "flick:ExecutionPlan" "flickStep"
 
-/// The step tried up to `n` times.
+/// Configures `step` to try up to `n` total attempts before moving to the next
+/// step in the plan.
+///
+/// ```flick
+/// import ExecutionPlan
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// s : ExecutionPlan.Step {Store} none none (Errors none)
+/// let s =
+///   ExecutionPlan.step (Layer.succeed Store { read = fun () -> "v" })
+///   |> ExecutionPlan.with_attempts 3
+/// ```
 with_attempts : Int -> Step p r e i -> Step p r e i
 foreign pure with_attempts from "flick:ExecutionPlan" "flickWithAttempts"
   arity 1
 
-/// The step tried again by the schedule, which gets the task's error.
+/// Attaches a [Schedule](Schedule.md) that controls retry delays and
+/// recurrence for `step`, receiving each typed task error `i` as input.
+///
+/// ```flick
+/// import ExecutionPlan
+/// import Schedule
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// s : ExecutionPlan.Step {Store} none none (Errors none)
+/// let s =
+///   ExecutionPlan.step (Layer.succeed Store { read = fun () -> "v" })
+///   |> ExecutionPlan.with_schedule (Schedule.recurs 2)
+/// ```
 with_schedule : Schedule.Schedule r e i o -> Step p r e i -> Step p r e i
 foreign pure with_schedule from "flick:ExecutionPlan" "flickWithSchedule"
   arity 1
 
-/// The step tried again only while `f` of the task's error holds.
+/// Restricts retries of `step` so another attempt runs only while the
+/// predicate `f` returns `true` for the task's typed error `i`.
+///
+/// When `f` returns `false`, the plan stops retrying the current step and
+/// moves on to the next step (if any).
+///
+/// ```flick
+/// import ExecutionPlan
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// type error ApiError = ApiError Int
+///
+/// s : ExecutionPlan.Step {Store} none none (Errors {ApiError})
+/// let s =
+///   ExecutionPlan.step (Layer.succeed Store { read = fun () -> "v" })
+///   |> ExecutionPlan.with_attempts 3
+///   |> ExecutionPlan.with_while (fun err ->
+///     match err with
+///     | ApiError status -> status >= 500
+///   )
+/// ```
 with_while : (i ->{r; e} Bool) -> Step p r e i -> Step p r e i
 foreign pure with_while from "flick:ExecutionPlan" "flickWithWhile"
   arity 1
 
-/// The plan of these steps, tried in order.
+/// Builds an `ExecutionPlan` from a [NonEmpty](NonEmpty.md) list of steps
+/// tried in order.
+///
+/// ```flick
+/// import ExecutionPlan
+/// import NonEmpty
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// plan : ExecutionPlan.ExecutionPlan {Store} none none (Errors none)
+/// let plan =
+///   ExecutionPlan.make
+///     (NonEmpty.singleton (ExecutionPlan.step (Layer.succeed Store { read = fun () -> "v" })))
+/// ```
 make : NonEmpty.NonEmpty (Step p r e i) -> ExecutionPlan p r e i
 foreign pure make from "flick:ExecutionPlan" "flickMake"
 
-/// The steps of the plans, one plan after another.
+/// Concatenates a [NonEmpty](NonEmpty.md) list of execution plans so their
+/// steps run sequentially, one plan after another.
+///
+/// ```flick
+/// import ExecutionPlan
+/// import NonEmpty
+///
+/// service Store =
+///   read : Unit -> String
+///
+/// combined : ExecutionPlan.ExecutionPlan {Store} none none (Errors none)
+/// let combined =
+///   let p1 =
+///     ExecutionPlan.make
+///       (NonEmpty.singleton (ExecutionPlan.step (Layer.succeed Store { read = fun () -> "a" })))
+///   let p2 =
+///     ExecutionPlan.make
+///       (NonEmpty.singleton (ExecutionPlan.step (Layer.succeed Store { read = fun () -> "b" })))
+///   ExecutionPlan.merge (NonEmpty.cons p1 [p2])
+/// ```
 merge : NonEmpty.NonEmpty (ExecutionPlan p r e i) -> ExecutionPlan p r e i
 foreign pure merge from "flick:ExecutionPlan" "flickMerge"
 
-/// The attempt the current task runs as, inside a plan.
+/// Reads the `Metadata` (`attempt` and `stepIndex`) of the currently executing
+/// attempt inside [Effect.with_execution_plan](Effect.md).
+///
+/// ```flick
+/// import ExecutionPlan
+///
+/// current_attempt : Unit ->{IO} (Int, Int)
+/// let current_attempt () =
+///   let meta = ExecutionPlan.current_metadata ()
+///   (meta.attempt, meta.stepIndex)
+/// ```
 current_metadata : Unit ->{IO} Metadata
 foreign effect current_metadata from "flick:ExecutionPlan" "flickCurrentMetadata"
   arity 0

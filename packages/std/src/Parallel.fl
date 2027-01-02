@@ -1,5 +1,65 @@
-/// Deterministic parallel collection operations built over disjoint
-/// `OwnedArray` partitions (`#1307`, `#1308`, `#1309`).
+/// Deterministic data-parallel collection operations executed across disjoint
+/// [OwnedArray](OwnedArray.md) partitions.
+///
+/// `Parallel` provides parallel `tabulate`, `map`, `filter`, `reduce`,
+/// `scan_inclusive`, `scan_exclusive`, `sort`, and `sort_by`, together with
+/// pure sequential `*_reference` oracles for every operation.
+///
+/// ## Execution model and schedules
+///
+/// Every parallel operation takes an `OwnedArray.ChunkConfig` (`Schedule` +
+/// logical `chunk_size`) constructed with `workers n chunk_size`,
+/// `sequential chunk_size`, or `default_config` (4 workers, chunk size 64).
+/// Internally, inputs are partitioned into disjoint private
+/// [OwnedArray](OwnedArray.md) chunks processed by worker fibers and rejoined
+/// deterministically; scratch arrays never escape a call.
+///
+/// ## Determinism guarantees
+///
+/// - **Order-preserving transforms**: `tabulate`, `map`, and `filter` always
+///   return results in exact index order regardless of worker completion order.
+/// - **Bit-for-bit deterministic reductions and scans**: `reduce`,
+///   `scan_inclusive`, and `scan_exclusive` use fixed logical grouping trees
+///   determined solely by `config.chunk_size` (never by worker count). They
+///   match `reduce_reference`, `scan_inclusive_reference`, and
+///   `scan_exclusive_reference` bit-for-bit—even for non-associative operators
+///   such as IEEE-754 floating-point addition.
+/// - **Strictly stable sorting**: `sort` and `sort_by` preserve original input
+///   order on equal keys identically across `Sequential`, `Workers n`,
+///   `List.sort`, and `sort_reference` / `sort_by_reference`.
+///
+/// ## `DeepImmutable` and pure `^{}` callbacks
+///
+/// Parallel operations require `DeepImmutable` elements and pure reusable
+/// `^{}` callbacks. Callbacks may capture immutable shared values (such as
+/// lookup tables or configuration), while the type system statically forbids
+/// runtime effects (`IO`, `State`, `Async`) and mutable aliases (`Ref`,
+/// `Local`, mutable records, `Owned`) inside worker closures.
+///
+/// ## When to use `Parallel`
+///
+/// - Use `Parallel` for CPU-bound batch transforms, reductions, prefix scans,
+///   and sorting over pure data when deterministic output is required.
+/// - Use [Effect](Effect.md) (`Effect.all`) or [Fiber](Fiber.md) when running
+///   concurrent effectful or I/O-bound tasks.
+/// - Use [OwnedArray](OwnedArray.md) directly when you need fine-grained
+///   mutable slices or custom chunk error handling (`try_parallel_chunks`).
+///
+/// ## Example
+///
+/// ```flick
+/// import Parallel
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () =
+///   let cfg = Parallel.workers 4 2
+///   let squares = Parallel.tabulate cfg 6 (fun i -> i * i)
+///   let evens = Parallel.filter cfg (fun x -> x % 2 == 0) squares
+///   let total = Parallel.reduce cfg 0 (+) evens
+///   let sorted = Parallel.sort cfg [5, 1, 4, 2, 3]
+///   let _ = (squares, evens, total, sorted)
+///   ()
+/// ```
 module Parallel exposing (
   Schedule(..),
   ChunkConfig,

@@ -1,17 +1,50 @@
-/// The representation of a type as a sum of products: `deriving Generic`
-/// gives `T` the instance `Generic T rep`, and a class whose default needs
-/// `Generic a rep` is written once over `rep` for every type.
+/// Structural sum-of-products representation for datatype-generic programming
+/// via `deriving Generic`.
 ///
-/// Each constructor is a `Con` named after it holding its fields in pairs,
-/// `(Field "_0" a, (Field "_1" b, Unit))`, ended by `Unit`; the fields of a
-/// constructor whose one field is a record are its labels, sorted. Several
-/// constructors are nested `Sum`s, `Sum (Con "A" …) (Sum (Con "B" …) …)`, in
-/// the order of their declaration. `Con` and `Field` are their contents at
-/// run time.
+/// Adding `deriving Generic` to an algebraic data type `T` generates an
+/// instance `Generic T rep` converting between `T` and a canonical
+/// representation built from `Sum`, `Con`, `Field`, nested pairs, and `Unit`:
+///
+/// - Multiple constructors become right-nested `Sum` trees in declaration order:
+///   `Sum (Con "A" …) (Sum (Con "B" …) …)`.
+/// - Each constructor `Con name fields` wraps a right-nested pair list of its
+///   fields ended by `Unit`: `(Field "_0" a, (Field "_1" b, Unit))`.
+/// - When a constructor's sole payload is a record, its fields use the record's
+///   labels sorted alphabetically.
+/// - Both `Con` and `Field` are `unboxed`, adding zero runtime wrapper overhead.
+///
+/// Abstract types and transparent `type alias` declarations cannot derive
+/// `Generic`.
+///
+/// ```flick
+/// import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
+///
+/// type Point = Point { y : Int; x : Int }
+///   deriving Generic, Eq
+///
+/// // Record labels are sorted alphabetically (`x` before `y`):
+/// let Con (Field x, (Field y, ())) = to_rep (Point { y = 2; x = 1 })
+/// (x, y) // => (1, 2)
+/// (from_rep (to_rep (Point { y = 2; x = 1 })) : Point) // => Point { y = 2; x = 1 }
+/// ```
 module Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
 
 @lang generic
-/// `to_rep` and `from_rep` convert between a type and its representation.
+/// Bijection between a datatype `a` and its structural sum-of-products
+/// representation `rep`, uniquely determined by `a`.
+///
+/// Derived automatically by `deriving Generic`. Satisfies the round-trip laws
+/// `from_rep (to_rep x) == x` and `to_rep (from_rep r) == r`.
+///
+/// ```flick
+/// import Generic exposing (Generic(..))
+///
+/// type Toggle = Off | On
+///   deriving Generic, Eq
+///
+/// (from_rep (to_rep On) : Toggle) // => On
+/// (from_rep (to_rep Off) : Toggle) // => Off
+/// ```
 class Generic a rep | a -> rep =
   /// Converts a value to its sum-of-products representation.
   to_rep : a -> rep
@@ -19,13 +52,45 @@ class Generic a rep | a -> rep =
   from_rep : rep -> a
 
 @lang generic_sum
-/// One of two constructors: the first, or one of the rest.
+/// Binary sum node choosing between the left constructor (`Inl a`) and the
+/// remaining constructors (`Inr b`) in a `Generic` representation.
+///
+/// ```flick
+/// import Generic exposing (Generic(..), Sum(..), Con(..))
+///
+/// type Bit = Zero | One
+///   deriving Generic
+///
+/// let is_first = match to_rep Zero with | Inl (Con ()) -> true | Inr _ -> false
+/// is_first // => true
+/// ```
 type Sum a b = Inl a | Inr b
 
 @lang generic_con
-/// A constructor, by its name, and its fields.
+/// Zero-cost (`unboxed`) wrapper tagging a constructor's field product with
+/// its type-level constructor `name : Symbol`.
+///
+/// ```flick
+/// import Generic exposing (Generic(..), Con(..), Field(..))
+///
+/// type Box = Box Int
+///   deriving Generic
+///
+/// let Con (Field n, ()) = to_rep (Box 42)
+/// n // => 42
+/// ```
 unboxed type Con (name : Symbol) fields = Con fields
 
 @lang generic_field
-/// A field, by its label, and its value.
+/// Zero-cost (`unboxed`) wrapper tagging a single field value `a` with its
+/// type-level `label : Symbol` (`"_0"`, `"_1"`, … for positional fields, or
+/// the sorted record field name for record constructors).
+///
+/// ```flick
+/// import Generic exposing (Field(..))
+///
+/// let f : Field "id" Int = Field 7
+/// let Field id = f
+/// id // => 7
+/// ```
 unboxed type Field (label : Symbol) a = Field a
