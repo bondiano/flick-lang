@@ -378,7 +378,9 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Upgrade => commands::upgrade(global),
         Commands::Pack(o) => report(commands::pack(&o, global), global),
         Commands::Plugins => report(commands::plugins(global), global),
-        Commands::Diff(o) => report(commands::diff(&o, global), global),
+        Commands::Diff(o) => {
+            commands::diff(&o, global).unwrap_or_else(|outcome| report(outcome, global))
+        }
         Commands::Doc(o) => report(commands::doc(&o, project), global),
         Commands::Explain(o) => report(commands::explain(&o), global),
         Commands::Expand(o) => report(commands::expand(&o, project), global),

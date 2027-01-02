@@ -14,6 +14,11 @@ use std::mem;
 use crate::iface::{Export, Interface, Namespace};
 use crate::types::{Binder, Form, Instance, ModuleSignature, Row, Type, TypeDef, show_type};
 
+#[cfg(not(slim))]
+mod availability;
+#[cfg(not(slim))]
+pub use availability::{PackageApi, diff_packages};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Added(String),
@@ -50,8 +55,21 @@ impl fmt::Display for Bump {
     }
 }
 
-/// The changes from `old` to `new`, by module name.
+/// The changes by module name, using the official standalone environments.
 pub fn diff(old: &[Interface], new: &[Interface]) -> Vec<ModuleChanges> {
+    #[cfg(not(slim))]
+    {
+        diff_packages(PackageApi::standalone(old), PackageApi::standalone(new))
+    }
+    #[cfg(slim)]
+    compare(old, new, |_, _| None)
+}
+
+fn compare(
+    old: &[Interface],
+    new: &[Interface],
+    availability: impl Fn(&Interface, &Interface) -> Option<Change>,
+) -> Vec<ModuleChanges> {
     let old: BTreeMap<&str, &Interface> = old
         .iter()
         .filter(|i| !i.private && i.member_of.is_none())
@@ -71,14 +89,15 @@ pub fn diff(old: &[Interface], new: &[Interface]) -> Vec<ModuleChanges> {
             let changes = match (old.get(module), new.get(module)) {
                 (Some(_), None) => vec![Change::Removed(format!("module {module}"))],
                 (None, Some(_)) => vec![Change::Added(format!("module {module}"))],
-                (Some(o), Some(n)) => [
-                    exports(o, n),
-                    qualifiers(o, n),
-                    instances(o, n),
-                    static_members(o, n),
-                    support_types(o, n),
-                ]
-                .concat(),
+                (Some(o), Some(n)) => {
+                    let mut changes = exports(o, n);
+                    changes.extend(qualifiers(o, n));
+                    changes.extend(instances(o, n));
+                    changes.extend(static_members(o, n));
+                    changes.extend(support_types(o, n));
+                    changes.extend(availability(o, n));
+                    changes
+                }
                 (None, None) => Vec::new(),
             };
             (!changes.is_empty()).then(|| ModuleChanges {
@@ -191,9 +210,9 @@ pub fn next_version(version: &str, bump: Bump) -> Option<String> {
         parts.next()?.ok()?,
     );
     Some(match (bump, major) {
-        (Bump::Major, 0) | (Bump::Minor, _) => format!("{major}.{}.0", minor + 1),
-        (Bump::Major, _) => format!("{}.0.0", major + 1),
-        (Bump::Patch, _) => format!("{major}.{minor}.{}", patch + 1),
+        (Bump::Major, 0) | (Bump::Minor, _) => format!("{major}.{}.0", minor.checked_add(1)?),
+        (Bump::Major, _) => format!("{}.0.0", major.checked_add(1)?),
+        (Bump::Patch, _) => format!("{major}.{minor}.{}", patch.checked_add(1)?),
     })
 }
 
