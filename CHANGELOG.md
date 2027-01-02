@@ -27,6 +27,9 @@ changes in memory, buffers and the storage that a host gets is in
   about every list: after `match xs with | [] -> … | [x, ...rest] -> …` it may use
   itself at `rest`, and it unfolds functions that call themselves there, such
   as your own `map` or `append`.
+- A `match` needs no arm for a constructor that a block cannot give, when
+  statements come before the block's last expression. Before, one `let` in the
+  block made `match` ask for every constructor.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or

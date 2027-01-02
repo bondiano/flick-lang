@@ -1,0 +1,46 @@
+// A block builds what its last expression builds, so a `match` on it needs no
+// arm for another constructor.
+module App.KnownConstructors exposing (nested, through_lets, with_fallback, aliased)
+
+type State = Done Bool | Waiting
+
+nested : Unit -> Int
+let nested () =
+  match
+    (
+      match () with
+      | () ->
+        let (_, _) = ("a", 1)
+        None
+    )
+  with
+  | None -> 1
+
+through_lets : Bool -> Bool
+let through_lets flag =
+  let state =
+    let (left, _) = (flag, 1)
+    let inner = Done left
+    ignore left
+    inner
+  let Done b = state
+  b
+
+// the fallback is what the block gives when the pattern misses
+with_fallback : Option Bool -> Bool
+let with_fallback flag =
+  let state =
+    let Some b = flag else Done false
+    Done b
+  let Done b = state
+  b
+
+aliased : Bool -> Bool
+let aliased flag =
+  match
+    (
+      match Done flag with
+      | Done _ as whole -> whole
+    )
+  with
+  | Done b -> b
