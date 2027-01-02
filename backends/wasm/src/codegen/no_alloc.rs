@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::iter;
 
+use flick_backend_support::names::source_name;
 use flick_ir::Span;
 use wasm_encoder::Instruction as I;
 
@@ -58,7 +59,10 @@ impl Generator<'_> {
                         if let Some((at, why)) = self.allocation(entry) {
                             return Err(CodegenError::no_alloc(
                                 at.unwrap_or(demand.span),
-                                format!("`{}` is marked `@no_alloc`, but {why}", demand.item),
+                                format!(
+                                    "`{}` is marked `@no_alloc`, but {why}",
+                                    source_name(&demand.item)
+                                ),
                             ));
                         }
                     }
@@ -131,6 +135,6 @@ impl Generator<'_> {
                     .is_some_and(|&(direct, _)| direct == index)
                     || self.definitions.get(*symbol) == Some(&index)
             })
-            .map(|(_, def)| def.source.1.clone())
+            .map(|(_, def)| source_name(&def.source.1).to_owned())
     }
 }

@@ -7,11 +7,15 @@ import {
   benchCounterValues,
   budgetOn,
   coldStart,
+  expectedEnsuringChecksum,
   expectedMtlChecksum,
   expectedNumericChecksum,
+  expectedQueueChecksum,
   expectedRowsChecksum,
   expectedStreamChecksum,
   expectedValidationChecksum,
+  formatVmComparisonTable,
+  nsPerOperation,
   parsePerfArgs,
   parseVmStats,
   peakRss,
@@ -137,6 +141,8 @@ test("VM benchmark checksums reject any stdout mismatch", () => {
   assert.equal(expectedMtlChecksum(), "574135");
   assert.equal(expectedRowsChecksum(), "49484470");
   assert.equal(expectedStreamChecksum(), "554297");
+  assert.equal(expectedQueueChecksum(), "796956");
+  assert.equal(expectedEnsuringChecksum(), "337875 200000");
   assert.doesNotThrow(() => assertChecksum("numeric", "vm", "2999998\n", "2999998"));
   assert.throws(
     () => assertChecksum("numeric", "vm", "2999997\n", "2999998"),
@@ -145,6 +151,17 @@ test("VM benchmark checksums reject any stdout mismatch", () => {
   assert.throws(
     () => assertChecksum("validation", "go", "12824623 0\n", "12824623 59485230"),
     /validation \(go\) checksum mismatch/,
+  );
+});
+
+test("the comparison counts the operations of a workload without its start-up", () => {
+  const stats = { instructions_dispatched: 9_000, allocations: 480, frames: 580, native_calls: 0, region_calls: 16 };
+  const row = { name: "queue", vmMs: 160, jsMs: 1200, goMs: 30, tsEffectMs: 300, stats };
+  const perOperation = { operations: 200, vm: nsPerOperation(160, 10, 200_000), js: 6000, go: 125, tsEffect: 1000 };
+  assert.doesNotMatch(formatVmComparisonTable([row]), /one operation/);
+  assert.match(
+    formatVmComparisonTable([{ ...row, perOperation }]),
+    /\| queue \| 750 \| 6000 \| 125 \| 1000 \| 6\.0 \| 45\.0 \| 2\.4 \| 2\.9 \|/,
   );
 });
 

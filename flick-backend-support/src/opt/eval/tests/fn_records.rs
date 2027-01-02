@@ -129,6 +129,7 @@ fn a_large_named_function_is_written_back_as_its_name() {
             cases: vec![],
             inline: None,
             optimize: None,
+            no_alloc: None,
         })
     };
     optimize_with_eval(

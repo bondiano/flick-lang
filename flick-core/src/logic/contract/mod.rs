@@ -19,7 +19,7 @@ pub mod verify;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{self, Diagnostic, Severity, codes};
 use crate::source::Span;
 
 use super::{DOMAIN_V2, Data, Program, Refused, Ty};
@@ -326,22 +326,34 @@ impl ArithOp {
 /// A concrete assignment verified against the path's linear constraints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counterexample {
-    /// `(display_name, value)` in parameter declaration order, followed by
-    /// any constrained call-result witness if relevant.
+    /// `(display_name, value)` in parameter declaration order.
     pub bindings: Vec<(String, Value)>,
+    /// Called functions, each with a result that its contract allows. It is no
+    /// input, and the function may never return it.
+    pub calls: Vec<(String, Value)>,
 }
 
 impl Counterexample {
     pub fn suffix(&self) -> String {
-        if self.bindings.is_empty() {
+        let inputs = (self.bindings.iter()).map(|(name, value)| format!("{name} = {value}"));
+        let results = (self.calls.iter()).map(|(name, value)| format!("{name}(...) = {value}"));
+        let items: Vec<String> = inputs.chain(results).collect();
+        if items.is_empty() {
             return String::new();
         }
-        let items: Vec<String> = self
-            .bindings
-            .iter()
-            .map(|(name, value)| format!("{name} = {value}"))
-            .collect();
         format!(", e.g. when `{}`", items.join(", "))
+    }
+
+    /// The same for a program that reads the diagnostic.
+    fn shown(&self) -> Option<diagnostics::Counterexample> {
+        let shown = |all: &[(String, Value)]| -> Vec<(String, String)> {
+            (all.iter())
+                .map(|(name, value)| (name.clone(), value.to_string()))
+                .collect()
+        };
+        let [arguments, calls] = [&self.bindings, &self.calls].map(|all| shown(all));
+        (!arguments.is_empty() || !calls.is_empty())
+            .then_some(diagnostics::Counterexample { arguments, calls })
     }
 }
 
@@ -406,7 +418,24 @@ impl ContractFailure {
         }
     }
 
+    fn counterexample(&self) -> Option<&Counterexample> {
+        match self {
+            Self::Postcondition { counterexample, .. }
+            | Self::Precondition { counterexample, .. }
+            | Self::Overflow { counterexample, .. } => counterexample.as_ref(),
+            Self::Refused(_) | Self::Invalid { .. } | Self::Exhausted { .. } => None,
+        }
+    }
+
     pub fn diagnostic(&self, function: &str) -> Diagnostic {
+        let mut diagnostic = self.described(function);
+        diagnostic.counterexample = (self.counterexample())
+            .and_then(Counterexample::shown)
+            .map(Box::new);
+        diagnostic
+    }
+
+    fn described(&self, function: &str) -> Diagnostic {
         let ce = |counterexample: &Option<Counterexample>| {
             counterexample
                 .as_ref()

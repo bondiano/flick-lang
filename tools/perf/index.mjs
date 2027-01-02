@@ -37,12 +37,15 @@ export { budgetOn, failure, METRICS, report, slack, SUITES } from "./metrics.mjs
 export {
   assertChecksum,
   benchCounterValues,
+  expectedEnsuringChecksum,
   expectedMtlChecksum,
   expectedNumericChecksum,
+  expectedQueueChecksum,
   expectedRowsChecksum,
   expectedStreamChecksum,
   expectedValidationChecksum,
   formatVmComparisonTable,
+  nsPerOperation,
   parseVmStats,
 } from "../../vm/bench/perf/vm-benches.mjs";
 

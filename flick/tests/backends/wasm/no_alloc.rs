@@ -123,7 +123,7 @@ fn confirmed_loops_allocate_as_much_in_ten_times_the_rounds() -> wasmtime::Resul
 }
 
 /// Each function under the demand, the message and the place in the source.
-const REFUSED: [(&str, &str, &str, &str); 7] = [
+const REFUSED: [(&str, &str, &str, &str); 8] = [
     (
         "direct",
         "@no_alloc\nprobe : Int -> Int\nlet probe x = List.length [x, x]\n",
@@ -147,6 +147,12 @@ const REFUSED: [(&str, &str, &str, &str); 7] = [
         "@no_alloc\ntwice : (Int -> Int) -> Int -> Int\nlet twice f x = f (f x)\n\nprobe : Int -> Int\nlet probe x = twice (if x > 0 then (+ x) else (* x)) x\n",
         "`twice` applies a function value, whose code may allocate",
         "Entry.fl:7:20",
+    ),
+    (
+        "copy_of_a_generic",
+        "import Numeric exposing (Numeric)\n\n@no_alloc\nfirst : forall a. Numeric a => a -> a -> List a\nlet first a b = [a * b + b]\n\nprobe : Int -> Int\nlet probe x = List.length (first x 2)\n",
+        "`first` allocates memory",
+        "Entry.fl:9:17",
     ),
     (
         "error_path",

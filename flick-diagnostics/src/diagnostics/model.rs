@@ -26,6 +26,19 @@ pub struct Diagnostic {
     /// The checker relied on an error type while forming this diagnostic.
     pub(crate) incomplete: bool,
     pub fixes: Vec<Fix>,
+    /// Values with which a contract does not hold.
+    pub counterexample: Option<Box<Counterexample>>,
+}
+
+/// Values as the source would write them, each with its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counterexample {
+    /// The parameters of the function, in their order. One that is missing may
+    /// have any value.
+    pub arguments: Vec<(String, String)>,
+    /// The functions that it calls, with a result that the contract of each
+    /// allows: no input, and maybe never returned.
+    pub calls: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +143,7 @@ impl Diagnostic {
             related: Vec::new(),
             incomplete: false,
             fixes: Vec::new(),
+            counterexample: None,
         }
     }
 

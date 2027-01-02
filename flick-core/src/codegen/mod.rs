@@ -15,6 +15,7 @@ pub use flick_backend_js::codegen::{
 };
 #[cfg(feature = "native-js")]
 pub(crate) use flick_backend_js::codegen::{RuntimeLayout, js_parts};
+pub use flick_backend_support::names::source_name;
 #[cfg(not(feature = "native-js"))]
 pub use flick_backend_support::names::{ident, instance as instance_export, qualified_id, tag};
 pub use flick_backend_support::tail;

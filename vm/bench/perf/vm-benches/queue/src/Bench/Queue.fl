@@ -1,0 +1,40 @@
+// Queue benchmark: a task sends 200,000 numbers to another one through a queue
+// with room for 16. Now and then a side waits: the sender for room, the
+// receiver for a number. An argument is another count, and 0 leaves the
+// start-up alone.
+module Bench.Queue exposing (main)
+
+import Host
+import Int
+import Platform
+import Queue
+
+unexpected : Failure e -> Unit
+let unexpected _ = ()
+
+send : Int -> Int -> Queue.Queue none Int ->{State, Async} Unit
+let send at count queue =
+  if at == count then
+    ignore (Queue.end queue)
+  else
+    ignore (Queue.offer at queue)
+    send (at + 1) count queue
+
+receive : Int -> Queue.Queue none Int ->{State, Async} Int
+let receive sum queue =
+  match Queue.take queue with
+  | Some n -> receive ((sum * 31 + n) % 1000003) queue
+  | None -> sum
+
+main : Unit ->{Host.Console, Host.Arguments, State, Alloc, Async} Unit
+let main () =
+  let count =
+    match Platform.args () with
+    | [text] -> Option.with_default 0 (Int.parse text)
+    | _ -> 200000
+  let queue : Queue.Queue none Int = Queue.bounded 16
+  let sum = scope s {
+    ignore (Fiber.spawn s unexpected (task { send 0 count queue }))
+    receive 0 queue
+  }
+  Platform.stdout_line (show sum)
