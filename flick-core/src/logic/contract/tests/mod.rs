@@ -47,7 +47,7 @@ fn span_at(start: u32, end: u32) -> Span {
     Span::new(SourceMap::default().add("t.fl", "0123456789"), start, end)
 }
 
-fn lang() -> LangTypes {
+pub(in crate::logic) fn lang() -> LangTypes {
     LangTypes {
         int: ("Prelude".into(), "Int".into()),
         bool_: ("Prelude".into(), "Bool".into()),
@@ -55,6 +55,10 @@ fn lang() -> LangTypes {
         bigint: ("Prelude".into(), "BigInt".into()),
         string: ("Prelude".into(), "String".into()),
         unit: ("Prelude".into(), "Unit".into()),
+        widths: [
+            "Int8", "Int16", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32",
+        ]
+        .map(|name| ("Prelude".into(), name.into())),
         eq_class: ("Prelude".into(), "Eq".into()),
         ord_class: ("Prelude".into(), "Ord".into()),
         numeric_class: ("Numeric".into(), "Numeric".into()),

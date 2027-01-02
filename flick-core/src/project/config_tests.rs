@@ -5,6 +5,8 @@ use crate::types::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds}
 
 #[path = "config_backend_tests.rs"]
 mod backend;
+#[path = "config_grants_tests.rs"]
+mod grants;
 #[path = "config_host_tests.rs"]
 mod host;
 #[path = "config_target_tests.rs"]
@@ -506,64 +508,5 @@ fn a_package_names_the_calls_its_plugin_watches() {
     ] {
         let err = package(refused).expect_err(refused);
         assert_eq!(err.code, codes::P032, "{refused}: {}", err.message);
-    }
-}
-#[test]
-fn a_project_grants_a_plugin_files_hosts_and_variables() {
-    let with = |grants: &str| {
-        parse_text(&format!(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[plugins.sql]\n{grants}\n"
-        ))
-    };
-    let config = with(
-        "fs-read = [\"schema/\", \"db/extra.sql\"]\nnet = [\"db.example.com\", \"localhost:8080\", \"[::1]\", \"[2001:DB8::1]:443\"]\nenv = [\"SQL_TOKEN\"]",
-    )
-    .expect("valid");
-    let sql = &config.plugins["sql"];
-    assert_eq!(sql.fs_read, ["schema/", "db/extra.sql"]);
-    assert_eq!(
-        sql.net,
-        [
-            "db.example.com",
-            "localhost:8080",
-            "[::1]",
-            "[2001:DB8::1]:443"
-        ]
-    );
-    assert_eq!(sql.env, ["SQL_TOKEN"]);
-    let empty = with("").expect("valid").plugins["sql"].clone();
-    assert!(empty.span.is_some());
-    assert_eq!(
-        Grants {
-            span: None,
-            ..empty
-        },
-        Grants::default()
-    );
-    let disabled = with("disable = [\"sql\", \"Cli.Value\"]").expect("valid");
-    assert_eq!(disabled.plugins["sql"].disable, ["sql", "Cli.Value"]);
-    for wrong in [
-        "fs-read = [\"../secrets\"]",
-        "fs-read = [\"/etc/passwd\"]",
-        "net = [\"https://db.example.com\"]",
-        "net = [\"Db.example.com\"]",
-        "net = [\"localhost:http\"]",
-        "net = [\".\"]",
-        "net = [\"-\"]",
-        "net = [\"a..b\"]",
-        "net = [\"db-.example.com\"]",
-        "net = [\"::1\"]",
-        "net = [\"[::1%eth0]\"]",
-        "net = [\"[gggg::1]\"]",
-        "net = [\"[::1]:99999\"]",
-        "net = [\"[]\"]",
-        "net = [\"[::1]:\"]",
-        "env = [\"A-B\"]",
-        "disable = [\"no such\"]",
-        "disable = [\"Cli.\"]",
-        "exec = [\"sh\"]",
-    ] {
-        let refused = with(wrong).expect_err(wrong);
-        assert_eq!(refused.code, codes::P005, "{wrong}: {}", refused.message);
     }
 }

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::driver::Reader;
+use crate::spans::Spans;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::units::offer_of;
 use crate::{BuildRequest, Input, InputError};
@@ -31,6 +32,11 @@ pub trait Inputs: Send {
     /// (`None`), so callers read and verify inputs through [`Self::read`].
     fn declared(&self) -> Option<&DeclaredInputs> {
         None
+    }
+
+    /// Where to say what the backend works on. Nobody listens by default.
+    fn spans(&self) -> &'static dyn Spans {
+        &()
     }
 }
 
@@ -65,6 +71,8 @@ struct Snapshot {
 #[derive(Clone)]
 pub struct DeclaredInputs {
     snapshot: Arc<Snapshot>,
+    /// Whether a host that runs the call is to time its phases.
+    pub(crate) timed: bool,
     /// What other modules offer the emission of one.
     #[cfg(not(target_arch = "wasm32"))]
     offers: Option<Reader>,
@@ -77,6 +85,7 @@ impl fmt::Debug for DeclaredInputs {
             .field("total_bytes", &self.snapshot.total_bytes)
             .field("digests", &self.snapshot.digests)
             .field("copies", &self.copies())
+            .field("timed", &self.timed)
             .finish_non_exhaustive()
     }
 }
@@ -138,6 +147,7 @@ impl DeclaredInputs {
                 copies: AtomicUsize::new(0),
                 request_size: None,
             }),
+            timed: false,
             #[cfg(not(target_arch = "wasm32"))]
             offers: None,
         }
@@ -183,6 +193,7 @@ impl DeclaredInputs {
                 #[cfg(feature = "host")]
                 request_size,
             }),
+            timed: false,
             #[cfg(not(target_arch = "wasm32"))]
             offers: None,
         })

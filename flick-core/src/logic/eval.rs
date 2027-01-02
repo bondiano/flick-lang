@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+use flick_ir::Lit;
+
 use super::defs::Admitted;
 use super::term::{Arm, Ctor, Def, Literal, Pat, Term};
 
@@ -82,6 +84,8 @@ pub enum Stop {
 
 /// The work allowed for one proof.
 pub const STEPS: u64 = 200_000;
+/// How many bytes of text one step copies or compares.
+const TEXT: u64 = 64;
 /// The depth of the evaluation, which also bounds the native stack.
 pub const DEPTH: u32 = 400;
 
@@ -121,6 +125,17 @@ impl<'a> Machine<'a> {
         self.steps -= 1;
         self.depth += 1;
         Ok(())
+    }
+
+    /// Counts `bytes` of text that are copied or compared, next to nothing for a
+    /// short one.
+    fn text(&mut self, literal: &Literal) -> Result<(), Stop> {
+        let Lit::String(text) = &literal.0 else {
+            return Ok(());
+        };
+        let left = self.steps.checked_sub(text.len() as u64 / TEXT);
+        self.steps = left.unwrap_or(0);
+        left.map(|_| ()).ok_or(Stop::Budget)
     }
 
     /// `v` with each refined variable at its head replaced.
@@ -163,6 +178,9 @@ impl<'a> Machine<'a> {
             }
         };
         self.depth -= 1;
+        if let Value::Lit(literal) = &v {
+            self.text(literal)?;
+        }
         Ok(v)
     }
 
@@ -216,7 +234,7 @@ impl<'a> Machine<'a> {
 
     fn case(&mut self, s: Value, env: &Env, arms: &Rc<[Arm]>) -> Result<Value, Stop> {
         for arm in arms.iter() {
-            match self.matches(&arm.pat, &s) {
+            match self.matches(&arm.pat, &s)? {
                 Matched::Yes(binds) => {
                     let env = binds
                         .into_iter()
@@ -230,26 +248,36 @@ impl<'a> Machine<'a> {
         Err(Stop::Missed)
     }
 
-    fn matches(&self, pat: &Pat, v: &Value) -> Matched {
-        match pat {
+    fn matches(&mut self, pat: &Pat, v: &Value) -> Result<Matched, Stop> {
+        // an arm that does not fit is work too
+        self.steps = self.steps.checked_sub(1).ok_or(Stop::Budget)?;
+        Ok(match pat {
             Pat::Wild => Matched::Yes(Vec::new()),
-            Pat::Bind(x) => Matched::Yes(vec![(x.clone(), v.clone())]),
-            Pat::Lit(l) => match self.whnf(v.clone()) {
-                Value::Lit(m) if m == *l => Matched::Yes(Vec::new()),
-                Value::Lit(_) => Matched::No,
-                _ => Matched::Unknown,
-            },
+            Pat::Bind(x) => {
+                if let Value::Lit(literal) = v {
+                    self.text(literal)?;
+                }
+                Matched::Yes(vec![(x.clone(), v.clone())])
+            }
+            Pat::Lit(l) => {
+                self.text(l)?;
+                match self.whnf(v.clone()) {
+                    Value::Lit(m) if l.takes(&m) => Matched::Yes(Vec::new()),
+                    Value::Lit(_) => Matched::No,
+                    _ => Matched::Unknown,
+                }
+            }
             Pat::Con(c, fields) => match self.whnf(v.clone()) {
                 Value::Con(d, args) if args.len() == d.arity => {
                     if *c != d {
-                        return Matched::No;
+                        return Ok(Matched::No);
                     }
                     let mut binds = Vec::new();
                     let mut unknown = false;
                     for (p, a) in fields.iter().zip(args.iter()) {
-                        match self.matches(p, a) {
+                        match self.matches(p, a)? {
                             Matched::Yes(b) => binds.extend(b),
-                            Matched::No => return Matched::No,
+                            Matched::No => return Ok(Matched::No),
                             Matched::Unknown => unknown = true,
                         }
                     }
@@ -261,7 +289,7 @@ impl<'a> Machine<'a> {
                 }
                 _ => Matched::Unknown,
             },
-        }
+        })
     }
 
     /// The normal form of `v`, with `depth` variables bound around it.

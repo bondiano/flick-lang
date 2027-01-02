@@ -156,6 +156,9 @@ impl Validator<'_> {
         let Some((tdecl, cdecl)) = self.types.constructor(c) else {
             return;
         };
+        if self.in_part() {
+            self.check_new_constructor(c, cdecl);
+        }
         let typed = !c.type_args.is_empty() || !c.fields.is_empty() || expr_ty.is_some();
         if typed
             && (!c.type_args.is_empty() || !cdecl.type_params.is_empty())

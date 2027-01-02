@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt;
 
 use super::value::CborValue;
-use crate::ir::identity::address::AddressError;
+use crate::canonical::address::AddressError;
 
 /// Resource ceilings enforced during canonical CBOR decoding before allocation.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

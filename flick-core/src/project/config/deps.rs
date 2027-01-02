@@ -363,6 +363,9 @@ pub(super) struct RawGrants {
     env: Vec<String>,
     #[serde(default)]
     disable: Vec<String>,
+    frozen: Option<String>,
+    #[serde(default)]
+    frozen_required: bool,
 }
 
 /// The grants of `[plugins]`, by package, each entry checked.
@@ -382,6 +385,8 @@ pub(super) fn grants(
                 net,
                 env,
                 disable,
+                frozen,
+                frozen_required,
             } = value.into_inner();
             let wrong = |what: String| {
                 Diagnostic::error(codes::P005, format!("`[plugins.{package}]`: {what}"), at)
@@ -406,11 +411,21 @@ pub(super) fn grants(
                     "`disable` names `{d}`, which is no head of a block or class, as `sql` or `Cli.Value`"
                 )));
             }
+            if let Some(p) = frozen.iter().find(|p| !inside(p)) {
+                return Err(wrong(format!(
+                    "`frozen` names `{p}`, which is no path inside the project"
+                )));
+            }
+            if frozen_required && frozen.is_none() {
+                return Err(wrong("`frozen-required` needs `frozen`, the file".into()));
+            }
             let grants = Grants {
                 fs_read,
                 net,
                 env,
                 disable,
+                frozen,
+                frozen_required,
                 span: Some(at),
             };
             Ok((package, grants))
