@@ -340,6 +340,10 @@ impl Package {
         if project.is_none() && output.purpose != Purpose::Inspect {
             standalone_files(&mut emission);
         }
+        if output.purpose != Purpose::Inspect && self.backend.is_loaded() {
+            // keeps the answer, or the next build loads the component for it
+            let _ = runtimes::installed(&*self.backend, &self.root);
+        }
         emission.diagnostics.splice(0..0, prepared.diagnostics);
         drop_apart((prepared.program, prepared.request, prepared.bytes));
         if let Some(start) = emission_start {
@@ -480,11 +484,7 @@ impl Package {
     }
 
     pub(super) fn accepts_cached(&self, files: &[Artifact]) -> bool {
-        let all = [OptionValue {
-            key: "all-runtimes".into(),
-            value: "true".into(),
-        }];
-        let Ok(installed) = runtimes::runtime(&*self.backend, &self.root, &all) else {
+        let Ok(installed) = runtimes::installed(&*self.backend, &self.root) else {
             return false;
         };
         launch::validate(

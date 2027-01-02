@@ -118,6 +118,42 @@ fn threads_that_ask_at_once_share_one_run() {
 }
 
 #[test]
+fn a_thread_sleeps_until_the_query_it_waits_for_settles() {
+    let files = Files::of(&[("a", "one"), ("other", "two")]);
+    let (reached, go) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+    let watched = {
+        let (reached, go) = (Arc::clone(&reached), Arc::clone(&go));
+        Watched::new(files, move |_| {
+            reached.wait();
+            go.wait();
+        })
+    };
+    let mut graph = Graph::default();
+    let engine = graph.begin(held());
+    let ask = || engine.ask(&watched, None).get::<Held>("a");
+    thread::scope(|scope| {
+        let runs = scope.spawn(ask);
+        reached.wait();
+        let waits = scope.spawn(ask);
+        while engine.graph.lock().settles.is_empty() {
+            thread::yield_now();
+        }
+        for n in 0..100 {
+            let other = engine.ask(&watched, None).get::<Source>(&format!("{n}"));
+            assert!(other.is_ok());
+        }
+        go.wait();
+        for asked in [runs, waits] {
+            assert!(asked.join().expect("no panic").is_ok());
+        }
+    });
+    let state = engine.graph.lock();
+    // the system may wake a thread for nothing now and then
+    assert!(state.woken < 10, "woken {} times", state.woken);
+    assert!(state.settles.is_empty());
+}
+
+#[test]
 fn queries_that_read_each_other_say_so_on_one_thread_and_on_two() {
     let circle = Files::of(&[("a", "+ b"), ("b", "+ a"), ("self", "+ self"), ("c", "3")]);
     let mut graph = Graph::default();

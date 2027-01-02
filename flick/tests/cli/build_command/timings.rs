@@ -56,7 +56,9 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
         "backend component digest",
         "backend component init",
     ] {
-        assert!(!restored.contains(loading), "{loading}: {restored}");
+        for hit in [&hit, &restored] {
+            assert!(!hit.contains(loading), "{loading}: {hit}");
+        }
     }
 
     fs::write(dir.join("src/App/Main.fl"), format!("{MAIN}\n")).expect("edit");
