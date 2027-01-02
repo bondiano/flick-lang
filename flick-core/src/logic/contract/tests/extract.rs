@@ -1,10 +1,12 @@
 use std::rc::Rc;
+use std::thread;
 
 use flick_ir::{
     Arith, Arm as IrArm, BinOp, Constructor, Dict, ExprKind, Lit, Num, Pat as IrPat, Stage, Stmt,
 };
 
-use super::super::{IntBinOp, IntCmpOp, Pat, PrimHint, Term, TermKind, extract};
+use super::super::state::MAX_NESTING;
+use super::super::{ContractFailure, IntBinOp, IntCmpOp, Pat, PrimHint, Term, TermKind, extract};
 use super::{FakeProgram, bin, bool_lit, expr, global, int_lit, lang, local, typed_expr};
 
 #[test]
@@ -95,7 +97,26 @@ fn extract_distinguishes_compiler_tag_eq_from_user_record_field() {
     );
     let user_eq = bin(BinOp::Same, user_lhs, user_rhs);
     let err = extract(&user_eq, &[], &prog, &l).expect_err("record field must be refused");
-    assert!(err.why.contains("record"), "got: {}", err.why);
+    let message = err.diagnostic("f").message;
+    assert!(message.contains("record"), "got: {message}");
+}
+
+#[test]
+fn extract_ends_the_proof_at_an_expression_nested_too_deeply() {
+    let nested = |depth: u32| {
+        (0..depth).fold(int_lit(0), |sum, _| {
+            bin(BinOp::Arith(Arith::Add, Num::Int), sum, int_lit(1))
+        })
+    };
+    let judge = move || {
+        let (prog, l) = (FakeProgram::default(), lang());
+        extract(&nested(MAX_NESTING - 1), &[], &prog, &l).expect("at the limit");
+        let err = extract(&nested(MAX_NESTING), &[], &prog, &l).expect_err("past the limit");
+        assert!(matches!(err, ContractFailure::Exhausted { .. }), "{err:?}");
+    };
+    // the stack of the thread that checks, not the smaller one of a test
+    let checker = thread::Builder::new().stack_size(8 << 20).spawn(judge);
+    checker.expect("a thread").join().expect("an answer");
 }
 
 #[test]

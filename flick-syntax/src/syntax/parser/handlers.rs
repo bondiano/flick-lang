@@ -2,7 +2,7 @@
 
 use super::expr::{expr, head_without_braces, stmt};
 use super::{Done, K, Parser, pattern, sections};
-use crate::diagnostics::codes;
+use crate::diagnostics::{Diagnostic, Edit, codes};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arms {
@@ -41,7 +41,25 @@ fn arms(p: &mut Parser, kind: Arms, expected: &str) {
             p.complete(guard, K::Guard);
         }
         if p.expect(K::Arrow) {
-            p.body(K::Block, stmt);
+            // An aligned bar continues the arm list. Starting a layout
+            // block on it would consume the next arm during recovery.
+            if p.at(K::Pipe) {
+                let at = p.span(p.prev_end(), p.prev_end());
+                p.report(
+                    Diagnostic::error(codes::S007, "expected an expression after `->`", at)
+                        .with_fix(|| {
+                            (
+                                "insert `todo` as the arm body",
+                                vec![Edit {
+                                    span: at,
+                                    replacement: " todo".into(),
+                                }],
+                            )
+                        }),
+                );
+            } else {
+                p.body(K::Block, stmt);
+            }
         }
         p.complete(m, K::MatchArm);
     }

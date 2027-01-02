@@ -2,6 +2,8 @@
 //! working tree, and that it leaves the repository and its own temporary
 //! files as they were.
 
+mod versions;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -61,7 +63,7 @@ fn diff_names_the_changes_since_a_tag_and_the_bump() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         stdout,
-        "API changes since v1.2.3:\n\nLib.Api\n  MAJOR  removed value count\n  MAJOR  changed value greet\n           was: String -> String\n           now: String -> Int -> String\n  MINOR  added value shout\n\nThis is a MAJOR change: 1.2.3 -> 2.0.0\n"
+        "API changes since v1.2.3:\n\nLib.Api\n  MAJOR  removed value count\n  MAJOR  changed value greet\n           was: String -> String\n           now: String -> Int -> String\n  MINOR  added value shout\n\nThis is a MAJOR change: 1.2.3 -> 2.0.0\ndeclared version 1.2.3 is insufficient; this MAJOR change requires at least 2.0.0\n"
     );
     // the temporary worktree is gone
     let list = Command::new("git")
@@ -337,4 +339,65 @@ fn a_run_that_fails_or_is_stopped_leaves_nothing() {
         assert_eq!(repository.state(), before);
         repository.nothing_left();
     }
+}
+
+fn package(version: &str) -> String {
+    format!("{CONFIG}\n[package]\nname = \"greetings\"\nversion = \"{version}\"\n")
+}
+
+#[test]
+fn diff_uses_the_previous_package_release_even_when_the_version_was_bumped() {
+    let repo = Repository::new("diff_previous_package");
+    repo.write("flick.toml", &package("1.2.3"));
+    repo.write("src/Lib/Api.fl", GREET);
+    repo.commit("greetings-v1.2.3");
+    repo.write("flick.toml", &package("2.0.0"));
+    repo.write("src/Lib/Api.fl", GREET_TIMES);
+    repo.commit("other-v4.0.0");
+    git(&repo.dir, &["tag", "v4.0.0"]);
+    git(&repo.dir, &["tag", "greetings-v2.0.0-rc.1"]);
+
+    for args in [&["diff"][..], &["diff", "greetings-v1.2.3"]] {
+        let said = printed(&repo.run("", args));
+        assert!(said.contains("since greetings-v1.2.3:"), "{said}");
+        assert!(said.contains("MAJOR change: 1.2.3 -> 2.0.0"), "{said}");
+    }
+    git(&repo.dir, &["tag", "greetings-v2.0.0"]);
+    let release = printed(&repo.run("", &["diff"]));
+    assert!(release.contains("since greetings-v1.2.3:"), "{release}");
+    repo.write("src/Lib/Api.fl", GREET);
+    let next = printed(&repo.run("", &["diff"]));
+    assert!(next.contains("since greetings-v2.0.0:"), "{next}");
+}
+
+#[test]
+fn a_package_without_a_release_does_not_compare_with_another_package() {
+    let repo = Repository::new("diff_other_package");
+    repo.write("flick.toml", &package("1.2.3"));
+    repo.write("src/Lib/Api.fl", GREET);
+    repo.commit("other-v1.2.3");
+    let said = refused(&repo.run("", &["diff"]));
+    assert!(said.contains("FLICK-P025"), "{said}");
+    assert!(printed(&repo.run("", &["diff", "other-v1.2.3"])).contains("none"));
+}
+
+#[test]
+fn nested_releases_use_semver_order_and_annotated_package_tags() {
+    let repo = Repository::new("diff_nested_releases");
+    repo.write("lib/flick.toml", &package("1.10.0"));
+    repo.write("lib/src/Lib/Api.fl", GREET);
+    repo.commit("v1.10.0");
+    repo.write("lib/src/Lib/Api.fl", GREET_TIMES);
+    let no_release = refused(&repo.run("lib", &["diff"]));
+    assert!(no_release.contains("no previous release"), "{no_release}");
+    git(
+        &repo.dir,
+        &["tag", "-a", "-m", "stable", "greetings-v1.10.0"],
+    );
+    repo.write("lib/flick.toml", &package("1.9.0"));
+    repo.commit("greetings-v1.9.0");
+    repo.write("lib/flick.toml", &package("2.0.0"));
+    let said = printed(&repo.run("lib", &["diff"]));
+    assert!(said.contains("since greetings-v1.10.0:"), "{said}");
+    assert!(said.contains("1.10.0 -> 2.0.0"), "{said}");
 }

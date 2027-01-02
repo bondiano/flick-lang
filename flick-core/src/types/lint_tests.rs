@@ -70,6 +70,25 @@ fn syntax_recovery_does_not_depend_on_optional_fix_text() {
 }
 
 #[test]
+fn missing_block_result_keeps_the_binding_and_its_comment() {
+    use crate::diagnostics::codes;
+
+    for binding in ["let _n = 1", "let Some _n = x else 0"] {
+        let body = format!("f : Option Int -> Int\r\nlet f x =\r\n  {binding} // keep\r\n");
+        assert_fix_allowing(
+            &body,
+            "FLICK-T019",
+            &format!("{body}  todo\r\n"),
+            &[codes::T022],
+        );
+    }
+    // A one-line body has no statement indentation to continue.
+    let inline = format!("{HEAD}f : Int\nlet f = let _n = 1\n");
+    assert!(check(&inline).iter().any(|d| d.code == codes::T019));
+    assert!(fixed(&inline, "FLICK-T019").is_none());
+}
+
+#[test]
 fn an_unused_mutable_write_does_not_get_a_binder_only_rename() {
     let text =
         format!("{HEAD}f : Unit -> Unit\nlet f () =\n  let mut value = 0\n  value = 1\n  ()\n");

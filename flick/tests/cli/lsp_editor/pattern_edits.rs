@@ -1,6 +1,88 @@
 use super::*;
 
 #[test]
+fn unfinished_match_arm_keeps_the_wildcard_and_offers_a_local_fix() {
+    let source = r#"module App.Main exposing (classify)
+
+fallback : String
+let fallback = "other"
+
+classify : String -> String
+let classify ch =
+  match ch with
+  | " " -> "space"
+  | "0" | "1" /* 𝄞 */ -> "digit"
+    // still editing
+
+  | _ -> fallback
+"#;
+    let dir = project(
+        "lsp_unfinished_arm",
+        &[("flick.toml", LIB), ("src/App/Main.fl", source)],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let mut lsp = Lsp::start(&dir);
+    open_source(&mut lsp, &file, source);
+    assert!(lsp.diagnostics(&file).is_empty());
+    let change = |lsp: &mut Lsp, version: u32, text: &str| {
+        lsp.notify(
+            "textDocument/didChange",
+            &json!({
+                "textDocument": { "uri": file, "version": version },
+                "contentChanges": [{ "text": text }]
+            }),
+        );
+        lsp.diagnostics(&file)
+    };
+    for (version, body, code, insertion) in [
+        (2, "", "FLICK-S007", " todo"),
+        (4, "\n    let _n = \"𝄞\"", "FLICK-T019", "\n    todo"),
+    ] {
+        let text = source.replace(" \"digit\"", body);
+        let diagnostics = change(&mut lsp, version, &text);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0]["code"], code, "{diagnostics:?}");
+        let end = text.find("\n    //").expect("end of unfinished arm");
+        let fixes_at = |lsp: &mut Lsp, cursor: Value| {
+            let reply = lsp.request(
+                "textDocument/codeAction",
+                &json!({
+                    "textDocument": { "uri": file }, "range": { "start": cursor, "end": cursor },
+                    "context": { "diagnostics": [], "only": ["quickfix"] }
+                }),
+            );
+            reply["result"]
+                .as_array()
+                .expect("actions")
+                .iter()
+                .filter(|a| a["kind"] == "quickfix" && a["diagnostics"][0]["code"] == code)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let cursor = position(&text, end);
+        let fixes = fixes_at(&mut lsp, cursor.clone());
+        assert_eq!(fixes.len(), 1, "{code}: {fixes:?}");
+        assert_eq!(fixes_at(&mut lsp, at(&text, "\n\n  | _")), fixes);
+        assert!(fixes_at(&mut lsp, at(&text, "| _")).is_empty());
+        let fix = &fixes[0];
+        assert_eq!(fix["isPreferred"], false);
+        let edited = apply_action(&text, &file, fix);
+        let mut expected = text;
+        expected.insert_str(end, insertion);
+        assert_eq!(edited, expected);
+        let after = change(&mut lsp, version + 1, &edited);
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0]["code"], "FLICK-T022", "{after:?}");
+        assert!(fixes_at(&mut lsp, cursor).is_empty());
+    }
+    lsp.notify(
+        "textDocument/didClose",
+        &json!({ "textDocument": { "uri": file } }),
+    );
+    lsp.close();
+}
+
+#[test]
 fn edit_patterns_consecutively_in_the_unsaved_document() {
     let source = r#"module App.Main exposing (..)
 

@@ -53,8 +53,7 @@ pub fn admit_contract(
         &all_contracted,
         lang,
         spec.decl_span,
-    )
-    .map_err(ContractFailure::Refused)?;
+    )?;
 
     loop {
         let mut new_roots: Vec<&Term> = Vec::new();
@@ -96,8 +95,7 @@ pub fn admit_contract(
             &all_contracted,
             lang,
             spec.decl_span,
-        )
-        .map_err(ContractFailure::Refused)?;
+        )?;
     }
 
     let mut visiting = Vec::new();
