@@ -209,6 +209,11 @@ fn runtime_archive_builds_with_host_clang_and_llvm_ar() {
         linux_a, linux_a_again,
         "archive build must be deterministic"
     );
+    let folder = b"flick-rt-archive";
+    assert!(
+        !linux_a.windows(folder.len()).any(|at| at == folder),
+        "the folder an archive was compiled in is no part of it"
+    );
 
     let wasm_a = build_archive(&wasm_spec, clang, llvm_ar).expect("build wasm32 archive");
     assert!(valid_archive_bytes(&wasm_a));
