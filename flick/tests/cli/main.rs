@@ -104,6 +104,8 @@ pub mod rt_js_output;
 pub mod rt_stages;
 pub mod schema_export;
 pub mod schema_export_parity;
+pub mod semver_availability;
+pub mod semver_pack;
 pub mod source_packages;
 pub mod spec_chart;
 pub mod spec_clock;
