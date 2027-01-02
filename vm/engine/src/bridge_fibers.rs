@@ -469,23 +469,23 @@ impl Machine<'_, '_> {
     }
 
     fn snapshot_active_tail_ops(&mut self) -> Result<Vec<InstalledOperation>, Error> {
-        let mut specs: Vec<(usize, usize, usize, FlatVal)> = Vec::new();
+        let mut specs: Vec<(usize, usize, usize, bool, FlatVal)> = Vec::new();
         for frame in self.frames.iter().rev() {
             if let End::Handle { activation, .. } = frame.end
                 && let Some(act) = self.activations.get(&activation)
             {
                 for op in &act.operations {
                     if op.class == OpClass::Tail {
-                        specs.push((op.key, op.dicts, op.arity, op.function));
+                        specs.push((op.key, op.dicts, op.arity, op.record, op.function));
                     }
                 }
             }
         }
         for op in &self.inherited_tail_ops {
-            specs.push((op.key, op.dicts, op.arity, op.function));
+            specs.push((op.key, op.dicts, op.arity, op.record, op.function));
         }
         let mut owned: Vec<InstalledOperation> = Vec::with_capacity(specs.len());
-        for (op_id, dicts, arity, spec) in specs {
+        for (op_id, dicts, arity, record, spec) in specs {
             let function = match self.dup_reg(spec) {
                 Ok(v) => v,
                 Err(err) => {
@@ -504,6 +504,7 @@ impl Machine<'_, '_> {
                 class: OpClass::Tail,
                 dicts,
                 arity,
+                record,
                 function,
                 scalar_arm,
                 unit_memo,

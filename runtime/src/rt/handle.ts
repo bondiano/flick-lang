@@ -1,10 +1,12 @@
 // Handlers of effects (docs/formal/core.md): deep, found dynamically in the
 // evidence. An effect's implementation is a record of curried operations. A
 // `tail` arm is a direct call, run with the evidence of the place of the
-// handler. An `abort` arm throws to the handler and runs there. A `control` arm
-// captures the frames between the operation and the handler: it holds them
-// through `resume`, which puts them back once; if it ends without doing so, they
-// are discontinued, a failure thrown into them that closes their scopes.
+// handler, and its failure is the handler's. The field of a record, as `provide
+// S impl` gives it, is such an arm that fails where it is called. An `abort` arm
+// throws to the handler and runs there. A `control` arm captures the frames
+// between the operation and the handler: it holds them through `resume`, which
+// puts them back once; if it ends without doing so, they are discontinued, a
+// failure thrown into them that closes their scopes.
 import {
   type Cause,
   type Exit,
@@ -53,11 +55,14 @@ export const bridgeHooks: {
   identity?: (fiber: Fiber) => number;
 } = { operation: undefined, ran: (value) => value };
 
-/** An operation of a handler: its name, arm, class, and how many dictionaries and arguments it takes. */
+/**
+ * An operation of a handler: its name, arm, class, and how many dictionaries and
+ * arguments it takes. A `record` is as `tail`, but fails where it is called.
+ */
 export type OpInstall = readonly [
   name: string,
   arm: unknown,
-  operation: "tail" | "abort" | "control",
+  operation: "tail" | "record" | "abort" | "control",
   dicts: number,
   arity: number,
 ];
@@ -193,6 +198,13 @@ function* tailRun(run: unknown, token: object): Run {
     throw armFailure(thrown, token);
   }
 }
+
+/** The call of a record's operation: run with the evidence of its handler. */
+const recordCall = (prompt: Prompt, called: () => unknown): unknown => {
+  const ctx = evidenced(prompt.c, currentCtx().stageOwner);
+  const out = inCtx(ctx, called);
+  return isRun(out) || out instanceof Instruction ? new Under(ctx, () => out) : out;
+};
 
 /** A `tail` arm's call: run with the evidence of its handler, a failure the handler's. */
 const tailCall = (prompt: Prompt, called: () => unknown): unknown => {
@@ -446,7 +458,8 @@ const armOf = (prompt: Prompt, [, arm, kind, dicts, arity]: OpInstall): unknown 
       return raise(fail(new Signal(token, () => new Under(ctx, () => called(given, args)), undefined, false)));
     });
   }
-  return collected(dicts, arity, (given, args) => tailCall(prompt, () => called(given, args)));
+  const call = kind === "record" ? recordCall : tailCall;
+  return collected(dicts, arity, (given, args) => call(prompt, () => called(given, args)));
 };
 
 /**

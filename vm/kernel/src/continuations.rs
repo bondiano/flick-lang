@@ -120,6 +120,29 @@ pub trait ContinuationHost {
     fn c_take_discard_roots(&mut self, roots: &mut Vec<Self::Val>);
 }
 
+/// Puts the frames back that performed a `tail` operation, and gives where its result
+/// goes and where it is remembered. They are back also when the fuel ends here: the
+/// limit unwinds them, and the scopes in them close.
+fn restore_segment<H: ContinuationHost>(
+    host: &mut H,
+    id: usize,
+) -> Result<(H::Binding, Option<(usize, usize)>), Error> {
+    let count = H::c_frames_count(&host.c_segments_mut()[&id].frames);
+    let charged = host.c_transfer_fuel(count);
+    let segment = host.c_segments_mut().remove(&id).expect("parked tail body");
+    host.c_set_current_owner(segment.owner);
+    let restore_epoch =
+        host.c_frames_len() == segment.frame_base && host.c_handler_epoch() == segment.arm_epoch;
+    host.c_restore_frames(segment.frames);
+    if restore_epoch {
+        host.c_set_handler_epoch(segment.saved_epoch);
+    } else {
+        host.c_bump_handler_epoch();
+    }
+    host.c_restore_evidence();
+    charged.map(|()| (segment.binding, segment.memo_slot))
+}
+
 /// Steps one curried argument application or completion transition for `Invocation` `id`.
 pub fn invoke_step<H: ContinuationHost>(host: &mut H, id: usize) -> Result<(), Error> {
     let (evidence, is_final_control) = {
@@ -168,27 +191,15 @@ pub fn invoke_step<H: ContinuationHost>(host: &mut H, id: usize) -> Result<(), E
     let value = inv.callee.take().expect("invocation result");
     match inv.end {
         InvocationEnd::Tail(segment_id) => {
-            let count = H::c_frames_count(&host.c_segments_mut()[&segment_id].frames);
-            if let Err(err) = host.c_transfer_fuel(count) {
-                host.c_drop_val(value)?;
-                return Err(err);
-            }
-            let segment = host
-                .c_segments_mut()
-                .remove(&segment_id)
-                .expect("parked tail body");
-            host.c_set_current_owner(segment.owner);
-            let restore_epoch = host.c_frames_len() == segment.frame_base
-                && host.c_handler_epoch() == segment.arm_epoch;
-            host.c_restore_frames(segment.frames);
-            if restore_epoch {
-                host.c_set_handler_epoch(segment.saved_epoch);
-            } else {
-                host.c_bump_handler_epoch();
-            }
-            host.c_restore_evidence();
-            host.c_record_tail_unit_memo(segment.memo_slot, &value);
-            host.c_store_val(segment.binding, value)
+            let (binding, memo_slot) = match restore_segment(host, segment_id) {
+                Ok(restored) => restored,
+                Err(err) => {
+                    host.c_drop_val(value)?;
+                    return Err(err);
+                }
+            };
+            host.c_record_tail_unit_memo(memo_slot, &value);
+            host.c_store_val(binding, value)
         }
         InvocationEnd::Caller(binding) | InvocationEnd::Abort(binding) => {
             host.c_restore_evidence();
@@ -374,6 +385,10 @@ pub fn invocation_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result
     }
     host.c_heap_mut().k_drop_values(roots)?;
     match inv.end {
+        // the failure goes on from the call
+        InvocationEnd::Tail(seg_id) if host.c_segments_mut()[&seg_id].record => {
+            restore_segment(host, seg_id)?;
+        }
         InvocationEnd::Tail(seg_id) => {
             let segment = host
                 .c_segments_mut()

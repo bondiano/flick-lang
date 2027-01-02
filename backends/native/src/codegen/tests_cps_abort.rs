@@ -229,6 +229,7 @@ pub(super) fn build_abort_and_chain_program() -> flick_ir::Program {
                         body: call_walk.clone(),
                         ret: None,
                         effects: vec![Handled {
+                            record: false,
                             effect: "Accum".into(),
                             operations: vec![OpArm {
                                 name: "step".into(),
@@ -282,6 +283,7 @@ pub(super) fn build_abort_and_chain_program() -> flick_ir::Program {
                         body: call_walk,
                         ret: None,
                         effects: vec![Handled {
+                            record: false,
                             effect: "Accum".into(),
                             operations: vec![OpArm {
                                 name: "step".into(),

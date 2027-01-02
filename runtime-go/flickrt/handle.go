@@ -11,6 +11,7 @@ import (
 // services and the owner of the place of the handler; an `abort` arm
 // unwinds the body to the handler and gives it its value. Neither is a
 // typed failure of the code in between: a `try` there does not see them.
+// The operations of a record are `tail` arms that fail where they are called.
 // The body of a handler with `control` arms runs as a coroutine: an
 // operation hands its arm to the handler, which runs it with `resume`, the
 // rest of the body; an arm that never resumes discontinues the body, which
@@ -84,12 +85,14 @@ func around(f Value, k func(Eff) Value) Value {
 
 // Install is one effect a handler installs: its key, the arms by
 // operation, the operations whose arms abort, and those whose arms
-// control, with the number of arguments each takes before `resume`.
+// control, with the number of arguments each takes before `resume`. The
+// operations of a Record are its fields, which fail where they are called.
 type Install struct {
 	Key      string
 	Arms     Value
 	Aborts   []string
 	Controls []Control
+	Record   bool
 }
 
 // Control is an operation whose arm controls, with its arity.
@@ -234,6 +237,9 @@ func Handle(fb *Fiber, installs []Install, body Value, ret Value, errors func(*F
 				return Eff(func(performer *Fiber) Value {
 					here := *performer
 					here.env, here.owner = at.env, at.owner
+					if in.Record {
+						return Run(&here, arm)
+					}
 					v, c := catch(func() Value { return Run(&here, arm) })
 					if c == nil {
 						return v

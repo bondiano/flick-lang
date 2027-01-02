@@ -530,6 +530,7 @@ pub(super) fn build_fallback_program() -> Program {
                 expr(
                     ExprKind::Handle(Box::new(Handler {
                         effects: vec![Handled {
+                            record: false,
                             effect: "E".into(),
                             operations: vec![step_arm],
                         }],

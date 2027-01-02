@@ -96,6 +96,7 @@ pub(super) fn build_suspend_pressure_program() -> flick_ir::Program {
             ),
             ret: None,
             effects: vec![Handled {
+                record: false,
                 effect: "Accum".into(),
                 operations: vec![step_arm.clone()],
             }],
@@ -206,6 +207,7 @@ pub(super) fn build_suspend_pressure_program() -> flick_ir::Program {
                         ),
                         ret: None,
                         effects: vec![Handled {
+                            record: false,
                             effect: "Accum".into(),
                             operations: vec![step_arm.clone()],
                         }],
@@ -241,6 +243,7 @@ pub(super) fn build_suspend_pressure_program() -> flick_ir::Program {
                             run_fn_ty.clone(),
                         )),
                         effects: vec![Handled {
+                            record: false,
                             effect: "Accum".into(),
                             operations: vec![step_arm],
                         }],

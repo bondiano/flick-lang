@@ -76,6 +76,13 @@ fn check_handler(
                 format!("duplicate handler arm for op_id {}", hop.op_id),
             ));
         }
+        if hop.record && !matches!(hop.class, OpClass::Tail) {
+            return Err(BytecodeVerifyError::at(
+                func_idx,
+                pc,
+                format!("handler op_id {} of a record is not `tail`", hop.op_id),
+            ));
+        }
         let extra = usize::from(matches!(hop.class, OpClass::Control));
         if hop
             .dicts

@@ -94,6 +94,7 @@ impl Tr<'_> {
                 .iter()
                 .map(|e| Handled {
                     effect: Path::parse(&e.effect),
+                    record: e.record,
                     ops: e
                         .operations
                         .iter()

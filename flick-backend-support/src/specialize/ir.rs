@@ -332,6 +332,8 @@ pub struct SpecHandler {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecHandled {
     pub effect: String,
+    /// As [`flick_ir::Handled::record`].
+    pub record: bool,
     pub operations: Vec<SpecOpArm>,
 }
 

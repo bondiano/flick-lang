@@ -57,7 +57,7 @@ impl Checker<'_> {
                         self.unify(arg, t)?;
                     }
                 }
-                let arm = self.arm_type(&declared, op, &t, &outer)?;
+                let arm = self.arm_type(&declared, (handled.record, op), &t, &outer)?;
                 self.check(&op.function, &arm)?;
             }
             installed.extend(args.iter().cloned());
@@ -83,8 +83,15 @@ impl Checker<'_> {
     /// The function of an operation's arms, at `declared` instantiated:
     /// its dictionaries and arguments, then for `tail` the operation's
     /// value, for `abort` the handler's `t`, and for `control` `resume`
-    /// and `t`; its last runtime stage is the handler's, `outer`.
-    fn arm_type(&mut self, declared: &Type, op: &Op, t: &Type, outer: &Stage) -> Check<Type> {
+    /// and `t`; its last runtime stage is the handler's, `outer`. Of a
+    /// record it has the errors that the operation declares.
+    fn arm_type(
+        &mut self,
+        declared: &Type,
+        (record, op): (bool, &Op),
+        t: &Type,
+        outer: &Stage,
+    ) -> Check<Type> {
         let mut params = Vec::new();
         let mut value = declared.clone();
         for _ in 0..op.dicts + op.arity {
@@ -111,10 +118,13 @@ impl Checker<'_> {
         };
         let last = params.len();
         for (i, (p, s)) in params.into_iter().enumerate().rev() {
-            let stage = match (i + 1 == last, op.class) {
-                (true, OpClass::Control) => Stage::Pure,
-                (true, _) => outer.clone(),
-                (false, _) => s,
+            let stage = match (i + 1 == last, op.class, &s, outer) {
+                (true, OpClass::Control, ..) => Stage::Pure,
+                (true, _, Stage::Runtime(_, errors), Stage::Runtime(needed, _)) if record => {
+                    Stage::Runtime(needed.clone(), errors.clone())
+                }
+                (true, ..) => outer.clone(),
+                (false, ..) => s,
             };
             ty = Type::Fun(p, stage, Rc::new(ty));
         }

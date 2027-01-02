@@ -235,6 +235,7 @@ impl<'d> Gen<'_, 'd> {
             for op in &handled.operations {
                 let function = self.expr(&op.function);
                 let class = match op.class {
+                    OpClass::Tail if handled.record => "record",
                     OpClass::Tail => "tail",
                     OpClass::Abort => "abort",
                     OpClass::Control => "control",

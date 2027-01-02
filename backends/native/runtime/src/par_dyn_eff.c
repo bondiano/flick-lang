@@ -318,7 +318,7 @@ int32_t flick_dyn_perform(
             for (int32_t i = 0; i < f->entry_count; ++i) {
                 const flick_dyn_op_entry_t *e = &f->entries[i];
                 if (e->effect_id != effect_id || e->op_id != op_id) continue;
-                if (e->kind != 0u && !pthread_equal(f->owner_tid, pthread_self())) continue;
+                if ((e->kind == 1u || e->kind == 2u) && !pthread_equal(f->owner_tid, pthread_self())) continue;
                 if (e->kind == 1u) {
                     flick_dyn_abort_t *ab = (flick_dyn_abort_t *)malloc(sizeof(flick_dyn_abort_t));
                     if (ab == NULL) abort();
@@ -337,7 +337,9 @@ int32_t flick_dyn_perform(
                 int32_t failed = flick_err_try_call(tail_arm_tramp, &tctx, &eb, &ef);
                 flick_dyn_top_set(top);
                 if (failed != 0) {
-                    if ((ef & (FLICK_ERR_ABORT_BIT | FLICK_ERR_ARM_FAIL_BIT | FLICK_ERR_LOOP_EXIT_BIT)) != 0u) {
+                    /* The operation of a record (3) fails here, where it is performed. */
+                    if (e->kind == 3u
+                        || (ef & (FLICK_ERR_ABORT_BIT | FLICK_ERR_ARM_FAIL_BIT | FLICK_ERR_LOOP_EXIT_BIT)) != 0u) {
                         flick_err_throw(eb, ef);
                     }
                     flick_dyn_arm_fail_t *af = (flick_dyn_arm_fail_t *)malloc(sizeof(flick_dyn_arm_fail_t));

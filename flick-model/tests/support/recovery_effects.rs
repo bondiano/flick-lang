@@ -59,6 +59,7 @@ fn initializer(abort: bool) -> Function {
                     Operation::Handle {
                         body: 0,
                         effects: vec![HandlerEffect {
+                            record: false,
                             effect: "Pair".into(),
                             operations: vec![HandlerOperation {
                                 name: "left".into(),
@@ -203,6 +204,7 @@ pub fn tail_failure_outer_recovery(handler_errors: bool) -> Program {
                     Operation::Handle {
                         body: 2,
                         effects: vec![HandlerEffect {
+                            record: false,
                             effect: "Pair".into(),
                             operations: vec![HandlerOperation {
                                 name: "left".into(),

@@ -87,6 +87,30 @@ let passed =
   with
   | Lost n -> n
 
+// an operation of a record fails where it is called, so the `Lost` there takes it
+answered : Int
+let answered = provide Wire
+  ({ receive = fun () -> Packet 0 true; send = fun n -> Fail.fail (Lost (n * 10)) }) {
+  try sent 3 with
+  | Lost n -> 0 - n
+}
+
+// the arm that such an operation asks still fails outside its own `try`
+beyond : Int
+let beyond =
+  try
+    try
+      provide Port ({ pick = Wire.send _ }) {
+        try Port.pick 3 with
+        | Lost n -> 0 - n
+        | Torn -> 0
+      }
+    with
+    | Wire.send n -> Fail.fail (Lost (n * 10))
+    | Wire.receive () -> Packet 0 true
+  with
+  | Lost n -> n
+
 // each error comes to its own arm, though each type has one constructor
 chosen : Int -> Int
 let chosen n =
@@ -198,6 +222,8 @@ let shown = [
   ("provided", provided),
   ("twice", twice),
   ("passed", passed),
+  ("answered", answered),
+  ("beyond", beyond),
   ("torn", chosen 1),
   ("lost", chosen 4),
   ("lost far", chosen 7),

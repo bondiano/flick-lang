@@ -9,6 +9,7 @@ use flick_ir::memory::{
 
 fn handled(function: u32) -> HandlerEffect {
     HandlerEffect {
+        record: false,
         effect: "App.Pair".into(),
         operations: vec![HandlerOperation {
             name: "right".into(),
@@ -86,6 +87,23 @@ fn handler_metadata_is_checked_even_in_unreferenced_code() {
     assert_eq!(
         memory::validate(&function(duplicate_operation, vec![0, 1])),
         Err(Error::DuplicateHandledOperation {
+            effect: "App.Pair".into(),
+            op: "right".into(),
+        })
+    );
+
+    let mut effect = handled(1);
+    effect.record = true;
+    effect.operations[0].class = OpClass::Abort;
+    let record = Operation::Handle {
+        body: 0,
+        effects: vec![effect],
+        ret: None,
+        errors: None,
+    };
+    assert_eq!(
+        memory::validate(&function(record, vec![0, 1])),
+        Err(Error::RecordOperationClass {
             effect: "App.Pair".into(),
             op: "right".into(),
         })

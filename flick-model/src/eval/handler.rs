@@ -1,7 +1,8 @@
 //! The steps of handlers of effects (`crate::handler`). A handler's frame
 //! has an `id` while its body runs. An operation it handles takes the
 //! frames from the handler's up, `K`: a `tail` arm runs below them and
-//! gives its value back into `K`; an `abort` unwinds `K` to the handler,
+//! gives its value back into `K`, and so does the failure of a record's
+//! operation; an `abort` unwinds `K` to the handler,
 //! closing its regions as `raise` does, and runs its arm there; a `control`
 //! arm runs below `K` with `resume`, which puts `K` back once, and an arm
 //! that ends without it lets `K` go: it unwinds as an `abort` does.
@@ -86,7 +87,9 @@ impl Machine<'_> {
         let (Frame::Handler(_, h) | Frame::KeptHandler(_, h)) = &self.frames[at] else {
             unreachable!("a handler's frame, found above")
         };
-        let Some(function) = h.op(effect, op).map(|o| o.function.clone()) else {
+        let Some((record, function)) =
+            (h.op(effect, op)).map(|(handled, arm)| (handled.record, arm.function.clone()))
+        else {
             return Err(stuck(format!("the handler has no arm for `{effect}.{op}`")));
         };
         // Operations run below the prompt, but C belongs to the performer,
@@ -99,7 +102,7 @@ impl Machine<'_> {
         Ok(match class {
             OpClass::Tail => {
                 let k = self.frames.split_off(at);
-                self.frames.push(Frame::Resume(k));
+                self.frames.push(Frame::Resume(k, record));
                 Control::Eval(evidenced(arm))
             }
             OpClass::Abort => Control::Raise(Term::Signal(Rc::new(Signal::Abort {
@@ -153,7 +156,7 @@ impl Machine<'_> {
                     None => Control::Ret(v),
                 }
             }
-            Frame::Resume(k) => {
+            Frame::Resume(k, _) => {
                 self.frames.extend(k);
                 Control::Ret(v)
             }
@@ -180,8 +183,13 @@ impl Machine<'_> {
                     _ => Some(self.handle(v.clone(), &h.errors, 0)),
                 }
             }
+            // the operation of a record fails where it is called
+            Frame::Resume(k, true) => {
+                self.frames.extend(k);
+                Some(Ok(Control::Raise(v.clone())))
+            }
             // the arm's value never comes
-            Frame::Resume(k) => {
+            Frame::Resume(k, false) => {
                 let Some(Frame::Handler(id, _)) = k.first() else {
                     return Some(Err(stuck("the rest of a body without its handler")));
                 };

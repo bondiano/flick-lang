@@ -224,6 +224,7 @@ fn handle(
         Operation::Handle {
             body,
             effects: vec![HandlerEffect {
+                record: false,
                 effect: effect.into(),
                 operations: vec![HandlerOperation {
                     name: operation.into(),

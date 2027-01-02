@@ -208,6 +208,7 @@ fn handler_program(class: OpClass) -> Program {
                     Operation::Handle {
                         body: 0,
                         effects: vec![HandlerEffect {
+                            record: false,
                             effect: "Read".into(),
                             operations: vec![HandlerOperation {
                                 name: "read".into(),

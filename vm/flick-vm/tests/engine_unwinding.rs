@@ -334,6 +334,7 @@ fn finalizers_run_once_in_lifo_order_across_success_failure_abort_and_discontinu
                             Operation::Handle {
                                 body: 5,
                                 effects: vec![HandlerEffect {
+                                    record: false,
                                     effect: "Stop".into(),
                                     operations: vec![HandlerOperation {
                                         name: "stop".into(),
@@ -366,6 +367,7 @@ fn finalizers_run_once_in_lifo_order_across_success_failure_abort_and_discontinu
                             Operation::Handle {
                                 body: 8,
                                 effects: vec![HandlerEffect {
+                                    record: false,
                                     effect: "Yield".into(),
                                     operations: vec![HandlerOperation {
                                         name: "emit".into(),
@@ -530,6 +532,7 @@ fn scope_add_close_finalizer_exit_and_console_handler_ir_match_reference() {
                     Operation::Handle {
                         body: 10,
                         effects: vec![HandlerEffect {
+                            record: false,
                             effect: "Host.Console".into(),
                             operations: vec![HandlerOperation {
                                 name: "stdout_line".into(),

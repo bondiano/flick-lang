@@ -16,6 +16,12 @@ they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md), and what
 changes in memory, buffers and the storage that a host gets is in
 [CHANGELOG-0.6-memory.md](CHANGELOG-0.6-memory.md); add such entries there.
 
+- **Behaviour change:** an error of an operation that `provide S impl { body }` gives
+  [comes to the call](docs/src/content/docs/reference/effects.md#effects-and-handlers),
+  on every target. A `try` around the call inside `body` sees it, as the types said
+  and as with a layer. Before, it went to the place of the `provide`, and an error
+  that `body` handled ended the program. The arms of a `try` still fail where the
+  `try` is. The IR is 0.38.0, so a backend built for 0.37 has to be rebuilt.
 - A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
   values of the types of its parameters; any other argument is refused with
   `FLICK-T003`. Before, the types were not checked, and a lemma about a type of

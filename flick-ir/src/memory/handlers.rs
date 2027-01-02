@@ -9,6 +9,8 @@ use crate::OpClass;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandlerEffect {
     pub effect: String,
+    /// As [`crate::Handled::record`]: its `tail` operations fail at the call.
+    pub record: bool,
     /// Only mentioned operations are installed: absent operations forward.
     pub operations: Vec<HandlerOperation>,
 }
@@ -36,6 +38,12 @@ pub(super) fn validate(effects: &[HandlerEffect]) -> Result<(), Error> {
         for op in &effect.operations {
             if !operations.insert(&op.name) {
                 return Err(Error::DuplicateHandledOperation {
+                    effect: effect.effect.clone(),
+                    op: op.name.clone(),
+                });
+            }
+            if effect.record && op.class != OpClass::Tail {
+                return Err(Error::RecordOperationClass {
                     effect: effect.effect.clone(),
                     op: op.name.clone(),
                 });

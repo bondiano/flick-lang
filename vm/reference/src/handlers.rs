@@ -175,12 +175,12 @@ impl HandlerHost for Machine<'_, '_> {
         _dict_count: usize,
         _arg_count: usize,
     ) -> Result<PreparedArm<Value>, Error> {
-        let rep = self.activations[&hit.activation_id].operations[hit.op_index]
-            .function
-            .representation();
+        let op = &self.activations[&hit.activation_id].operations[hit.op_index];
+        let (rep, record) = (op.function.representation(), op.record);
         Ok(PreparedArm {
             func: self.heap.dup(&rep)?,
             memo_slot: None,
+            record,
         })
     }
 
@@ -575,6 +575,7 @@ impl Machine<'_, '_> {
                         class: op.class,
                         dicts: op.dicts,
                         arity: op.arity,
+                        record: effect.record,
                         function: operands.next().expect("handler operation"),
                         scalar_arm: None,
                         unit_memo: None,
@@ -655,16 +656,8 @@ impl Machine<'_, '_> {
         kernel_continuations::discontinue_returned(self, cont_id, binding)
     }
 
-    pub(super) fn unwind_discontinue(&mut self, cont_id: usize) {
-        kernel_continuations::unwind_discontinue(self, cont_id);
-    }
-
     pub(super) fn invocation_failed(&mut self, id: usize) -> Result<(), Error> {
         kernel_continuations::invocation_failed(self, id)
-    }
-
-    pub(super) fn cleanup_handlers(&mut self, roots: &mut Vec<Value>) {
-        kernel_continuations::cleanup_handlers(self, roots);
     }
 }
 

@@ -232,6 +232,7 @@ impl SpecRewriter<'_> {
                     .iter()
                     .map(|eff| SpecHandled {
                         effect: eff.effect.clone(),
+                        record: eff.record,
                         operations: eff
                             .operations
                             .iter()

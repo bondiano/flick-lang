@@ -1,0 +1,59 @@
+// The failures of `provide_failure` with fibers: a child fails at its own call,
+// and an operation may wait before it fails. A defect arrives at the call too.
+module App.Main exposing (main)
+
+import Effect
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+service Mail =
+  send : Int ->{; Bounced} Int
+
+service Clock =
+  tick : Int -> Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+upto : Int -> Mail.Impl
+let upto limit = { send = fun n -> if n > limit then Fail.fail (Bounced n) else n }
+
+client : Int ->{Mail} Int
+let client n =
+  try Mail.send n with
+  | Bounced m -> 0 - m
+
+/// A child fails where it calls, and so does a call in a loop.
+children : Unit -> (Int, Int, Int)
+let children () = provide Mail (upto 2) {
+  let (left, right) = parallel (task { client 3 }) (task { client 2 })
+  let mut total = 0
+  for n <- [1, 2, 3, 4] do total = total + client n
+  (left, right, total)
+}
+
+/// A double that waits before it fails.
+waited : Unit -> Int
+let waited () = provide Mail
+  ({
+    send = fun n ->
+      let (a, b) = parallel (task { n }) (task { n + 1 })
+      Fail.fail (Bounced (a + b))
+  }) { client 3 }
+
+/// What recovers around the call sees the defect, and the body goes on.
+broken : Unit -> (Int, Int)
+let broken () =
+  let torn = { tick = fun n -> if n > 1 then Effect.die "torn" else n }
+  provide Clock torn {
+    let met = (task { Clock.tick 5 }) |> Effect.catch_defect (fun _ -> -1)
+    (met, Clock.tick 1)
+  }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  say (show (children ()))
+  say (show (waited ()))
+  say (show (broken ()))

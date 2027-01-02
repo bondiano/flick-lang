@@ -131,8 +131,8 @@ fn another_form_of_the_instructions_has_another_version() {
     }
     let hash = hash_of_names();
     let pinned = (
-        1,
-        "e43e780aa41e1c2b812cacbeffdc106145746e11c140dab3dd46876d68ffddd3",
+        2,
+        "1b1579d921a8f851e9326866c2dd553eea132cb5282969df199044d8543d7a7e",
     );
     assert_eq!(
         (BYTECODE_VERSION, &*hash),

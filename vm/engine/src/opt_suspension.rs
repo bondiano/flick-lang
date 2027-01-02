@@ -379,6 +379,7 @@ mod tests {
                                 body: 0,
                                 ret: None,
                                 effects: vec![HandlerEffect {
+                                    record: false,
                                     effect: "E".into(),
                                     operations: vec![HandlerOperation {
                                         name: "step".into(),

@@ -40,9 +40,16 @@ pub(crate) struct LeftFrame {
 }
 
 pub(crate) struct LeftHandler {
-    /// Each operation, its class, the count of its arguments and the closure of its arm.
-    pub(crate) arms: Vec<(usize, OpClass, usize, FlatVal)>,
+    pub(crate) arms: Vec<LeftArm>,
     pub(crate) ret: Option<FlatVal>,
+}
+
+pub(crate) struct LeftArm {
+    pub(crate) op: usize,
+    pub(crate) class: OpClass,
+    pub(crate) record: bool,
+    pub(crate) arity: usize,
+    pub(crate) closure: FlatVal,
 }
 
 /// The functions and handlers that were left, the outermost first, with what they kept.
@@ -225,10 +232,7 @@ impl<Owned: Iterator<Item = (FlatVal, bool)>> Maker<'_, Owned> {
                 }
                 Part::Handler(arms, ret) => {
                     let arms = (arms.into_iter())
-                        .map(|(about, _)| {
-                            let (op, class, arity) = unpack_arm(about);
-                            (op, class, arity, self.owned().0)
-                        })
+                        .map(|(about, _)| unpack_arm(about, self.owned().0))
                         .collect();
                     let ret = ret.map(|_| self.owned().0);
                     made.push(LeftPart::Handler(LeftHandler { arms, ret }));
