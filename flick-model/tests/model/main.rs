@@ -132,6 +132,7 @@ pub mod partial_handlers;
 pub mod props;
 pub mod props_capabilities;
 pub mod props_errors;
+pub mod props_known_constructors;
 pub mod record_order;
 pub mod section_forms;
 pub mod type_calls;
