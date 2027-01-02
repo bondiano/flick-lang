@@ -7,7 +7,7 @@ The VM part of the [changelog](CHANGELOG.md).
 - `flick build --target vm` lowers again only the definitions that read what an
   edit changed, in debug and in release, and writes the image a clean build
   writes. After an edit of one function in a project of 22,000 lines it takes
-  0.19 s in debug, not 0.33, and 0.25 in release, not 0.57. The code of an image
+  0.19 s in debug, not 0.36, and 0.23 in release, not 0.51. The code of an image
   names no types or fields any more, and the image no services: the VM finds
   them in the code. This is format 3; rebuild older images and save REPL
   sessions again. A program with `foreign` functions of its own, an HTTP server,
