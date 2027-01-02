@@ -21,8 +21,6 @@ use flick_core::project::cache::Key;
 use flick_core::project::store::store_dir;
 
 const PACKS: usize = 16;
-/// The digits of a key.
-const KEY: usize = 64;
 /// The store takes no larger object: a pack that is one lies in several.
 // shortcut: a single answer past this is made again by each build; keep it in
 // pieces once a program has one
@@ -269,7 +267,7 @@ fn decode(bytes: &Shared, root: &[u8]) -> Option<Vec<(String, Shared)>> {
         let (key, _) = take()?;
         let answer;
         (answer, last) = take()?;
-        let key = str::from_utf8(&key).ok().filter(|key| key.len() == KEY)?;
+        let key = str::from_utf8(&key).ok()?;
         answers.push((key.to_owned(), answer));
     }
     Some(answers)
