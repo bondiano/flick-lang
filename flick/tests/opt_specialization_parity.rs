@@ -465,6 +465,11 @@ fn unannotated_two_module_inline_eval_call_baseline_2089() {
     assert!(go_app.contains("F_App_Lib__inc("), "{go_app}");
     assert!(!go_app.contains("F_App_Lib__score("), "{go_app}");
     assert!(go_app.contains("F_App_Lib__shifted("), "{go_app}");
-    assert!(go_app.contains("F_App_Lib__map_maybe"), "{go_app}");
-    assert!(go_app.contains("F_App_Lib__with_default"), "{go_app}");
+    // the instances lie here, each with a call of both functions
+    for instance in [
+        "F_App_Main__map_maybe_x24_s_",
+        "F_App_Main__with_default_x24_s_",
+    ] {
+        assert_eq!(go_app.matches(instance).count(), 3, "{go_app}");
+    }
 }
