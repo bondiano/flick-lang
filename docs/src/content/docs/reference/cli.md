@@ -420,6 +420,14 @@ source options. Target-specific package managers and version checks are
 documented under
 [Plugin-contributed commands and backends](#plugin-contributed-commands-and-backends).
 
+After `flick update`, the summary on stderr lists the previous and new
+versions of Flick libraries and the official backend recorded in `flick.lock`.
+It also marks additions, removals and libraries fetched again without a change.
+For two commits of the same GitHub repository, the summary links to their
+comparison. If the files under the same Git tag changed, Flick warns even
+when the version stayed the same. `--diagnostics json` reports that warning
+as a `log` event and omits the summary. `--quiet` suppresses both.
+
 `pack` checks or release-builds the project for the selected target, refuses any
 `todo` or `echo` left in it (`FLICK-P024`), and warns on stderr if the declared version is
 too low or a previous release could not be compared. Whenever `flick.toml` declares `[package]`
