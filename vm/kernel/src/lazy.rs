@@ -7,8 +7,10 @@ use std::mem;
 
 use flick_vm_core::{Error, IdMap, KeyedSlab};
 
+use crate::async_ends::is_cut_off;
 use crate::async_types::{FiberRecord, ParkReason};
 use crate::kernel_heap::KernelHeap;
+use crate::signals::SignalHeap;
 use crate::value::{KernelCause, KernelLazyStep, KernelValue};
 
 /// Host abstraction implemented by Reference and Engine `Machine` types to drive
@@ -17,7 +19,7 @@ pub trait LazyHost {
     type Id: Copy + Eq + Ord + fmt::Debug;
     type Val: KernelValue<Id = Self::Id>;
     type Cause: KernelCause<Id = Self::Id>;
-    type Heap: KernelHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
+    type Heap: SignalHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
 
     fn z_execution(&self) -> usize;
@@ -144,15 +146,14 @@ pub fn complete_lazy_ok<H: LazyHost>(
 }
 
 /// Completes or hands off an unwinding `LazyComplete` frame depending on whether
-/// the failure contains an `Interrupt` reason.
+/// the failure contains an `Interrupt` reason or is on its way to a handler.
 pub fn unwind_lazy<H: LazyHost>(
     host: &mut H,
     lazy_id: H::Id,
     lazy_exec: usize,
 ) -> Result<(), Error> {
     let cacheable_id = if let Some(cause) = host.z_failure_ref() {
-        let has_int = host.z_heap().k_cause_has_interrupt(cause)?;
-        if has_int {
+        if is_cut_off(host.z_heap(), cause)? {
             None
         } else {
             Some(cause.object_id())

@@ -21,6 +21,7 @@ pub mod dict_labels;
 pub mod flat;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu_stats;
+pub mod handler_signals;
 pub mod heap;
 pub mod heap_snap;
 pub mod keyed_slab;

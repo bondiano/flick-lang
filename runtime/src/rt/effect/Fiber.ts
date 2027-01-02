@@ -1,16 +1,16 @@
 // The bindings of `Fiber` on the kernel, over a child spawned into an owner.
-import { type Exit } from "../cause.ts";
+import { type Exit, cleanExit } from "../cause.ts";
 import { type Fiber, type Run, asExit, awaitFiber, currentFiber, raiseOf } from "../fiber.ts";
 import type { Option } from "../../core/data.ts";
 import type { FlickFiber } from "../owner.ts";
 
 export function* flickAwait(fiber: FlickFiber): Run {
-  return yield awaitFiber(fiber.fiber);
+  return cleanExit(asExit(yield awaitFiber(fiber.fiber)));
 }
 
 export function* flickAwaitAll(fibers: ReadonlyArray<FlickFiber>): Run {
   const exits: Array<Exit> = [];
-  for (const f of fibers) exits.push(asExit(yield awaitFiber(f.fiber)));
+  for (const f of fibers) exits.push(cleanExit(asExit(yield awaitFiber(f.fiber))));
   return exits;
 }
 

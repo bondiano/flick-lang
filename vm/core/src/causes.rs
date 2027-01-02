@@ -372,7 +372,11 @@ impl Heap {
         })
     }
 
+    /// The typed failure a recovery selects, none in a cause on its way to a handler.
     pub fn first_fail(&self, cause: &CauseToken, fuel: &mut u64) -> Result<Option<Value>, Error> {
+        if self.cause_unwinds(cause)? {
+            return Ok(None);
+        }
         for reason in self.cause_data(cause)? {
             charge(fuel, 1)?;
             if let StoredReason::Fail(value) = reason {
@@ -402,6 +406,7 @@ impl Heap {
         // These are inert representations, NOT newly owned edges. C remains rooted by Machine.
         let copies: Vec<_> = reasons
             .iter()
+            .filter(|reason| !self.is_signal(reason))
             .map(|reason| match reason {
                 StoredReason::Fail(value) | StoredReason::Die(value) => {
                     StoredReason::Die(value.representation())

@@ -15,7 +15,7 @@ use flick_vm_kernel::fibers_wake::{
     wake_fiber_build_failure, wake_fiber_build_value, wake_fiber_with_failure,
     wake_fiber_with_value, wake_owner_closer, yield_current,
 };
-use flick_vm_kernel::value::KernelValue;
+use flick_vm_kernel::{HandlerPlace, InheritedFrom};
 
 use super::machine::{
     CachedCellState, ColdEnd, End, FiberContext, FiberRecord, InstalledOperation, LayerBuildTarget,
@@ -393,6 +393,7 @@ impl Machine<'_, '_> {
         mem::swap(&mut self.arguments, &mut ctx.arguments);
         mem::swap(&mut self.inherited_services, &mut ctx.inherited_services);
         mem::swap(&mut self.inherited_tail_ops, &mut ctx.inherited_tail_ops);
+        mem::swap(&mut self.inherited_from, &mut ctx.inherited_from);
         mem::swap(&mut self.fiber_refs, &mut ctx.fiber_refs);
         mem::swap(&mut self.mask_depth, &mut ctx.mask_depth);
         mem::swap(&mut self.seeded_random, &mut ctx.seeded_random);
@@ -423,7 +424,8 @@ impl Machine<'_, '_> {
         for frame in self.frames.iter().rev() {
             Self::collect_end_services(&frame.end, &self.providers, &mut reps);
         }
-        reps.extend(self.inherited_services.iter().copied());
+        let inherited = self.inherited_services.iter().copied();
+        reps.extend(inherited.skip(self.inherited_from.services));
         duplicate_service_reps(self.heap, reps)
     }
 
@@ -468,49 +470,59 @@ impl Machine<'_, '_> {
         alloc_fiber_id(&mut self.next_fiber)
     }
 
+    /// The operations of the handlers around the call, the nearest first, each with its
+    /// place among them and the services of [`Self::snapshot_active_services`].
     fn snapshot_active_tail_ops(&mut self) -> Result<Vec<InstalledOperation>, Error> {
-        let mut specs: Vec<(usize, usize, usize, bool, FlatVal)> = Vec::new();
+        let copy = |op: &InstalledOperation, place| InstalledOperation {
+            key: op.key,
+            class: OpClass::Tail,
+            dicts: op.dicts,
+            arity: op.arity,
+            record: op.record,
+            function: op.function,
+            scalar_arm: None,
+            unit_memo: None,
+            place: Some(place),
+        };
+        let mut ops: Vec<InstalledOperation> = Vec::new();
+        let mut services = Vec::new();
         for frame in self.frames.iter().rev() {
             if let End::Handle { activation, .. } = frame.end
-                && let Some(act) = self.activations.get(&activation)
+                && let Some(handler) = self.activations.get(&activation)
             {
-                for op in &act.operations {
-                    if op.class == OpClass::Tail {
-                        specs.push((op.key, op.dicts, op.arity, op.record, op.function));
-                    }
-                }
+                let tail = || (handler.operations.iter()).filter(|op| op.class == OpClass::Tail);
+                let place = HandlerPlace {
+                    activation,
+                    owner: handler.owner,
+                    around: InheritedFrom {
+                        services: services.len(),
+                        operations: ops.len() + tail().count(),
+                    },
+                };
+                ops.extend(tail().map(|op| copy(op, place)));
             }
+            Self::collect_end_services(&frame.end, &self.providers, &mut services);
         }
-        for op in &self.inherited_tail_ops {
-            specs.push((op.key, op.dicts, op.arity, op.record, op.function));
+        let nearer = InheritedFrom {
+            services: services.len(),
+            operations: ops.len(),
+        };
+        let inherited = self.inherited_tail_ops.iter();
+        for op in inherited.skip(self.inherited_from.operations) {
+            let place = op.place.expect("place of an inherited operation");
+            ops.push(copy(op, place.in_child(self.inherited_from, nearer)));
         }
-        let mut owned: Vec<InstalledOperation> = Vec::with_capacity(specs.len());
-        for (op_id, dicts, arity, record, spec) in specs {
-            let function = match self.dup_reg(spec) {
-                Ok(v) => v,
+        for at in 0..ops.len() {
+            match self.dup_reg(ops[at].function) {
+                Ok(function) => ops[at].function = function,
                 Err(err) => {
-                    let mut roots = Vec::new();
-                    for inst in owned {
-                        KernelValue::push_roots(inst.function, &mut roots);
-                    }
+                    let roots = ops[..at].iter().map(|op| op.function).collect();
                     self.heap.drop_values(roots)?;
                     return Err(err);
                 }
-            };
-            let scalar_arm = self.fold_installed_scalar_arm(OpClass::Tail, dicts, arity, function);
-            let unit_memo = self.init_installed_unit_memo(OpClass::Tail, dicts, arity, function);
-            owned.push(InstalledOperation {
-                key: op_id,
-                class: OpClass::Tail,
-                dicts,
-                arity,
-                record,
-                function,
-                scalar_arm,
-                unit_memo,
-            });
+            }
         }
-        Ok(owned)
+        Ok(ops)
     }
 
     pub(super) fn spawn_raw_fiber(

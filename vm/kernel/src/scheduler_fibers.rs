@@ -9,6 +9,7 @@ use crate::async_types::{FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, S
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scheduler::{SchedulerHost, schedule_next};
+use crate::signals::ended_wait;
 use crate::value::{KernelCause, KernelValue};
 
 /// Joins any pending supervisor/root defects onto `base`.
@@ -156,7 +157,8 @@ fn notify_fiber_waiter<H: SchedulerHost>(
     if !is_waiting {
         return Ok(());
     }
-    match waiter.kind {
+    let outcome = &host.s_fiber_table()[&child_id].outcome;
+    match ended_wait(host.s_heap(), outcome, waiter.kind)? {
         FiberWaitKind::Interrupt(binding) => {
             host.s_wake_fiber_with_value(waiter.fiber, binding, H::Val::unit())
         }

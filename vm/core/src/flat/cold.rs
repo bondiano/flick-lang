@@ -198,6 +198,11 @@ pub enum ColdObject {
     Exit(FlatExitData),
     ExitTask(FlatExitData),
     Cause(FlatCauseData),
+    /// As [`Data::HandlerSignal`].
+    HandlerSignal {
+        handler: usize,
+        cause: FlatVal,
+    },
     CauseReason(FlatStoredReason),
     RecoveryResult {
         execution: usize,
@@ -392,7 +397,7 @@ impl ColdObject {
             Self::Task { captures, .. } | Self::LargeClosure { captures, .. } => {
                 captures.iter().copied().for_each(&mut *visit);
             }
-            Self::MaskedTask { task, .. } => visit(*task),
+            Self::MaskedTask { task: v, .. } | Self::HandlerSignal { cause: v, .. } => visit(*v),
             Self::CapturedEnv { services, refs } => {
                 services.iter().copied().for_each(&mut *visit);
                 refs.values().copied().for_each(&mut *visit);

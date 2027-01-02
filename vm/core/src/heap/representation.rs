@@ -181,6 +181,11 @@ pub enum Data {
         selected: Option<Value>,
     },
     Cause(causes::CauseData),
+    /// The failure of a `tail` arm on its way to `handler` (see `handler_signals`).
+    HandlerSignal {
+        handler: usize,
+        cause: Value,
+    },
     CauseReason(causes::StoredReason),
     Duration(DurationData),
     Defect(DefectSpec),

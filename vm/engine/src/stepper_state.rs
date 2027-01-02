@@ -9,7 +9,7 @@ use flick_core::ir::memory::MemorySpan;
 
 use flick_vm_core::flat::{FlatCause, FlatId, FlatVal};
 use flick_vm_core::{Heap, ObjectId, Value};
-use flick_vm_kernel::PendingHostTask;
+use flick_vm_kernel::{InheritedFrom, PendingHostTask};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
@@ -100,6 +100,7 @@ pub(super) struct EngineState {
     pub(super) pending_layer_build: Option<(FlatVal, usize, usize)>,
     pub(super) inherited_services: Vec<FlatVal>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
+    pub(super) inherited_from: InheritedFrom,
     pub(super) lazy_waiters: flick_vm_core::KeyedSlab<FlatId, Vec<(usize, usize)>>,
     pub(super) fiber_refs: flick_vm_core::StringMap<FlatVal>,
     pub(super) interrupt_requested: Option<u64>,
@@ -193,6 +194,7 @@ impl EngineState {
             pending_layer_build: None,
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
+            inherited_from: InheritedFrom::default(),
             lazy_waiters: flick_vm_core::KeyedSlab::new(),
             fiber_refs: flick_vm_core::StringMap::new(),
             interrupt_requested: None,
@@ -289,6 +291,7 @@ impl EngineState {
             .set_pending_layer_build(self.pending_layer_build.take());
         m.inherited_services = mem::take(&mut self.inherited_services);
         m.inherited_tail_ops = mem::take(&mut self.inherited_tail_ops);
+        m.inherited_from = self.inherited_from;
         m.lazy_waiters = mem::take(&mut self.lazy_waiters);
         m.fiber_refs = mem::take(&mut self.fiber_refs);
         m.attn.set_interrupt_requested(self.interrupt_requested);
@@ -382,6 +385,7 @@ impl EngineState {
         self.pending_layer_build = m.attn.take_pending_layer_build();
         self.inherited_services = mem::take(&mut m.inherited_services);
         self.inherited_tail_ops = mem::take(&mut m.inherited_tail_ops);
+        self.inherited_from = m.inherited_from;
         self.lazy_waiters = mem::take(&mut m.lazy_waiters);
         self.fiber_refs = mem::take(&mut m.fiber_refs);
         self.interrupt_requested = m.attn.interrupt_requested();

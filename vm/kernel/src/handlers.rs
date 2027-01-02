@@ -11,6 +11,7 @@ use flick_vm_core::{Error, IdMap, Value};
 
 use crate::async_types::Provider;
 use crate::evidence::OwnerEvidence;
+use crate::inherited::{FallbackLookupCtx, HandlerPlace, InheritedFrom, perform_fallback};
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::value::{KernelCause, KernelValue};
@@ -34,6 +35,8 @@ pub struct InstalledOperation<OpKey, V, Scalar, Memo> {
     pub function: V,
     pub scalar_arm: Option<Scalar>,
     pub unit_memo: Option<Memo>,
+    /// Where its handler is, of an operation a fiber inherits.
+    pub place: Option<HandlerPlace>,
 }
 
 /// Live handler frame state stored in `Machine::activations`.
@@ -55,6 +58,10 @@ pub struct Segment<Frames, B> {
     pub memo_slot: Option<(usize, usize)>,
     /// As [`InstalledOperation::record`].
     pub record: bool,
+    /// The handler of the operation when a parent of the fiber has it.
+    pub inherited_handler: Option<usize>,
+    /// What the fiber reached of what it inherits at the call.
+    pub inherited_from: InheritedFrom,
 }
 
 /// Captured one-shot continuation frames for `OpClass::Control`.
@@ -112,15 +119,7 @@ pub struct DispatchOpSpec<V, B> {
     pub perform_span: Option<MemorySpan>,
     pub memo_slot: Option<(usize, usize)>,
     pub record: bool,
-}
-
-/// Read-only view of inherited services, tail ops, and root provider needed by
-/// [`perform_fallback`].
-pub struct FallbackLookupCtx<'a, H: KernelRuntimeHeap, OpKey, Scalar, Memo> {
-    pub heap: &'a mut H,
-    pub inherited_services: &'a [H::Val],
-    pub inherited_tail_ops: &'a [InstalledOperation<OpKey, H::Val, Scalar, Memo>],
-    pub fuel: &'a mut u64,
+    pub place: Option<HandlerPlace>,
 }
 
 /// Prepared handler operation closure plus optional Engine unit-memo slot.
@@ -240,11 +239,7 @@ pub trait HandlerHost {
         &mut self,
     ) -> FallbackLookupCtx<'_, Self::Heap, Self::OpKey, Self::Scalar, Self::Memo>;
     fn h_op_key_matches(key: &Self::OpKey, effect: &str, name: &str, op_id: Option<usize>) -> bool;
-    fn h_invoke_inherited_tail_op(
-        &mut self,
-        func: Self::Val,
-        binding: Self::Binding,
-    ) -> Result<(), Error>;
+    fn h_inherited_from_mut(&mut self) -> &mut InheritedFrom;
     fn h_root_with(&mut self, effect: &str) -> Result<Option<usize>, Error>;
     fn h_invoke_provider(
         &mut self,
@@ -312,15 +307,7 @@ pub fn exec_perform<H: HandlerHost>(
         }
         PerformLookup::Handler(hit) => hit,
         PerformLookup::None => {
-            return perform_fallback(
-                host,
-                spec.binding,
-                spec.effect,
-                spec.op_name,
-                spec.op_id,
-                spec.dict_count,
-                spec.arg_count,
-            );
+            return perform_fallback(host, &spec);
         }
     };
     let result_binding = host.h_handle_result_binding(hit.frame_index);
@@ -351,96 +338,9 @@ pub fn exec_perform<H: HandlerHost>(
             perform_span: spec.perform_span,
             memo_slot: arm.memo_slot,
             record: arm.record,
+            place: None,
         },
     )
-}
-
-fn perform_fallback<H: HandlerHost>(
-    host: &mut H,
-    binding: H::Binding,
-    effect: &str,
-    op_name: &str,
-    op_id: Option<usize>,
-    dict_count: usize,
-    arg_count: usize,
-) -> Result<(), Error> {
-    enum InheritedMatch<V> {
-        Service(V),
-        TailBadArity {
-            expected_dicts: usize,
-            expected_args: usize,
-        },
-        TailFn(V),
-        None,
-    }
-    let found = {
-        let ctx = host.h_fallback_ctx();
-        let mut service_rep = None;
-        for s in ctx.inherited_services {
-            if let Some(imp) = ctx.heap.k_lookup_layer_service(s, effect, ctx.fuel)? {
-                service_rep = Some(imp);
-                break;
-            }
-        }
-        if let Some(rep) = service_rep {
-            InheritedMatch::Service(rep)
-        } else if let Some(cand) = ctx
-            .inherited_tail_ops
-            .iter()
-            .find(|c| H::h_op_key_matches(&c.key, effect, op_name, op_id))
-        {
-            if cand.dicts != dict_count || cand.arity != arg_count {
-                InheritedMatch::TailBadArity {
-                    expected_dicts: cand.dicts,
-                    expected_args: cand.arity,
-                }
-            } else {
-                InheritedMatch::TailFn(cand.function.clone_rep())
-            }
-        } else {
-            InheritedMatch::None
-        }
-    };
-    match found {
-        InheritedMatch::Service(rep) => {
-            let res = host.h_invoke_service_impl(&rep, binding, op_name);
-            let _ = host.h_drop_val(rep);
-            return res;
-        }
-        InheritedMatch::TailBadArity {
-            expected_dicts,
-            expected_args,
-        } => {
-            return Err(Error::OperationArgumentCount {
-                effect: effect.to_owned(),
-                op: op_name.to_owned(),
-                expected_dicts,
-                actual_dicts: dict_count,
-                expected_args,
-                actual_args: arg_count,
-            });
-        }
-        InheritedMatch::TailFn(rep_fn) => {
-            let func = host.h_dup_val(&rep_fn)?;
-            return host.h_invoke_inherited_tail_op(func, binding);
-        }
-        InheritedMatch::None => {}
-    }
-    if let Some(root) = host.h_root_with(effect)? {
-        return host.h_invoke_provider(root, binding, effect, op_name);
-    }
-    if host.h_host_fallback(binding, effect, op_name, op_id, dict_count, arg_count)? {
-        return Ok(());
-    }
-    let cost = effect.len().saturating_add(op_name.len()).saturating_add(1);
-    *host.h_fuel_mut() = host
-        .h_fuel_mut()
-        .checked_sub(u64::try_from(cost).unwrap_or(u64::MAX))
-        .ok_or(Error::OutOfFuel)?;
-    Err(Error::MissingHandler {
-        effect: effect.to_owned(),
-        op: op_name.to_owned(),
-    })
 }
 
 /// Checks if an interruption/cutoff cleanup frame sits between `at` and the top
@@ -496,6 +396,10 @@ pub fn dispatch_handler_operation<H: HandlerHost>(
     host.h_set_current_owner(spec.outer_owner);
     host.h_bump_handler_epoch();
     let arm_epoch = host.h_handler_epoch();
+    let inherited_from = *host.h_inherited_from_mut();
+    if let Some(place) = spec.place {
+        *host.h_inherited_from_mut() = place.around;
+    }
 
     let mut args: VecDeque<H::Val> = mem::take(host.h_scratch_mut()).into();
     let end = match spec.class {
@@ -511,6 +415,8 @@ pub fn dispatch_handler_operation<H: HandlerHost>(
                     arm_epoch,
                     memo_slot: spec.memo_slot,
                     record: spec.record,
+                    inherited_handler: spec.place.map(|place| place.activation),
+                    inherited_from,
                 },
             );
             InvocationEnd::Tail(segment_id)

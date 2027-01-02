@@ -9,6 +9,7 @@ use flick_vm_core::{Data, DefectSpec, Error};
 use flick_vm_kernel::FirstTurn;
 use flick_vm_kernel::kernel_heap::KernelHeap;
 use flick_vm_kernel::kernel_heap_rt::KernelRuntimeHeap;
+use flick_vm_kernel::signals::ended_wait;
 use flick_vm_stdlib::primitives;
 
 use super::flat_cold_boundary::flat_eval_cold;
@@ -309,7 +310,8 @@ impl Machine<'_, '_> {
             .get(&target)
             .is_some_and(|r| !matches!(r.outcome, FiberOutcome::Running));
         if done {
-            return match kind {
+            let outcome = &self.fiber_table[&target].outcome;
+            return match ended_wait(self.heap, outcome, kind)? {
                 FiberWaitKind::Interrupt(d) => self.store_reg(d, FlatVal::UNIT),
                 FiberWaitKind::Join(d) => match &self.fiber_table[&target].outcome {
                     FiberOutcome::Success(v) => {

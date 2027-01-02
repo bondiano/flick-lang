@@ -36,7 +36,7 @@ pub(super) use super::machine_state::{
 use super::native::ExecutionCounters;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
-use flick_vm_kernel::{PendingHostTask, SandboxRuntime};
+use flick_vm_kernel::{InheritedFrom, PendingHostTask, SandboxRuntime};
 
 #[cfg(feature = "vm-plugins")]
 pub type LinkedPlugins = Arc<dyn PluginInvoker>;
@@ -155,6 +155,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) next_provide: usize,
     pub(super) inherited_services: Vec<FlatVal>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
+    pub(super) inherited_from: InheritedFrom,
     pub(super) lazy_waiters: flick_vm_core::KeyedSlab<FlatId, Vec<(usize, usize)>>,
     pub(super) fiber_refs: flick_vm_core::StringMap<FlatVal>,
     pub(super) seeded_random: Option<usize>,
@@ -302,6 +303,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             next_provide: 1,
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
+            inherited_from: InheritedFrom::default(),
             lazy_waiters: flick_vm_core::KeyedSlab::new(),
             fiber_refs: flick_vm_core::StringMap::new(),
             seeded_random: None,

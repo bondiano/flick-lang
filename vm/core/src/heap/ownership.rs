@@ -483,6 +483,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         | Data::Exit(ExitData::Success(v) | ExitData::Failure(v))
         | Data::ExitTask(ExitData::Success(v) | ExitData::Failure(v))
         | Data::ContextRef { default_fn: v, .. }
+        | Data::HandlerSignal { cause: v, .. }
         | Data::MaskedTask { task: v, .. } => pending.push(v),
         Data::BoxedAggregate { value, .. } => pending.push(*value),
         Data::Lazy { state, .. } => release_lazy_state(state, pending),

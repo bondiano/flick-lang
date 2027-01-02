@@ -143,7 +143,7 @@ impl Machine<'_, '_> {
             | Destination::BracketFinish {
                 outcome: BracketOutcome::Failure(c),
                 ..
-            } => kernel_async_ends::has_interrupt_reason(self.heap, c),
+            } => kernel_async_ends::is_cut_off(self.heap, c),
             _ => Ok(false),
         }
     }

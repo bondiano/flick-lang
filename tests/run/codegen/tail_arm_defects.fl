@@ -1,0 +1,43 @@
+// A defect of a `tail` arm arrives at the call: what recovers there takes it,
+// and the body goes on. A failure of the arm is the handler's instead, and
+// nothing between the call and the handler sees it.
+module App.Main exposing (main)
+
+import Effect
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+effect Ask =
+  ask : Int -> Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+/// Dies for 1, and fails for 2.
+asking : (Unit ->{Ask} String) -> String
+let asking body =
+  try
+    try body () with
+    | Ask.ask n ->
+      if n == 1 then Effect.die "arm" else if n == 2 then Fail.fail (Bounced n) else n * 10
+  with
+  | Bounced m -> "the handler's " ++ show m
+
+seen : Exit none Int -> String
+let seen = Exit.match_ (fun n -> "success " ++ show n) (fun _ -> "failure seen") _
+
+caught : Int ->{Ask} String
+let caught n =
+  let first = (task { Ask.ask n }) |> Effect.catch_defect (fun _ -> 5)
+  show (first, Ask.ask 3)
+
+exited : Int ->{Ask} String
+let exited n = seen (Effect.exit (task { Ask.ask n })) ++ ", then " ++ show (Ask.ask 3)
+
+main : Unit ->{Host.Console} Unit
+let main () = for n <- [1, 2, 3] do {
+  say (asking (fun () -> caught n))
+  say (asking (fun () -> exited n))
+}

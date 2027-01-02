@@ -1,6 +1,9 @@
 //! Selecting the VM tier from the manifest and the command line, and the
 //! errors that name the replacement of a tier from before the rename.
 
+use std::fs;
+use std::path::Path;
+
 use crate::common::project;
 use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 
@@ -101,4 +104,30 @@ tier = \"nope\"
         err.contains("FLICK-P058") && err.contains("flick.toml"),
         "expected FLICK-P058 with manifest span, got:\n{err}"
     );
+}
+
+/// The model runs none of these, so the list of its cases does not cover them.
+#[test]
+fn operations_of_children_end_as_on_the_other_targets_in_every_tier() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for case in [
+        "codegen/provide_failure_fibers",
+        "codegen/child_operations",
+        "codegen/tail_arm_defects",
+        "runtime/child_arm_failures",
+    ] {
+        let program = format!("tests/run/{case}.fl");
+        let expected = fs::read_to_string(repo.join(&program).with_extension("stdout"))
+            .expect("every case has a `.stdout`");
+        let base = ["run", "--project", "tests/run/flick.toml", "--target", "vm"];
+        for tier in VM_TIERS {
+            let out = flick_no_path(&repo, &[&base[..], tier, &[&program]].concat());
+            assert!(
+                out.status.success(),
+                "{case} {tier:?} failed:\n{}",
+                stderr(&out)
+            );
+            assert_eq!(stdout(&out), expected, "{case} {tier:?}");
+        }
+    }
 }

@@ -100,6 +100,7 @@ impl Machine<'_, '_> {
                 function: arm.closure,
                 scalar_arm: self.fold_installed_scalar_arm(arm.class, 0, arm.arity, arm.closure),
                 unit_memo: self.init_installed_unit_memo(arm.class, 0, arm.arity, arm.closure),
+                place: None,
             })
             .collect();
         let id = self.handler_identity()?;

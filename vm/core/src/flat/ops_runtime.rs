@@ -342,6 +342,7 @@ impl FlatHeap {
         let converted: Vec<FlatReason<'_>> = self
             .cause_reasons(cause)?
             .iter()
+            .filter(|r| !self.is_signal(r))
             .map(|r| match r {
                 FlatStoredReason::Fail(v) | FlatStoredReason::Die(v) => FlatReason::Die(*v),
                 FlatStoredReason::Interrupt { fiber_id } => FlatReason::Interrupt {

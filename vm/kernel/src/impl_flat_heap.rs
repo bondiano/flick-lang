@@ -292,6 +292,9 @@ impl KernelHeap for FlatHeap {
         cause: &FlatCause,
         fuel: &mut u64,
     ) -> Result<Option<FlatVal>, Error> {
+        if self.cause_unwinds(cause)? {
+            return Ok(None);
+        }
         let reasons = self.cause_reasons(cause)?;
         let mut found = None;
         for r in reasons {

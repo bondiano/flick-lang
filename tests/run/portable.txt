@@ -186,6 +186,8 @@ codegen/service_dictionary
 codegen/service_place
 codegen/provide_failure
 codegen/provide_failure_fibers
+codegen/child_operations
+codegen/tail_arm_defects
 codegen/provider_lists
 codegen/private_recursion
 codegen/scope_run
@@ -373,6 +375,7 @@ runtime/interrupt_skips
 runtime/closing_hooks
 runtime/closed_owner
 runtime/closing_child_fails
+runtime/child_arm_failures
 runtime/supervisor_defect
 runtime/settling_calls
 runtime/closing_causes

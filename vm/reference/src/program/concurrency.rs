@@ -258,7 +258,8 @@ impl Machine<'_, '_> {
             .get(&target)
             .is_some_and(|r| !matches!(r.outcome, FiberOutcome::Running));
         if done {
-            return match kind {
+            let outcome = &self.fiber_table[&target].outcome;
+            return match ended_wait(self.heap, outcome, kind)? {
                 FiberWaitKind::Interrupt(b) => self.store(b, Value::Unit),
                 FiberWaitKind::Join(b) => match &self.fiber_table[&target].outcome {
                     FiberOutcome::Success(v) => {

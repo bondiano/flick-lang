@@ -4,7 +4,7 @@
 use flick_core::ir::memory::LayerIntrinsic;
 use flick_vm_core::{CauseToken, Error, Heap, ObjectId, Value};
 
-use crate::kernel_heap::KernelHeap;
+use crate::signals::SignalHeap;
 use crate::value::{KernelContextOutcome, KernelExitData, KernelSeqKind, KernelSeqNext};
 
 /// Decomposed runtime action for evaluating a dynamic/fresh/merge layer node.
@@ -19,7 +19,7 @@ pub enum KernelLayerStep<V> {
     OrDie(V),
 }
 
-pub trait KernelRuntimeHeap: KernelHeap {
+pub trait KernelRuntimeHeap: SignalHeap {
     fn k_inspect_seq(
         &mut self,
         execution: usize,
