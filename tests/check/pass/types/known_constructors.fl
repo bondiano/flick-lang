@@ -6,10 +6,14 @@ type State = Done Bool | Waiting
 
 nested : Unit -> Int
 let nested () =
-  match (match () with
-    | () ->
-      let (_, _) = ("a", 1)
-      None) with
+  match
+    (
+      match () with
+      | () ->
+        let (_, _) = ("a", 1)
+        None
+    )
+  with
   | None -> 1
 
 through_lets : Bool -> Bool
@@ -33,6 +37,10 @@ let with_fallback flag =
 
 aliased : Bool -> Bool
 let aliased flag =
-  match (match Done flag with
-    | Done _ as whole -> whole) with
+  match
+    (
+      match Done flag with
+      | Done _ as whole -> whole
+    )
+  with
   | Done b -> b
