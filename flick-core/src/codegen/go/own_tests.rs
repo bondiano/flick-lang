@@ -191,7 +191,7 @@ fn a_record_under_a_constructor_lies_in_its_value() {
     assert!(!go.contains("flickrt.With("), "{go}");
     assert!(!go.contains("flickrt.FieldAt("), "{go}");
     assert!(!go.contains("flickrt.Field("), "{go}");
-    // Pattern matching reads directly through the type-switch var's `.rec.f0` and `.rec.f2` as `int32`.
+    // Pattern matching reads directly through the type-switch var's `.Rec.F0` and `.Rec.F2` as `int32`.
     assert!(go.contains("switch t1 := l_shape.(type) {"), "{go}");
     assert!(go.contains("t1.Rec.F0"), "{go}");
     assert!(go.contains("t1.Rec.F2"), "{go}");

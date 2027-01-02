@@ -331,7 +331,7 @@ let main () =
         !go.contains("ShapeOf(\"id\", \"title\")") && !go.contains("flickrt.Field("),
         "{go}"
     );
-    // String interpolation uses `l_view.f1` and `flickrt.Show*` directly with zero `Display` calls.
+    // String interpolation uses `l_view.F1` and `flickrt.Show*` directly with zero `Display` calls.
     assert!(
         go.contains("flickrt.ConcatString(\"Loaded \", l_view.F1)"),
         "{go}"
