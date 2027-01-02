@@ -1,4 +1,4 @@
-//! Pattern clauses of a value-level `fun`.
+//! Pattern clauses of a value-level `fun` and recovery shared with `match`.
 use super::tests::{errors, parse_str, sexp, sexp_of};
 use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
@@ -106,7 +106,7 @@ fn column_spans_and_implicit_parameter_anchors_do_not_overlap() {
 
 #[test]
 fn next_clause_survives_an_incomplete_row() {
-    for incomplete in ["x,", "x when ready"] {
+    for incomplete in ["x,", "x when ready", "x ->"] {
         let src = format!("let f = fun\n  | {incomplete}\n  | Other -> 2\nlet g = 1");
         let p = parse_str(&src);
         assert!(p.diagnostics.iter().any(|d| d.code == codes::S007));
@@ -116,5 +116,30 @@ fn next_clause_survives_an_incomplete_row() {
             "{tree}"
         );
         assert_eq!(p.tree.text(&src), src);
+    }
+}
+
+#[test]
+fn missing_arm_body_leaves_the_next_arm_intact() {
+    for gap in [" ", "\n    // still writing\n\n  "] {
+        let src = format!("let f x =\n  match x with\n  | 0 | 1 ->{gap}| _ -> x\n");
+        let parsed = parse_str(&src);
+        assert_eq!(parsed.tree.text(&src), src);
+        let tree = sexp_of(&parsed.tree, &src);
+        assert_eq!(tree.matches("(MatchArm ").count(), 2, "{tree}");
+        assert!(tree.contains("-> (Block (NameExpr x))"), "{tree}");
+        let [diagnostic] = &parsed.diagnostics[..] else {
+            panic!("{:?}", parsed.diagnostics)
+        };
+        assert_eq!(diagnostic.code, codes::S007);
+        let at = src.find("->").expect("arrow") + 2;
+        assert_eq!(diagnostic.span.expect("span").range(), at..at);
+        let fix = &diagnostic.fixes[0];
+        assert!(!fix.safe);
+        let mut fixed = src.clone();
+        let edit = &fix.edits[0];
+        fixed.replace_range(edit.span.range(), &edit.replacement);
+        assert_eq!(fixed, src.replacen("->", "-> todo", 1));
+        assert!(errors(&fixed).is_empty());
     }
 }

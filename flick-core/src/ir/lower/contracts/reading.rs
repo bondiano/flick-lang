@@ -242,7 +242,6 @@ impl<'a> Reading<'a> {
             self.program,
             self.lang,
         )
-        .map_err(ContractFailure::Refused)
     }
 
     /// `term` over the parameters of `spec`, whose clauses are not read.
@@ -267,8 +266,7 @@ impl<'a> Reading<'a> {
     ) -> Result<(AdmittedV2, Data), ContractFailure> {
         let (module, span) = (Some(&*spec.module), spec.decl_span);
         let summarized = HashSet::<(String, String)>::new();
-        let defs = admit_v2_for_module(terms, module, self.program, &summarized, self.lang, span)
-            .map_err(ContractFailure::Refused)?;
+        let defs = admit_v2_for_module(terms, module, self.program, &summarized, self.lang, span)?;
         let mut data = function.info.data.clone();
         for (_, body) in defs.defs() {
             admit_term_ctors(body, &mut data, self.program, self.lang)?;
