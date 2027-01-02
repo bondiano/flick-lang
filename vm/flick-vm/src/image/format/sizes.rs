@@ -2,7 +2,7 @@
 
 use super::{
     TAG_GLOBALS, TAG_HEAP, TAG_INTERFACES, TAG_MANIFEST, TAG_MEMORY_IR, TAG_MEMORY_IR_DIGEST,
-    TAG_REPL_META, TAG_REQUIREMENTS, TAG_VM_PLUGINS, parse_header, parse_section_directory,
+    TAG_REPL_META, TAG_VM_PLUGINS, parse_header, parse_section_directory,
 };
 use crate::image::{ImageError, PreparedImage, prepared};
 
@@ -14,7 +14,6 @@ const NAMES: [(&str, u32); TAG_VM_PLUGINS as usize] = [
     ("globals", TAG_GLOBALS),
     ("initial heap", TAG_HEAP),
     ("session", TAG_REPL_META),
-    ("requirements", TAG_REQUIREMENTS),
     ("plugins", TAG_VM_PLUGINS),
 ];
 

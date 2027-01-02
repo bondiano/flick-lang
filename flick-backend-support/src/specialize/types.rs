@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use flick_ir::{Constructor, Dict, Foreign, InlineHint, Span, TypeRef};
+use serde::{Deserialize, Serialize};
 
 use crate::layout::TypeLayout;
+use crate::ownership::COPY_MARK;
 
 use super::ir::{SpecDict, SpecExpr};
 
@@ -24,7 +26,7 @@ pub struct CtorKey {
 
 /// Deterministic, canonical mangled symbol name for a specialized or fallback
 /// definition, instance method, or foreign entry.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SymbolId(pub String);
 
 impl SymbolId {
@@ -41,7 +43,7 @@ impl fmt::Display for SymbolId {
 
 /// Why a definition or boundary compiles once over uniform boxed cells instead
 /// of monomorphizing per concrete type argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum FallbackReason {
     /// Recursive SCC whose recursive calls change or grow type arguments
     /// against a `forall` signature (polymorphic recursion).
@@ -97,7 +99,7 @@ pub enum DefMode {
 
 /// How one class dictionary parameter of a definition is handled in a given
 /// specialization.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum DictSpec {
     /// Exact dictionary evidence is statically known and baked into the
     /// specialized copy (no runtime dictionary parameter).
@@ -133,7 +135,7 @@ pub enum InstanceKey {
 }
 
 /// Request parameters for enqueuing a devirtualized direct instance method.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DirectMethodReq {
     pub instance: DefKey,
     pub method: String,
@@ -262,6 +264,10 @@ pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
+/// What lies between the method of an instance and the rest of the name that
+/// its copy for certain types and instances has.
+pub(crate) const METHOD_MARK: &str = "$m_";
+
 /// Canonical mangled [`SymbolId`] for an [`InstanceKey`].
 pub(crate) fn mangle_key(key: &InstanceKey) -> SymbolId {
     match key {
@@ -275,7 +281,7 @@ pub(crate) fn mangle_key(key: &InstanceKey) -> SymbolId {
             }
             let sig = format_spec_sig(type_args, dict_specs);
             let hash = fnv1a_64(format!("V|{module}|{name}|{sig}").as_bytes());
-            SymbolId(format!("{module}.{name}$s_{hash:016x}"))
+            SymbolId(format!("{module}.{name}{COPY_MARK}{hash:016x}"))
         }
         InstanceKey::InstanceMethod {
             instance: (module, name),
@@ -301,7 +307,7 @@ pub(crate) fn mangle_key(key: &InstanceKey) -> SymbolId {
                 )
             };
             let hash = fnv1a_64(payload.as_bytes());
-            SymbolId(format!("{module}.{name}${method}$m_{hash:016x}"))
+            SymbolId(format!("{module}.{name}${method}{METHOD_MARK}{hash:016x}"))
         }
         InstanceKey::Fallback {
             def: (module, name),

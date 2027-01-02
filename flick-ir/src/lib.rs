@@ -62,7 +62,7 @@ pub use ownership::{
     SubobjectPath, SubobjectStep,
 };
 pub use program::{
-    Error, LazyModule, ModuleFacts, ModuleRef, ModuleView, Program, ProgramView, VERSION,
+    Error, InFiles, LazyModule, ModuleFacts, ModuleRef, ModuleView, Program, ProgramView, VERSION,
 };
 #[cfg(feature = "cbor")]
 pub use program::{from_cbor, from_cbor_slice};

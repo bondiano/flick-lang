@@ -1,0 +1,54 @@
+// A block says nothing of its constructor when its last expression does not.
+module App.KnownConstructors exposing (reassigned, shadowed, either, with_fallback, asserted)
+
+type State = Done Bool | Waiting
+
+reassigned : State -> Bool
+let reassigned other =
+  match (match () with
+    | () ->
+      let mut state = Done true
+      state = other
+      state) with
+  | Done b -> b
+
+shadowed : State -> Bool
+let shadowed other =
+  let state =
+    let inner = Done true
+    let inner = other
+    inner
+  match state with
+  | Done b -> b
+
+either : Bool -> Bool
+let either flag =
+  let state =
+    let (left, _) = (flag, 1)
+    if left then Done left else Waiting
+  match state with
+  | Done b -> b
+
+with_fallback : Option Bool -> Bool
+let with_fallback flag =
+  let state =
+    let Some b = flag else Waiting
+    Done b
+  match state with
+  | Done b -> b
+
+asserted : Option Bool -> Bool
+let asserted flag =
+  let state =
+    let assert Some b = flag
+    Done b
+  match state with
+  | Done b -> b
+
+//~ FLICK-T009 @8:3-12:13 `match` does not cover every value: `Waiting` is not matched
+//~ FLICK-R015 @19:9-19:14 `inner` shadows the local `inner` bound above
+//~ FLICK-T009 @21:3-21:14 `match` does not cover every value: `Waiting` is not matched
+//~ FLICK-T009 @29:3-29:14 `match` does not cover every value: `Waiting` is not matched
+//~ FLICK-T009 @37:3-37:14 `match` does not cover every value: `Waiting` is not matched
+//~ FLICK-T027 @43:9-43:15 `let assert` is not allowed in this project
+//~ FLICK-T009 @45:3-45:14 `match` does not cover every value: `Waiting` is not matched

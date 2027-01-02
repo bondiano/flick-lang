@@ -133,7 +133,8 @@ impl<'a> Lower<'a> {
         let mut function = Code::new(locals.clone());
         let mut env = Env::new();
         let mut hints = BTreeMap::new();
-        let saved_owner = self.enter_debug_owner(name, false);
+        let optimize = (self.cx.sources.get(name)).and_then(|item| item.optimize_mode());
+        let saved_owner = self.enter_debug_owner(name, optimize, false);
         let saved_ranks = mem::take(&mut self.higher_rank_locals);
         let fallback = (self.cx.aggregates).is_fallback_function(&name.module, &name.name);
         let outer_fallback = mem::replace(&mut self.current_in_fallback, fallback);

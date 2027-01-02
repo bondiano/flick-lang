@@ -1,9 +1,10 @@
 //! Files of a host build, including binary component and tool outputs.
 
+use std::fs::{self, File};
+use std::io::{self, Read as _};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use flick_backend::{
     Artifact as BackendArtifact, ArtifactKind, Limits, validate_output_paths,
@@ -64,8 +65,26 @@ impl Artifact {
         Ok(())
     }
 
+    /// Reads no further than the first difference: after an edit most large
+    /// files have one.
+    fn is_in(&self, path: &Path) -> io::Result<bool> {
+        let mut file = File::open(path)?;
+        let mut left = self.contents.as_slice();
+        let mut chunk = vec![0; 64 << 10];
+        loop {
+            let read = file.read(&mut chunk)?;
+            if read == 0 {
+                return Ok(left.is_empty());
+            }
+            let Some(rest) = left.strip_prefix(&chunk[..read]) else {
+                return Ok(false);
+            };
+            left = rest;
+        }
+    }
+
     pub fn current(&self, path: &Path) -> bool {
-        if !fs::read(path).is_ok_and(|bytes| bytes == self.contents) {
+        if !self.is_in(path).unwrap_or(false) {
             return false;
         }
         #[cfg(unix)]

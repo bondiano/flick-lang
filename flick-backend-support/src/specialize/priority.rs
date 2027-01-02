@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use flick_ir::vm_profile::ValidatedVmProfile;
 
-use super::classify::{Classification, ItemEntry, ProgramIndex};
+use super::index::{ItemEntry, ProgramIndex};
 use super::types::DefKey;
 use super::work::WorkItem;
 
@@ -74,17 +74,13 @@ pub(crate) struct ProfilePriority<'p> {
 }
 
 impl<'p> ProfilePriority<'p> {
-    pub(crate) fn new(
-        profile: &'p ValidatedVmProfile,
-        index: &ProgramIndex<'_>,
-        classification: &Classification,
-    ) -> Option<Self> {
+    pub(crate) fn new(profile: &'p ValidatedVmProfile, index: &ProgramIndex<'_>) -> Option<Self> {
         if !profile.usable || profile.matched.is_empty() {
             return None;
         }
         let mut ranked_hot_defs = BTreeMap::new();
-        for (def, entry) in &index.items {
-            if classification.fallback_reason(def).is_some() {
+        for (def, entry) in index.items() {
+            if index.fallback_reason(def).is_some() {
                 continue;
             }
             let specializable = match entry {

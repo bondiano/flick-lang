@@ -24,8 +24,8 @@ pub(super) struct Code {
     bytes: Arc<Vec<u8>>,
     at: Range<usize>,
     depth: usize,
-    /// The file of the module, which its code leaves out.
-    pub(super) file: FileId,
+    /// The files of its spans, which the code names by their places here.
+    pub(super) files: Vec<FileId>,
 }
 
 impl Code {
@@ -36,7 +36,7 @@ impl Code {
     pub(super) fn read(&self) -> Module {
         let mut module: Module =
             from_json(self.json(), self.depth).expect("the code this compiler kept");
-        module.each_span_mut(&mut |span| span.file = self.file);
+        module.each_span_mut(&mut |span| span.file = self.files[span.file.index() as usize]);
         module
     }
 
@@ -67,14 +67,26 @@ pub(crate) fn encode(ir: &ModuleIr, file: FileId) -> Option<Vec<u8>> {
     if ir.files().iter().any(|named| *named != file) {
         return None;
     }
+    encode_all(ir).map(|(bytes, _)| bytes)
+}
+
+/// The module as bytes, and the files its spans are in, which the bytes name
+/// by their places; `None` when it nests deeper than [`DEEPEST`].
+pub(crate) fn encode_all(ir: &ModuleIr) -> Option<(Vec<u8>, Vec<FileId>)> {
     let code = code(ir);
     let depth = nesting(&code);
     if depth > DEEPEST {
         return None;
     }
     let mut exports = ir.exports().clone();
+    let mut files = ir.files();
     for span in places(&mut exports) {
-        span.file = FileId::default();
+        let at = files.iter().position(|file| *file == span.file);
+        let at = at.unwrap_or_else(|| {
+            files.push(span.file);
+            files.len() - 1
+        });
+        span.file = FileId::new(u32::try_from(at).ok()?);
     }
     let head = Head {
         name: ir.name().to_owned(),
@@ -93,7 +105,7 @@ pub(crate) fn encode(ir: &ModuleIr, file: FileId) -> Option<Vec<u8>> {
     let mut out = u32::try_from(head.len()).ok()?.to_le_bytes().to_vec();
     out.extend(head);
     out.extend(code);
-    Some(out)
+    Some((out, files))
 }
 
 /// The places in the source that the exports of a module name.
@@ -124,12 +136,21 @@ impl ModuleIr {
 
 /// The module that [`encode`] gave the bytes at `at` for, now in `file`.
 pub(crate) fn decode(bytes: Arc<Vec<u8>>, at: Range<usize>, file: FileId) -> Option<ModuleIr> {
+    decode_all(bytes, at, vec![file])
+}
+
+/// The module that [`encode_all`] gave the bytes at `at` for, with its `files`.
+pub(crate) fn decode_all(
+    bytes: Arc<Vec<u8>>,
+    at: Range<usize>,
+    files: Vec<FileId>,
+) -> Option<ModuleIr> {
     let (length, rest) = bytes.get(at.clone())?.split_first_chunk()?;
     let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
     let (head, code) = rest.split_at_checked(length)?;
     let mut head: Head = read(head).ok()?;
     for span in places(&mut head.exports) {
-        span.file = file;
+        span.file = *files.get(span.file.index() as usize)?;
     }
     let at = at.end - code.len()..at.end;
     Some(ModuleIr(Arc::new(Shared {
@@ -142,7 +163,7 @@ pub(crate) fn decode(bytes: Arc<Vec<u8>>, at: Range<usize>, file: FileId) -> Opt
             bytes,
             at,
             depth: head.depth,
-            file,
+            files,
         }),
         facts: Facts {
             walked: head.walked.into(),
