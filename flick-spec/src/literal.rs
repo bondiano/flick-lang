@@ -1,6 +1,8 @@
 //! Operators on literals, as the program computes them: whole numbers of a
 //! fixed width wrap around, and a division by zero is zero.
 
+use std::mem;
+
 use flick_backend_support::consteval::{self, Const, Op};
 use flick_backend_support::numeric::{Num, int_arith};
 use flick_ir::{Arith, BinOp, Lit};
@@ -8,8 +10,16 @@ use fln_literals::bigint_signed_digits_value;
 
 use crate::term::Term;
 
-/// The result, unless no backend is certain to compute it.
+/// The result, unless no backend is certain to compute it. A backend computes as
+/// the operator says, so numbers of another type than its own have none.
 pub fn binary(op: BinOp, left: &Lit, right: &Lit) -> Option<Lit> {
+    let typed = match op {
+        BinOp::Arith(_, num) => [left, right].map(number) == [Some(num); 2],
+        _ => mem::discriminant(left) == mem::discriminant(right),
+    };
+    if !typed {
+        return None;
+    }
     if let (BinOp::Arith(op, Num::Int), Lit::Int(left), Lit::Int(right)) = (op, left, right) {
         return Some(Lit::Int(int_arith(op, *left, *right)));
     }
@@ -20,9 +30,40 @@ pub fn binary(op: BinOp, left: &Lit, right: &Lit) -> Option<Lit> {
 }
 
 pub fn negative(num: Num, value: &Lit) -> Option<Lit> {
+    if number(value) != Some(num) {
+        return None;
+    }
     match (num, value) {
         (Num::Int, Lit::Int(value)) => Some(Lit::Int(value.wrapping_neg())),
         _ => consteval::prefix(Op::Minus, constant(value)?).map(lit),
+    }
+}
+
+/// The type of a number.
+const fn number(lit: &Lit) -> Option<Num> {
+    Some(match lit {
+        Lit::Int(_) => Num::Int,
+        Lit::Int8(_) => Num::Int8,
+        Lit::Int16(_) => Num::Int16,
+        Lit::Int64(_) => Num::Int64,
+        Lit::UInt8(_) => Num::UInt8,
+        Lit::UInt16(_) => Num::UInt16,
+        Lit::UInt32(_) => Num::UInt32,
+        Lit::UInt64(_) => Num::UInt64,
+        Lit::Float(_) => Num::Float,
+        Lit::Float32(_) => Num::Float32,
+        Lit::BigInt(_) => Num::BigInt,
+        Lit::String(_) | Lit::Bool(_) | Lit::Unit => return None,
+    })
+}
+
+/// Whether a value is NaN. `==` says that it equals itself, and a pattern and
+/// `===` say that it does not.
+pub fn is_nan(term: &Term) -> bool {
+    match term {
+        Term::Lit(Lit::Float(x)) => x.is_nan(),
+        Term::Lit(Lit::Float32(x)) => x.is_nan(),
+        _ => false,
     }
 }
 

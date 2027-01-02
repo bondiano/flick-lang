@@ -17,6 +17,7 @@ use flick_core::project::{self, CONFIG_FILE, Project};
 use flick_core::project::{Host, lock::LOCK_FILE};
 use flick_core::source::SourceMap;
 use flick_core::world::{current_world, enter_world};
+use semver::Version;
 
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
@@ -294,9 +295,61 @@ fn commit_of(dir: &Path, revision: &str) -> Result<String, Diagnostic> {
     })
 }
 
-/// The latest tag reachable from `HEAD`.
-pub fn latest_tag(root: &Path) -> Option<String> {
-    git(root, &["describe", "--tags", "--abbrev=0"]).ok()
+/// The latest stable release of this package reachable from HEAD. A clean
+/// release checkout compares with the preceding release, while edits on top
+/// of the tag compare with the tag itself.
+pub fn release_tag(project: &Project) -> Result<Option<String>, String> {
+    let root = &project.root;
+    let tags = git(root, &["tag", "--merged", "HEAD"])?;
+    let package = project.config.package.as_ref();
+    let prefix = package.map(|p| format!("{}-v", p.name));
+    let named = prefix.as_ref().filter(|prefix| {
+        tags.lines().any(|tag| {
+            tag.strip_prefix(prefix.as_str())
+                .is_some_and(|v| Version::parse(v).is_ok_and(|v| v.pre.is_empty()))
+        })
+    });
+    // A nested package must not inherit the repository's own vX.Y.Z tags.
+    if named.is_none()
+        && package.is_some()
+        && !git(root, &["rev-parse", "--show-prefix"])?.is_empty()
+    {
+        return Ok(None);
+    }
+    let prefix = named.map_or("v", String::as_str);
+    let at_head = git(root, &["tag", "--points-at", "HEAD"])?;
+    let clean = !at_head.is_empty() && release_inputs_clean(project)?;
+    Ok(tags
+        .lines()
+        .filter_map(|tag| {
+            let version = Version::parse(tag.strip_prefix(prefix)?).ok()?;
+            if !version.pre.is_empty() || (clean && at_head.lines().any(|t| t == tag)) {
+                return None;
+            }
+            Some((version, tag))
+        })
+        .max_by(|a, b| a.0.cmp_precedence(&b.0))
+        .map(|(_, tag)| tag.to_owned()))
+}
+
+// A pack may have written staging files. Only look at the project's inputs.
+fn release_inputs_clean(project: &Project) -> Result<bool, String> {
+    let mut command = git_in(&project.root);
+    command.args([
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--",
+        CONFIG_FILE,
+        &project.config.source_dir,
+    ]);
+    #[cfg(feature = "wasm-backends")]
+    if project.config.package.is_none() {
+        command.args(backends::package_manifests(project));
+    }
+    run(&mut command).map(|status| status.is_empty())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {

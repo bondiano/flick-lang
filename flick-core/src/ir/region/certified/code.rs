@@ -5,6 +5,7 @@
 //! input = the SHA-256 of the bytes that the plugin got
 //! program = the bytes of a `Program` of the IR
 //! evidence = ["proof", bytes] | ["every-case"] | ["folds", bytes] | ["linear"]
+//!          | ["steps", module, machine, number of states, digest of the states]
 //! ```
 
 use super::{Certified, Change, Claim, Offered};
@@ -14,7 +15,7 @@ use crate::ir::identity::{
 };
 use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
-use crate::logic::rewrite::{Basis, NUMBERS, PURE_VALUE};
+use crate::logic::rewrite::{Basis, Profile, Reach};
 
 const DOMAIN: &str = "flick:certified-ir:v1";
 
@@ -66,6 +67,10 @@ pub(in crate::ir::region) fn small(value: &CborValue) -> Result<u32, Unread> {
     u32::try_from(number(value)?).map_err(|_| "a number is too large".into())
 }
 
+fn size(value: &CborValue) -> Result<usize, Unread> {
+    usize::try_from(number(value)?).map_err(|_| "a count is too large".into())
+}
+
 pub(in crate::ir::region) fn address<T: TryFrom<SemanticRef>>(
     value: &CborValue,
 ) -> Result<T, Unread> {
@@ -91,6 +96,11 @@ fn evidence(value: &CborValue) -> Result<Offered, Unread> {
             Err(why) => Err(why.to_string()),
         },
         ("linear", []) => Ok(Offered::Linear),
+        ("steps", [module, name, states, CborValue::Bytes(digest)]) => Ok(Offered::Steps(Reach {
+            machine: (text(module)?, text(name)?),
+            states: size(states)?,
+            digest: (digest.as_slice().try_into()).map_err(|_| "the digest has another length")?,
+        })),
         _ => Err(format!("there is no evidence `{kind}` of this form")),
     }
 }
@@ -118,6 +128,13 @@ impl Offered {
             Self::EveryCase => vec!["every-case".into()],
             Self::Folds(folds) => vec!["folds".into(), CborValue::Bytes(folds.encode()?)],
             Self::Linear => vec!["linear".into()],
+            Self::Steps(reach) => vec![
+                "steps".into(),
+                reach.machine.0.as_str().into(),
+                reach.machine.1.as_str().into(),
+                CborValue::Unsigned(u64::try_from(reach.states).ok()?),
+                CborValue::Bytes(reach.digest.to_vec()),
+            ],
         }))
     }
 }
@@ -137,6 +154,7 @@ impl Claim {
             Basis::Cases(n) => ("cases", n),
             Basis::Folds(n) => ("folds", n),
             Basis::Linear => ("linear", 0),
+            Basis::Steps(n) => ("steps", n),
         };
         CborValue::Array(vec![
             self.module.as_str().into(),
@@ -164,20 +182,18 @@ impl Claim {
             key,
         ] = rows(value, "a claim")?;
         let named = (text(profile)?, small(version)?);
-        let known = [&PURE_VALUE, &NUMBERS];
-        let count = usize::try_from(number(count)?).map_err(|_| "a count is too large")?;
         Ok(Self {
             module: text(module)?,
             function: text(function)?,
             path: each(path, "a way", small)?,
-            profile: (known.into_iter())
-                .find(|known| (known.name, known.version) == (named.0.as_str(), named.1))
+            profile: Profile::find(&named.0, named.1)
                 .ok_or_else(|| format!("there is no profile `{}` {}", named.0, named.1))?,
-            basis: match (text(basis)?.as_str(), count) {
+            basis: match (text(basis)?.as_str(), size(count)?) {
                 ("kernel", 0) => Basis::Kernel,
                 ("cases", n) => Basis::Cases(n),
                 ("folds", n) => Basis::Folds(n),
                 ("linear", 0) => Basis::Linear,
+                ("steps", n) => Basis::Steps(n),
                 (kind, _) => return Err(format!("there is no evidence `{kind}` of this form")),
             },
             evidence: address(evidence)?,

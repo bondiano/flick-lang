@@ -106,6 +106,8 @@ pub mod rt_js_output;
 pub mod rt_stages;
 pub mod schema_export;
 pub mod schema_export_parity;
+pub mod semver_availability;
+pub mod semver_pack;
 pub mod source_packages;
 pub mod spec_chart;
 pub mod spec_clock;
@@ -116,6 +118,8 @@ pub mod spec_policy;
 pub mod spec_proof;
 pub mod spec_simulation;
 pub mod spec_system;
+#[cfg(feature = "vm")]
+mod spec_theorem;
 #[cfg(unix)]
 pub mod spec_tlc;
 pub mod spec_trace;

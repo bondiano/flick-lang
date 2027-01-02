@@ -15,6 +15,7 @@ bootstrap/packed_module
 bootstrap/stderr
 codegen/apply_order
 codegen/as_patterns
+codegen/discarded_values
 codegen/callback_closure_type
 codegen/compound_assign
 codegen/applicative_do
@@ -462,6 +463,7 @@ runtime/resource_report
 machine/channel
 machine/clock
 machine/editor
+machine/fused_chart
 machine/inspect
 machine/inspect_fault
 machine/inspect_flat

@@ -48,17 +48,22 @@ A name is a number here:
 - 34: `Shop.Weights.Weighed Int.weight`
 - 35: `heavy`
 - 36: `Shop.Weights.Weighed Bool.weight`
-- 37: `$clause`
-- 38: `a`
-- 39: `b`
-- 40: `Shop.Stock.next`
-- 41: `Shop.Stock.nobody`
-- 42: `Shop.Orders.step`
-- 43: `Shop.Clauses.within`
-- 44: `Shop.Clauses.absurd`
-- 45: `Shop.Weights.own_sum`
-- 46: `Shop.Weights.of_method`
-- 47: `Shop.Weights.lightest`
+- 37: `closed`
+- 38: `open`
+- 39: `Shop.Gate.opposite`
+- 40: `$clause`
+- 41: `a`
+- 42: `b`
+- 43: `shut`
+- 44: `Shop.Stock.next`
+- 45: `Shop.Stock.nobody`
+- 46: `Shop.Orders.step`
+- 47: `Shop.Clauses.within`
+- 48: `Shop.Clauses.absurd`
+- 49: `Shop.Weights.own_sum`
+- 50: `Shop.Weights.of_method`
+- 51: `Shop.Weights.lightest`
+- 52: `Shop.Gate.admit`
 -/
 
 namespace Flick.Contract.Gen
@@ -226,18 +231,29 @@ def lightest : Fn where
   body :=
     (.int 1)
 
+/-- `Shop.Gate.admit` -/
+def admit : Fn where
+  params := [(37, .bool)]
+  result := .bool
+  requires := []
+  ensures := [
+    (.lam 38 (.boolEq false (.var 38) (.var 37)))]
+  body :=
+    (.ite (.var 37) (.app (.ref (.value 39)) (.var 37) false) (.bool true))
+
 def shop : Program where
   data := [
     (11, { params := [], ctors := [(18, [.int]), (23, [.int]), (25, [])], recursive := false }),
     (13, { params := [], ctors := [(19, [.int]), (22, []), (24, [])], recursive := false })]
   defs := [
     ((.value 3), (.lam 30 (.cmp .ge (.var 30) (.int 0)))),
-    ((.value 14), (.lam 37 (.case (.var 37) [((.con (.data 11 18 1) [(.bind 6)]), (.cmp .ge (.var 6) (.int 0))), ((.con (.data 11 23 1) [(.bind 21)]), (.cmp .ge (.var 21) (.int 0))), ((.con (.data 11 25 0) []), (.bool true))]))),
-    ((.value 17), (.lam 37 (.case (.var 37) [((.con (.data 11 18 1) [.wild]), (.bool false)), ((.con (.data 11 23 1) [.wild]), (.bool false)), ((.con (.data 11 25 0) []), (.bool true))]))),
-    ((.operator 33), (.lam 38 (.lam 39 (.add (.var 38) (.var 39))))),
+    ((.value 14), (.lam 40 (.case (.var 40) [((.con (.data 11 18 1) [(.bind 6)]), (.cmp .ge (.var 6) (.int 0))), ((.con (.data 11 23 1) [(.bind 21)]), (.cmp .ge (.var 21) (.int 0))), ((.con (.data 11 25 0) []), (.bool true))]))),
+    ((.value 17), (.lam 40 (.case (.var 40) [((.con (.data 11 18 1) [.wild]), (.bool false)), ((.con (.data 11 23 1) [.wild]), (.bool false)), ((.con (.data 11 25 0) []), (.bool true))]))),
+    ((.operator 33), (.lam 41 (.lam 42 (.add (.var 41) (.var 42))))),
     ((.method 34), (.lam 30 (.add (.var 30) (.var 30)))),
-    ((.method 36), (.lam 35 (.ite (.var 35) (.int 2) (.int 1))))]
-  fns := [(9, consume), (40, next), (41, nobody), (20, take), (42, step), (27, bounded), (43, within), (29, wrong), (44, absurd), (32, ping), (31, pong), (45, own_sum), (46, of_method), (47, lightest)]
+    ((.method 36), (.lam 35 (.ite (.var 35) (.int 2) (.int 1)))),
+    ((.value 39), (.lam 43 (.not (.var 43))))]
+  fns := [(9, consume), (44, next), (45, nobody), (20, take), (46, step), (27, bounded), (47, within), (29, wrong), (48, absurd), (32, ping), (31, pong), (49, own_sum), (50, of_method), (51, lightest), (52, admit)]
 
 def consume_cert : Cert :=
   (.range ⟨(.omega (.derive [.comb [(5, 1), (6, 1)]] (.absurd 7))), (.omega (.derive [.comb [(0, 1), (1, 1)], .comb [(6, 1), (1, 1)]] (.derive [.comb [(4, 1), (8, 1)]] (.absurd 9))))⟩ (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(5, 1), (6, 1)]] (.absurd 7))))))
@@ -266,46 +282,53 @@ def own_sum_cert : Cert :=
 def lightest_cert : Cert :=
   (.branch (.leaf .trivial) (.leaf .trivial))
 
+def admit_cert : Cert :=
+  (.branch (.branch (.all [(.leaf .trivial), (.leaf .trivial)]) (.dead .trivial)) (.leaf .trivial))
+
 /-- The contracts of the project, checked in the order of the calls. -/
 theorem accepted :
-    session shop maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert), (27, bounded_cert), (43, within_cert), (45, own_sum_cert), (47, lightest_cert)] =
+    session shop maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert), (27, bounded_cert), (47, within_cert), (49, own_sum_cert), (51, lightest_cert), (52, admit_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .ok .reached),
-      (42, .ok .reached),
+      (46, .ok .reached),
       (27, .ok .reached),
-      (43, .ok .reached),
-      (45, .ok .reached),
-      (47, .ok .reached)] := by
+      (47, .ok .reached),
+      (49, .ok .reached),
+      (51, .ok .reached),
+      (52, .ok .reached)] := by
   decide +kernel
 
 theorem consume_meets : Meets shop consume :=
   session_meets (f := 9) (c := .reached) accepted (by decide) rfl
 
 theorem next_meets : Meets shop next :=
-  session_meets (f := 40) (c := .reached) accepted (by decide) rfl
+  session_meets (f := 44) (c := .reached) accepted (by decide) rfl
 
 theorem nobody_meets : Meets shop nobody :=
-  session_meets (f := 41) (c := .vacuous) accepted (by decide) rfl
+  session_meets (f := 45) (c := .vacuous) accepted (by decide) rfl
 
 theorem take_meets : Meets shop take :=
   session_meets (f := 20) (c := .reached) accepted (by decide) rfl
 
 theorem step_meets : Meets shop step :=
-  session_meets (f := 42) (c := .reached) accepted (by decide) rfl
+  session_meets (f := 46) (c := .reached) accepted (by decide) rfl
 
 theorem bounded_meets : Meets shop bounded :=
   session_meets (f := 27) (c := .reached) accepted (by decide) rfl
 
 theorem within_meets : Meets shop within :=
-  session_meets (f := 43) (c := .reached) accepted (by decide) rfl
+  session_meets (f := 47) (c := .reached) accepted (by decide) rfl
 
 theorem own_sum_meets : Meets shop own_sum :=
-  session_meets (f := 45) (c := .reached) accepted (by decide) rfl
+  session_meets (f := 49) (c := .reached) accepted (by decide) rfl
 
 theorem lightest_meets : Meets shop lightest :=
-  session_meets (f := 47) (c := .reached) accepted (by decide) rfl
+  session_meets (f := 51) (c := .reached) accepted (by decide) rfl
+
+theorem admit_meets : Meets shop admit :=
+  session_meets (f := 52) (c := .reached) accepted (by decide) rfl
 
 /-! ## Altered certificates
 
@@ -316,7 +339,7 @@ def missing_branch : Cert :=
   (.branch (.call 9 (.branch (.leaf (.omega (.derive [.comb [(6, 1), (8, 1)]] (.absurd 9)))) (.dead (.omega (.derive [.comb [(5, 1), (7, 1)]] (.absurd 8))))) (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8))))))
 
 theorem missing_branch_refused :
-    checkFn (shop.known maxIndex [41, 40, 9]) fuel take missing_branch =
+    checkFn (shop.known maxIndex [45, 44, 9]) fuel take missing_branch =
       .error (.invalid .ifBranches) := by
   decide +kernel
 
@@ -325,7 +348,7 @@ def missing_constructor : Cert :=
   (.cases [(18, (.cases [(19, (.call 20 (.leaf (.omega (.derive [.comb [(2, 1), (5, 1)]] (.absurd 6)))) (.all [(.leaf (.omega (.derive [.comb [(7, 1), (9, 1)]] (.absurd 10)))), (.leaf .trivial)]))), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))])), (23, (.cases [(19, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (5, 1)]] (.absurd 6)))), (.leaf .trivial)])), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))]))])
 
 theorem missing_constructor_refused :
-    checkFn (shop.known maxIndex [20, 41, 40, 9]) fuel step missing_constructor =
+    checkFn (shop.known maxIndex [20, 45, 44, 9]) fuel step missing_constructor =
       .error (.invalid (.constructorCount 2 3)) := by
   decide +kernel
 
@@ -343,7 +366,7 @@ def omitted_argument : Cert :=
   (.call 27 (.leaf .trivial) (.all [(.leaf (.omega (.derive [.comb [(5, 1), (8, 1)]] (.absurd 9)))), (.leaf (.omega (.derive [.comb [(8, 1), (6, 1)]] (.absurd 9))))]))
 
 theorem omitted_argument_refused :
-    checkFn (shop.known maxIndex [27, 42, 20, 41, 40, 9]) fuel within omitted_argument =
+    checkFn (shop.known maxIndex [27, 46, 20, 45, 44, 9]) fuel within omitted_argument =
       .error (.invalid .argument) := by
   decide +kernel
 
@@ -352,7 +375,7 @@ def omitted_call : Cert :=
   (.branch (.branch (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (6, 1)]] (.absurd 7))))))
 
 theorem omitted_call_refused :
-    checkFn (shop.known maxIndex [41, 40, 9]) fuel take omitted_call =
+    checkFn (shop.known maxIndex [45, 44, 9]) fuel take omitted_call =
       .error (.invalid .call) := by
   decide +kernel
 
@@ -361,7 +384,7 @@ def omitted_postcondition : Cert :=
   (.cases [(18, (.cases [(19, (.call 20 (.leaf (.omega (.derive [.comb [(2, 1), (5, 1)]] (.absurd 6)))) (.all [(.leaf (.omega (.derive [.comb [(7, 1), (9, 1)]] (.absurd 10))))]))), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))])), (23, (.cases [(19, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (5, 1)]] (.absurd 6)))), (.leaf .trivial)])), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))])), (25, (.cases [(19, (.all [(.leaf .trivial), (.leaf .trivial)])), (22, (.all [(.leaf .trivial), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))]))])
 
 theorem omitted_postcondition_refused :
-    checkFn (shop.known maxIndex [20, 41, 40, 9]) fuel step omitted_postcondition =
+    checkFn (shop.known maxIndex [20, 45, 44, 9]) fuel step omitted_postcondition =
       .error (.invalid (.postconditionCount 1 2)) := by
   decide +kernel
 
@@ -370,7 +393,7 @@ def method_arithmetic : Cert :=
   (.branch (.leaf .trivial) (.branch (.leaf (.omega (.derive [.tighten 4 2, .comb [(3, 1), (5, 1)]] (.absurd 6)))) (.dead (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4))))))
 
 theorem method_arithmetic_refused :
-    checkFn (shop.known maxIndex [45, 43, 27, 42, 20, 41, 40, 9]) fuel of_method method_arithmetic =
+    checkFn (shop.known maxIndex [49, 47, 27, 46, 20, 45, 44, 9]) fuel of_method method_arithmetic =
       .error (.refused .helperArithmetic) := by
   decide +kernel
 
@@ -379,7 +402,7 @@ def invented_assumption : Cert :=
   (.branch (.branch (.call 9 (.branch (.leaf (.omega (.absurd 1000))) (.dead (.omega (.derive [.comb [(5, 1), (7, 1)]] (.absurd 8))))) (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (6, 1)]] (.absurd 7))))))
 
 theorem invented_assumption_refused :
-    checkFn (shop.known maxIndex [41, 40, 9]) fuel take invented_assumption =
+    checkFn (shop.known maxIndex [45, 44, 9]) fuel take invented_assumption =
       .error (.invalid .fact) := by
   decide +kernel
 
@@ -388,7 +411,7 @@ def impossible_path : Cert :=
   (.branch (.branch (.call 9 (.branch (.dead (.omega (.derive [.comb [(6, 1), (8, 1)]] (.absurd 9)))) (.dead (.omega (.derive [.comb [(5, 1), (7, 1)]] (.absurd 8))))) (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (6, 1)]] (.absurd 7))))))
 
 theorem impossible_path_refused :
-    checkFn (shop.known maxIndex [41, 40, 9]) fuel take impossible_path =
+    checkFn (shop.known maxIndex [45, 44, 9]) fuel take impossible_path =
       .error (.invalid .leaf) := by
   decide +kernel
 
@@ -406,17 +429,17 @@ def invented_precondition : Cert :=
   (.cases [(18, (.cases [(19, (.call 20 (.leaf .trivial) (.all [(.leaf (.omega (.derive [.comb [(7, 1), (9, 1)]] (.absurd 10)))), (.leaf .trivial)]))), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))])), (23, (.cases [(19, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (5, 1)]] (.absurd 6)))), (.leaf .trivial)])), (22, (.all [(.leaf (.omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4)))), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))])), (25, (.cases [(19, (.all [(.leaf .trivial), (.leaf .trivial)])), (22, (.all [(.leaf .trivial), (.leaf .trivial)])), (24, (.all [(.leaf .trivial), (.leaf .trivial)]))]))])
 
 theorem invented_precondition_refused :
-    checkFn (shop.known maxIndex [20, 41, 40, 9]) fuel step invented_precondition =
+    checkFn (shop.known maxIndex [20, 45, 44, 9]) fuel step invented_precondition =
       .error (.invalid .fact) := by
   decide +kernel
 
 /-- `take`: the call of `consume` is certified as one of `next`. -/
 def other_callee : Cert :=
-  (.branch (.branch (.call 40 (.branch (.leaf (.omega (.derive [.comb [(6, 1), (8, 1)]] (.absurd 9)))) (.dead (.omega (.derive [.comb [(5, 1), (7, 1)]] (.absurd 8))))) (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (6, 1)]] (.absurd 7))))))
+  (.branch (.branch (.call 44 (.branch (.leaf (.omega (.derive [.comb [(6, 1), (8, 1)]] (.absurd 9)))) (.dead (.omega (.derive [.comb [(5, 1), (7, 1)]] (.absurd 8))))) (.branch (.leaf (.omega (.derive [.comb [(4, 1), (10, 1)], .comb [(1, 1), (11, 1)], .comb [(6, 1), (10, 1)], .comb [(13, 1), (11, 1)]] (.derive [.comb [(5, 1), (17, 1)]] (.absurd 18))))) (.dead (.omega (.derive [.comb [(9, 1), (12, 1)]] (.absurd 13)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (7, 1)]] (.absurd 8)))))) (.branch (.leaf .trivial) (.dead (.omega (.derive [.comb [(4, 1), (6, 1)]] (.absurd 7))))))
 
 theorem other_callee_refused :
-    checkFn (shop.known maxIndex [41, 40, 9]) fuel take other_callee =
-      .error (.invalid (.callee 40 9)) := by
+    checkFn (shop.known maxIndex [45, 44, 9]) fuel take other_callee =
+      .error (.invalid (.callee 44 9)) := by
   decide +kernel
 
 /-! ## A circle of contracts
@@ -465,12 +488,12 @@ def returns_all : Program :=
     fns := [(9, returns_all.consume)] ++ shop.fns }
 
 theorem returns_all_old_certificates :
-    session returns_all maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session returns_all maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .error (.invalid .ifBranches)),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .error (.refused (.unverified 9))),
-      (42, .error (.refused (.unverified 20)))] := by
+      (46, .error (.refused (.unverified 20)))] := by
   decide +kernel
 
 /-- `Shop.Stock`: the helper `non_negative` admits `-1`, so the clause that names it says less. -/
@@ -479,12 +502,12 @@ def other_helper : Program :=
     defs := [((.value 3), (.lam 30 (.cmp .ge (.var 30) (.int (-1)))))] ++ shop.defs }
 
 theorem other_helper_old_certificates :
-    session other_helper maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session other_helper maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .error (.invalid .leaf)),
-      (42, .error (.refused (.unverified 20)))] := by
+      (46, .error (.refused (.unverified 20)))] := by
   decide +kernel
 
 def other_helper.take_cert : Cert :=
@@ -492,12 +515,12 @@ def other_helper.take_cert : Cert :=
 
 /-- With the certificates the prover finds now. -/
 theorem other_helper_new_certificates :
-    session other_helper maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, other_helper.take_cert), (42, step_cert)] =
+    session other_helper maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, other_helper.take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .ok .reached),
-      (42, .ok .reached)] := by
+      (46, .ok .reached)] := by
   decide +kernel
 
 def less_promised.consume : Fn where
@@ -516,12 +539,12 @@ def less_promised : Program :=
     fns := [(9, less_promised.consume)] ++ shop.fns }
 
 theorem less_promised_old_certificates :
-    session less_promised maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session less_promised maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .error (.invalid .leaf)),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .error (.refused (.unverified 9))),
-      (42, .error (.refused (.unverified 20)))] := by
+      (46, .error (.refused (.unverified 20)))] := by
   decide +kernel
 
 def less_promised.consume_cert : Cert :=
@@ -529,12 +552,12 @@ def less_promised.consume_cert : Cert :=
 
 /-- With the certificates the prover finds now. -/
 theorem less_promised_new_certificates :
-    session less_promised maxIndex fuel [] [(9, less_promised.consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session less_promised maxIndex fuel [] [(9, less_promised.consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .error (.invalid .fact)),
-      (42, .error (.refused (.unverified 20)))] := by
+      (46, .error (.refused (.unverified 20)))] := by
   decide +kernel
 
 def unguarded.next : Fn where
@@ -549,15 +572,15 @@ def unguarded.next : Fn where
 /-- `Shop.Stock`: `next` has no `require`. -/
 def unguarded : Program :=
   { shop with
-    fns := [(40, unguarded.next)] ++ shop.fns }
+    fns := [(44, unguarded.next)] ++ shop.fns }
 
 theorem unguarded_old_certificates :
-    session unguarded maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session unguarded maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .error (.invalid .lowerBound)),
-      (41, .ok .vacuous),
+      (44, .error (.invalid .lowerBound)),
+      (45, .ok .vacuous),
       (20, .ok .reached),
-      (42, .ok .reached)] := by
+      (46, .ok .reached)] := by
   decide +kernel
 
 def looser_guard.take : Fn where
@@ -576,12 +599,12 @@ def looser_guard : Program :=
     fns := [(20, looser_guard.take)] ++ shop.fns }
 
 theorem looser_guard_old_certificates :
-    session looser_guard maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session looser_guard maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .error (.invalid .call)),
-      (42, .error (.refused (.unverified 20)))] := by
+      (46, .error (.refused (.unverified 20)))] := by
   decide +kernel
 
 def reopened.step : Fn where
@@ -598,15 +621,25 @@ def reopened.step : Fn where
 /-- `Shop.Orders`: `step` opens a closed order again. -/
 def reopened : Program :=
   { shop with
-    fns := [(42, reopened.step)] ++ shop.fns }
+    fns := [(46, reopened.step)] ++ shop.fns }
 
 theorem reopened_old_certificates :
-    session reopened maxIndex fuel [] [(9, consume_cert), (40, next_cert), (41, nobody_cert), (20, take_cert), (42, step_cert)] =
+    session reopened maxIndex fuel [] [(9, consume_cert), (44, next_cert), (45, nobody_cert), (20, take_cert), (46, step_cert)] =
       [(9, .ok .reached),
-      (40, .ok .reached),
-      (41, .ok .vacuous),
+      (44, .ok .reached),
+      (45, .ok .vacuous),
       (20, .ok .reached),
-      (42, .error (.invalid .impossible))] := by
+      (46, .error (.invalid .impossible))] := by
+  decide +kernel
+
+/-- `Shop.Gate`: the helper `opposite` returns its argument. -/
+def other_way : Program :=
+  { shop with
+    defs := [((.value 39), (.lam 43 (.var 43)))] ++ shop.defs }
+
+theorem other_way_old_certificates :
+    session other_way maxIndex fuel [] [(52, admit_cert)] =
+      [(52, .error (.invalid .contradiction))] := by
   decide +kernel
 
 /-! ## Contracts that are false
@@ -625,7 +658,7 @@ theorem unguarded_next_false : ¬ Meets unguarded unguarded.next :=
   breaks_sound (fuel := fuel) (vals := [(.int 2147483647)]) rfl
 
 theorem unguarded_next_never (certs : List (Name × Cert)) (c : Coverage) :
-    (40, .ok c) ∉ session unguarded maxIndex fuel [] certs :=
+    (44, .ok c) ∉ session unguarded maxIndex fuel [] certs :=
   session_never unguarded_next_false rfl
 
 theorem looser_guard_take_false : ¬ Meets looser_guard looser_guard.take :=
@@ -639,8 +672,15 @@ theorem reopened_step_false : ¬ Meets reopened reopened.step :=
   breaks_sound (fuel := fuel) (vals := [(.con (.data 11 25 0) []), (.con (.data 13 19 1) [(.int 1)])]) rfl
 
 theorem reopened_step_never (certs : List (Name × Cert)) (c : Coverage) :
-    (42, .ok c) ∉ session reopened maxIndex fuel [] certs :=
+    (46, .ok c) ∉ session reopened maxIndex fuel [] certs :=
   session_never reopened_step_false rfl
+
+theorem other_way_admit_false : ¬ Meets other_way admit :=
+  breaks_sound (fuel := fuel) (vals := [(.bool true)]) rfl
+
+theorem other_way_admit_never (certs : List (Name × Cert)) (c : Coverage) :
+    (52, .ok c) ∉ session other_way maxIndex fuel [] certs :=
+  session_never other_way_admit_false rfl
 
 theorem wrong_false : ¬ Meets shop wrong :=
   breaks_sound (fuel := fuel) (vals := [(.int 2147483647)]) rfl
@@ -653,14 +693,14 @@ theorem absurd_false : ¬ Meets shop absurd :=
   breaks_sound (fuel := fuel) (vals := [(.int 2147483647)]) rfl
 
 theorem absurd_never (certs : List (Name × Cert)) (c : Coverage) :
-    (44, .ok c) ∉ session shop maxIndex fuel [] certs :=
+    (48, .ok c) ∉ session shop maxIndex fuel [] certs :=
   session_never absurd_false rfl
 
 theorem of_method_false : ¬ Meets shop of_method :=
   breaks_sound (fuel := fuel) (vals := [(.int 2147483647)]) rfl
 
 theorem of_method_never (certs : List (Name × Cert)) (c : Coverage) :
-    (46, .ok c) ∉ session shop maxIndex fuel [] certs :=
+    (50, .ok c) ∉ session shop maxIndex fuel [] certs :=
   session_never of_method_false rfl
 
 end Flick.Contract.Gen

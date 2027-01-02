@@ -1,0 +1,61 @@
+{
+  "format": "flick-evidence",
+  "version": 1,
+  "tool": {
+    "name": "flick",
+    "version": "0.5.0"
+  },
+  "unread": [],
+  "records": [],
+  "theorems": [
+    {
+      "name": "Flick.Bytecode.Gate.admit_runs",
+      "prover": {
+        "name": "Lean",
+        "version": "4.35.0"
+      },
+      "proof": "f7f8d74b42afedbf1343015a2991537dc45bce5f6bed8bbc24d7771948110f4c",
+      "subject": {
+        "module": "Shop.Gate",
+        "name": "admit",
+        "code": "010105011949651fca50bae5f7057632be708a23f266981153dcc6f8cdf672d84860131a:0",
+        "body": "01010401f4abda08bacb9badc7c68bd6070ab8766db4900e234ebaa3f5eee8dfc390063d",
+        "interfaces": "010108010e7d5cec46481fa90cf93a78e922062dfe022474a020456c34f4b1d5236b759f",
+        "profile": "release"
+      },
+      "observes": "the result of each call, and that it asks nothing of the host",
+      "artifacts": [
+        {
+          "name": "contract",
+          "digest": "6f0d4d15f63698b581c2255ca0177c9d45bd0650a579c5ca35fa84ce36da60a4",
+          "covered": true
+        },
+        {
+          "name": "memory program",
+          "digest": "4a47a5010956c7227e02df27ab4182a98e214db113828d1bd065d8ffdf38d4c5",
+          "covered": true
+        },
+        {
+          "name": "bytecode",
+          "digest": "12ba79f1cdb9dca76ce6b99f7462b79245a344abe6c4ab6e9d3784b0dc62bb69",
+          "covered": true
+        },
+        {
+          "name": "bytecode after the passes",
+          "digest": "12ba79f1cdb9dca76ce6b99f7462b79245a344abe6c4ab6e9d3784b0dc62bb69",
+          "covered": true
+        }
+      ],
+      "assumptions": [
+        "the compiler reads the contract and the body from the source as they are",
+        "the VM runs each instruction as `stepByte` says",
+        "the two generated files have the program and the bytecode that were made",
+        "the kernel of Lean, with propext, Classical.choice and Quot.sound"
+      ],
+      "replay": [
+        "just formal-proofs",
+        "just lean"
+      ]
+    }
+  ]
+}

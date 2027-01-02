@@ -12,6 +12,8 @@ use crate::term::Term;
 pub(super) struct Operation<'a> {
     of: (&'a str, &'a str),
     class: OpClass,
+    /// How many dictionaries and arguments the function takes.
+    inputs: (usize, usize),
     function: Term,
 }
 
@@ -79,9 +81,17 @@ impl<'a> Reader<'a> {
         let mut operations = Vec::new();
         for handled in &handler.effects {
             for arm in &handled.operations {
+                let of = (&*handled.effect, &*arm.name);
+                if operations
+                    .iter()
+                    .any(|known: &Operation<'_>| known.of == of)
+                {
+                    return Term::unsupported("a handler with two answers to one call", at);
+                }
                 operations.push(Operation {
-                    of: (&handled.effect, &arm.name),
+                    of,
                     class: arm.class,
+                    inputs: (arm.dicts, arm.arity),
                     function: self.expr(&arm.function, env),
                 });
             }
@@ -155,12 +165,15 @@ impl<'a> Reader<'a> {
     pub(super) fn perform(&mut self, of: (&str, &str), taken: Vec<Term>, at: Span) -> Term {
         let found = (self.handlers.iter().enumerate().rev()).find_map(|(i, operations)| {
             let answer = operations.iter().find(|operation| operation.of == of)?;
-            Some((i, answer.class, answer.function.clone()))
+            Some((i, answer.class, answer.inputs, answer.function.clone()))
         });
         let unknown = |why: &str| Term::unsupported(format!("`{}.{}`, {why}", of.0, of.1), at);
-        let Some((i, class, function)) = found else {
+        let Some((i, class, inputs, function)) = found else {
             return unknown("which nothing here answers");
         };
+        if inputs != (0, taken.len()) {
+            return unknown("whose arm takes other arguments");
+        }
         if class == OpClass::Control {
             return unknown("whose arm says how the code goes on");
         }

@@ -276,7 +276,10 @@ impl Region<'_> {
                 spend(work, Budgets::default().max_steps)?;
                 self.linear(candidate, names)
             }
-            Evidence::Proof(_) | Evidence::EveryCase | Evidence::Samples(_) => {
+            Evidence::Proof(_)
+            | Evidence::EveryCase
+            | Evidence::Samples(_)
+            | Evidence::Steps(_) => {
                 let why = "the evidence is not about numbers";
                 Err(Undecided::Unsupported(why.into()))
             }
