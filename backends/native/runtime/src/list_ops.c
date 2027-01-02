@@ -5,7 +5,7 @@
 #include "flick_native_ext.h"
 
 #ifdef __wasm__
-static void *lo_alloc(size_t n) { return flick_wasm_calloc(1u, n); }
+static void *lo_alloc(size_t n) { return flick_wasm_try_calloc(1u, n); }
 static void lo_free(void *p) { flick_wasm_free(p); }
 static void lo_memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;

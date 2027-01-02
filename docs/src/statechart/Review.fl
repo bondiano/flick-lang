@@ -3,6 +3,7 @@
 /// questions about this and about a run by hand.
 module Review exposing (
   Asked,
+  At,
   Difference,
   Fair,
   Facts,
@@ -116,6 +117,10 @@ type alias Facts = {
 type alias Again = { is : String; step : Option Int }
   deriving Schema
 
+/// Where the source has the condition.
+type alias At = { file : String; line : Int }
+  deriving Schema
+
 type alias Review = {
   titles : List String
   at : Int
@@ -129,6 +134,7 @@ type alias Review = {
   facts : Facts
   assumptions : List String
   fairness : List String
+  place : Option At
   choices : List Choice
   recorded : List Recorded
   undone : List Undone
@@ -143,8 +149,8 @@ type alias Reply = {
   refused : Option String
 } deriving Schema
 
-/// A file that the reader opened, and which of its records they look at.
-type alias File = { text : String; at : Int }
+/// A file that the reader opened, and which of its records they picked.
+type alias File = { text : String; at : Option Int }
 
 /// What a machine is asked to run: the choices, or those of a file.
 type alias Asked = { choices : List Choice; system : Option Named; file : Option File }
@@ -250,6 +256,11 @@ let again_json = codec Again.schema {
   step = optional_field "step" Int.json
 }
 
+at_json : PureCodec Json At
+let at_json =
+  codec At.schema { file = field "file" String.json; line = field "line" Int.json }
+  |> ignore_extra_fields
+
 review_json : PureCodec Json Review
 let review_json =
   codec Review.schema {
@@ -264,6 +275,7 @@ let review_json =
     facts = field "facts" facts_json
     assumptions = field "assumptions" texts
     fairness = field "fairness" texts
+    place = optional_field "place" at_json
     choices = field "choices" (Codec.list choice_json)
     recorded = field "recorded" (Codec.list recorded_json)
     undone = field "undone" (Codec.list undone_json) |> on_missing empty
@@ -311,7 +323,9 @@ let question machine asked =
     | None -> ""
   let (file, choices) =
     match asked.file with
-    | Some { text; at } -> (",\"file\":{\"text\":\{quoted text},\"at\":\{at}}", [])
+    | Some { text; at } ->
+      let picked = Option.map (",\"at\":\{_}") at |> Option.with_default ""
+      (",\"file\":{\"text\":\{quoted text}\{picked}}", [])
     | None -> ("", asked.choices)
   let all = String.join "," (List.map choice choices)
   "{\"module\":\{quoted machine.module_name},\"name\":\{quoted machine.name},\"choices\":[\{all}]\{system}\{file}}"

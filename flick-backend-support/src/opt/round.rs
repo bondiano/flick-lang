@@ -228,6 +228,7 @@ fn run_eval_pass(
         &eval_lookup,
         ctx.definitions,
         ctx.generics,
+        instances,
         inliner,
         arities,
         ctx.lang,

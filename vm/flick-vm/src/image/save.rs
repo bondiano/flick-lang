@@ -200,8 +200,28 @@ fn snapshot_selected_globals(
 }
 
 /// Builds a cold (uninitialized-heap) standalone [`VmImage`] from compiled
-/// memory IR and closed module interfaces (used by `flick build --target vm`).
+/// memory IR and closed module interfaces.
+///
+/// # Errors
+///
+/// Returns why the memory IR is invalid or an interface is not closed.
 pub fn build_static_image(
+    program: Program,
+    raw_interfaces: Vec<Interface>,
+    entry: Option<Name>,
+    root_layer: Option<Name>,
+) -> Result<VmImage, ImageError> {
+    memory::validate_program(&program)
+        .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
+    static_image_of_lowered(program, raw_interfaces, entry, root_layer)
+}
+
+/// [`build_static_image`] of a program that its lowering has just validated.
+///
+/// # Errors
+///
+/// Returns why an interface is not closed.
+pub fn static_image_of_lowered(
     mut program: Program,
     raw_interfaces: Vec<Interface>,
     entry: Option<Name>,
@@ -209,8 +229,6 @@ pub fn build_static_image(
 ) -> Result<VmImage, ImageError> {
     // Debugger names stay out of images, so they never change image bytes.
     program.debug = DebugInfo::default();
-    memory::validate_program(&program)
-        .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
 
     let mut iface_by_name: BTreeMap<String, Interface> = BTreeMap::new();
     let all: Vec<usize> = (0..raw_interfaces.len()).collect();

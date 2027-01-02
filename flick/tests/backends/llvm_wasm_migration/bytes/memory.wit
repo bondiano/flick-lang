@@ -1,0 +1,11 @@
+package example:memory;
+
+world memory {
+    export wire: func(count: s32) -> list<u8>;
+    export tree: func(n: s32) -> s32;
+    export asked: func(n: s32) -> s32;
+    export total: func(all: list<list<u8>>) -> s32;
+    export size: func(bytes: list<u8>) -> s32;
+    export ints: func(all: list<s32>) -> s32;
+    export text: func(text: string) -> s32;
+}

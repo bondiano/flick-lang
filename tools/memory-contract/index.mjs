@@ -54,7 +54,7 @@ const report = {
   noAlloc: digest(join(import.meta.dirname, "NoAlloc.fl")),
   components: {}, results: [], goHeap: [], jsHeap: [],
 };
-for (const name of ["js", "go", "wasm"]) {
+for (const name of ["js", "go", "wasm", "native"]) {
   const pkg = join(root, "backends", name, "package");
   const { identity, sha256, ir } = JSON.parse(readFileSync(join(pkg, "backend.json")));
   assert.equal(digest(join(pkg, "component.wasm")), sha256, name);
@@ -98,13 +98,17 @@ let ${name} ${args} = ${module}.${name} ${args}
   return { names, code };
 }
 
+const llvm = `
+[tools]
+"flick/native" = ["opt", "llc", "clang", "wasm-ld"]`;
+
 // The same functions as exports of a core module.
-function coreProject(name, module, rows) {
+function coreProject(name, module, rows, environment = "wasm/node") {
   const { names, code } = bindings(module, rows);
   return project(name, module, `kind = "app"
 entry = "Entry"
 [build]
-environment = "wasm/node"`, `module Entry exposing (main, ${names})
+environment = "${environment}"${llvm}`, `module Entry exposing (main, ${names})
 import ${module}
 ${code}
 main : Unit -> Unit
@@ -116,16 +120,19 @@ const consoleApp = consoleProject("console", "Memory", cases);
 const core = coreProject("core", "Memory", cases);
 const steadyApp = consoleProject("steady-console", "NoAlloc", steady);
 const steadyCore = coreProject("steady-core", "NoAlloc", steady);
+const nativeCore = coreProject("native-core", "Memory", cases, "native/wasm32-node");
+const nativeSteady = coreProject("native-steady", "NoAlloc", steady, "native/wasm32-node");
 const world = bindings("Memory", cases);
-const wit = project("wit", "Memory", `kind = "lib"
+const [wit, nativeWit] = ["wasm/component", "native/wasm32-component"].map(environment => project(
+  environment.replace("/", "-"), "Memory", `kind = "lib"
 [build]
-environment = "wasm/component"
-[target.wasm]
-wit = "world.wit"`, `module Entry exposing (${world.names})
+environment = "${environment}"
+[target.${environment.split("/")[0]}]
+wit = "world.wit"${llvm}`, `module Entry exposing (${world.names})
 import Memory
-${world.code}`);
+${world.code}`));
 const functions = Object.keys(workloads).map(name => `  export ${name}: func(a: s32, b: s32) -> s32;`);
-writeFileSync(join(wit, "world.wit"), `package flick:memory; world probe {
+for (const app of [wit, nativeWit]) writeFileSync(join(app, "world.wit"), `package flick:memory; world probe {
 ${functions.join("\n")}
 }
 `);
@@ -193,7 +200,8 @@ function hostRun(cmd, args, options) {
 
 // Calls each row on a fresh instance. `answer` sees what one call allocated.
 async function coreRun(profile, app, rows, suite, answer = () => {}) {
-  const file = build(app, profile, "core", [], "program.wasm");
+  const native = app === nativeCore || app === nativeSteady;
+  const file = native ? build(app, profile, "core", ["--wasm-cabi"], "module.wasm") : build(app, profile, "core", [], "program.wasm");
   const { instance: { exports: guest } } = await WebAssembly.instantiate(readFileSync(file));
   const before = guest.memory.buffer.byteLength;
   const live = guest.flick_heap_live_bytes();
@@ -208,7 +216,7 @@ async function coreRun(profile, app, rows, suite, answer = () => {}) {
     assert.equal(guest.flick_heap_live_bytes(), live, "guest retained a payload");
     return value;
   });
-  record(profile, "wasm-core", file, results.join("\n"), {
+  record(profile, native ? "native-wasm32-core" : "wasm-core", file, results.join("\n"), {
     guestCallsWallMs: performance.now() - start,
     allocationRequests: guest.flick_heap_allocations() - allocations,
     backingGrowthBytes: guest.memory.buffer.byteLength - before,
@@ -217,19 +225,19 @@ async function coreRun(profile, app, rows, suite, answer = () => {}) {
   }, suite, answers(rows));
 }
 
-async function wasm(profile) {
-  await coreRun(profile, core, cases);
+async function wasm(profile, target, [memory, marked, component]) {
+  await coreRun(profile, memory, cases);
   // only the setup allocates, and it is the same for every length
   const taken = {};
   const note = (name, count) => (taken[name] ??= []).push(count);
-  await coreRun(profile, core, prefixes, "byte-scan", note);
-  await coreRun(profile, steadyCore, steady, "no-alloc", note);
+  await coreRun(profile, memory, prefixes, "byte-scan", note);
+  await coreRun(profile, marked, steady, "no-alloc", note);
   for (const [name, counts] of Object.entries(taken)) {
     assert.equal(new Set(counts).size, 1, `${name} allocates by its argument: ${counts}`);
   }
-  const component = build(wit, profile, "wit", [], "component.wasm");
+  const file = build(component, profile, "wit", [], "component.wasm");
   const input = cases.map(([name, a, b]) => `${name} ${a} ${b}\n`).join("");
-  record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
+  record(profile, `${target}-wit`, file, ...hostRun(join(bin, "examples/memory_contract"), [file], { input }));
 }
 
 function vm(profile, app, ...expected) {
@@ -361,7 +369,9 @@ for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
     const targets = refusal.targets.flatMap(it => it === "js" ? Object.keys(variants) : it);
     for (const target of targets) refuse(profile, target, refusal);
   }
-  await wasm(profile);
+  await wasm(profile, "wasm", [core, steadyCore, wit]);
+  // needs the tools of LLVM, which the smoke run does not ask for
+  if (!smoke) await wasm(profile, "native-wasm32", [nativeCore, nativeSteady, nativeWit]);
   for (const [app, ...expected] of [[consoleApp], [ownersApp, "ownership", owners.join("\n")]]) {
     vm(profile, app, ...expected);
     hosts(profile, app, ...expected);

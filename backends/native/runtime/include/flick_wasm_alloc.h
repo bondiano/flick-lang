@@ -9,6 +9,9 @@
 extern unsigned char __heap_base;
 typedef struct wasm_free_block { uint32_t size; struct wasm_free_block *next; } wasm_free_block_t;
 
+/* More than any memory has room for, and a size that the sums below cannot wrap. */
+#define WASM_LARGEST (UINT32_MAX - 64u)
+
 static uintptr_t g_wasm_heap_pos = 0u;
 static wasm_free_block_t *g_wasm_freelist = NULL;
 static uint32_t g_wasm_grown_pages = 0u;
@@ -28,13 +31,16 @@ static bool wasm_ensure_heap(size_t total) {
     return true;
 }
 uint32_t flick_memory_grown_pages(void) { return g_wasm_grown_pages; }
+/* NULL when memory ends. */
 void *flick_wasm_page_alloc(size_t bytes) {
+    if (bytes > WASM_LARGEST) return NULL;
     size_t aligned = (bytes + 15u) & ~(size_t)15u;
     if (aligned == 0u) aligned = 16u;
     if (!wasm_ensure_heap(aligned)) return NULL;
     void *base = (void *)g_wasm_heap_pos; g_wasm_heap_pos += aligned; return base;
 }
 static void *flick_wasm_alloc_raw(size_t raw) {
+    if (raw > WASM_LARGEST) return NULL;
     size_t alloc_sz = (raw + 15u) & ~(size_t)15u;
     if (alloc_sz < 16u) alloc_sz = 16u;
     wasm_free_block_t **prev = &g_wasm_freelist;
@@ -49,9 +55,18 @@ static void *flick_wasm_alloc_raw(size_t raw) {
     g_wasm_heap_pos += alloc_sz + 16u; blk->size = (uint32_t)alloc_sz; blk->next = NULL;
     return ((unsigned char *)blk) + 16u;
 }
+/* NULL when memory ends, for a caller that has an answer without it. */
+void *flick_wasm_try_calloc(size_t count, size_t size) {
+    uint64_t raw = (uint64_t)count * size;
+    void *p = raw > WASM_LARGEST ? NULL : flick_wasm_alloc_raw((size_t)raw);
+    if (p != NULL) wasm_zero(p, (size_t)raw);
+    return p;
+}
+/* Stops the instance when memory ends: address 0 is memory too, and a program
+ * would write there and go on. */
 void *flick_wasm_calloc(size_t count, size_t size) {
-    size_t raw = count * size; void *p = flick_wasm_alloc_raw(raw);
-    if (p != NULL) wasm_zero(p, raw);
+    void *p = flick_wasm_try_calloc(count, size);
+    if (p == NULL) __builtin_trap();
     return p;
 }
 void flick_wasm_free(void *ptr) {

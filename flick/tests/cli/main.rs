@@ -55,7 +55,9 @@ pub mod forwarding_timing;
 pub mod help_command;
 pub mod incremental_programs;
 pub mod incremental_report;
+mod known_cases;
 pub mod lsp_command;
+mod machine_fusion;
 pub mod mcp_command;
 pub mod migrate_command;
 pub mod module_store;
@@ -109,6 +111,8 @@ pub mod spec_closing;
 pub mod spec_command;
 pub mod spec_export;
 pub mod spec_policy;
+pub mod spec_proof;
+pub mod spec_simulation;
 pub mod spec_system;
 #[cfg(unix)]
 pub mod spec_tlc;

@@ -218,6 +218,7 @@ formal-proofs:
     FLICK_STD_PATH="$PWD/packages/std" FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib ir::lower::contracts::replay_tests
     FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib induction::tests::the_evidence_is_kept
     FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib comparison::replay
+    FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib machine_induction::tests::replay
 
 # Regenerate formal/FormalCert/GenSig.lean and the golden certificates from the model
 formal-certs:
@@ -385,7 +386,8 @@ e2e-docs-site: e2e-js-prepare
     FLICK_BIN={{flick}} pnpm -r lint
     FLICK_BIN={{flick}} pnpm -r --filter ./docs --workspace-concurrency=1 test
     FLICK_BIN={{flick}} pnpm -C docs build
-    node --test editors/vscode/scripts/statechart.test.mjs
+    node --test editors/vscode/scripts/statechart.test.mjs editors/vscode/scripts/open-result.test.mjs
+    FLICK_BIN={{flick}} node --test editors/vscode/scripts/result-integration.test.mjs
     FLICK_BIN={{flick}} node editors/vscode/scripts/bundle.mjs --page
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs

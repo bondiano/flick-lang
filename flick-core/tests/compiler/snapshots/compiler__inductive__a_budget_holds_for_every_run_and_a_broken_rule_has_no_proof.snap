@@ -1,0 +1,47 @@
+---
+source: flick-core/tests/compiler/inductive.rs
+expression: found
+---
+[
+    [
+        "within the budget: proved",
+        "all bytes are counted: proved",
+        "nothing below zero: proved",
+        "done is the end: proved",
+        "stores what it counts: proved",
+    ],
+    [
+        "within the budget: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "all bytes are counted: broken",
+        "nothing below zero: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "done is the end: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "stores what it counts: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+    ],
+    [
+        "within the budget: step State$Make Open { left = 0; name = \"\"; used = 1000 } + Append 1",
+        "all bytes are counted: needs within the budget",
+        "nothing below zero: step State$Make Open { left = 0; name = \"\"; used = 1000 } + Append 1",
+        "done is the end: needs within the budget",
+        "stores what it counts: needs within the budget",
+    ],
+    [
+        "within the budget: proved",
+        "all bytes are counted: proved",
+        "nothing below zero: proved",
+        "done is the end: step State$Make Done { left = 1000; name = \"\"; used = 0 } + Finish",
+        "stores what it counts: proved",
+    ],
+    [
+        "within the budget: needs all bytes are counted",
+        "all bytes are counted: step State$Make Open { left = 1000; name = \"\"; used = 0 } + Append 1",
+        "nothing below zero: needs all bytes are counted",
+        "done is the end: needs all bytes are counted",
+        "stores what it counts: needs all bytes are counted",
+    ],
+    [
+        "within the budget: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "nothing below zero: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "done is the end: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+        "stores what it counts: range State$Make Open { left = 2147482648; name = \"\"; used = 1000 } + Append 2147482648",
+    ],
+]

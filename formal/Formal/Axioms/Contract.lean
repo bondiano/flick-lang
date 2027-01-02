@@ -1,4 +1,5 @@
 import Formal.Contract.Compute
+import Formal.Contract.Machine
 import Formal.Contract.Ranged
 import Formal.Contract.Session
 import Formal.Contract.Strict
@@ -64,3 +65,11 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.session_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.session_admitted
+
+/-- info: 'Flick.Contract.Machine.reached_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Machine.reached_holds
+
+/-- info: 'Flick.Contract.Machine.step_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Machine.step_holds

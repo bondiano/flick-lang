@@ -16,8 +16,10 @@ use crate::scenario::{Answer, Occurrence, undecided};
 use crate::spec::{Property, Rule, Spec, given, is_like};
 use crate::text::Shown;
 
+mod finding;
 mod waits;
 
+pub use finding::{Finding, Stop};
 pub use waits::{How, Met, Wait, waits};
 
 /// The states a search visits when the spec does not say.
@@ -70,65 +72,6 @@ pub struct Move {
     pub to: usize,
 }
 
-/// Why a search ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// Every input was given in every state that was reached.
-    Finished,
-    /// The states at `max_depth` got no input.
-    Depth,
-    /// There are more states than `max_states`.
-    States,
-    /// The states are too large to keep them all.
-    Size,
-    /// Every property has a counterexample.
-    Settled,
-    /// The search has a limit that it cannot have, or the machine starts in a
-    /// state that no term says.
-    Unstarted,
-}
-
-/// What is known of a property, from the most to the least.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Finding {
-    /// It holds in every state the machine can reach, or for every step.
-    VerifiedFinite,
-    /// It holds up to `max_depth`, and for the values that the spec gives.
-    CheckedWithinBounds,
-    /// It may or may not hold: the search was not complete, for this reason.
-    Inconclusive(String),
-    /// Code that no term says decides it.
-    Unsupported(Unsupported),
-    /// The spec asks what no search can do.
-    Error(String),
-    /// No state is one that it starts in, so it says nothing.
-    Vacuous,
-    /// These inputs, one after another, lead to where it does not hold.
-    Counterexample(Vec<Occurrence>),
-    /// This run never comes to where it has to.
-    Waits(Wait),
-    /// The machine cannot decide this input.
-    Unsettled(Box<Unsettled>),
-}
-
-impl Finding {
-    /// Whether every state and every input was tried.
-    pub const fn is_complete(&self) -> bool {
-        matches!(self, Finding::VerifiedFinite)
-    }
-
-    /// Whether nothing that is found later says more: an input that leads to
-    /// where the property does not hold.
-    const fn is_last(&self) -> bool {
-        matches!(self, Finding::Counterexample(_) | Finding::Unsettled(_))
-    }
-
-    /// Whether nothing is wrong as far as the spec asks to look.
-    pub const fn is_good(&self) -> bool {
-        matches!(self, Finding::VerifiedFinite | Finding::CheckedWithinBounds)
-    }
-}
-
 /// A state that was reached, and the step that did it first.
 struct Node {
     state: Term,
@@ -176,17 +119,35 @@ struct Searcher<'m, 'r, 'a> {
 /// A completion is given in every state, also where the machine has asked for
 /// no such command: what holds then, holds for the outcomes that do arrive.
 pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Search {
-    searched(model, reader, spec, false)
+    searched(model, reader, spec, false, &[])
+}
+
+/// The same that also gives the inputs of `more`, where they are values of
+/// the types.
+pub fn search_with(
+    model: Explored<'_>,
+    reader: &mut Reader<'_>,
+    spec: &Spec,
+    more: &[(Channel, Term)],
+) -> Search {
+    searched(model, reader, spec, false, more)
 }
 
 /// The same with every state that the limits allow, also after each property
 /// has a counterexample.
 pub fn search_whole(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Search {
-    searched(model, reader, spec, true)
+    searched(model, reader, spec, true, &[])
 }
 
-fn searched(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec, whole: bool) -> Search {
-    let inputs = inputs(model, &spec.domains);
+fn searched(
+    model: Explored<'_>,
+    reader: &mut Reader<'_>,
+    spec: &Spec,
+    whole: bool,
+    more: &[(Channel, Term)],
+) -> Search {
+    let mut inputs = inputs(model, &spec.domains);
+    inputs.add(model, more);
     let sampled = inputs.given.iter().any(|given| !given.complete);
     let mut searcher = Searcher {
         model,

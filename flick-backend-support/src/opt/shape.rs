@@ -1,6 +1,7 @@
 //! Known shapes taken apart: `List.length` and `List.get` of a list
 //! literal, through the list primitives a target reviewed, are the count,
-//! or `Some` of the element or `None`; a field read of a record literal is
+//! or `Some` of the element or `None`; a constructor mapped over a literal is
+//! the literal of its values; a field read of a record literal is
 //! that field, and one of a block is read at its end. The elements or
 //! fields that are not data are named first, in order, so each still runs
 //! once, where it was written, selected or not. A tuple has no field read:
@@ -39,7 +40,9 @@ pub fn shapes(
             changed = true;
             return;
         }
-        if let Some(folded) = folded(node, fresh, primitives, preserve_types) {
+        let folded = constructed(node, primitives, preserve_types)
+            .or_else(|| folded(node, fresh, primitives, preserve_types));
+        if let Some(folded) = folded {
             *node = folded;
             changed = true;
         }
@@ -128,6 +131,40 @@ fn known_call<'e>(e: &'e Expr, primitives: &dyn PrimitiveEval) -> Option<(Option
         },
         _ => None,
     }
+}
+
+/// `List.map C [a, b]` is `[C a, C b]`: a constructor shows nothing when it
+/// runs, so it may run between the elements.
+fn constructed(e: &Expr, primitives: &dyn PrimitiveEval, preserve_types: bool) -> Option<Expr> {
+    let (head, args) = e.pure_spine();
+    let (ExprKind::Global { module, name, .. }, [f, list]) = (&head.kind, &args[..]) else {
+        return None;
+    };
+    let (ExprKind::Con(constructor), ExprKind::List(items)) = (&f.kind, &list.kind) else {
+        return None;
+    };
+    if constructor.arity != 1
+        || constructor.dicts != 0
+        || primitives.list_primitive(module, name) != Some(NativePrimitive::ListMap)
+    {
+        return None;
+    }
+    let ty = match e.ty.as_deref() {
+        Some(IrType::Named { args, .. }) if args.len() == 1 => Some(args[0].clone()),
+        _ if preserve_types => return None,
+        _ => None,
+    };
+    let built = |item: &Expr| {
+        let kind = ExprKind::App {
+            func: Box::new((*f).clone()),
+            arg: Box::new(item.clone()),
+            stage: Stage::Pure,
+            arg_first: false,
+        };
+        Expr::with_ty(kind, item.span, ty.clone())
+    };
+    let items = items.iter().map(built).collect();
+    Some(Expr::with_ty(ExprKind::List(items), e.span, e.ty.clone()))
 }
 
 fn folded(

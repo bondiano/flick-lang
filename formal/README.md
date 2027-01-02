@@ -608,6 +608,25 @@ signature and golden certificates.
   for the budgets of steps and depth, and a value that does not have the type of the contract is
   refused where Rust relies on the type checker. The type checker, the lowering, the extraction
   and the match of the Rust code with the model are trusted.
+- The conditions of a machine ([docs/formal/proofs.md](../docs/formal/proofs.md) §13):
+  `Contract/Machine.lean` has the two contracts that `flick spec verify --backend proof` asks of
+  a machine, one of its first state and one of a step. `reached_holds`: where both are met, each
+  condition on a state is true of every state that the machine comes to, after any number of
+  steps. `step_holds`: and each condition on a step of every input that it accepts there. Which
+  values a name outside the condition has does not matter (`RunWith.agree`, `Contract/Scoped.lean`).
+  `FormalCert/Gen/Machine.lean` replays an upload with a budget, and four changes of it that no
+  certificate can prove. `FormalCert/Machine.lean` reads the result as laws of numbers (`budget`,
+  `stays_done`). The reading of a machine from its source is trusted.
+- **A program that follows a machine** (`Formal/Simulation.lean`,
+  `Formal/Simulation/Upload.lean`,
+  [`adapter-simulation.md`](../docs/formal/adapter-simulation.md)): steps that others see and
+  steps that nobody sees. `Simulates.always`: what holds in every state of a machine holds of a
+  program that follows it. `Simulates.leads_to` takes a promise over too, where each hidden step
+  makes a number smaller and the program is as fair as the promise asks; `silent_simulates` is a
+  program that follows every machine and shows nothing. `Upload.follows` is the uploader of
+  `examples/traced-upload`, with any number of bytes and renames. `Upload/Faults.lean` has six
+  that no relation makes follow (`no_relation`), and a retry that hides for ever. Both sides were
+  written by hand from Flick code, and nothing here is about what a compiler makes of it.
 - **Two revisions of a program** (`Formal/Revision/`,
   [`revision-comparison.md` §8](../docs/formal/revision-comparison.md#8-trust-boundary)): what a
   comparison may conclude, over the terms and programs of `Formal/Contract/`. `Run.alike`
