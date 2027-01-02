@@ -4,6 +4,7 @@
  * handles, and opt-in async callback/cancellation tickets (#2537).
  */
 #include "flick_wasm_cabi.h"
+#include "flick_native_ext.h"
 
 #ifndef __wasm__
 #include <stdlib.h>
@@ -42,22 +43,32 @@ static uint32_t total_cabi_capacity(void) {
     return total;
 }
 
+static uint8_t *cabi_page(uint32_t bytes) {
+#ifdef __wasm__
+    return (uint8_t *)flick_wasm_page_alloc((size_t)bytes);
+#else
+    return (uint8_t *)calloc(1u, (size_t)bytes);
+#endif
+}
+
+/* A slab is as large as all before it, so that the table has room for more than
+ * a memory holds. With less memory left it is a half of that, and so on. */
 static bool ensure_cabi_slab(uint32_t min_bytes) {
     if (g_slab_count >= FLICK_CABI_MAX_SLABS) {
         return false;
     }
-    uint32_t sz = FLICK_CABI_SLAB_BYTES;
-    while (sz < min_bytes && sz < (1u << 24)) {
-        sz <<= 1u;
+    uint32_t sz = total_cabi_capacity();
+    if (sz < FLICK_CABI_SLAB_BYTES) {
+        sz = FLICK_CABI_SLAB_BYTES;
     }
     if (sz < min_bytes) {
-        return false;
+        sz = min_bytes;
     }
-#ifdef __wasm__
-    uint8_t *mem = (uint8_t *)flick_wasm_page_alloc((size_t)sz);
-#else
-    uint8_t *mem = (uint8_t *)calloc(1u, (size_t)sz);
-#endif
+    uint8_t *mem = cabi_page(sz);
+    while (mem == NULL && sz > min_bytes) {
+        sz = sz / 2u > min_bytes ? sz / 2u : min_bytes;
+        mem = cabi_page(sz);
+    }
     if (mem == NULL) {
         return false;
     }
@@ -82,7 +93,7 @@ static uint8_t *alloc_from_arena(uint32_t align, uint32_t size) {
             uintptr_t raw = (uintptr_t)g_slabs[i].base + (uintptr_t)off;
             uintptr_t aligned = (raw + (uintptr_t)(align - 1u)) & ~(uintptr_t)(align - 1u);
             uint32_t pad = (uint32_t)(aligned - raw);
-            if (off + pad + size <= g_slabs[i].cap) {
+            if ((uint64_t)off + pad + size <= g_slabs[i].cap) {
                 g_last_mark_before = g_cabi_mark;
                 g_cabi_mark = prefix + off + pad + size;
                 g_last_ptr = (uint8_t *)aligned;
@@ -94,7 +105,10 @@ static uint8_t *alloc_from_arena(uint32_t align, uint32_t size) {
         }
         prefix = slab_end;
     }
-    if (!ensure_cabi_slab(size + align)) {
+    if (size > (uint32_t)INT32_MAX || !ensure_cabi_slab(size + align)) {
+#ifdef __wasm__
+        __builtin_trap(); /* address 0 is memory too: the caller would write there */
+#endif
         return NULL;
     }
     return alloc_from_arena(align, size);
@@ -126,7 +140,7 @@ void *cabi_realloc(void *old_ptr, size_t old_size, size_t align, size_t new_size
         for (uint32_t i = 0u; i < g_slab_count; ++i) {
             uint32_t slab_end = prefix + g_slabs[i].cap;
             if (g_cabi_mark >= prefix && g_cabi_mark <= slab_end) {
-                if (g_cabi_mark + extra <= slab_end) {
+                if (extra <= slab_end - g_cabi_mark) {
                     g_cabi_mark += extra;
                     g_last_size = ns;
                     return old_ptr;
@@ -300,10 +314,23 @@ static void drop_str_list(flick_header_t *hdr) {
     }
 }
 
+#ifdef __wasm__
+/* The `list` of a WIT caller, with `size` bytes for each item. The room for the
+ * value makes memory grow, so this comes before. */
+void flick_cabi_check_list(uint32_t address, uint32_t len, uint32_t size) {
+    if (!flick_wasm_in_memory(address, (uint64_t)len * size)) {
+        __builtin_trap();
+    }
+}
+#endif
+
 flick_cabi_str_list_t *flick_cabi_lift_str_list(const flick_cabi_str_pair_t *pairs, uint32_t count) {
     if (count > 0u && pairs == NULL) {
         return NULL;
     }
+#ifdef __wasm__
+    flick_cabi_check_list((uint32_t)(uintptr_t)pairs, count, sizeof(flick_cabi_str_pair_t));
+#endif
     size_t extra = count > 1u ? (size_t)(count - 1u) * sizeof(flick_utf16_t *) : 0u;
     uint32_t total = (uint32_t)(sizeof(flick_cabi_str_list_t) + extra);
     flick_cabi_str_list_t *list =

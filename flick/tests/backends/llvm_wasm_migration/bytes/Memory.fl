@@ -1,0 +1,75 @@
+/// Programs that need much memory, or get a part of what they ask for.
+module Memory exposing (wire, tree, asked, total, size, ints, text)
+
+import Bytes exposing (Bytes)
+import Codec
+import Json
+import List
+import Schema
+import String
+
+// a buffer that grows while the text is written
+@export "wire"
+wire : Int -> Bytes
+let wire count =
+  match Codec.encode_result (Codec.json (Schema.list Schema.int)) (List.initialize count (+ 1000)) with
+  | Ok json -> Bytes.encode_utf8 (Json.stringify json)
+  | Err _ -> Bytes.empty
+
+type Tree = Leaf | Node Tree Int Tree
+
+sum : Tree -> Int
+let sum tree =
+  match tree with
+  | Leaf -> 0
+  | Node left n right -> sum left + n + sum right
+
+leaves : Tree -> Int
+let leaves tree =
+  match tree with
+  | Leaf -> 1
+  | Node left _ right -> leaves left + leaves right
+
+// trees that a release build puts in an arena
+@export "tree"
+tree : Int -> Int
+let tree n =
+  let one = Node (Node Leaf n Leaf) 5 (Node Leaf 7 Leaf)
+  let first = sum one
+  let other = Node Leaf 1 (Node (Node Leaf (first + 1) Leaf) 1 Leaf)
+  first + sum other * 1000 + leaves one * 1000000
+
+effect Ask =
+  control ask : Int -> Int
+
+down : Int ->{Ask} Int
+let down n =
+  if n == 0 then 0
+  else
+    let a = Ask.ask n
+    let rest = down (n - 1)
+    let b = Ask.ask (a + 1)
+    a + rest * 2 % 1000003 + b
+
+// frames of calls that wait for the rest
+@export "asked"
+asked : Int -> Int
+let asked n =
+  try down n with
+  | Ask.ask x -> 1 + resume (x * 3 % 1009)
+
+@export "total"
+total : List Bytes -> Int
+let total all = List.sum (List.map Bytes.length all)
+
+@export "size"
+size : Bytes -> Int
+let size bytes = Bytes.length bytes
+
+@export "ints"
+ints : List Int -> Int
+let ints all = List.sum all
+
+@export "text"
+text : String -> Int
+let text string = String.length string

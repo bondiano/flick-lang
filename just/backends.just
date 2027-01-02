@@ -62,7 +62,7 @@ wasm-backend-cli-tests: backend-fixtures backend-test-runtimes
 wasm-default-backend: backend-test-runtimes
     cargo test -p flick --release --features wasm-plugins --test default_backend -- --include-ignored
 
-# Independent byte-range oracle on core Wasm, WIT, Go, both JS adapters and VM tiers.
+# Independent byte-range oracle on core Wasm, WIT, Go, both JS adapters and VM tiers; the full run needs LLVM.
 memory-contract mode="full": e2e-compiler
     pnpm -C runtime build
     pnpm -C packages/effect-ts build

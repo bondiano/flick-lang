@@ -169,6 +169,9 @@ flick_header_t *flick_rc_alloc(uint32_t sz, uint16_t tag, flick_drop_fn drop) {
     if (sz < (uint32_t)sizeof(flick_header_t)) sz = (uint32_t)sizeof(flick_header_t);
     uint16_t fl = FLICK_FLAG_NONE;
     flick_header_t *h = (flick_header_t *)FLICK_ALLOC_RAW(sz, &fl);
+#ifdef __wasm__
+    if (!h) __builtin_trap(); /* address 0 is memory too: a program would write there and go on */
+#endif
     if (!h) return NULL;
     h->rc = 1u; h->tag = tag; h->flags = fl; h->size = sz; h->arena_gen = 0u; h->drop = drop;
     record_alloc(sz); return h;
