@@ -252,6 +252,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
             Expr::new(
                 ExprKind::Handle(Box::new(crate::Handler {
                     effects: vec![crate::Handled {
+                        record: false,
                         effect: "M.Handle.E".into(),
                         operations: vec![crate::OpArm {
                             name: "op".into(),

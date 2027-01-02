@@ -329,6 +329,7 @@ fn misc_ir_expressions_and_abort_handler_canonicalize() {
             ),
             mk_expr(ExprKind::Handle(Box::new(Handler {
                 effects: vec![Handled {
+                    record: false,
                     effect: "Synthetic.Svc".to_owned(),
                     operations: vec![OpArm {
                         name: "abort_op".to_owned(),

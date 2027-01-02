@@ -1,0 +1,173 @@
+// An operation of `provide S impl` that fails does so where the program calls
+// it: the `try` there sees the error, as with a service of a layer. What the
+// implementation needs still comes from the place of the `provide`.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+type error Lost = Lost String
+
+service Mail =
+  send : Int ->{; Bounced} Int
+  count : Unit -> Int
+  find : forall a. Show a => a -> Int ->{; Bounced, Lost} String
+
+service Prefix =
+  prefix : Unit -> String
+
+service Greeter =
+  greet : String ->{; Lost} String
+
+effect Ask =
+  ask : Int -> Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+/// A double that refuses what is above `limit`.
+upto : Int -> Mail.Impl
+let upto limit = {
+  send = fun n -> if n > limit then Fail.fail (Bounced n) else n
+  count = fun () -> limit
+  find = fun x n ->
+    if n > limit then
+      Fail.fail (Bounced n)
+    else if n < 0 then
+      Fail.fail (Lost (show x))
+    else
+      show x ++ "@" ++ show n
+}
+
+client : Int ->{Mail} Int
+let client n =
+  try Mail.send n with
+  | Bounced m -> 0 - m
+
+found : Int ->{Mail} String
+let found n =
+  try Mail.find [n] n with
+  | Bounced m -> "bounced " ++ show m
+  | Lost what -> "lost " ++ what
+
+/// Every operation of one double, before and after a failure.
+several : Unit -> (Int, Int, Int, String, String, String)
+let several () = provide Mail (upto 1) {
+  (client 5, Mail.count (), client 1, found 0, found 7, found (0 - 1))
+}
+
+/// The nearest double answers; one that calls the double around it sees the
+/// failure of that one at its own call.
+nested : Unit -> (Int, Int, Int)
+let nested () = provide Mail (upto 1) {
+  let strict = client 2
+  let mild = provide Mail (upto 9) { client 2 }
+  let asked = provide Mail
+    ({
+      send = fun n ->
+        try Mail.send n with
+        | Bounced m -> if m > 4 then Fail.fail (Bounced (m / 2)) else m * 10
+      count = Mail.count
+      find = fun x n -> Mail.find x n
+    }) { client 3 + client 8 }
+  (strict, mild, asked)
+}
+
+/// The implementation reads the prefix around the `provide`, not the one
+/// around the call, also when it fails.
+placed : Unit -> String
+let placed () =
+  let greeter = {
+    greet = fun who ->
+      let text = Prefix.prefix () ++ " " ++ who
+      if who == "nobody" then Fail.fail (Lost text) else text
+  }
+  let outer : Prefix.Impl = { prefix = fun () -> "outer" }
+  let inner : Prefix.Impl = { prefix = fun () -> "inner" }
+  provide Prefix outer, Greeter greeter, Mail (upto 1), Prefix inner {
+    let missed =
+      try Greeter.greet "nobody" with
+      | Lost what -> "lost " ++ what ++ " in " ++ Prefix.prefix ()
+    let met =
+      try Greeter.greet "ada" with
+      | Lost _ -> ""
+    met ++ ", " ++ missed ++ ", " ++ show (client 6)
+  }
+
+/// A failure closes the scopes between the call and the `try`, in order, and
+/// the rest of the body goes on.
+scoped : Unit ->{Host.Console} Int
+let scoped () = provide Mail (upto 1) {
+  let mut seen = 0
+  let got =
+    try
+      scope {
+        Scope.add_finalizer (task { say "closed" })
+        seen = seen + Mail.send 1
+        seen = seen + Mail.send 4
+        seen = 100
+        seen
+      }
+    with
+    | Bounced m ->
+      say "caught"
+      m
+  got * 10 + seen
+}
+
+/// Nobody inside takes it, so it leaves the `provide` as an error of the body.
+leaves : Int ->{; Bounced} Int
+let leaves n = provide Mail (upto 1) { Mail.send n + 1 }
+
+/// A child fails where it calls, and so does a call in a loop.
+children : Unit -> (Int, Int, Int)
+let children () = provide Mail (upto 2) {
+  let (left, right) = parallel (task { client 3 }) (task { client 2 })
+  let mut total = 0
+  for n <- [1, 2, 3, 4] do total = total + client n
+  (left, right, total)
+}
+
+/// The failure of a written `tail` arm stays the handler's.
+written : Unit -> Int
+let written () =
+  try
+    try
+      try Ask.ask 1 with
+      | Bounced _ -> 1
+    with
+    | Ask.ask n -> Fail.fail (Bounced (n + 1))
+  with
+  | Bounced m -> m * 100
+
+/// A double that waits before it fails.
+waited : Unit -> Int
+let waited () = provide Mail
+  ({
+    send = fun n ->
+      let (a, b) = parallel (task { n }) (task { n + 1 })
+      Fail.fail (Bounced (a + b))
+    count = fun () -> 0
+    find = fun _ _ -> ""
+  }) { client 3 }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  say (show (several ()))
+  say (show (nested ()))
+  say (placed ())
+  say (show (scoped ()))
+  let left =
+    try leaves 3 with
+    | Bounced m -> m
+  say
+    (show (
+      left,
+      try leaves 1 with
+      | Bounced m -> m,
+    ))
+  say (show (children ()))
+  say (show (written ()))
+  say (show (waited ()))

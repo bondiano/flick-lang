@@ -54,6 +54,27 @@ func TestHandleForwardedArmUsesOuterEvidenceAndOwner(t *testing.T) {
 	}
 }
 
+// The operation of a record fails where it is called, and an arm at its handler.
+func TestHandleRecordFailsAtTheCall(t *testing.T) {
+	key := "test.Record"
+	arm := Fn(func(*Fiber, Value) Value { return Eff(func(*Fiber) Value { return Fail("lost") }) })
+	caught := func(where string) func(*Fiber, Value) Value {
+		return func(*Fiber, Value) Value { return where }
+	}
+	for record, want := range map[bool]string{true: "inside", false: "outside"} {
+		got := Try(rootFiber(), func(fb *Fiber) Value {
+			return Handle(fb, []Install{{Key: key, Arms: Rec("ask", arm), Record: record}}, Eff(func(fb *Fiber) Value {
+				return Try(fb, func(fb *Fiber) Value {
+					return Run(fb, Apply(fb, Operation(key, "ask", 1), Unit))
+				}, caught("inside"))
+			}), nil, nil)
+		}, caught("outside"))
+		if got != want {
+			t.Fatalf("record %v: caught %v, want %v", record, got, want)
+		}
+	}
+}
+
 func TestHandleOperationLookupWaitsForTaskExecution(t *testing.T) {
 	key := "test.PartialDeferred"
 	fb := rootFiber()

@@ -153,7 +153,11 @@ pub(super) fn lower_dyn_handle(
                 abort_arms.push((&eff.effect, op));
                 entries.push((eff_id, op_id, 1, aidx, None));
             } else {
-                let kind = if op.class == OpClass::Control { 2 } else { 0 };
+                let kind = match op.class {
+                    OpClass::Control => 2,
+                    _ if eff.record => 3,
+                    _ => 0,
+                };
                 let op_sym = format!("__flick_dyn_op_{id}_{}", entries.len());
                 lower.mw.source_map.push(SourceMapEntry {
                     symbol: op_sym.clone(),

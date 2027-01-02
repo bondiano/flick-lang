@@ -257,6 +257,7 @@ pub(super) fn build_matrix_program(edited_branch_body: bool, extra_adt_case: boo
             body: eff_body,
             ret: None,
             effects: vec![Handled {
+                record: false,
                 effect: "Stop".into(),
                 operations: vec![OpArm {
                     name: "cancel".into(),

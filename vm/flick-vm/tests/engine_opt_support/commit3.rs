@@ -310,6 +310,7 @@ fn commit3_forced_continuation_and_closure_mismatch_fallbacks() {
                     value: Operation::Handle {
                         body: 0,
                         effects: vec![HandlerEffect {
+                            record: false,
                             effect: "Choose".into(),
                             operations: vec![HandlerOperation {
                                 name: "pick".into(),

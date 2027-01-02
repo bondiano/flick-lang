@@ -151,6 +151,14 @@ impl UnwindHost for Machine<'_, '_> {
 }
 
 impl Machine<'_, '_> {
+    pub(super) fn unwind_discontinue(&mut self, cont_id: usize) {
+        kernel_continuations::unwind_discontinue(self, cont_id);
+    }
+
+    pub(super) fn cleanup_handlers(&mut self, roots: &mut Vec<Value>) {
+        kernel_continuations::cleanup_handlers(self, roots);
+    }
+
     /// Internal abort/discontinuation cannot be intercepted by ordinary Try.
     pub(super) fn discard_step(&mut self) -> Result<(), Error> {
         kernel_unwind::discard_step(self)

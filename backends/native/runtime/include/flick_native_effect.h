@@ -32,7 +32,8 @@ typedef void *(*flick_dyn_op_fn)(void *env, void *const *args, int32_t nargs, vo
 typedef struct flick_dyn_op_entry {
     uint64_t effect_id;
     uint32_t op_id;
-    uint32_t kind; /* 0 = Tail, 1 = Abort, 2 = ControlTailOrAbort */
+    /* 0 = Tail, 1 = Abort, 2 = ControlTailOrAbort, 3 = Tail of a record, which fails at the call */
+    uint32_t kind;
     int32_t arm_idx;
     flick_dyn_op_fn fn;
     void *env;

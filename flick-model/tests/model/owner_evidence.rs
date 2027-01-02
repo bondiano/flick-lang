@@ -135,6 +135,7 @@ fn handlers_use_performer_evidence_across_prompt_transfer() {
         };
         let handler = Term::Handler(Rc::new(Handler {
             effects: vec![Handled {
+                record: false,
                 effect,
                 ops: vec![Op {
                     name: "read".into(),

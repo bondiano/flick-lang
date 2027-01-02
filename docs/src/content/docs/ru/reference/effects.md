@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: "5f2b15de32aa30a9"
+source_hash: "b805cc44b9f8cd80"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -826,9 +826,11 @@ let escaped body =
 ```
 
 `provide S impl { body }` обрабатывает в теле сервис `S` записью
-`impl : S.Impl`, каждую операцию её полем, как это делают ветки `tail`.
-Запись передаётся по имени или в скобках: `provide S ({ op = … }) { … }`.
-Эффект обрабатывают ветки `try` (`FLICK-E016`).
+`impl : S.Impl`, каждую операцию её полем. Запись передаётся по имени или в
+скобках: `provide S ({ op = … }) { … }`. То, что нужно её операциям, берётся в
+месте `provide`, как для веток `try`. Ошибки операций приходят в место вызова,
+как у [слоя](../services/#слои-и-provide): `try` в теле их видит. Эффект
+обрабатывают ветки `try` (`FLICK-E016`).
 
 ```flick
 # service Greeter =
@@ -839,6 +841,19 @@ let greeter = { greet = ("hello, \{_}") }
 
 greeted : Unit ->{} String
 let greeted () = provide Greeter greeter { Greeter.greet "ada" }
+```
+
+```flick
+# type error Lost = Lost String
+#
+# service Greeter =
+#   greet : String ->{; Lost} String
+#
+missed : Unit ->{} String
+let missed () = provide Greeter ({ greet = fun name -> Fail.fail (Lost name) }) {
+  try Greeter.greet "ada" with
+  | Lost name -> "no \{name}"
+}
 ```
 
 Задача, которую запускают `spawn`, `parallel`, гонки, `timeout`, `Effect.cached`,

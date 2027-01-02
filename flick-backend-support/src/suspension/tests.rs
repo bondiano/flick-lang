@@ -59,6 +59,7 @@ pub(super) fn handle_single_op(
     Operation::Handle {
         body,
         effects: vec![HandlerEffect {
+            record: false,
             effect: effect.into(),
             operations: vec![HandlerOperation {
                 name: op_name.into(),

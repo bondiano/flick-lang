@@ -94,6 +94,8 @@ pub struct CompiledHandlerOp {
     pub class: OpClass,
     pub dicts: usize,
     pub arity: usize,
+    /// Whether a failure of this `tail` operation arrives at the call.
+    pub record: bool,
     pub function: usize,
 }
 

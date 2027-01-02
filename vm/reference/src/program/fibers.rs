@@ -94,7 +94,7 @@ impl Machine<'_, '_> {
     }
 
     fn snapshot_active_tail_ops(&mut self) -> Result<Vec<InstalledOperation>, Error> {
-        let mut specs: Vec<(String, String, usize, usize, Value)> = Vec::new();
+        let mut specs: Vec<(String, String, usize, usize, bool, Value)> = Vec::new();
         for frame in self.frames.iter().rev() {
             if let Destination::Handle { activation, .. } = frame.destination
                 && let Some(act) = self.activations.get(&activation)
@@ -106,6 +106,7 @@ impl Machine<'_, '_> {
                             op.key.name.clone(),
                             op.dicts,
                             op.arity,
+                            op.record,
                             op.function.representation(),
                         ));
                     }
@@ -118,17 +119,19 @@ impl Machine<'_, '_> {
                 op.key.name.clone(),
                 op.dicts,
                 op.arity,
+                op.record,
                 op.function.representation(),
             ));
         }
         let mut owned: Vec<InstalledOperation> = Vec::with_capacity(specs.len());
-        for (effect, name, dicts, arity, rep) in specs {
+        for (effect, name, dicts, arity, record, rep) in specs {
             match self.heap.dup(&rep) {
                 Ok(function) => owned.push(InstalledOperation {
                     key: RefOpKey { effect, name },
                     class: OpClass::Tail,
                     dicts,
                     arity,
+                    record,
                     function,
                     scalar_arm: None,
                     unit_memo: None,

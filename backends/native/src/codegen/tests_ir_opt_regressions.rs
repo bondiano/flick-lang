@@ -72,6 +72,7 @@ fn cps_abort_handler_unpacks_unboxed_perform_arg_after_release_ir_opt() {
                 i.clone(),
             ),
             effects: vec![Handled {
+                record: false,
                 effect: "Halt".into(),
                 operations: vec![OpArm {
                     name: "stop".into(),

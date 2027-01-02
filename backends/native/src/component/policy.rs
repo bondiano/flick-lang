@@ -435,7 +435,7 @@ mod tests {
             },
             target: TargetRequest {
                 backend_api: "0.1.0".into(),
-                ir_version: "0.37.0".into(),
+                ir_version: "0.38.0".into(),
                 language_version: "0.5.0".into(),
                 runtime_abis: Vec::new(),
                 environment: Environment {

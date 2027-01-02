@@ -476,6 +476,7 @@ fn build_mutated_probe(mul_k: i32, dynamic_div: bool, break_branch: bool) -> fli
                 body: Box::new(expr(
                     ExprKind::Handle(Box::new(Handler {
                         effects: vec![Handled {
+                            record: false,
                             effect: "Mut.Policy".into(),
                             operations: vec![OpArm {
                                 name: "adjust".into(),

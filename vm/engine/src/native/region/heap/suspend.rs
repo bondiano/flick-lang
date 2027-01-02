@@ -121,7 +121,7 @@ fn emit_handle(
         vec![ret.map_or(I::I64Const(0), |ret| I::LocalGet(em.slot(ret)))],
     ];
     for arm in &site.arms {
-        let about = pack_arm(arm.op, arm.class, arm.arity, arm.last.unwrap_or(0));
+        let about = pack_arm(arm);
         slots.push(vec![I::I64Const(about.cast_signed())]);
         slots.push(vec![I::LocalGet(em.slot(arm.slot))]);
     }

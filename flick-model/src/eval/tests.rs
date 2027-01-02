@@ -261,6 +261,7 @@ fn kept_handler_child(class: OpClass) -> Term {
     let handler = Handler {
         body: scoped,
         effects: vec![Handled {
+            record: false,
             effect,
             ops: vec![Op {
                 name: "op".into(),

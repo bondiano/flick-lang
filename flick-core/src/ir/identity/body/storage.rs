@@ -228,6 +228,7 @@ impl Encoder<'_> {
     fn handled(&mut self, handled: &Handled) -> Option<CborValue> {
         Some(CborValue::Array(vec![
             self.service_symbol(&handled.effect)?,
+            handled.record.into(),
             list(&handled.operations, |op| self.op_arm(op))?,
         ]))
     }

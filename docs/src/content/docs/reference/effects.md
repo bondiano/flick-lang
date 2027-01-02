@@ -791,9 +791,12 @@ let escaped body =
 ```
 
 `provide S impl { body }` handles the service `S` in its body with the
-record `impl : S.Impl`, each operation by its field, as `tail` arms do. The
-record is named, or written in parentheses: `provide S ({ op = … }) { … }`.
-An effect is handled by the arms of a `try` (`FLICK-E016`).
+record `impl : S.Impl`, each operation by its field. The record is named, or
+written in parentheses: `provide S ({ op = … }) { … }`. What its operations
+need comes from the place of the `provide`, as for the arms of a `try`. Their
+errors come to the call, as from a [layer](../services/#layers-and-provide):
+a `try` in the body sees them. An effect is handled by the arms of a `try`
+(`FLICK-E016`).
 
 ```flick
 # service Greeter =
@@ -804,6 +807,19 @@ let greeter = { greet = ("hello, \{_}") }
 
 greeted : Unit ->{} String
 let greeted () = provide Greeter greeter { Greeter.greet "ada" }
+```
+
+```flick
+# type error Lost = Lost String
+#
+# service Greeter =
+#   greet : String ->{; Lost} String
+#
+missed : Unit ->{} String
+let missed () = provide Greeter ({ greet = fun name -> Fail.fail (Lost name) }) {
+  try Greeter.greet "ada" with
+  | Lost name -> "no \{name}"
+}
 ```
 
 A task that `spawn`, `parallel`, the races, `timeout`, `Effect.cached`, the

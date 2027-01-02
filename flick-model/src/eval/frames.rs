@@ -82,8 +82,9 @@ pub enum Frame {
     /// (`handler.rs`).
     Handler(usize, Rc<Handler>),
     /// The rest of a body under its handler, the handler's frame first,
-    /// for the value of a `tail` arm that runs below it.
-    Resume(Vec<Frame>),
+    /// for the value of a `tail` arm that runs below it, and for its failure
+    /// too when the arm is the field of a record.
+    Resume(Vec<Frame>, bool),
     /// The arm of a `control` operation of the handler `id`, and the rest
     /// of the body it may resume.
     Discontinue(usize, Cont),
@@ -183,7 +184,7 @@ impl Frame {
                 ..(**h).clone()
             })),
             // K[e]: the arm's value goes into the rest of the body
-            Frame::Resume(k) => k.iter().rev().fold((*e).clone(), |e, f| f.plug(e)),
+            Frame::Resume(k, _) => k.iter().rev().fold((*e).clone(), |e, f| f.plug(e)),
             Frame::KeptHandler(..) | Frame::Discontinue(..) | Frame::Static(_) => (*e).clone(),
         }
     }

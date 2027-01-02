@@ -12,6 +12,8 @@ use crate::term::Term;
 pub(super) struct Operation<'a> {
     of: (&'a str, &'a str),
     class: OpClass,
+    /// Whether it fails where it is called and not where its handler is.
+    record: bool,
     /// How many dictionaries and arguments the function takes.
     inputs: (usize, usize),
     function: Term,
@@ -91,6 +93,7 @@ impl<'a> Reader<'a> {
                 operations.push(Operation {
                     of,
                     class: arm.class,
+                    record: handled.record,
                     inputs: (arm.dicts, arm.arity),
                     function: self.expr(&arm.function, env),
                 });
@@ -165,10 +168,16 @@ impl<'a> Reader<'a> {
     pub(super) fn perform(&mut self, of: (&str, &str), taken: Vec<Term>, at: Span) -> Term {
         let found = (self.handlers.iter().enumerate().rev()).find_map(|(i, operations)| {
             let answer = operations.iter().find(|operation| operation.of == of)?;
-            Some((i, answer.class, answer.inputs, answer.function.clone()))
+            Some((
+                i,
+                answer.class,
+                answer.record,
+                answer.inputs,
+                answer.function.clone(),
+            ))
         });
         let unknown = |why: &str| Term::unsupported(format!("`{}.{}`, {why}", of.0, of.1), at);
-        let Some((i, class, inputs, function)) = found else {
+        let Some((i, class, record, inputs, function)) = found else {
             return unknown("which nothing here answers");
         };
         if inputs != (0, taken.len()) {
@@ -181,6 +190,15 @@ impl<'a> Reader<'a> {
         let inner = self.handlers.split_off(i);
         let value = (taken.into_iter()).fold(function, |f, value| self.apply(f, value, at));
         self.handlers.extend(inner);
+        if let Some(Left {
+            end: End::Error(_),
+            handlers,
+        }) = &mut self.left
+            && record
+            && *handlers == i
+        {
+            *handlers = self.handlers.len();
+        }
         if class == OpClass::Abort && self.left.is_none() {
             return self.leave(End::Value(value), i + 1, at);
         }

@@ -138,6 +138,7 @@ fn effect_seed_program() -> (Program, Name) {
                         Operation::Handle {
                             body: 0,
                             effects: vec![HandlerEffect {
+                                record: false,
                                 effect: "Ask".into(),
                                 operations: vec![HandlerOperation {
                                     name: "get".into(),

@@ -158,6 +158,7 @@ codegen/scope_run
 codegen/service_child
 codegen/service_dictionary
 codegen/service_place
+codegen/provide_failure
 codegen/provider_lists
 codegen/private_recursion
 codegen/service_reprovide

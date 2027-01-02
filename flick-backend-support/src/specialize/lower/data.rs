@@ -359,6 +359,7 @@ impl LowerCtx<'_, '_> {
             }
             effects.push(SpecHandled {
                 effect: eff.effect.clone(),
+                record: eff.record,
                 operations: ops,
             });
         }

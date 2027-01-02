@@ -237,6 +237,7 @@ let answer captured =
         panic!("handler")
     };
     handler.effects.push(flick_ir::Handled {
+        record: false,
         effect: "App.HandlerCapture.Control".into(),
         operations: vec![flick_ir::OpArm {
             name: "control".into(),

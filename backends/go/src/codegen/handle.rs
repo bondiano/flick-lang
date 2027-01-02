@@ -36,6 +36,7 @@ impl<'a> Gen<'a> {
             let aborts = list(a, "[]string{", aborts, "}");
             let controls = list(a, "[]flickrt.Control{", controls, "}");
             let key = self.string(&handled.effect);
+            let record = if handled.record { ", Record: true" } else { "" };
             installs.push(docvec![
                 a,
                 "{Key: ",
@@ -46,6 +47,7 @@ impl<'a> Gen<'a> {
                 aborts,
                 ", Controls: ",
                 controls,
+                record,
                 "}"
             ]);
         }

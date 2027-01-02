@@ -9,6 +9,7 @@ use flick_ir::memory::{
 
 fn handled(function: u32) -> HandlerEffect {
     HandlerEffect {
+        record: false,
         effect: "App.Pair".into(),
         operations: vec![HandlerOperation {
             name: "right".into(),

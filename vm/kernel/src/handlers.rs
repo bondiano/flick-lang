@@ -29,6 +29,8 @@ pub struct InstalledOperation<OpKey, V, Scalar, Memo> {
     pub class: OpClass,
     pub dicts: usize,
     pub arity: usize,
+    /// Whether a failure of this `tail` operation arrives at the call.
+    pub record: bool,
     pub function: V,
     pub scalar_arm: Option<Scalar>,
     pub unit_memo: Option<Memo>,
@@ -51,6 +53,8 @@ pub struct Segment<Frames, B> {
     pub saved_epoch: u64,
     pub arm_epoch: u64,
     pub memo_slot: Option<(usize, usize)>,
+    /// As [`InstalledOperation::record`].
+    pub record: bool,
 }
 
 /// Captured one-shot continuation frames for `OpClass::Control`.
@@ -107,6 +111,7 @@ pub struct DispatchOpSpec<V, B> {
     pub func: V,
     pub perform_span: Option<MemorySpan>,
     pub memo_slot: Option<(usize, usize)>,
+    pub record: bool,
 }
 
 /// Read-only view of inherited services, tail ops, and root provider needed by
@@ -122,6 +127,7 @@ pub struct FallbackLookupCtx<'a, H: KernelRuntimeHeap, OpKey, Scalar, Memo> {
 pub struct PreparedArm<V> {
     pub func: V,
     pub memo_slot: Option<(usize, usize)>,
+    pub record: bool,
 }
 
 /// Bundled operation dispatch specification for [`exec_perform`].
@@ -344,6 +350,7 @@ pub fn exec_perform<H: HandlerHost>(
             func: arm.func,
             perform_span: spec.perform_span,
             memo_slot: arm.memo_slot,
+            record: arm.record,
         },
     )
 }
@@ -503,6 +510,7 @@ pub fn dispatch_handler_operation<H: HandlerHost>(
                     saved_epoch,
                     arm_epoch,
                     memo_slot: spec.memo_slot,
+                    record: spec.record,
                 },
             );
             InvocationEnd::Tail(segment_id)

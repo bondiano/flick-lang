@@ -100,7 +100,7 @@ impl Machine<'_> {
             },
             Frame::Inside(pi, s) => self.close(pi, s, Ok(v)),
             Frame::Settle(l) => self.settle(l, Ok(v)),
-            f @ (Frame::Handler(..) | Frame::Resume(_) | Frame::Discontinue(..)) => {
+            f @ (Frame::Handler(..) | Frame::Resume(..) | Frame::Discontinue(..)) => {
                 self.ret_handler(f, v)
             }
             // what a child or a finalizer gives is dropped
@@ -216,7 +216,7 @@ impl Machine<'_> {
                 Frame::Try(arms) if !matches!(v, Term::Signal(_)) => {
                     return self.handle(v, &arms, 0);
                 }
-                f @ (Frame::Handler(..) | Frame::Resume(_) | Frame::Discontinue(..)) => {
+                f @ (Frame::Handler(..) | Frame::Resume(..) | Frame::Discontinue(..)) => {
                     if let Some(step) = self.unwind_handler(f, &v) {
                         return step;
                     }

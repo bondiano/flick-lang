@@ -22,6 +22,10 @@ pub struct Handler {
 pub struct Handled {
     /// `M.E`, the key of the effect.
     pub effect: String,
+    /// Whether the operations are the fields of a record, as `provide S impl`
+    /// gives them. One of these fails where the program calls it. The arm of a
+    /// `try` fails where its handler is.
+    pub record: bool,
     pub operations: Vec<OpArm>,
 }
 

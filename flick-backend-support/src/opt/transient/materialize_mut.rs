@@ -284,6 +284,7 @@ impl Rewriter<'_> {
                 .iter()
                 .map(|eff| Handled {
                     effect: eff.effect.clone(),
+                    record: eff.record,
                     operations: eff
                         .operations
                         .iter()

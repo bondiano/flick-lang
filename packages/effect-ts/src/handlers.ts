@@ -3,7 +3,8 @@
 // arms, as `S.Impl` is: a `tail` arm gives the operation its value, run
 // with the services of the place of the handler; an `abort` arm unwinds the
 // body to the handler and gives it its value. Neither is a typed failure of
-// the code in between: a `try` there does not see them (`recoverable`).
+// the code in between: a `try` there does not see them (`recoverable`). The
+// operations of a record are `tail` arms that fail where they are called.
 import { Cause, Context, Effect, type Fiber } from "effect";
 
 import { OwnerEvidenceContext, readOwnerEvidence } from "./owner_evidence.ts";
@@ -37,8 +38,16 @@ const around = (f: unknown, k: (arm: Effect.Effect<unknown, unknown, unknown>) =
   };
 };
 
-/** One effect a handler installs: its tag, the arms by operation, and the operations whose arms abort. */
-export type Install = readonly [Context.Service<object, object>, Readonly<Record<string, unknown>>, ReadonlyArray<string>];
+/**
+ * One effect a handler installs: its tag, the arms by operation, the operations whose arms abort,
+ * and whether the arms are the fields of a record, which fail where they are called.
+ */
+export type Install = readonly [
+  Context.Service<object, object>,
+  Readonly<Record<string, unknown>>,
+  ReadonlyArray<string>,
+  record?: boolean,
+];
 
 type Outcome = { readonly value: unknown } | { readonly result: unknown };
 
@@ -58,7 +67,7 @@ export const handle = (
     return Effect.contextWith((context: Context.Context<never>) => {
       const token = {};
       let inner: Effect.Effect<Outcome, unknown, unknown> = Effect.map(body, (value): Outcome => ({ value }));
-      for (const [tag, arms, aborts] of installs) {
+      for (const [tag, arms, aborts, record] of installs) {
         const impl = Object.fromEntries<unknown>(Object.entries(arms).map(([name, arm]) => [
           name,
           aborts.includes(name)
@@ -73,8 +82,10 @@ export const handle = (
                 }),
               )
             : around(arm, (run) =>
-                Effect.flatMap(readOwnerEvidence(), (owner) =>
-                  Effect.mapError(Effect.provideContext(run, Context.add(context, OwnerEvidenceContext, owner)), (error) => new HandlerSignal(token, undefined, error))),
+                Effect.flatMap(readOwnerEvidence(), (owner) => {
+                  const answered = Effect.provideContext(run, Context.add(context, OwnerEvidenceContext, owner));
+                  return record ? answered : Effect.mapError(answered, (error) => new HandlerSignal(token, undefined, error));
+                }),
               ),
         ]));
         // Context stores one value per tag. Resolve unmentioned operation names

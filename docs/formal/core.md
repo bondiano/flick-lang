@@ -158,8 +158,9 @@ The reduction is specified normatively in `elaboration.md`. This table gives the
 | `fun \| p₁, …, pₙ [when g] → e …` | `λx₁ … λxₙ. match (x₁, …, xₙ) with (p₁, …, pₙ) [when g] → e …` for fresh locals. For one column the subject is `x₁` and the row pattern is `p₁`. Rows keep their written order. |
 | Annotation `let x : σ = e`, expression `(e : σ)` | `let x : σ = e in …`, `let x : σ = e in x` |
 | `from_result r` | `match r with Err v → raise v \| Ok v → v` |
-| Operation `S.op` of a service | `perform_{S.op}`; a service is an effect whose operations are all `tail` (§3.7) |
-| `provide S impl { e }` | a handler of `S` whose arm for each operation `o` is `x → impl.o x` (§3.7, `T6c_tail`) |
+| Operation `S.op` of a service | `perform_{S.op}`; a service is an effect whose operations are all `tail` (§3.7). When `op : a →R⟨r;ε⟩ b` names errors `ε`, the operation is at `Result (Errors ε) b` and `S.op` is `λx. from_result (perform_{S.op} x)`, so the errors are those of the call |
+| `provide S impl { e }` | a handler of `S` whose arm for each operation `o` is `x → impl.o x` (§3.7, `T6c_tail`), and `x → try Ok (impl.o x) with v → Err v` when `o` names errors: what `impl.o` raises is raised at the call, where a `try` in `e` takes it (`T6c_tail_raise`) |
+| `try e with \| S.op p → h` | a handler of `S` whose arm for `op` is `p → h` (§3.7), and `p → Ok h` when `op` names errors: what `h` raises leaves `e`, and no `try` in `e` takes it |
 | `provide layer { e }` | lowers to `Layer.run layer (fun () -> e)`: a known layer of `succeed` and `merge` means a chain of such handlers (`Layer` in [`runtime.md`](runtime.md)). Lowering agreement does not prove source typing equivalence: core `provide` stays in the source language for lexical `let mut`/`break`/`continue`/`defer` and residual `{-S \| r}` subtraction (E12, E15), while `Layer.run` (both direct calls and partially applied aliases, pipes, holes, compositions, or higher-order wrappers) enforces the same `Fiber.Provided` (`FLICK-G003`), parameterized-instance (`FLICK-E019`), and `live_install` (`FLICK-G002`) checks |
 | `x \|> f`, `f <\| x`, operators | `f x`, constants |
 | `f >> g` | `let f′ = f in let g′ = g in λx. g′ (f′ x)`, with fresh `f′`, `g′` of monomorphic types, as λ binds them; a chain `f >> g >> h` is one `λx. h′ (g′ (f′ x))` |

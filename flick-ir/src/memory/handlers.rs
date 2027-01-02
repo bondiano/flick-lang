@@ -9,6 +9,8 @@ use crate::OpClass;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandlerEffect {
     pub effect: String,
+    /// As [`crate::Handled::record`]: its `tail` operations fail at the call.
+    pub record: bool,
     /// Only mentioned operations are installed: absent operations forward.
     pub operations: Vec<HandlerOperation>,
 }

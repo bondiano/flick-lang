@@ -85,6 +85,19 @@ test("forwarded tail arms retain outer evidence and bypass inner error selectors
   assert.equal(caughtInside, false);
 });
 
+const failing = (record: boolean) =>
+  handle(
+    [[pairTag, { left: () => Effect.fail("lost") }, [], record]],
+    tryWith(left(undefined), () => Effect.succeed("inside")),
+    undefined,
+    undefined,
+  );
+
+test("an operation of a record fails where it is called, and that of an arm at its handler", async () => {
+  assert.deepEqual(await run(failing(true)), Exit.succeed("inside"));
+  assert.deepEqual(await run(failing(false)), Exit.fail("lost"));
+});
+
 test("forwarded dictionaries and curried calls select the provider at execution", async () => {
   const curried = operation(pair, "right", 2, [20]) as (a: number) => (b: number) => Effect.Effect<number, unknown, unknown>;
   const staged = curried(2);

@@ -176,6 +176,7 @@ pub(super) fn spec_handler_to_ir(h: &SpecHandler, sym_map: &SymbolMap) -> Handle
 fn spec_handled_to_ir(h: &SpecHandled, sym_map: &SymbolMap) -> Handled {
     Handled {
         effect: h.effect.clone(),
+        record: h.record,
         operations: h
             .operations
             .iter()

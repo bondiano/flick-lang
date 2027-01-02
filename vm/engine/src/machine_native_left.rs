@@ -91,14 +91,15 @@ impl Machine<'_, '_> {
 
     fn install_left(&mut self, handler: LeftHandler) -> Result<usize, Error> {
         let operations = (handler.arms.into_iter())
-            .map(|(key, class, arity, function)| InstalledOperation {
-                key,
-                class,
+            .map(|arm| InstalledOperation {
+                key: arm.op,
+                class: arm.class,
                 dicts: 0,
-                arity,
-                function,
-                scalar_arm: self.fold_installed_scalar_arm(class, 0, arity, function),
-                unit_memo: self.init_installed_unit_memo(class, 0, arity, function),
+                arity: arm.arity,
+                record: arm.record,
+                function: arm.closure,
+                scalar_arm: self.fold_installed_scalar_arm(arm.class, 0, arm.arity, arm.closure),
+                unit_memo: self.init_installed_unit_memo(arm.class, 0, arm.arity, arm.closure),
             })
             .collect();
         let id = self.handler_identity()?;
