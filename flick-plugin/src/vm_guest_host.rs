@@ -42,7 +42,9 @@ pub mod desktop_bindings {
 }
 
 #[cfg(feature = "vm-guest-desktop")]
-pub use desktop_bindings::flick::vm_plugin::{host_graphics, host_input, host_window};
+pub use desktop_bindings::flick::vm_plugin::{
+    host_document, host_graphics, host_input, host_window,
+};
 
 /// Exports a [`crate::vm_guest::Plugin`] that imports `host-clock` and/or
 /// `host-tasks` from [`crate::vm_guest_host`].
@@ -55,7 +57,7 @@ macro_rules! export_vm_async_plugin {
 }
 
 /// Exports a [`crate::vm_guest::Plugin`] that imports desktop host interfaces
-/// (`host-window`, `host-input`, `host-graphics`) alongside `host-clock` and
+/// (`host-window`, `host-input`, `host-graphics`, `host-document`) alongside `host-clock` and
 /// `host-tasks` from [`crate::vm_guest_host`].
 #[cfg(feature = "vm-guest-desktop")]
 #[macro_export]

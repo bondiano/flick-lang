@@ -179,6 +179,7 @@ pub fn execute_main_with_plugins_and_services(
     machine.plugins = Some(Arc::clone(plugins));
     machine.configure_sandbox(sandbox);
     let session_bridge = Arc::clone(machine.host_services.plugin_bridge());
+    session_bridge.set_document_grants(sandbox.capabilities);
     let bridge: Arc<dyn PluginHostBridge> = session_bridge;
     let _bridge_guard = PluginBridgeGuard::bind(plugins, bridge);
     let result = machine

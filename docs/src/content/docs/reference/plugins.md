@@ -776,6 +776,32 @@ the `flick:vm-plugin@0.2.0` worlds
 - `vm-async-plugin`: imports `host-clock` (`Capability::Clock`) and `host-tasks` (`Capability::Plugins`);
 - `vm-desktop-plugin`: additionally imports `host-window` (`Capability::Window`), `host-input` (`Capability::Input`), and `host-graphics` (`Capability::Graphics`).
 
+The optional `host-document` interface of the desktop world also requires
+`window`, `input`, `graphics` and `process`. The loader checks these grants
+before `main`. Opening a document also requires a live OS host with those
+grants in the current run. The deterministic host cannot launch a renderer.
+The host runs `flick-zgui` beside its executable or uses the
+absolute path in the host's `FLICK_DESKTOP_BIN`. Neither the manifest nor
+the guest can supply a command. No C FFI grant is needed.
+
+`open(title)` starts one renderer and returns a fresh attachment ID.
+`commit(owner, batch)` and `receive(owner)` each return a wake key.
+Read its version before `poll(owner)`. If there is no reply, park on that
+version and retry on wake or a stale version. Only one request may await a
+reply. A successful commit returns the byte `+`. Input carries a copied
+event. An empty reply signals window close. The renderer protocol frames
+each request and reply with a little-endian 32-bit byte length. An empty
+request waits for input. A frame may contain at most 1 MiB and a reply
+at most 16 KiB. A reply starting with `-` reports an error.
+
+`close(owner)` revokes the attachment and wakes a pending wait. A repeated
+close returns false. Plugin failures initiate bounded LIFO scope cleanup.
+The VM releases the renderer when it detaches the session bridge even if
+the component trapped. For plugin images, `FLICK_MEMORY=run.json` records
+the VM heap and host table counts in `teardown.heap_objects` and
+`teardown.native_handles`. The latter counts entries in the native service
+table. Check renderer process exit separately.
+
 Every world exports `describe`, `invoke-intrinsic`, `invoke-host-function`
 (returning `call-outcome::{ready, suspend}`), `poll-task`, `cancel-task`,
 `run-pass`, `hot-intrinsic-wasm`, and `adopt`, `take` and `release` for its

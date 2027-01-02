@@ -96,7 +96,7 @@ impl WasmtimePlugin {
     /// Checks `bytes` against `pin`, then compiles and instantiates them with
     /// only [`Capability::Plugins`] granted (allowing pure components and
     /// `host-tasks`, while refusing `host-clock`, `host-window`, `host-input`,
-    /// and `host-graphics`).
+    /// `host-graphics` and `host-document`).
     ///
     /// # Errors
     /// When the digest, interface range, imports, or descriptor differ from
@@ -328,7 +328,10 @@ impl PluginHost for WasmtimePlugin {
 
     fn bind_host_bridge(&self, bridge: Option<Arc<dyn PluginHostBridge>>) {
         let mut instance = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
-        instance.0.data_mut().bridge = bridge;
+        let state = instance.0.data_mut();
+        // A trapped component cannot call its guest-side close export.
+        state.documents.shutdown();
+        state.bridge = bridge;
     }
 
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {

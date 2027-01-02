@@ -14,6 +14,8 @@
 //! copies its bytes into a buffer for each call and the result's out.
 
 mod buffers;
+#[cfg(not(target_arch = "wasm32"))]
+mod document;
 mod link;
 mod passes;
 mod value_abi;

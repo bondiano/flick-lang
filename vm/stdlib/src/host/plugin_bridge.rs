@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use flick_vm_core::plugins_host::DOCUMENT_CAPABILITIES;
+use flick_vm_core::sandbox::CapabilitySet;
 use flick_vm_core::{PluginHostBridge, PluginInputEvent, PluginWindowBridge, PluginWindowSize};
 
 use super::wake::{HostWaitAction, HostWakeHub, HostWakeKey};
@@ -18,6 +20,7 @@ use super::{HostMode, MILLIS};
 pub struct SessionPluginBridge {
     wake_hub: Arc<HostWakeHub>,
     live_clock: AtomicBool,
+    document_grants: AtomicBool,
     virtual_now_ns: AtomicU64,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     monotonic_start: Instant,
@@ -34,6 +37,7 @@ impl SessionPluginBridge {
         Self {
             wake_hub,
             live_clock: AtomicBool::new(false),
+            document_grants: AtomicBool::new(false),
             virtual_now_ns: AtomicU64::new(0),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start,
@@ -52,6 +56,16 @@ impl SessionPluginBridge {
         self.live_clock
             .store(mode == HostMode::LiveOs, Ordering::Relaxed);
         self.virtual_now_ns.store(virtual_now_ns, Ordering::Relaxed);
+    }
+
+    /// Apply this run's sandbox before handing the bridge to a component.
+    pub fn set_document_grants(&self, capabilities: CapabilitySet) {
+        self.document_grants.store(
+            DOCUMENT_CAPABILITIES
+                .iter()
+                .all(|cap| capabilities.contains(*cap)),
+            Ordering::Relaxed,
+        );
     }
 
     /// Installs or replaces the active window bridge (called when a native
@@ -97,6 +111,12 @@ impl SessionPluginBridge {
 }
 
 impl PluginHostBridge for SessionPluginBridge {
+    fn allows_native_documents(&self) -> bool {
+        cfg!(all(feature = "native-host", not(target_arch = "wasm32")))
+            && self.live_clock.load(Ordering::Relaxed)
+            && self.document_grants.load(Ordering::Relaxed)
+    }
+
     fn monotonic_nanos(&self) -> u64 {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         if self.live_clock.load(Ordering::Relaxed) {

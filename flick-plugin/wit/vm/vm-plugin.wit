@@ -172,6 +172,17 @@ interface host-graphics {
   ) -> option<u64>;
 }
 
+/// A session-owned native document. Both commit and receive return a wake
+/// key. Snapshot its version before poll, then park if no reply is ready.
+/// Only one operation may be pending. Empty replies indicate window close.
+interface host-document {
+  open: func(title: string) -> result<s32, string>;
+  commit: func(owner: s32, batch: list<u8>) -> result<u64, string>;
+  receive: func(owner: s32) -> result<u64, string>;
+  poll: func(owner: s32) -> result<option<list<u8>>, string>;
+  close: func(owner: s32) -> bool;
+}
+
 interface runtime {
   use types.{buffer, call-outcome, descriptor, poll-outcome, value};
 
@@ -212,6 +223,7 @@ world vm-async-imports {
 
 /// Import-only world for desktop host interfaces (`vm-guest-desktop`).
 world vm-desktop-imports {
+  import host-document;
   import host-window;
   import host-input;
   import host-graphics;
@@ -227,6 +239,7 @@ world vm-async-plugin {
 /// Desktop VM plugin world: imports capability-gated clock, tasks, window,
 /// input and graphics host interfaces.
 world vm-desktop-plugin {
+  import host-document;
   import host-clock;
   import host-tasks;
   import host-window;

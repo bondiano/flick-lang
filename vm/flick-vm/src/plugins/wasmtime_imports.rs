@@ -1,19 +1,20 @@
 //! Capability-gated Wasmtime host imports for `flick:vm-plugin@0.2.0`
-//! (`host-clock`, `host-tasks`, `host-window`, `host-input`, `host-graphics`).
+//! (clock, cooperative tasks, window, input, graphics and native documents).
 
 use std::sync::Arc;
 
-use flick_vm_core::plugins_host::{PluginHostBridge, PluginInputEvent};
+use flick_vm_core::plugins_host::{DOCUMENT_CAPABILITIES, PluginHostBridge, PluginInputEvent};
 use flick_vm_core::sandbox::{Capability, CapabilitySet};
 use flick_wasmtime_host::MemoryLimits;
 use wasmtime::Engine;
 use wasmtime::component::{Component, HasSelf, Linker};
 
 use super::PluginError;
+use super::document::Documents;
 use super::wasmtime_host::{INTERFACE_VERSION, wit};
 
 use wit::flick::vm_plugin::{
-    host_clock, host_graphics, host_input, host_tasks, host_window, types,
+    host_clock, host_document, host_graphics, host_input, host_tasks, host_window, types,
 };
 
 /// Per-instance Wasmtime store data holding memory limits and the active VM
@@ -21,6 +22,7 @@ use wit::flick::vm_plugin::{
 pub(super) struct PluginStoreState {
     pub(super) limits: MemoryLimits,
     pub(super) bridge: Option<Arc<dyn PluginHostBridge>>,
+    pub(super) documents: Documents,
 }
 
 impl PluginStoreState {
@@ -28,6 +30,7 @@ impl PluginStoreState {
         Self {
             limits,
             bridge: None,
+            documents: Documents::new(),
         }
     }
 
@@ -57,6 +60,7 @@ pub(super) fn check_and_link_imports(
     let window_iface = format!("flick:vm-plugin/host-window@{INTERFACE_VERSION}");
     let input_iface = format!("flick:vm-plugin/host-input@{INTERFACE_VERSION}");
     let graphics_iface = format!("flick:vm-plugin/host-graphics@{INTERFACE_VERSION}");
+    let document_iface = format!("flick:vm-plugin/host-document@{INTERFACE_VERSION}");
 
     let mut required = CapabilitySet::pure().allow(Capability::Plugins);
     let ty = component.component_type();
@@ -73,6 +77,13 @@ pub(super) fn check_and_link_imports(
         } else if import == tasks_iface {
             require_cap(plugin, import, Capability::Plugins, capabilities)?;
             host_tasks::add_to_linker::<_, HasSelf<_>>(linker, |s| s)
+                .map_err(|e| world(format!("{e:#}")))?;
+        } else if import == document_iface {
+            for cap in DOCUMENT_CAPABILITIES {
+                require_cap(plugin, import, cap, capabilities)?;
+                required = required.allow(cap);
+            }
+            host_document::add_to_linker::<_, HasSelf<_>>(linker, |s| s)
                 .map_err(|e| world(format!("{e:#}")))?;
         } else if import == window_iface {
             require_cap(plugin, import, Capability::Window, capabilities)?;

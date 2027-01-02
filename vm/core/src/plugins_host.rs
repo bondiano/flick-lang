@@ -4,6 +4,16 @@
 use std::fmt;
 
 use crate::plugins_abi::HostBound;
+use crate::sandbox::Capability;
+
+/// Required at both component link time and execution time. An embedding
+/// may reuse linked plugins with a more restrictive execution sandbox.
+pub const DOCUMENT_CAPABILITIES: [Capability; 4] = [
+    Capability::Window,
+    Capability::Input,
+    Capability::Graphics,
+    Capability::Process,
+];
 
 /// Physical dimensions of a native host window in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +79,10 @@ pub trait PluginHostBridge: fmt::Debug + HostBound {
     ) -> Option<u64>;
     fn park_until(&self, deadline_ns: u64) -> u64;
     fn cancel_task_wait(&self, task_id: u64);
+
+    fn allows_native_documents(&self) -> bool {
+        false
+    }
 
     fn active_window(&self) -> Option<i64> {
         None
