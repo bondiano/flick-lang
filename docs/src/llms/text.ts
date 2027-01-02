@@ -38,7 +38,7 @@ export const index = (sections: ReadonlyArray<Item>, pages: ReadonlyMap<string, 
     });
     return `## ${section.label ?? ""}\n\n${links.join("\n")}`;
   });
-  return `${summary}\n\n${parts.join("\n\n")}\n\n## Optional\n\n- [The whole tour](${url("llms-full.txt")}): every lesson of the tour, its text and its program\n`;
+  return `${summary}\n\n${parts.join("\n\n")}\n\n## Optional\n\n- [Package API index](${url("api/llms.txt")}): every official package and public module of Flick core, std, and companion packages\n- [The whole tour](${url("llms-full.txt")}): every lesson of the tour, its text and its program\n`;
 };
 
 /** The text of a lesson's page without its imports and the tags of its component. */

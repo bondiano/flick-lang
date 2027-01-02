@@ -277,6 +277,28 @@ const collectCorpusEntries = () => {
       }
     }
   }
+  const apiJsonPath = path.join(docsDir, ".generated/api.json");
+  if (existsSync(apiJsonPath)) {
+    try {
+      const catalog = JSON.parse(readFileSync(apiJsonPath, "utf8"));
+      for (const mod of catalog.modules ?? []) {
+        if (mod.hidden || !mod.doc) continue;
+        for (const match of mod.doc.matchAll(fenceRe)) {
+          const meta = match[1] ?? "";
+          if (isSkippedFenceMeta(meta)) continue;
+          const raw = match[2].replace(/\r\n/g, "\n").replace(/\n$/, "");
+          const visible = visibleSource(raw);
+          const unhidden = unhideSource(raw);
+          const key = snippetKey(visible, unhidden);
+          if (!found.has(key)) {
+            found.set(key, { key, visible, unhidden });
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed/absent api.json during partial unit runs.
+    }
+  }
   const flFiles = [
     ...walkFiles(path.join(docsDir, "tour"), ".fl"),
     ...walkFiles(path.join(docsDir, "exercises"), ".fl"),

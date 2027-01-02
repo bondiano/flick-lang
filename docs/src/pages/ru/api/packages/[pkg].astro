@@ -1,0 +1,21 @@
+---
+import ApiPackagePage from "../../../../components/api/ApiPackagePage.astro";
+import { type DocModule, loadCatalog } from "../../../../api/catalog.ts";
+
+export function getStaticPaths() {
+  const catalog = loadCatalog();
+  return catalog.packagesOrdered.map((pkg) => ({
+    params: { pkg: pkg.name.toLowerCase() },
+    props: { pkgName: pkg.name, modules: pkg.modules },
+  }));
+}
+
+interface Props {
+  pkgName: string;
+  modules: ReadonlyArray<DocModule>;
+}
+
+const { pkgName, modules } = Astro.props;
+const catalog = loadCatalog();
+---
+<ApiPackagePage locale="ru" catalog={catalog} pkgName={pkgName} modules={modules} />

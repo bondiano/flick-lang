@@ -13,10 +13,12 @@ const unlocalized = current.replace(/^\/ru(?=\/|$)/, "") || "/";
 const notFound = route?.entry.id === "404";
 const english = `${base}${notFound ? "/" : unlocalized}`;
 const russian = notFound ? `${base}/ru/` : `${base}/ru${unlocalized === "/" ? "/" : unlocalized}`;
+const api = unlocalized === "/api" || unlocalized.startsWith("/api/");
 const playground = unlocalized.startsWith("/play/");
 const repl = unlocalized.startsWith("/repl/");
 const links = [
-  { label: ru ? "Документация" : "Docs", href: "/start/", current: unlocalized !== "/" && !playground && !repl && !notFound },
+  { label: ru ? "Документация" : "Docs", href: "/start/", current: unlocalized !== "/" && !api && !playground && !repl && !notFound },
+  { label: "API", href: "/api/", current: api },
   { label: ru ? "Песочница" : "Playground", href: "/play/", current: playground },
   { label: "REPL", href: "/repl/", current: repl },
 ];

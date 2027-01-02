@@ -1,0 +1,7 @@
+---
+import ApiIndexPage from "../../../components/api/ApiIndexPage.astro";
+import { loadCatalog } from "../../../api/catalog.ts";
+
+const catalog = loadCatalog();
+---
+<ApiIndexPage locale="ru" catalog={catalog} />

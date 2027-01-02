@@ -96,7 +96,11 @@ export const sidebar = [
         items: ["syntax", "types", "numbers", "bindings", "gadts", "classes", "proofs", "effects", "services", "regions", "resources", "ownership", "modules"].map(reference),
       },
       { slug: "reference/errors" },
-      { label: "Package API", translations: { ru: "API пакета" }, items: [{ slug: "api" }] },
+      {
+        label: "Package API",
+        translations: { ru: "API пакета" },
+        items: [{ label: "Standard library API", translations: { ru: "API стандартной библиотеки" }, link: "/api/" }],
+      },
       {
         label: "Runtime",
         translations: { ru: "Среда выполнения" },

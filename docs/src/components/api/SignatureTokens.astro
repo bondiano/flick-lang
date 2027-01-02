@@ -1,0 +1,26 @@
+---
+import { type IndexedCatalog, resolveTypeHref, type TypeToken } from "../../api/catalog.ts";
+
+interface Props {
+  tokens: ReadonlyArray<TypeToken>;
+  catalog: IndexedCatalog;
+  base: string;
+  ru: boolean;
+}
+
+const { tokens, catalog, base, ru } = Astro.props;
+---
+{tokens.map((tok) => {
+  if (tok.kind === "ref" && tok.module && tok.name) {
+    const href = resolveTypeHref(catalog, base, ru, tok.module, tok.name);
+    if (href !== null) {
+      return <a class="api-tok-ref" href={href} title={`${tok.module}.${tok.name}`}>{tok.text}</a>;
+    }
+    return <span class="api-tok-type">{tok.text}</span>;
+  }
+  if (tok.kind === "keyword") return <span class="api-tok-kw">{tok.text}</span>;
+  if (tok.kind === "var") return <span class="api-tok-var">{tok.text}</span>;
+  if (tok.kind === "literal") return <span class="api-tok-lit">{tok.text}</span>;
+  if (tok.kind === "punct") return <span class="api-tok-punct">{tok.text}</span>;
+  return tok.text;
+})}

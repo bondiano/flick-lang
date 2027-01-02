@@ -1,0 +1,260 @@
+module ApiSearch exposing (main)
+
+import Elements exposing (attributes, inline_code)
+import Host
+import JsError exposing (JsError(..))
+import Platform
+import Site
+import Ui exposing (Ui, plugin ui)
+import Ui.Event
+
+type alias ApiHit = {
+  item_kind : String
+  pkg : String
+  mod_name : String
+  name : String
+  signature : String
+  summary : String
+  url : String
+}
+
+type alias Model = {
+  ru : Bool
+  query : String
+  filter : String
+  hits : List ApiHit
+  loading : Bool
+  problem : String
+}
+
+is_russian : Unit ->{IO} Bool
+foreign is_russian from "./browser.ts" "isRussian"
+  arity 0
+
+search_api : Bool -> String -> String ->{Async; JsError} List ApiHit
+foreign search_api from "./api-search.ts" "searchApi"
+  arity 3
+  catch JsError.from_js
+
+close_dialog : Unit ->{IO} Unit
+foreign close_dialog from "./api-search.ts" "closeApiSearch"
+  arity 0
+
+run_query : Site.Port Model -> String -> String ->{Async, IO} Unit
+let run_query model query filter =
+  let m = Site.snapshot model
+  if String.trim query == "" then
+    Site.dispatch model (fun _ -> { ...m; query; filter; hits = []; loading = false; problem = "" })
+  else
+    Site.dispatch model (fun cur -> { ...cur; query; filter; loading = true; problem = "" })
+    let found =
+      try Ok (search_api m.ru query filter) with
+      | JsError failure ->
+        Err
+          ((
+            if m.ru then
+              "Не удалось загрузить индекс API."
+            else
+              "Could not load the API search index."
+          )
+            ++ " "
+            ++ failure.message)
+    match found with
+    | Ok hits ->
+      Site.dispatch model (fun cur ->
+        if cur.query == query && cur.filter == filter then
+          { ...cur; hits; loading = false; problem = "" }
+        else
+          cur
+      )
+
+    | Err problem ->
+      Site.dispatch model (fun cur -> { ...cur; hits = []; loading = false; problem })
+
+filter_label_en : String -> String
+let filter_label_en key =
+  match key with
+  | "module" -> "Modules"
+  | "type" -> "Types"
+  | "value" -> "Values"
+  | "class" -> "Classes"
+  | "service" -> "Services"
+  | _ -> "All"
+
+filter_label_ru : String -> String
+let filter_label_ru key =
+  match key with
+  | "module" -> "Модули"
+  | "type" -> "Типы"
+  | "value" -> "Функции"
+  | "class" -> "Классы"
+  | "service" -> "Сервисы"
+  | _ -> "Всё"
+
+filter_label : Bool -> String -> String
+let filter_label ru key = if ru then filter_label_ru key else filter_label_en key
+
+filter_tab : Site.Port Model -> Model -> String -> Ui
+let filter_tab model m key =
+  let active = m.filter == key
+  let cls = if active then "api-search-tab is-active" else "api-search-tab"
+  attributes
+    [("role", "tab"), ("aria-selected", if active then "true" else "false"), ("class", cls)]
+    (Ui.button
+      {
+        disabled = false
+        on_click = Ui.Event.latest (fun _ -> task { run_query model m.query key })
+      }
+      [Ui.text (filter_label m.ru key)])
+
+kind_badge_class : String -> String
+let kind_badge_class tag =
+  match tag with
+  | "module" -> "api-kind-badge api-kind-module"
+  | "type" -> "api-kind-badge api-kind-type"
+  | "class" -> "api-kind-badge api-kind-class"
+  | "service" -> "api-kind-badge api-kind-service"
+  | "effect" -> "api-kind-badge api-kind-effect"
+  | _ -> "api-kind-badge api-kind-value"
+
+hit_view : ApiHit -> Ui
+let hit_view h =
+  let display_name = if h.item_kind == "module" then h.name else h.mod_name ++ "." ++ h.name
+  let summary_node =
+    if h.summary != "" then
+      attributes [("class", "api-hit-summary")] (ui { paragraph (text h.summary) })
+    else
+      Ui.fragment []
+  let content = [
+    ui {
+      div { class_name = "api-hit-head" }
+        span { class_name = kind_badge_class h.item_kind } (text h.item_kind)
+        span { class_name = "api-hit-name" } (text display_name)
+        span { class_name = "api-hit-pkg" } (text h.pkg)
+    },
+    ui {
+      div { class_name = "api-hit-sig" }
+        inline_code "api-hit-code" h.signature
+    },
+    summary_node,
+  ]
+  attributes
+    [("class", "api-hit-item")]
+    (ui {
+      item
+        match Ui.safe_url h.url with
+        | Some url -> attributes [("class", "api-hit-link")] (Ui.link { href = url } content)
+        | None -> Ui.div { class_name = "api-hit-link" } content
+    })
+
+state_paragraph : String -> Ui
+let state_paragraph message =
+  attributes [("class", "api-search-state")] (ui { paragraph (text message) })
+
+example_button : Site.Port Model -> Model -> String -> Ui
+let example_button model m sample = ui {
+  button {
+    disabled = false
+    on_click = Ui.Event.latest (fun _ -> task { run_query model sample m.filter })
+  }
+    inline_code "" sample
+}
+
+results_view : Site.Port Model -> Model -> Ui
+let results_view model m =
+  let body =
+    if m.problem != "" then
+      state_paragraph m.problem
+    else if m.loading then
+      state_paragraph (if m.ru then "Ищем…" else "Searching…")
+    else if String.trim m.query == "" then
+      ui {
+        div { class_name = "api-search-hints" }
+          paragraph
+            text
+              (
+                if m.ru then
+                  "Ищите по имени модуля, функции или сигнатуре типа:"
+                else
+                  "Search by module name, symbol, or type signature:"
+              )
+          div { class_name = "api-search-examples" }
+            example_button model m "List.map"
+            example_button model m "(a -> b) -> List a -> List b"
+            example_button model m "String -> Option Int"
+            example_button model m "HashMap"
+      }
+    else
+      match m.hits with
+      | [] ->
+        state_paragraph
+          (
+            if m.ru then
+              "Совпадений не найдено. Попробуйте имя символа или сигнатуру через ->."
+            else
+              "No matches. Try a symbol name or a type signature with ->."
+          )
+
+      | hits -> attributes [("class", "api-hit-list")] (ui { list (List.map hit_view hits) })
+  ui {
+    attributes [("aria-live", "polite"), ("aria-atomic", "true")]
+      div { class_name = "api-search-results" } body
+  }
+
+view : Site.Port Model -> Model -> Ui
+let view model m =
+  let tabs = List.map (filter_tab model m) ["all", "module", "type", "value", "class", "service"]
+  ui {
+    div { class_name = "api-search-widget" }
+      div { class_name = "api-search-heading" }
+        span { class_name = "api-search-title" }
+          text (if m.ru then "Поиск по API и сигнатурам" else "Search API symbols & types")
+        attributes [("aria-label", if m.ru then "Закрыть поиск API" else "Close API search")]
+          button {
+            disabled = false
+            on_click = Ui.Event.latest (fun _ -> task { close_dialog () })
+          }
+            Elements.icon "close"
+
+      div { class_name = "api-search-field" }
+        Elements.icon "search"
+        attributes [
+          (
+            "aria-label",
+            if m.ru then "Запрос по API или сигнатуре" else "API symbol or signature query",
+          ),
+          ("id", "flick-api-search-input"),
+          ("type", "search"),
+          ("autocomplete", "off"),
+          ("spellcheck", "false"),
+        ]
+          input {
+            value = m.query
+            placeholder =
+              if m.ru then
+                "List.map, HashMap или (a -> b) -> List a -> List b…"
+              else
+                "List.map, HashMap, or (a -> b) -> List a -> List b…"
+            on_input = Ui.Event.latest (fun event -> task { run_query model event.value m.filter })
+          }
+
+      attributes [
+        ("role", "tablist"),
+        ("aria-label", if m.ru then "Фильтр по виду" else "Filter by kind"),
+      ]
+        Ui.div { class_name = "api-search-tabs" } tabs
+
+      results_view model m
+  }
+
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
+
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+let main () =
+  let ru = is_russian ()
+  match Site.container "flick-api-search-root" with
+  | None -> ()
+  | Some root ->
+    let initial = { ru; query = ""; filter = "all"; hits = []; loading = false; problem = "" }
+    Site.mount root initial view { report = fun _ -> report; boot = Site.idle }

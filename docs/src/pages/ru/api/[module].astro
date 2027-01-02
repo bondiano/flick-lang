@@ -1,0 +1,20 @@
+---
+import ApiModulePage from "../../../components/api/ApiModulePage.astro";
+import { type DocModule, loadCatalog } from "../../../api/catalog.ts";
+
+export function getStaticPaths() {
+  const catalog = loadCatalog();
+  return catalog.raw.modules.map((mod) => ({
+    params: { module: mod.name.toLowerCase() },
+    props: { mod },
+  }));
+}
+
+interface Props {
+  mod: DocModule;
+}
+
+const { mod } = Astro.props;
+const catalog = loadCatalog();
+---
+<ApiModulePage locale="ru" catalog={catalog} mod={mod} />

@@ -1,0 +1,362 @@
+---
+import "../../styles/custom.css";
+import "../../styles/api.css";
+import Header from "../Header.astro";
+import ThemeInit from "../ThemeInit.astro";
+import Icon from "../Icon.astro";
+import TocList from "../TocList.astro";
+import {
+  apiPrefix,
+  assignStdCategory,
+  type IndexedCatalog,
+  moduleHref,
+  packageHref,
+  packageMeta,
+} from "../../api/catalog.ts";
+
+export interface TocItem {
+  readonly text: string;
+  readonly slug: string;
+  readonly children?: ReadonlyArray<TocItem>;
+}
+
+interface Props {
+  locale: "en" | "ru";
+  title: string;
+  description: string;
+  canonicalPath: string;
+  catalog: IndexedCatalog;
+  activePackage?: string;
+  activeModule?: string;
+  tocItems?: ReadonlyArray<TocItem>;
+}
+
+const {
+  locale,
+  title,
+  description,
+  canonicalPath,
+  catalog,
+  activePackage,
+  activeModule,
+  tocItems = [],
+} = Astro.props;
+
+const ru = locale === "ru";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const origin = Astro.site?.origin ?? "";
+const prefix = apiPrefix(base, ru);
+const enPath = `${base}${canonicalPath}`;
+const ruPath = `${base}/ru${canonicalPath}`;
+const fullTitle = `${title} — Flick API`;
+const activeStdCategory =
+  activePackage === "std" && activeModule ? assignStdCategory(activeModule) : undefined;
+---
+<!doctype html>
+<html lang={locale} data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={`${origin}${ru ? ruPath : enPath}`} />
+    <link rel="alternate" hreflang="en" href={`${origin}${enPath}`} />
+    <link rel="alternate" hreflang="ru" href={`${origin}${ruPath}`} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={`${origin}${ru ? ruPath : enPath}`} />
+    <meta property="og:site_name" content="Flick" />
+    <meta property="og:locale" content={locale} />
+    <meta property="og:image" content={`${origin}${base}/social.png?v=4`} />
+    <link rel="icon" type="image/x-icon" href={`${base}/favicon.ico`} sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="apple-touch-icon" href={`${base}/apple-touch-icon.png`} sizes="180x180" />
+    <link rel="preload" href={`${base}/fonts/overpass-${ru ? "cyrillic" : "latin"}.woff2`} as="font" type="font/woff2" crossorigin />
+    <ThemeInit />
+  </head>
+  <body class="api-body">
+    <a class="skip-link" href="#_top">{ru ? "Перейти к содержимому" : "Skip to content"}</a>
+    <header class="site-frame-header"><Header locale={locale} /></header>
+
+    <div class="api-shell">
+      <aside class="api-sidebar" aria-label={ru ? "Навигация по пакетам и модулям API" : "API packages and modules"} data-pagefind-ignore>
+        <div class="api-sidebar-tools">
+          <button
+            type="button"
+            class="api-search-trigger"
+            id="api-open-search"
+            aria-label={ru ? "Поиск по символам и сигнатурам API" : "Search API symbols and signatures"}
+          >
+            <Icon name="search" size={16} />
+            <span>{ru ? "Символы и типы…" : "Symbols & types…"}</span>
+            <kbd>/</kbd>
+          </button>
+          <div class="api-filter-row">
+            <input
+              type="search"
+              id="api-sidebar-filter"
+              class="api-filter-input"
+              placeholder={ru ? "Фильтр модулей…" : "Filter modules…"}
+              aria-label={ru ? "Фильтр списка модулей" : "Filter module list"}
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              type="button"
+              id="api-std-mode-toggle"
+              class="api-mode-btn"
+              aria-pressed="false"
+              title={ru ? "Переключить категории / алфавит для std" : "Toggle std categories / A-Z"}
+            >A–Z</button>
+          </div>
+        </div>
+
+        <nav class="api-sidebar-nav" id="api-sidebar-nav">
+          <a
+            class:list={["api-nav-home", { "is-current": !activePackage && !activeModule }]}
+            href={`${prefix}/`}
+            aria-current={!activePackage && !activeModule ? "page" : undefined}
+          >
+            <span>{ru ? "Обзор всех пакетов" : "All packages overview"}</span>
+            <span class="api-count">{catalog.visibleModules.length}</span>
+          </a>
+
+          {catalog.packagesOrdered.map((pkg) => {
+            const meta = packageMeta(pkg.name);
+            const isPkgActive = activePackage === pkg.name;
+            const openByDefault = isPkgActive || (!activePackage && (pkg.name === "core" || pkg.name === "std"));
+            return (
+              <details class="api-pkg-group" data-pkg={pkg.name} open={openByDefault}>
+                <summary class="api-pkg-summary">
+                  <span class={`api-line-dot api-line-${meta.line}`} aria-hidden="true"></span>
+                  <span class="api-pkg-name">{pkg.name}</span>
+                  <span class="api-count">{pkg.modules.length}</span>
+                </summary>
+                <div class="api-pkg-body">
+                  <a
+                    class:list={["api-pkg-overview-link", { "is-current": isPkgActive && !activeModule }]}
+                    href={packageHref(base, ru, pkg.name)}
+                    aria-current={isPkgActive && !activeModule ? "page" : undefined}
+                  >
+                    {ru ? `О пакете ${pkg.name}` : `About ${pkg.name}`}
+                  </a>
+
+                  {pkg.name === "std" ? (
+                    <>
+                      <div class="api-std-grouped" data-std-view="grouped">
+                        {catalog.stdByCategory.map((cat) => (
+                          <details
+                            class="api-cat-group"
+                            data-cat={cat.id}
+                            open={activeStdCategory === cat.id}
+                          >
+                            <summary class="api-cat-summary">
+                              <span>{ru ? cat.ru : cat.en}</span>
+                              <span class="api-count">{cat.modules.length}</span>
+                            </summary>
+                            <ul class="api-mod-list">
+                              {cat.modules.map((mod) => (
+                                <li data-mod-name={mod.name.toLowerCase()}>
+                                  <a
+                                    href={moduleHref(base, ru, mod.name)}
+                                    aria-current={activeModule === mod.name ? "page" : undefined}
+                                  >{mod.name}</a>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        ))}
+                      </div>
+                      <ul class="api-mod-list api-std-flat" data-std-view="flat" hidden>
+                        {pkg.modules.map((mod) => (
+                          <li data-mod-name={mod.name.toLowerCase()}>
+                            <a
+                              href={moduleHref(base, ru, mod.name)}
+                              aria-current={activeModule === mod.name ? "page" : undefined}
+                            >{mod.name}</a>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <ul class="api-mod-list">
+                      {pkg.modules.map((mod) => (
+                        <li data-mod-name={mod.name.toLowerCase()}>
+                          <a
+                            href={moduleHref(base, ru, mod.name)}
+                            aria-current={activeModule === mod.name ? "page" : undefined}
+                          >{mod.name}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </details>
+            );
+          })}
+        </nav>
+      </aside>
+
+      <div class="api-content-column">
+        <div class="api-mobile-bar" data-pagefind-ignore>
+          <button type="button" class="api-mobile-search-btn" data-open-api-search>
+            <Icon name="search" size={16} />
+            <span>{ru ? "Поиск по API и типам…" : "Search API & types…"}</span>
+          </button>
+          <details class="api-mobile-drawer">
+            <summary>{ru ? "Модули" : "Modules"}</summary>
+            <div class="api-mobile-drawer-body">
+              <a href={`${prefix}/`} class="api-mobile-all-link">{ru ? "Все пакеты" : "All packages"}</a>
+              {catalog.packagesOrdered.map((pkg) => (
+                <div class="api-mobile-pkg">
+                  <a href={packageHref(base, ru, pkg.name)} class="api-mobile-pkg-title">{pkg.name}</a>
+                  <div class="api-mobile-mod-links">
+                    {pkg.modules.map((mod) => (
+                      <a
+                        href={moduleHref(base, ru, mod.name)}
+                        aria-current={activeModule === mod.name ? "page" : undefined}
+                      >{mod.name}</a>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </details>
+        </div>
+
+        {tocItems.length > 0 && (
+          <nav class="flick-mobile-toc api-mobile-toc" aria-label={ru ? "На этой странице" : "On this page"} data-pagefind-ignore>
+            {tocItems.map((item) => (
+              <a href={`#${item.slug}`} aria-current={item.slug === "_top" ? "true" : undefined}>{item.text}</a>
+            ))}
+          </nav>
+        )}
+
+        <main class="api-main" data-pagefind-body>
+          <slot />
+        </main>
+      </div>
+
+      {tocItems.length > 0 && (
+        <aside class="right-sidebar api-right-sidebar" data-pagefind-ignore>
+          <nav class="flick-toc" aria-label={ru ? "На этой странице" : "On this page"}>
+            <h2>{ru ? "На этой странице" : "On this page"}</h2>
+            <TocList items={tocItems as Array<{ text: string; slug: string; children?: Array<{ text: string; slug: string }> }>} />
+          </nav>
+        </aside>
+      )}
+    </div>
+
+    <dialog id="flick-api-search-dialog" class="api-search-dialog" aria-label={ru ? "Поиск по API и сигнатурам" : "Search API symbols and signatures"} data-pagefind-ignore>
+      <div id="flick-api-search-root"></div>
+    </dialog>
+
+    <script>
+      import { run } from "@flick-lang/runtime/rt/runner/browser";
+      import { copyText, openInPlayground } from "../../widgets/browser.ts";
+      import { main as apiSearchMain } from "../../widgets/ApiSearch.fl";
+      import { openApiSearch } from "../../widgets/api-search.ts";
+      import { watchToc } from "../../widgets/toc.ts";
+
+      const ru = document.documentElement.lang === "ru";
+
+      void run(apiSearchMain);
+      watchToc();
+
+      // Open Flick API search dialog on `/` or `s` (outside inputs) and trigger buttons.
+      document.getElementById("api-open-search")?.addEventListener("click", () => openApiSearch());
+      document.querySelectorAll<HTMLElement>("[data-open-api-search]").forEach((btn) => {
+        btn.addEventListener("click", () => openApiSearch());
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target as HTMLElement | null;
+        if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+          return;
+        }
+        if (event.key === "/" || event.key === "s" || event.key === "S") {
+          event.preventDefault();
+          openApiSearch();
+        }
+      });
+
+      // Click backdrop to close API search dialog.
+      const apiDialog = document.getElementById("flick-api-search-dialog") as HTMLDialogElement | null;
+      apiDialog?.addEventListener("click", (event) => {
+        if (event.target === apiDialog) apiDialog.close();
+      });
+
+      // Sidebar A-Z vs grouped toggle for `std`.
+      const toggleBtn = document.getElementById("api-std-mode-toggle");
+      const stdDetails = document.querySelector<HTMLDetailsElement>('.api-pkg-group[data-pkg="std"]');
+      const stdGrouped = document.querySelector<HTMLElement>('[data-std-view="grouped"]');
+      const stdFlat = document.querySelector<HTMLElement>('[data-std-view="flat"]');
+      toggleBtn?.addEventListener("click", () => {
+        const flat = toggleBtn.getAttribute("aria-pressed") !== "true";
+        toggleBtn.setAttribute("aria-pressed", flat ? "true" : "false");
+        if (stdDetails) stdDetails.open = true;
+        if (stdGrouped) stdGrouped.hidden = flat;
+        if (stdFlat) stdFlat.hidden = !flat;
+      });
+
+      // Instant module filter in left sidebar.
+      const filterInput = document.getElementById("api-sidebar-filter") as HTMLInputElement | null;
+      const sidebarNav = document.getElementById("api-sidebar-nav");
+      filterInput?.addEventListener("input", () => {
+        const q = filterInput.value.trim().toLowerCase();
+        if (!sidebarNav) return;
+        const filtering = q.length > 0;
+        sidebarNav.querySelectorAll<HTMLLIElement>("li[data-mod-name]").forEach((li) => {
+          const name = li.dataset.modName ?? "";
+          li.hidden = filtering && !name.includes(q);
+        });
+        sidebarNav.querySelectorAll<HTMLDetailsElement>(".api-cat-group").forEach((cat) => {
+          const visible = cat.querySelectorAll("li[data-mod-name]:not([hidden])").length;
+          cat.hidden = filtering && visible === 0;
+          if (filtering && visible > 0) cat.open = true;
+        });
+        sidebarNav.querySelectorAll<HTMLDetailsElement>(".api-pkg-group").forEach((pkg) => {
+          const visible = pkg.querySelectorAll("li[data-mod-name]:not([hidden])").length;
+          pkg.hidden = filtering && visible === 0;
+          if (filtering && visible > 0) pkg.open = true;
+        });
+      });
+
+      // Single delegated listener for lightweight per-item Copy and Playground controls.
+      document.addEventListener("click", async (event) => {
+        const target = event.target as HTMLElement | null;
+        if (!target) return;
+        const copyBtn = target.closest<HTMLButtonElement>("button[data-api-copy]");
+        if (copyBtn) {
+          const source = copyBtn.dataset.apiCopy ?? "";
+          const labelSpan = copyBtn.querySelector("span");
+          const prev = labelSpan?.textContent ?? "";
+          try {
+            await copyText(source);
+            if (labelSpan) labelSpan.textContent = ru ? "Скопировано" : "Copied";
+            copyBtn.dataset.copied = "true";
+            setTimeout(() => {
+              if (labelSpan && prev) labelSpan.textContent = prev;
+              delete copyBtn.dataset.copied;
+            }, 1600);
+          } catch {
+            if (labelSpan) labelSpan.textContent = ru ? "Ошибка" : "Failed";
+          }
+          return;
+        }
+        const pgBtn = target.closest<HTMLButtonElement>("button[data-api-playground]");
+        if (pgBtn) {
+          const source = pgBtn.dataset.apiPlayground ?? "";
+          if (source) {
+            try {
+              await openInPlayground(ru, source);
+            } catch {
+              // Ignore popup/size error silently; user can still copy code.
+            }
+          }
+        }
+      });
+    </script>
+  </body>
+</html>
