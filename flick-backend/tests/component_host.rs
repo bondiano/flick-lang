@@ -7,6 +7,8 @@ mod modes;
 mod preparation;
 #[path = "component_host/session.rs"]
 mod session;
+#[path = "component_host/spans.rs"]
+mod spans;
 #[path = "component_host/units.rs"]
 mod units;
 

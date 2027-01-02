@@ -11,6 +11,7 @@ use flick_ir::Module;
 
 use super::data::{Data, LibraryFormat};
 use super::emit::{artifact, mapped_with_path};
+use super::spans::{self, Work};
 use super::{failure, optimize, selected};
 use crate::codegen::{self, Known, ModuleFormat, Options, RuntimeLayout, names, relative};
 
@@ -92,7 +93,9 @@ fn generate_esm(
         let optimized =
             primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in codegen::js_parts(module, options, layout) {
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
+            codegen::js_parts(module, options, layout)
+        }) {
             pending.extend(output.imports.iter().cloned());
             let facts = data.facts[&module.name]
                 .files
@@ -165,9 +168,9 @@ fn generate_cjs(
         let optimized =
             primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
             codegen::js_parts_with_format(module, &cjs_options, layout, ModuleFormat::Cjs)
-        {
+        }) {
             pending.extend(output.imports.iter().cloned());
             let facts = data.facts[&module.name]
                 .files
@@ -227,9 +230,9 @@ fn generate_iife(
         let optimized =
             primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
             codegen::js_parts_with_format(module, options, layout, ModuleFormat::Iife)
-        {
+        }) {
             pending.extend(output.imports.iter().cloned());
             bundled.insert(physical, output.code);
         }
@@ -245,7 +248,9 @@ fn generate_iife(
             .iter()
             .find(|m| m.name == name)
             .ok_or_else(|| failure("missing builtin IR"))?;
-        let output = codegen::js_with_format(module, options, ModuleFormat::Iife);
+        let output = spans::timed(data.spans, Work::Print, || {
+            codegen::js_with_format(module, options, ModuleFormat::Iife)
+        });
         pending.extend(output.imports);
         bundled.insert(name, output.code);
     }
@@ -354,7 +359,9 @@ fn emit_builtins_with_format(
             .iter()
             .find(|m| m.name == name)
             .ok_or_else(|| failure("missing builtin IR"))?;
-        let output = codegen::js_with_format(module, options, format);
+        let output = spans::timed(data.spans, Work::Print, || {
+            codegen::js_with_format(module, options, format)
+        });
         pending.extend(output.imports);
         artifacts.push(artifact(
             options.path(&name),

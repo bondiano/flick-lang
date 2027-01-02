@@ -39,6 +39,8 @@ pub use state::{
     Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS, admit_term_ctors,
     declaration,
 };
+#[cfg(not(slim))]
+pub use state::{declare_v1, declared_type};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };
@@ -499,4 +501,4 @@ pub(crate) mod asked;
 #[cfg(test)]
 pub(crate) mod lean;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

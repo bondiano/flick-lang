@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{at, program, validate};
-use crate::{Expr, ExprKind, FileId, Lit, Span, Stage, Stmt, TypeInterner, TypeRef};
+use crate::{Expr, ExprKind, FileId, Lit, Param, Pat, Span, Stage, Stmt, TypeInterner, TypeRef};
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -27,7 +27,12 @@ fn open_record_local_scheme_validates_fields_and_tail_consistency() {
                     dict_constraints: Vec::new(),
                     ty: Some(scheme),
                     value: at(ExprKind::Lambda {
-                        params: Vec::new(),
+                        params: vec![Param {
+                            pat: Pat::Wild,
+                            stage: Stage::Pure,
+                            ty: None,
+                            binder_types: Vec::new(),
+                        }],
                         body: Box::new(at(ExprKind::Lit(Lit::Unit))),
                     }),
                 }],

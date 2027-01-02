@@ -3,7 +3,7 @@
 // Security boundary:
 // - Verifies the SHA-256 of component bytes via WebCrypto before compiling.
 // - Extracts the single core module from the Wasm Component Binary Format (section id 1)
-//   and rejects any import outside `flick:backend/inputs@0.1.0#read`.
+//   and rejects any import but `flick:backend/inputs@0.1.0` and `flick:backend/spans@0.1.0`.
 // - Instantiates a fresh WebAssembly.Instance per operation so mutable guest linear
 //   memory is never retained across calls.
 // - Pre-verifies every declared input's byte length and SHA-256 before entering WASM,
