@@ -49,7 +49,7 @@ and [Contributed commands](../commands/)).
 | `deps [--why <pkg>]` | shows the Flick dependency graph and delegates target package inspection to the selected backend |
 | `plugins` | the plugins of the project's path, git and url dependencies, the compiler's own first: where each comes from, the hash of its component and whether `flick.lock` pins that build |
 | `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns if the declared version is too low for the API changes |
-| `diff [ref] [--check-version] [--json]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
+| `diff [ref] [--check-version] [--prove] [--json]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
 | `doc --out-dir <dir> [--source-base-url <url>] [--check-examples] [--target <name>] [--std]` | Markdown pages of the public API: types, kinds, variances, constraints, effects, captures; with `--check-examples`, compiles and executes examples on the selected backend (or `--target <name>`) |
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
@@ -483,6 +483,30 @@ It has `schema-version` (1), `revision`, `previous`, `declared`, `required`,
 `sufficient` are `null`. Each change has `module`, `kind` (`added`, `removed`
 or `changed`), `name` and `bump`. Changed entries also have `was` and `now`.
 Diagnostics for a missing revision or a failed build go to stderr.
+
+### Comparing behavior
+
+`flick diff v1.2.3 --prove` compares the contracts and results of public
+functions on inputs the earlier version accepted. It uses the same revision,
+working tree snapshot and proof engine as `flick prove --against`. Private
+helpers can affect a public function, but their own contracts do not set the
+package version.
+
+- `BREAKING` raises the minimum to a major release under the rules above.
+  A function may reject an input it accepted before, allow a result it
+  previously ruled out, or break its contract on a previously valid input.
+- `CHANGED` gives a counterexample when the results differ. Review it before
+  releasing. A bug fix can change a result without breaking the contract.
+- `INCOMPLETE` leaves compatibility open, for example when the prover cannot
+  compare an effectful body. It does not by itself raise the minimum.
+
+With `--json`, the same object gains a `behavior` field with the comparison
+outcome, counts, affected functions, proof obligations and available
+counterexamples. Its `breaking` flag records confirmed breaks. The top-level
+`changes` still lists structural changes. `--check-version` checks the combined
+minimum. To require a completed proof of preservation, run
+`flick prove --against v1.2.3` separately. Ordinary `diff` and `pack` skip
+the proofs.
 
 ## Checked package documentation
 

@@ -12,8 +12,8 @@ use flick_core::syntax::{self, cst::Node, kind::SyntaxKind as K};
 
 use crate::sources::{self, FsHost};
 
-mod against;
-mod comparison;
+pub(super) mod against;
+pub(super) mod comparison;
 
 pub use against::Against;
 

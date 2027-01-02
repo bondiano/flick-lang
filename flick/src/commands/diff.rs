@@ -2,6 +2,8 @@
 //! revision (the previous package release by default), and the version they call for.
 //! Both must check without errors.
 
+mod behavior;
+
 use std::fmt::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,10 +13,11 @@ use serde_json::{Value, json};
 
 use flick_core::api_diff::{self, Bump, Change, ModuleChanges, PackageApi};
 use flick_core::iface::Interface;
-use flick_core::project::Project;
+use flick_core::project::{Compilation, Project};
 use flick_core::types::NativeOverrideEnv;
 
 use super::inspect::compile_on;
+use super::prove::comparison::Comparison as Behavior;
 use super::run::find_project;
 use crate::args::{DiffArguments, GlobalArguments};
 #[cfg(feature = "wasm-backends")]
@@ -34,16 +37,11 @@ pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Result<ExitCod
             failure("no previous release tag to compare with; name a revision: `flick diff <ref>`")
         })?,
     };
+    if options.prove {
+        return behavior::run(options, &project, &revision);
+    }
     let comparison = changes_since(&project, &revision)?;
-    if options.json {
-        println!("{}", comparison.json(&revision));
-    } else {
-        print!("{}", comparison.report(&revision, options.check_version));
-    }
-    if options.check_version && comparison.sufficient() != Some(true) {
-        return Ok(ExitCode::FAILURE);
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok(comparison.print(options, &revision, None))
 }
 
 /// Advice for pack is based on the same minimum as a strict diff in CI.
@@ -77,8 +75,16 @@ fn changes_since(project: &Project, revision: &str) -> Result<Comparison, Outcom
     let baseline = Baseline::open(project, revision)?;
     let old = baseline.load(interfaces)?;
     let new = working_tree(&project.root, interfaces)?;
+    Ok(compare(old, new, None))
+}
+
+fn compare(old: Api, new: Api, behavior: Option<&Behavior<'_>>) -> Comparison {
     let changes = api_diff::diff_packages(old.package(), new.package());
-    let bump = api_diff::bump(&changes);
+    let bump = if behavior.is_some_and(behavior::breaking) {
+        Bump::Major
+    } else {
+        api_diff::bump(&changes)
+    };
     let required = old.version.as_deref().and_then(|v| {
         let version = Version::parse(v).ok()?;
         if !version.pre.is_empty() {
@@ -87,20 +93,24 @@ fn changes_since(project: &Project, revision: &str) -> Result<Comparison, Outcom
         let stable = v.split('+').next()?;
         Version::parse(&api_diff::next_version(stable, bump)?).ok()
     });
-    Ok(Comparison {
+    Comparison {
         changes,
         bump,
         previous: old.version,
         declared: new.version,
         required,
-    })
+    }
 }
 
 fn interfaces(host: &FsHost, root: &Path) -> Result<Api, Outcome> {
     let explicit = root.to_string_lossy();
     let (_, project, compilation) = compile_on(host, Some(&explicit), &[], &[], None)?;
-    Ok(Api {
-        version: project.as_ref().and_then(version),
+    Ok(api(project.as_ref().and_then(version), compilation))
+}
+
+fn api(version: Option<String>, compilation: Compilation) -> Api {
+    Api {
+        version,
         when: compilation.own_package_when.map(|(_, condition)| condition),
         environment: compilation.native_overrides,
         interfaces: compilation
@@ -109,10 +119,33 @@ fn interfaces(host: &FsHost, root: &Path) -> Result<Api, Outcome> {
             .filter(|m| !m.test && m.package.is_none() && !m.interface.private)
             .map(|m| m.interface.into_owned())
             .collect(),
-    })
+    }
 }
 
 impl Comparison {
+    fn print(
+        &self,
+        options: &DiffArguments,
+        revision: &str,
+        behavior: Option<&Behavior<'_>>,
+    ) -> ExitCode {
+        if options.json {
+            let mut report = self.json(revision);
+            if let Some(proof) = behavior {
+                report["behavior"] = json!(proof.event_data());
+                report["behavior"]["breaking"] = json!(behavior::breaking(proof));
+            }
+            println!("{report}");
+        } else {
+            print!("{}", self.report(revision, options.check_version, behavior));
+        }
+        if options.check_version && self.sufficient() != Some(true) {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+
     fn sufficient(&self) -> Option<bool> {
         let declared = Version::parse(self.declared.as_deref()?).ok()?;
         Some(!declared.cmp_precedence(self.required.as_ref()?).is_lt())
@@ -129,7 +162,7 @@ impl Comparison {
         }
     }
 
-    fn report(&self, revision: &str, check: bool) -> String {
+    fn report(&self, revision: &str, check: bool, behavior: Option<&Behavior<'_>>) -> String {
         let mut out = format!("API changes since {revision}:\n");
         if self.changes.is_empty() {
             out.push_str("\n  none\n");
@@ -146,6 +179,9 @@ impl Comparison {
                     ),
                 };
             }
+        }
+        if let Some(proof) = behavior {
+            behavior::write(&mut out, proof);
         }
         let _ = write!(out, "\nThis is a {} change", self.bump);
         if let (Some(previous), Some(required)) = (&self.previous, &self.required) {
