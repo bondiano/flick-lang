@@ -90,6 +90,7 @@ impl Package {
             .collect();
         let manifest = launch::artifact(
             &self.pin,
+            (&prepared.root, &prepared.request.target),
             result,
             &private,
             mem::take(&mut prepared.static_areas),

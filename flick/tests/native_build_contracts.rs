@@ -1,10 +1,12 @@
 //! End-to-end native CLI contract tests covering:
-//! - `#2550`: trivia-invariant comment reuse + body/signature invalidation
+//! - `#2550`: objects kept after an edit of a comment + body/signature invalidation
 //! - `#1490`: independent link action cache vs per-CGU object hits
 //! - `#671`: structural `[target.native]` `stubs`/`include`/`link`/`cflags`/`ldflags`
 //!   and root-only raw flag refusal in dependencies (`FLICK-P058`)
 //! - `#1314`: storage capability negotiation (`flick/native` ELF vs `wasm32` + `flick/wasm`)
 
+#[path = "native_build_contracts/clean_builds.rs"]
+mod clean_builds;
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -208,7 +210,7 @@ fn comment_reuses_executable_while_leaf_edit_hits_caller_objects_and_misses_link
         "41"
     );
 
-    // 1. Trailing comment edit (#2550): hits trivia-invariant cache with zero step misses!
+    // 1. Trailing comment edit (#2550): every step gives what it gave
     fs::write(
         &calc,
         "module App.Calc exposing (calculate)\ncalculate : Int -> Int\nlet calculate x = x * 2\n// trailing comment only\n",
@@ -233,9 +235,10 @@ fn comment_reuses_executable_while_leaf_edit_hits_caller_objects_and_misses_link
     );
     let comment_stderr = String::from_utf8_lossy(&comment_build.stderr);
     assert!(
-        !comment_stderr.contains("step cache object misses")
+        comment_stderr.contains("step cache object hits")
+            && !comment_stderr.contains("step cache object misses")
             && !comment_stderr.contains("step cache link misses"),
-        "trailing comment should hit trivia-invariant cache without rebuilding objects or linking:\n{comment_stderr}"
+        "a trailing comment rebuilds no object and links nothing:\n{comment_stderr}"
     );
     assert_eq!(
         String::from_utf8_lossy(&Command::new(&exe).output().expect("run comment").stdout).trim(),

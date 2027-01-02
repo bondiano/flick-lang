@@ -85,7 +85,8 @@ leave earlier published output intact.
 The result's launch records select runners by artifact id. The host stores
 validated launch metadata alongside the artifacts, including on cache hits;
 it does not guess `flick-main.js`, `test.js`, an extension or a Go executable
-name for a selected component. A runnable entry and a test build require
+name for a selected component. The record of a build, described
+[below](#the-record-of-a-build), holds them. A runnable entry and a test build require
 corresponding launch records. The shipped JS backend also supports compile-only
 builds without Node: it emits sources without a runnable launch, then rebuilds
 with an executable pin when Node becomes available. Run and test require Node
@@ -106,6 +107,30 @@ launch rechecks its runtime executable and runtime dependency pins before
 starting the host process. Toolchain build steps require explicit `[tools]`
 grants in `flick.toml` (or `--allow-tool <name>` outside a project) and never
 run ungranted (`FLICK-P051`); a guest component itself cannot start a process.
+
+## The record of a build
+
+A build through a component writes `.flick-backend.cbor` beside its output:
+
+| Field | What it says |
+| - | - |
+| `program` | One digest for the program: its modules, its entries, the built-in modules and the version of the IR. |
+| `target` | The environment, tags, profile and effective options, the versions of the compiler and the IR, and the runtime ABIs. |
+| `backend` | The id, version and digest of the component. |
+| `steps` | The tools that made files of the build, linkers included, each with its version, digest, arguments, inputs and outputs. |
+| `files` | The path, kind, size and SHA-256 of every other file of the build. |
+| `launches`, `runtime_dependencies`, `importers` | How to run the output, and with what. |
+| `static_areas` | The static memory that `--memory-report` shows. |
+
+Every target and profile built from one text has the same `program`, and a
+record of its own. An edit that moves code changes `program`, a comment above it
+too: files of a build name lines of the source.
+
+The digests are taken after the `emit` hooks of plugins, when the files are
+final. A build kept in the cache is used only when its files are those of its
+record, no more and no fewer; otherwise the project is built again. The record
+holds no path of the machine, but an option or a linker flag that names one is
+kept as it was given. The VM target has no component and writes no record.
 
 ## Current coverage and remaining work
 

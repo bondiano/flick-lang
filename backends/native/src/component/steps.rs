@@ -407,12 +407,14 @@ fn native_executable_name(request: &BuildRequest) -> String {
     }
 }
 
-fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {
-    match debug_info {
-        DebugInfoPolicy::Full => args.push("-g".into()),
-        DebugInfoPolicy::LineTables => args.push("-gline-tables-only".into()),
-        DebugInfoPolicy::None => {}
-    }
+/// A step runs in a folder of its own, which debug information leaves out.
+pub(super) fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {
+    let flag = match debug_info {
+        DebugInfoPolicy::Full => "-g",
+        DebugInfoPolicy::LineTables => "-gline-tables-only",
+        DebugInfoPolicy::None => return,
+    };
+    args.extend([flag.into(), "-ffile-compilation-dir=.".into()]);
 }
 
 #[expect(
