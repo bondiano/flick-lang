@@ -442,7 +442,7 @@ pub struct DocArguments {
 
 #[derive(Args)]
 pub struct DiffArguments {
-    /// The git revision to compare with; the latest tag by default.
+    /// The git revision to compare with; the previous package release by default.
     #[arg(value_name = "REF")]
     pub git_ref: Option<String>,
 }

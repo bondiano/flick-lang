@@ -1,6 +1,6 @@
 //! `flick pack`: checks or builds the project in release mode, refuses
 //! remaining `todo` or `echo` (`FLICK-P024`), warns on breaking public API
-//! changes since the latest git tag, writes the deterministic Flick source
+//! changes since the previous package release, writes the deterministic Flick source
 //! tarball when `[package]` is declared, and optionally runs the selected
 //! backend's `pack` plan command to emit target-ecosystem artifacts.
 
@@ -41,7 +41,7 @@ use crate::cache::files_under;
 use crate::command::{Command, Outcome};
 use crate::package_cache;
 use crate::report;
-use crate::revision::latest_tag;
+use crate::revision::release_tag;
 use crate::sources::{self, FsHost};
 
 #[cfg(feature = "wasm-backends")]
@@ -155,9 +155,9 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
     }
 
     // Phase B: API-diff breaking-change warning (a warning, not a refusal).
-    if let Some(tag) = latest_tag(root)
-        && let Ok(changes) = diff::changes_since(&project, &tag)
-        && diff::breaking(&changes)
+    if let Ok(Some(tag)) = release_tag(&project)
+        && let Ok(comparison) = diff::changes_since(&project, &tag)
+        && diff::breaking(&comparison.changes)
     {
         eprintln!(
             "warning: the public API breaks importers since {tag}; `flick diff {tag}` lists the changes"
