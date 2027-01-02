@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use embed_rust_support::{compile_library_image, compile_module_bytes};
 use flick_vm::embed::{
-    CallOutcome, EmbedError, EmbedValue, EmbeddedVm, HostCallOutcome, same_signature,
+    CallOutcome, EmbedError, EmbedValue, EmbeddedVm, HostCallOutcome, int_columns, same_signature,
 };
 use flick_vm::sandbox::SandboxConfig;
 
@@ -33,6 +33,84 @@ double_sum : Int -> Int -> Int
 let double_sum a b =
     (a + b) * 2
 "#;
+
+#[test]
+fn repeated_calls_recheck_arguments_identity_and_manifest() {
+    use flick_vm::embed::device::Manifest;
+
+    let image = compile_library_image(&[("/Game/Score.fl", GAME_SCORE_SRC)]);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
+    vm.load_image(&image).expect("load");
+    let apply = vm.lookup_export("Game.Score", "apply_turn").expect("apply");
+    let args = [EmbedValue::record([
+        ("score", EmbedValue::Int(5)),
+        ("points", EmbedValue::Int(3)),
+    ])];
+    assert!(matches!(
+        vm.start_call(&apply, &args),
+        Err(EmbedError::UnboundHostFunction { .. })
+    ));
+    vm.register_host_fn("host", "turn_bonus", "() -> Int", |_, _| {
+        Ok(HostCallOutcome::Ready(EmbedValue::Int(2)))
+    })
+    .expect("register");
+    assert_eq!(
+        vm.call(&apply, &args).expect("first call"),
+        CallOutcome::Returned(EmbedValue::Int(10))
+    );
+    assert!(matches!(
+        vm.start_call(&apply, &[EmbedValue::Unit]),
+        Err(EmbedError::TypeMismatch { .. })
+    ));
+    let mut missing = apply.clone();
+    missing.module = "Other".into();
+    assert!(matches!(
+        vm.start_call(&missing, &args),
+        Err(EmbedError::MissingExport { .. })
+    ));
+    assert_eq!(
+        vm.call(&apply, &args).expect("repeat call"),
+        CallOutcome::Returned(EmbedValue::Int(10))
+    );
+    vm.set_manifest(Manifest::default()).expect("revoke host");
+    assert_eq!(
+        vm.start_call(&apply, &args),
+        Err(EmbedError::MissingService {
+            service: "host".into(),
+            function: "turn_bonus".into(),
+        })
+    );
+    vm.shutdown().expect("zero leaks");
+}
+
+#[test]
+fn revoking_a_capability_invalidates_a_successful_preflight() {
+    use flick_vm::sandbox::Capability;
+
+    let src = r"
+module ReadClock exposing (now)
+import Clock
+import Host
+now : Unit ->{Host.Clock} Float
+let now arg = Clock.current_time_millis arg
+";
+    let image = compile_library_image(&[("/ReadClock.fl", src)]);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted().allow(Capability::Clock));
+    vm.load_image(&image).expect("load with clock access");
+    let now = vm.lookup_export("ReadClock", "now").expect("now");
+    // Finish preflight without reading a real clock or requiring a native host.
+    vm.start_call(&now, &[EmbedValue::Unit]).expect("start");
+    vm.abandon_call().expect("stop before first step");
+    vm.set_sandbox(SandboxConfig::untrusted());
+    assert!(matches!(
+        vm.start_call(&now, &[EmbedValue::Unit]),
+        Err(EmbedError::CapabilityDenied {
+            capability: Capability::Clock,
+            ..
+        })
+    ));
+    vm.shutdown().expect("zero leaks");
+}
 
 #[test]
 fn two_turn_game_rule_and_exports_in_pure_sandbox() {
@@ -379,4 +457,99 @@ let plain x = x * 2
     // the refusal leaves the instance usable
     let answer = call("plain").expect("the plain call");
     assert_eq!(answer, CallOutcome::Returned(EmbedValue::Int(42)));
+}
+
+#[test]
+fn integer_columns_are_opt_in_composable_and_bounded() {
+    let src = r#"
+module Columns exposing (run, total)
+import Bytes exposing (Bytes)
+
+range : Int -> Int -> Bytes
+foreign pure range from "host:int-columns" "range"
+
+multiply : Int -> Bytes -> Bytes
+foreign pure multiply from "host:int-columns" "multiply"
+
+sort : Bytes -> Bytes
+foreign pure sort from "host:int-columns" "sort"
+
+decimal_pairs : Bytes -> Bytes -> Bytes
+foreign pure decimal_pairs from "host:int-columns" "decimal_pairs"
+
+sum : Bytes -> Int
+foreign pure sum from "host:int-columns" "sum"
+
+run : Int -> Bytes
+let run n =
+    let keys = range 0 n
+    decimal_pairs keys (sort (multiply (0 - 2) keys))
+
+total : Bytes -> Int
+let total xs = sum xs
+"#;
+    let img = compile_library_image(&[("/Columns.fl", src)]);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
+    vm.load_image(&img).expect("load");
+    let run = vm.lookup_export("Columns", "run").expect("run");
+    let total = vm.lookup_export("Columns", "total").expect("total");
+    let args = [EmbedValue::Int(2)];
+    assert!(matches!(
+        vm.call(&run, &args),
+        Err(EmbedError::UnboundHostFunction { .. })
+    ));
+    int_columns::register(&mut vm).expect("register");
+    assert_eq!(
+        vm.call(&run, &args).expect("packed rows"),
+        CallOutcome::Returned(EmbedValue::Bytes(b"\0\0\0\0\x02-2\x01\0\0\0\x010".to_vec()))
+    );
+    for n in [65_537, i32::MAX] {
+        assert!(matches!(
+            vm.call(&run, &[EmbedValue::Int(n)]),
+            Ok(CallOutcome::Fault(_))
+        ));
+    }
+    assert!(matches!(
+        vm.call(&total, &[EmbedValue::Bytes(vec![1])]),
+        Ok(CallOutcome::Fault(_))
+    ));
+    assert_eq!(
+        vm.call(&total, &[EmbedValue::Bytes(vec![1, 0, 0, 0])])
+            .expect("after rejection"),
+        CallOutcome::Returned(EmbedValue::Int(1))
+    );
+    vm.shutdown().expect("zero leaks");
+}
+
+#[test]
+fn conflicting_column_signature_leaves_other_bindings_untouched() {
+    let src = r#"
+module Conflict exposing (make, bad)
+import Bytes exposing (Bytes)
+
+range : Int -> Int -> Bytes
+foreign pure range from "host:int-columns" "range"
+
+sum : Bytes -> String
+foreign pure sum from "host:int-columns" "sum"
+
+make : Int -> Bytes
+let make n = range 0 n
+
+bad : Bytes -> String
+let bad xs = sum xs
+"#;
+    let image = compile_library_image(&[("/Conflict.fl", src)]);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
+    vm.load_image(&image).expect("load");
+    assert!(matches!(
+        int_columns::register(&mut vm),
+        Err(EmbedError::SignatureMismatch { .. })
+    ));
+    let make = vm.lookup_export("Conflict", "make").expect("make");
+    assert!(matches!(
+        vm.start_call(&make, &[EmbedValue::Int(1)]),
+        Err(EmbedError::UnboundHostFunction { .. })
+    ));
+    vm.shutdown().expect("zero leaks");
 }
