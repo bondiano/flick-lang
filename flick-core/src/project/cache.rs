@@ -7,6 +7,7 @@
 use super::lock::LockedBackend;
 #[cfg(feature = "native-project")]
 use crate::ir::identity::ActionKey;
+use crate::parallel::parallel;
 use crate::query::Fingerprint;
 use serde::{Deserialize, Serialize};
 
@@ -104,9 +105,16 @@ impl Key {
     /// tells which input differs between two keys.
     pub fn signed(mut self) -> (String, Vec<(String, String)>) {
         self.parts.sort();
-        let parts: Vec<(String, String)> = (self.parts.into_iter())
-            .map(|(label, bytes)| (label, Fingerprint::of(&bytes).to_string()))
-            .collect();
+        let digest = |at: usize| Fingerprint::of(&self.parts[at].1).to_string();
+        let all: Vec<usize> = (0..self.parts.len()).collect();
+        // the files of a whole project, not the few parts of one module
+        let digests = if all.len() > 64 {
+            parallel(&all, digest)
+        } else {
+            all.into_iter().map(digest).collect()
+        };
+        let labels = self.parts.into_iter().map(|(label, _)| label);
+        let parts: Vec<(String, String)> = labels.zip(digests).collect();
         let chunks = (parts.iter()).flat_map(|(label, part)| [label.as_bytes(), part.as_bytes()]);
         (Fingerprint::of_parts(chunks).to_string(), parts)
     }

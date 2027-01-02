@@ -8,7 +8,9 @@ use crate::runtime::{HOST_ABI, Runtime};
 use flick_core::iface::IFACE_VERSION;
 use std::env::consts::{ARCH, OS};
 
-use crate::image::{IMAGE_FORMAT_VERSION, ImageError, ImageHash, compiler_hash, memory_ir_hash};
+use crate::image::{
+    IMAGE_FORMAT_VERSION, IMAGE_FORMS, ImageError, ImageHash, compiler_hash, memory_ir_hash,
+};
 
 /// Total byte length of an embedded `flick-vm` runtime compatibility stamp.
 pub const RUNTIME_STAMP_BYTES: usize = 124;
@@ -225,8 +227,7 @@ pub const fn const_memory_ir_hash() -> ImageHash {
     let iface_bytes = IFACE_VERSION.to_le_bytes();
     const_sha256(&[
         b"flick-vm-memory-ir-v1\0",
-        b"memory-ir:Program(functions,globals,op_spans,op_evidence,c_structs,sole_tags,no_alloc:v1)\0",
-        b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0",
+        IMAGE_FORMS.as_bytes(),
         b"memory-ir-digest:v1\0",
         b"heap-snap:v1\0",
         b"host-http:v1\0",

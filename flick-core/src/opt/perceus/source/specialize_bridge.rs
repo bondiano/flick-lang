@@ -9,7 +9,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use flick_backend_support::specialize::{
-    DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
+    DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram,
+    StreamSymbolIndex, SymbolId,
 };
 use flick_ir::{
     Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, NoAlloc, RecordField, Span,
@@ -121,6 +122,15 @@ struct Copied {
     /// The function of the source it is a copy of.
     source: String,
     item: Item,
+}
+
+/// `def` as the item `name` of its module, where `symbols` are what it names.
+pub(super) fn item_of(def: &SpecializedDef, name: &str, symbols: StreamSymbolIndex) -> Item {
+    let StreamSymbolIndex {
+        defs, instances, ..
+    } = symbols;
+    let names = (def.source.0.clone(), name.to_owned());
+    Copied::new(def, names, &SymbolMap { defs, instances }).item
 }
 
 impl Copied {

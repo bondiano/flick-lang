@@ -2,7 +2,7 @@
 //!
 //! Layout (little-endian):
 //! - `[0..4]`   magic: `b"FLKM"`
-//! - `[4..8]`   `format_version`: `u32` (2)
+//! - `[4..8]`   `format_version`: `u32` (3)
 //! - `[8..40]`  `compiler_hash`: `[u8; 32]`
 //! - `[40..72]` `memory_ir_hash`: `[u8; 32]`
 //! - `[72..76]` `section_count`: `u32`
@@ -11,14 +11,24 @@
 //!   - `tag: u32`
 //!   - `offset: u64`
 //!   - `length: u64`
-//! - Followed by section payloads encoded with CBOR (`ciborium`), and the raw
-//!   SHA-256 of the memory-IR section
+//! - Followed by section payloads encoded with CBOR (`ciborium`), except for the
+//!   memory IR and its raw SHA-256
+//!
+//! The memory-IR section holds programs one after another, each of which
+//! counts its codes, loops and files from zero, as [`Program::link`] takes
+//! them. So a build writes a definition that did not change as it did before.
+//! It is most of an image, so it does not name types and fields, which would
+//! be three quarters of it: [`IMAGE_FORMS`] says what the numbers in it mean.
+//! The interfaces section holds the records of the modules one after another.
+//! An image in which no global has a value yet has no globals and heap sections.
+//!
+//! [`IMAGE_FORMS`]: super::IMAGE_FORMS
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 
 use flick_core::ir::cbor;
-use flick_core::ir::memory::{self, Program};
+use flick_core::ir::memory::{self, Numbers, Program};
 use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
@@ -31,16 +41,20 @@ use super::{
     BundledVmPlugin, GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord,
     PreparedImage, VmImage, compiler_hash, memory_ir_hash,
 };
-use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
+use crate::sandbox::{MAX_IMAGE_BYTES, split_cbor_values, verify_cbor_budget, verify_image};
 
 mod sizes;
+mod values;
 pub use sizes::{Parts, image_parts};
+pub(super) use values::framed;
+use values::unframed;
 
 /// Fixed 4-byte container magic header.
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
 
-/// Current binary container format version.
-pub const IMAGE_FORMAT_VERSION: u32 = 2;
+/// Current binary container format version. The site reads the header by
+/// itself: see `docs/src/repl/storage.ts`.
+pub const IMAGE_FORMAT_VERSION: u32 = 3;
 
 const HEADER_BYTES: usize = 80;
 const DIR_ENTRY_BYTES: usize = 20;
@@ -53,10 +67,9 @@ const TAG_MEMORY_IR_DIGEST: u32 = 4;
 const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
-const TAG_REQUIREMENTS: u32 = 8;
-const TAG_VM_PLUGINS: u32 = 9;
+const TAG_VM_PLUGINS: u32 = 8;
 
-// Tags in v2 are dense and start at one. Validate the tag before indexing,
+// Tags are dense and start at one. Validate the tag before indexing,
 // so an untrusted directory cannot size the table or address outside it.
 type Sections<'a> = [Option<&'a [u8]>; TAG_VM_PLUGINS as usize + 1];
 
@@ -85,35 +98,59 @@ fn cbor_decode<T: DeserializeOwned>(slice: &[u8], label: &str) -> Result<T, Imag
     Ok(value)
 }
 
+/// The values of a section that holds them one after another.
+fn cbor_sequence<T: DeserializeOwned + Send>(
+    slice: &[u8],
+    label: &str,
+) -> Result<Vec<T>, ImageError> {
+    let values = split_cbor_values(slice, label)?;
+    let all: Vec<usize> = (0..values.len()).collect();
+    let read = |i: usize| {
+        cbor::read(&mut &*values[i])
+            .map_err(|err| ImageError::Corrupt(format!("failed to decode {label} section: {err}")))
+    };
+    parallel(&all, read).into_iter().collect()
+}
+
 /// Encodes `image` into the self-framing `FLKM` binary format.
 pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
-    let manifest_bytes = cbor_encode(&image.manifest, "manifest")?;
     // the sections that grow with the program, each on a thread of its own
-    let mut large = parallel(&[0, 1, 2], |section| match section {
-        0 => cbor_encode(&image.interfaces, "interfaces"),
-        1 => cbor_encode(&image.program, "memory-ir"),
-        _ => cbor_encode(&image.requirements(), "service requirements"),
+    let mut large = parallel(&[0, 1], |section| match section {
+        0 => image
+            .interfaces
+            .iter()
+            .try_fold(Vec::new(), |mut all, record| {
+                all.append(&mut cbor_encode(record, "interfaces")?);
+                Ok(all)
+            }),
+        _ => framed(&image.program, "memory-ir"),
     });
-    let requirements_bytes = large.remove(2)?;
-    let memory_ir_bytes = large.remove(1)?;
-    let interfaces_bytes = large.remove(0)?;
-    let memory_ir_digest = sha256_bytes(&memory_ir_bytes).to_vec();
-    let globals_bytes = cbor_encode(&image.globals, "globals")?;
-    let heap_bytes = cbor_encode(&image.heap, "heap-snapshot")?;
+    let program = large.remove(1)?;
+    let interfaces = large.remove(0)?;
+    encode_around(image, interfaces, program)
+}
 
+/// The file of an image whose interfaces and memory IR are encoded: those
+/// of `image` itself are not read.
+pub(crate) fn encode_around(
+    image: &VmImage,
+    interfaces: Vec<u8>,
+    program: Vec<u8>,
+) -> Result<Vec<u8>, ImageError> {
+    let digest = sha256_bytes(&program).to_vec();
     let mut sections: Vec<(u32, Vec<u8>)> = vec![
-        (TAG_MANIFEST, manifest_bytes),
-        (TAG_INTERFACES, interfaces_bytes),
-        (TAG_MEMORY_IR, memory_ir_bytes),
-        (TAG_MEMORY_IR_DIGEST, memory_ir_digest),
-        (TAG_GLOBALS, globals_bytes),
-        (TAG_HEAP, heap_bytes),
+        (TAG_MANIFEST, cbor_encode(&image.manifest, "manifest")?),
+        (TAG_INTERFACES, interfaces),
+        (TAG_MEMORY_IR, program),
+        (TAG_MEMORY_IR_DIGEST, digest),
     ];
+    if image.has_initialized_globals() || image.heap != HeapSnapshot::default() {
+        sections.push((TAG_GLOBALS, cbor_encode(&image.globals, "globals")?));
+        sections.push((TAG_HEAP, cbor_encode(&image.heap, "heap-snapshot")?));
+    }
     if let Some(meta) = &image.repl_meta {
         sections.push((TAG_REPL_META, meta.clone()));
     }
-
-    sections.push((TAG_REQUIREMENTS, requirements_bytes));
     if !image.vm_plugins.is_empty() {
         sections.push((
             TAG_VM_PLUGINS,
@@ -171,14 +208,18 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
     let interfaces_slice = require_section(&slices, TAG_INTERFACES, "interfaces")?;
     let memory_ir_slice = require_section(&slices, TAG_MEMORY_IR, "memory-ir")?;
     let digest_slice = require_section(&slices, TAG_MEMORY_IR_DIGEST, "memory-ir digest")?;
-    let globals_slice = require_section(&slices, TAG_GLOBALS, "globals")?;
-    let heap_slice = require_section(&slices, TAG_HEAP, "heap-snapshot")?;
 
     let manifest: ImageManifest = cbor_decode(manifest_slice, "manifest")?;
-    let interfaces: Vec<ModuleRecord> = cbor_decode(interfaces_slice, "interfaces")?;
-    let program: Program = cbor_decode(memory_ir_slice, "memory-ir")?;
-    let globals: Vec<GlobalEntry> = cbor_decode(globals_slice, "globals")?;
-    let heap: HeapSnapshot = cbor_decode(heap_slice, "heap-snapshot")?;
+    let interfaces: Vec<ModuleRecord> = cbor_sequence(interfaces_slice, "interfaces")?;
+    let program = linked(unframed(memory_ir_slice, "memory-ir")?)?;
+    let globals: Vec<GlobalEntry> = match slices[TAG_GLOBALS as usize] {
+        Some(slice) => cbor_decode(slice, "globals")?,
+        None => cold_globals(&program),
+    };
+    let heap: HeapSnapshot = match slices[TAG_HEAP as usize] {
+        Some(slice) => cbor_decode(slice, "heap-snapshot")?,
+        None => HeapSnapshot::default(),
+    };
     let repl_meta = match slices[TAG_REPL_META as usize] {
         Some(slice) => {
             verify_cbor_budget(slice, "repl-meta")?;
@@ -212,16 +253,31 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         vm_plugins,
     };
     verify_image(&image)?;
-    // A producer cannot suppress an unavailable service by omitting it.
-    let section = require_section(&slices, TAG_REQUIREMENTS, "service requirements")?;
-    // The writer emits a deterministic CBOR list. Compare it byte for byte
-    // without parsing or allocating from the untrusted declaration.
-    if section != cbor_encode(&image.requirements(), "service requirements")? {
-        return Err(ImageError::Corrupt(
-            "service requirements disagree with verified memory IR".into(),
-        ));
-    }
     Ok(image)
+}
+
+/// The program that `parts` make together.
+fn linked(mut parts: Vec<Program>) -> Result<Program, ImageError> {
+    if parts.len() == 1 {
+        return Ok(parts.remove(0));
+    }
+    let mut program = Program::default();
+    let mut at = Numbers::default();
+    for part in parts {
+        at = (program.link(part, at))
+            .map_err(|err| ImageError::Corrupt(format!("invalid memory IR: {err}")))?;
+    }
+    Ok(program)
+}
+
+/// The globals of a program that has not run.
+pub(super) fn cold_globals(program: &Program) -> Vec<GlobalEntry> {
+    let cold = program.globals.iter().map(|global| GlobalEntry {
+        name: global.name.clone(),
+        initializer: global.initializer,
+        value: None,
+    });
+    cold.collect()
 }
 
 fn parse_header(bytes: &[u8]) -> Result<(ImageHash, ImageHash, u32), ImageError> {

@@ -66,7 +66,7 @@ pub(super) fn from_json<T: DeserializeOwned + Send>(
 }
 
 /// Reads `json`, of which little nests deep.
-pub(super) fn read<T: DeserializeOwned + Send>(json: &[u8]) -> serde_json::Result<T> {
+pub fn read<T: DeserializeOwned + Send>(json: &[u8]) -> serde_json::Result<T> {
     serde_json::from_slice(json).or_else(|error| match nesting(json) {
         depth @ SHALLOW..=DEEPEST => from_json(json, depth),
         _ => Err(error),

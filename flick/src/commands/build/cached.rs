@@ -31,6 +31,42 @@ impl BuildCommand {
         roots: &[PathBuf],
         output: &BuildPlan,
     ) -> cache::Signed {
+        let (settings, target_arg) = self.key_settings(host, project, output);
+        cache::key_from(
+            project,
+            roots,
+            &settings,
+            target_arg,
+            &output.options,
+            |path| host.read(path),
+        )
+    }
+
+    /// Whether a build would still have the settings and the files `key` is of.
+    pub(super) fn fits(
+        &self,
+        host: &FsHost,
+        project: &Project,
+        roots: &[PathBuf],
+        output: &BuildPlan,
+        key: &cache::Signed,
+    ) -> bool {
+        let (settings, target_arg) = self.key_settings(host, project, output);
+        cache::same_files(
+            key,
+            project,
+            roots,
+            (&settings, target_arg),
+            &output.options,
+        )
+    }
+
+    fn key_settings<'a>(
+        &'a self,
+        host: &FsHost,
+        project: &Project,
+        output: &BuildPlan,
+    ) -> (String, Option<&'a str>) {
         // generations sit at one depth, so their artifacts are the same
         let out_dir = if self.generation {
             project.root.join(".flick/run/*")
@@ -59,14 +95,7 @@ impl BuildCommand {
         let profile =
             super::settings::resolve_profile(self.options.profile, Some(&project.config.build));
         let target_arg = super::settings::effective_target(self.options.target.as_deref(), profile);
-        cache::key_from(
-            project,
-            roots,
-            &settings,
-            target_arg,
-            &output.options,
-            |path| host.read(path),
-        )
+        (settings, target_arg)
     }
 
     /// The artifacts of an earlier build with the same key, written again; what
@@ -151,10 +180,12 @@ impl BuildCommand {
         {
             super::hooks::emit(project, emitted);
         }
+        emitted.artifacts.extend(extra);
+        // the report names a program by its files as they are written
+        super::publication::seal(emitted);
         emitted
             .diagnostics
             .extend(self.check_memory(output, &emitted.artifacts));
-        emitted.artifacts.extend(extra);
         let root = project.filter(|_| !self.generation).map(state_root);
         super::publication::publish_if(output, emitted, progress, root.as_deref(), validate);
     }
