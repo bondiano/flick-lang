@@ -376,6 +376,12 @@ pub enum ContractFailure {
     Exhausted { span: Span },
 }
 
+impl From<Refused> for ContractFailure {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
 impl ContractFailure {
     pub(crate) fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
         match self {

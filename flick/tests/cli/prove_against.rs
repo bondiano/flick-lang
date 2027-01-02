@@ -246,6 +246,15 @@ fn a_sentence_names_the_first_of_many_functions() {
 }
 
 #[test]
+fn a_long_chain_of_operators_leaves_the_comparison_open() {
+    let chain = |additions| main_of(&format!("n{}", " + 1".repeat(additions)));
+    let repository = repository("against_chain", &[("src/App/Main.fl", &chain(1500))]);
+    repository.write("src/App/Main.fl", &chain(1501));
+    let event = compare_json(&repository, &[]);
+    assert_eq!(event["outcome"], "incomplete", "{event}");
+}
+
+#[test]
 fn a_test_is_no_function_of_the_comparison() {
     let main = main_of("n");
     let test = "module App.MainTest exposing (tests)\n\nimport App.Main\nimport Test\n\n\

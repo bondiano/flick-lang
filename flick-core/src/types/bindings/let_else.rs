@@ -72,11 +72,7 @@ impl Checker<'_> {
             .and_then(|p| self.enter_variant(p, &pat, subject));
         let empty_remainder = rest.is_empty() && tail.is_none();
         if empty_remainder {
-            self.error(
-                codes::T019,
-                Span::new(self.file, block_end, block_end),
-                "a block must end with an expression: its value is the value of the block",
-            );
+            self.missing_block_result(Some(decl), block_end);
         } else if !self.gadt.dead {
             if rest.is_empty() {
                 if let Some(tail) = tail {

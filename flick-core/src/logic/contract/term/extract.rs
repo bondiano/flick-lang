@@ -10,12 +10,27 @@ use crate::source::Span;
 use super::binary::extract_binary;
 use super::infer::{INFER_DEPTH, infer_prim};
 use super::{Arm, LangTypes, Pat, PrimHint, Term, TermKind};
+use crate::logic::contract::{ContractFailure, state::MAX_NESTING};
 
 pub(super) fn refuse<T>(span: Span, why: impl Into<String>) -> Result<T, Refused> {
     Err(Refused {
         span,
         why: why.into(),
     })
+}
+
+/// Ends the proof before anything recurses over an expression that nests
+/// deeper than [`MAX_NESTING`].
+fn check_nesting(expr: &Expr) -> Result<(), ContractFailure> {
+    fn is_deeper(expr: &Expr, than: u32) -> bool {
+        let mut is = than == 0;
+        expr.each_child(&mut |child| is = is || is_deeper(child, than - 1));
+        is
+    }
+    if is_deeper(expr, MAX_NESTING) {
+        return Err(ContractFailure::Exhausted { span: expr.span });
+    }
+    Ok(())
 }
 
 /// Extracts `expr` into a `PureTotalV2` spanned `Term`.
@@ -27,12 +42,13 @@ pub fn extract(
     ty_env: &[(Rc<str>, PrimHint)],
     program: &dyn Program,
     lang: &LangTypes,
-) -> Result<Term, Refused> {
+) -> Result<Term, ContractFailure> {
+    check_nesting(expr)?;
     let mut env: Vec<(Rc<str>, Option<PrimHint>)> = ty_env
         .iter()
         .map(|(name, hint)| (name.clone(), Some(*hint)))
         .collect();
-    extract_in(expr, &mut env, program, lang)
+    Ok(extract_in(expr, &mut env, program, lang)?)
 }
 
 /// Extracts a `Numeric Int` method body, defaulting untyped lambda parameters
@@ -41,23 +57,22 @@ pub(in super::super) fn extract_numeric_int_method(
     expr: &Expr,
     program: &dyn Program,
     lang: &LangTypes,
-) -> Result<Term, Refused> {
+) -> Result<Term, ContractFailure> {
+    check_nesting(expr)?;
     let mut env = Vec::new();
     if let ExprKind::Lambda { params, body } = &expr.kind {
         let mut names = Vec::with_capacity(params.len());
         for (i, param) in params.iter().enumerate() {
             if param.stage != Stage::Pure {
-                return refuse(expr.span, "a function with effects is outside the domain");
+                refuse(expr.span, "a function with effects is outside the domain")?;
             }
             let name: Rc<str> = match &param.pat {
                 IrPat::Bind(n) => n.as_str().into(),
                 IrPat::Wild | IrPat::Lit(Lit::Unit) => format!("$unused{i}").into(),
-                _ => {
-                    return refuse(
-                        expr.span,
-                        "a parameter pattern is not supported in a contract",
-                    );
-                }
+                _ => refuse(
+                    expr.span,
+                    "a parameter pattern is not supported in a contract",
+                )?,
             };
             let hint = param
                 .ty
@@ -72,7 +87,7 @@ pub(in super::super) fn extract_numeric_int_method(
         }
         return Ok(out);
     }
-    extract_in(expr, &mut env, program, lang)
+    Ok(extract_in(expr, &mut env, program, lang)?)
 }
 
 pub(super) fn extract_in(
