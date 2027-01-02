@@ -102,6 +102,88 @@ fn bare_type_completion_and_quick_fix_apply_the_same_import() {
 }
 
 #[test]
+fn import_completion_tracks_project_modules_and_unsaved_exposing_lists() {
+    let main = "module App.Main exposing (..)\n\nimport App.Lexer\nimport App.\nimport List\n\nlet local = 1\n";
+    let parser = "module App.Parser exposing (Parsed, parse)
+
+type alias Parsed = String
+
+parse : String -> Parsed
+let parse s = hidden s
+
+hidden : String -> String
+let hidden s = s
+";
+    let dir = project(
+        "lsp_import_completion",
+        &[
+            ("flick.toml", LIB),
+            ("src/App/Main.fl", main),
+            ("src/App/Parser.fl", parser),
+            (
+                "src/App/Lexer.fl",
+                "module App.Lexer exposing (..)\n\nlet token = 1\n",
+            ),
+        ],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let mut lsp = Lsp::start(&dir);
+    open_source(&mut lsp, &file, main);
+    let complete = |lsp: &mut Lsp, text: &str, suffix: &str| {
+        let at = text.find(suffix).expect("cursor");
+        let reply = lsp.request(
+            "textDocument/completion",
+            &json!({ "textDocument": { "uri": file }, "position": position(text, at) }),
+        );
+        reply["result"].as_array().expect("items").clone()
+    };
+    let modules = complete(&mut lsp, main, "\nimport List");
+    assert!(
+        modules.iter().any(|i| i["label"] == "Parser"),
+        "{modules:?}"
+    );
+    assert!(
+        modules
+            .iter()
+            .all(|i| i["kind"] == 9 && i["label"] != "Main"),
+        "{modules:?}"
+    );
+
+    for (version, prefix) in [(2, ""), (3, "pa")] {
+        let text = main.replace("App.\n", &format!("App.Parser exposing ({prefix})\n"));
+        lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": file, "version": version }, "contentChanges": [{ "text": text }] }));
+        let items = complete(&mut lsp, &text, ")\nimport List");
+        assert!(
+            items
+                .iter()
+                .any(|i| i["label"] == "parse" && i["kind"] == 3),
+            "{items:?}"
+        );
+        if prefix.is_empty() {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i["label"] == "Parsed" && i["kind"] == 7),
+                "{items:?}"
+            );
+        }
+        for item in items {
+            assert!(
+                matches!(item["label"].as_str(), Some("parse" | "Parsed")),
+                "{item}"
+            );
+            assert!(item.get("insertText").is_none(), "{item}");
+            assert!(item.get("additionalTextEdits").is_none(), "{item}");
+        }
+    }
+    lsp.notify(
+        "textDocument/didClose",
+        &json!({ "textDocument": { "uri": file } }),
+    );
+    lsp.close();
+}
+
+#[test]
 fn completion_after_multibyte_characters_preserves_auto_imports() {
     let helpers =
         "module App.Helpers exposing (shout)\n\nshout : String -> String\nlet shout s = s\n";

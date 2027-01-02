@@ -14,8 +14,8 @@ use super::decide::{Asked, Basis, Evidence, Undecided, Verdict, Witness, spend};
 use super::registry::Variant;
 use super::{NUMBERS, Refusal, Region};
 use crate::logic::contract::{
-    AdmittedV2, Budgets, Closed, ContractSpec, Difference, LangTypes, Value, Verdict as Decided,
-    extract, prim_hint_of_ty, same_value,
+    AdmittedV2, Budgets, Closed, ContractFailure, ContractSpec, Difference, LangTypes, Value,
+    Verdict as Decided, extract, prim_hint_of_ty, same_value,
 };
 use crate::logic::eval::Nf;
 use crate::logic::{Data, Literal, Program, Refused, Term, Ty};
@@ -316,8 +316,10 @@ impl Region<'_> {
             if linear(e, &mut locals, lang)? != self.ty {
                 return Err(outside(e, "it has another type"));
             }
-            let refused = |why| Undecided::Refused(Refusal::Outside(why));
-            let term = extract(e, &hints, program, lang).map_err(refused)?;
+            let term = extract(e, &hints, program, lang).map_err(|failure| match failure {
+                ContractFailure::Refused(why) => Undecided::Refused(Refusal::Outside(why)),
+                _ => Undecided::Exhausted,
+            })?;
             let none = AdmittedV2::default();
             Closed::new(&spec, &term, &none, &Data::new(), "", lang)
                 .map_err(|_| outside(e, "it is no term of a contract"))

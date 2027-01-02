@@ -175,7 +175,7 @@ fn fitting(ide: &Ide, file: FileId, at: u32) -> Vec<String> {
     let items = ide.complete(file, at, false);
     let mut plain = ide.complete_names(file, at, None);
     plain.extend(ide.auto_imports(file, at, &plain, None));
-    ide.enrich(&mut plain);
+    ide.enrich(&mut plain, true);
     assert_eq!(items.len(), plain.len(), "every candidate stays");
     for (ranked, plain) in items.iter().zip(&plain) {
         assert!(ranked.sort == plain.sort || ranked.sort == plain.sort + MISFIT);
