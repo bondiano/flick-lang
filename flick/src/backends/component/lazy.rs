@@ -90,6 +90,11 @@ impl Lazy {
             .map_err(|why| refusal(&self.pin, why))
     }
 
+    /// Whether the component is in memory already.
+    pub(super) fn is_loaded(&self) -> bool {
+        self.loaded.get().is_some()
+    }
+
     /// A build can override fuel without changing any other user of this pin.
     pub(super) fn generator(
         self: &Arc<Self>,

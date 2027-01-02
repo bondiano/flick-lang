@@ -7,7 +7,7 @@
 //! one revision whole or none; bytes that do not decode are no graph.
 
 use std::mem;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use super::Fingerprint;
 use super::graph::{Answer, Graph, Kept, Read, State};
@@ -123,7 +123,6 @@ impl Graph {
         }
         from.0.is_empty().then(|| Self {
             state: Mutex::new(state),
-            settled: Condvar::new(),
             revision: 0,
             explains: false,
         })

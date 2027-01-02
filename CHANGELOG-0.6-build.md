@@ -23,6 +23,12 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   cannot be read is an error that names it, in `flick doctor` too. Before, it
   passed for a missing one, and an editor went on without the package after the
   file could be read again.
+- `flick check` and builds no longer slow down on many cores in a project whose
+  modules import each other in a long chain. On 32 cores an edit of the first
+  module of a chain of 32 takes 35 ms to check, not 220.
+- The first build after one that changed something no longer loads the backend
+  when there is nothing to do: 16 ms in a small project for JS, not 57. Only the
+  second such build was that fast before.
 - A debug build for JS or Go emits again only the modules an edit reaches, and
   writes the files a clean build writes. After an edit of one function in a
   project of 22,000 lines it takes 0.2 to 0.3 s for JS, not 0.9, and 0.9 to

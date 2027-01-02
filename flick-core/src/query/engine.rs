@@ -135,8 +135,11 @@ impl Drop for Running<'_> {
         let mut state = self.graph.lock();
         state.nodes[self.id as usize].running = false;
         state.waiting.remove(&self.id);
+        let settled = state.settles.remove(&self.id);
         drop(state);
-        self.graph.settled.notify_all();
+        if let Some(settled) = settled {
+            settled.notify_all();
+        }
     }
 }
 
@@ -213,7 +216,12 @@ impl<'g, C: ?Sized> Engine<'g, C> {
                 }
                 state.waiting.insert(of, id);
             }
-            state = (self.graph.settled.wait(state)).unwrap_or_else(PoisonError::into_inner);
+            let settled = Arc::clone(state.settles.entry(id).or_default());
+            state = settled.wait(state).unwrap_or_else(PoisonError::into_inner);
+            #[cfg(test)]
+            {
+                state.woken += 1;
+            }
         }
         if let Some(of) = reads.of {
             state.waiting.insert(of, id);

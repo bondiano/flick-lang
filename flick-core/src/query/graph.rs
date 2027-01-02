@@ -18,8 +18,6 @@ pub(super) type Value = Arc<dyn Any + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(super) state: Mutex<State>,
-    /// A node stopped running.
-    pub(super) settled: Condvar,
     pub(super) revision: u64,
     /// Whether a revision keeps what it replaced, for [`Graph::replaced`].
     #[cfg(feature = "native-project")]
@@ -37,6 +35,12 @@ pub(super) struct State {
     /// one waits for. Every step is a read of this revision, so a circle of
     /// them is one of the program and not of the moment.
     pub(super) waiting: HashMap<u32, u32>,
+    /// What wakes the threads that wait for a running node. One signal for
+    /// all nodes would wake every blocked thread at every node that settles.
+    pub(super) settles: HashMap<u32, Arc<Condvar>>,
+    /// How many times a thread that waited was woken.
+    #[cfg(test)]
+    pub(super) woken: usize,
     /// The new answers of this revision, in the order they came.
     pub(super) ran: Vec<Run>,
     /// How many answers this revision found standing, by kind.
@@ -184,6 +188,7 @@ impl Graph {
             state.replaced.clear();
         }
         state.waiting.clear();
+        state.settles.clear();
         let kinds = providers.adopt(state);
         Engine::new(self, providers, kinds)
     }

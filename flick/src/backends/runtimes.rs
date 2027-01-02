@@ -83,3 +83,16 @@ pub(super) fn runtime(
     });
     packages::report(backend, root, &[], &all).map(|report| report.runtime)
 }
+
+/// The pins of all runtime packages installed for the project at `root`,
+/// which a kept build has to agree with.
+pub(super) fn installed(
+    backend: &dyn Backend,
+    root: &Path,
+) -> Result<Vec<RuntimeDependency>, String> {
+    let all = [OptionValue {
+        key: "all-runtimes".into(),
+        value: "true".into(),
+    }];
+    runtime(backend, root, &all)
+}
