@@ -300,12 +300,17 @@ fn read_cbor_arg(
 
 #[cfg(test)]
 mod tests {
+    use std::iter::repeat_n;
+
     use super::{MAX_CBOR_ITEMS, split_cbor_values};
 
     #[test]
     fn the_values_of_a_section_share_its_budget() {
         // an array of 65,536 numbers
-        let value: Vec<u8> = [0x9a, 0, 1, 0, 0].into_iter().chain([1; 1 << 16]).collect();
+        let value: Vec<u8> = [0x9a, 0, 1, 0, 0]
+            .into_iter()
+            .chain(repeat_n(1, 1 << 16))
+            .collect();
         let fit = MAX_CBOR_ITEMS / ((1 << 16) + 1);
         let section = value.repeat(fit + 1);
         let within = &section[value.len()..];
